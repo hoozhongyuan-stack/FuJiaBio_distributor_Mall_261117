@@ -88,7 +88,7 @@ jobs:
         run: cargo sqlx prepare --check --workspace -- --all-targets
 
   compose:
-    name: compose config 校验
+    name: compose config / 镜像与卷检查
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +96,20 @@ jobs:
         run: cp deploy/.env.example deploy/.env
       - name: 渲染 compose 配置
         run: docker compose -f deploy/docker-compose.yml config >/dev/null
+      - name: 关键项断言
+        run: |
+          set -euo pipefail
+          rendered=$(docker compose -f deploy/docker-compose.yml config)
+          echo "$rendered" | grep -q 'synchronous_commit=off' || { echo "::error::compose 必须显式声明 synchronous_commit=off"; exit 1; }
+          echo "$rendered" | grep -q 'attachments'          || { echo "::error::缺少附件卷"; exit 1; }
+          echo "$rendered" | grep -q 'b2b_login'            || { echo "::error::应用必须用 b2b_login 连库"; exit 1; }
+          echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式 APP_ENV=production"; exit 1; }
+      - name: Dockerfile 固定 tag 与 --locked
+        run: |
+          set -euo pipefail
+          grep -qE '^FROM rust:[0-9]+\.[0-9]+' deploy/Dockerfile || { echo "::error::基础镜像必须固定 tag"; exit 1; }
+          grep -q 'cargo build --release --locked' deploy/Dockerfile || { echo "::error::构建必须 --locked"; exit 1; }
+          grep -q 'SQLX_OFFLINE=true' deploy/Dockerfile || { echo "::error::构建必须走得 .sqlx 离线模式"; exit 1; }
 
   admin:
     name: admin typecheck / test / build

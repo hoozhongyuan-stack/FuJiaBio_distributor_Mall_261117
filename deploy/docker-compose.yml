@@ -5,7 +5,8 @@ name: b2b
 
 services:
   postgres:
-    image: postgres:18
+    # 固定小版本 tag，避免 latest/大版本漂移（S9）
+    image: postgres:18.0-bookworm
     # 参数基线见 ADR-001 §5；生产值随主机规格调整，此处只对齐可确定项。
     command:
       - postgres
@@ -23,6 +24,9 @@ services:
       - checkpoint_completion_target=0.9
       - -c
       - lc_messages=C
+      # 显式声明持久性档位（ADR-002 D8）：普通事务 off，资金类事务在事务内 SET LOCAL 抬回 on
+      - -c
+      - synchronous_commit=off
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -48,11 +52,17 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       APP_BIND: 0.0.0.0:8080
+      APP_ENV: production
+      SHOP_TZ_OFFSET_MINUTES: 480
       # 应用只用最小权限登录角色 b2b_login（仅被授予 b2b_app），不得用 POSTGRES_USER
       DATABASE_URL: postgres://b2b_login:${B2B_LOGIN_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DB_MAX_CONNECTIONS: 24
       LOG_FORMAT: json
       RUST_LOG: info
+      # 附件（回单照片、售后凭证）落本地卷，容器重建不丢
+      FILE_STORAGE_DIR: /var/lib/b2b/attachments
+    volumes:
+      - attachments:/var/lib/b2b/attachments
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,3 +86,5 @@ services:
 
 volumes:
   pgdata:
+  # 附件卷：打印回单、售后凭证等文件，独立于容器与数据库卷（S10）
+  attachments:
