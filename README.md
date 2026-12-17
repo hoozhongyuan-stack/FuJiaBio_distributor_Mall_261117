@@ -1,0 +1,127 @@
+# 订货商城（B2B）· M0 工程骨架
+
+单商户 B2B 采购商城。本仓库当前处于 **M0 基座**阶段：只有可运行的工程骨架、已验证的数据库迁移与接口契约，
+**不含业务逻辑**（下单、库存、支付、配送等实现随 M1–M5 落地）。
+
+技术栈：Rust（stable）+ Tokio + Axum + SQLx + PostgreSQL 18；后台 Vue 3 + TypeScript + Vite + Element Plus；
+小程序微信原生 + TypeScript（业务分包）；单机 Docker Compose 部署。
+
+## 目录结构
+
+```text
+crates/
+  core/       领域基础类型：错误码、金额/数量、单号、健康检查、状态机基元（无 IO）
+  modules/    业务模块门面：identity / platform / inventory / trade（M0 仅骨架，方法返回 NOT_IMPLEMENTED）
+  workflows/  用例编排：只串门面，不写 SQL
+  adapters/   外部依赖实现：PostgreSQL 连接池、事务基元（含资金事务档位）
+  app/        HTTP 入口：配置注入、路由、liveness/readiness、request_id、结构化日志、优雅停机
+migrations/
+  0001_init.sql          已验证的初始化迁移（62 表 / 837 约束 / 114 外键）
+  verify/0001_assert.sql 19 项行为断言，只比对 SQLSTATE
+contracts/
+  openapi.yaml           两端接口契约（类型来源）
+admin/                   Vue 3 + TS 后台（登录页 + 空布局）
+miniprogram/             微信原生 TS 小程序（主包 + 业务员/配送/售后分包）
+deploy/                  Compose（Nginx + app + PG18）、Dockerfile、配置样例
+.github/workflows/ci.yml rustfmt / clippy / cargo test / 前端 typecheck+test+build
+AGENTS.md                工程纪律（分层、锁序、流水、资金事务、提交前检查）
+```
+
+## 本地起服务
+
+### 1. 准备数据库（PostgreSQL 18）
+
+```bash
+# 方式 A：本机已装 PG18
+createdb b2b_dev
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
+
+# 方式 B：Docker
+docker run -d --name b2b-pg -p 5432:5432 \
+  -e POSTGRES_PASSWORD=dev_only_local -e POSTGRES_DB=b2b_dev postgres:18
+docker exec -i b2b-pg psql -U postgres -d b2b_dev -v ON_ERROR_STOP=1 < migrations/0001_init.sql
+```
+
+迁移自带 `b2b_migrator` / `b2b_app` / `b2b_ro` 三个 NOLOGIN 角色；本地联调需要一个可登录角色并加入 `b2b_app`：
+
+```sql
+CREATE ROLE b2b_dev LOGIN PASSWORD 'dev_only_local';
+GRANT b2b_app TO b2b_dev;
+```
+
+可选：跑行为断言（应看到 `T1=23505`、`T9=42501` 等固定 SQLSTATE）。
+
+```bash
+psql -d b2b_dev -f migrations/verify/0001_assert.sql
+```
+
+### 2. 启动后端
+
+```bash
+export DATABASE_URL='postgres://b2b_dev:dev_only_local@127.0.0.1:5432/b2b_dev'
+export APP_BIND=127.0.0.1:8080
+cargo run --bin b2b-app
+```
+
+验证：
+
+```bash
+curl -s localhost:8080/health/live    # {"status":"up",...}                      —— 不查库
+curl -s localhost:8080/health/ready   # {"status":"up","checks":[database,schema]} —— 查库 + schema
+```
+
+`/health/ready` 在数据库不可达或未执行迁移时返回 **503**，并给出具体到 down 的检查项。
+
+### 3. 启动后台
+
+```bash
+cd admin
+npm ci
+npm run dev      # http://127.0.0.1:5173 ，/api 已代理到 127.0.0.1:8080
+```
+
+登录页只做表单校验，提交提示「登录接口尚未接入」——M0 不伪造登录成功。
+
+### 4. 小程序
+
+用微信开发者工具导入 `miniprogram/`，`useCompilerPlugins` 已开启 TypeScript 编译。
+主包只有首页占位，三个业务分包各有占位页；`utils/request.ts` 为空实现（调用会明确抛错）。
+
+### 5. Compose 部署（单机）
+
+```bash
+cd deploy
+cp .env.example .env        # 填写 POSTGRES_PASSWORD 等，.env 不入库
+docker compose up -d --build
+```
+
+- PostgreSQL 首次初始化会自动执行挂载的 `migrations/0001_init.sql`（`verify/` 是子目录，不会被 entrypoint 执行）。
+- Nginx 托管 `admin` 构建产物，并把 `/api/`、`/health/*` 反代到 `app:8080`。
+
+## 验证命令
+
+| 目标 | 命令 |
+|---|---|
+| 编译 | `cargo check --workspace --all-targets` |
+| 格式 | `cargo fmt --all -- --check` |
+| 静态检查 | `cargo clippy --workspace --all-targets -- -D warnings` |
+| 单测/集成测 | `cargo test --workspace --all-targets` |
+| 后台类型 | `cd admin && npm run typecheck` |
+| 后台测试 | `cd admin && npm run test` |
+| 后台构建 | `cd admin && npm run build` |
+| 小程序类型 | `cd miniprogram && npm run typecheck` |
+
+## 当前未完成项（M0 骨架边界）
+
+- `identity` / `platform` / `inventory` / `trade` 门面均为骨架，方法返回 `NOT_IMPLEMENTED`；会话、取号、幂等键、
+  outbox、审计写入、权限组四维范围等 M0 编码内容尚未实现。
+- 尚无 SQL 查询，因此未生成 `.sqlx` 离线元数据；接入第一条 `sqlx::query!` 前需按 ADR-001 §4 执行
+  `cargo sqlx prepare` 并提交 `.sqlx`，CI 再用 `SQLX_OFFLINE=true` 构建。
+- Compose 与 Dockerfile 未在本机构建验证（当前环境无 Docker）；仅做语法与挂载路径检查。
+- 后台登录、小程序业务页面、限流与会话失效均未实现。
+- 契约 `contracts/openapi.yaml` 为设计初稿（`1.1.0-draft`），实现与契约的一致性由后续里程碑的 CI 校验保证。
+
+## 设计依据
+
+`state-machines.md`（状态机）、`openapi.yaml`（契约）、`0001_init.sql`（结构）、`delivery-plan.md`（M0–M5 验收）、
+ADR-001/002/003（数据库与部署基线、限流、会话校验）。AGENTS.md 是这些约束在编码层面的落地方式。

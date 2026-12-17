@@ -1,0 +1,7 @@
+target
+**/node_modules
+admin/dist
+.git
+.github
+deploy/.env
+*.log

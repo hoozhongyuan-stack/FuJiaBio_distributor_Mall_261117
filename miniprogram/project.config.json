@@ -1,0 +1,15 @@
+{
+  "description": "M0 骨架工程配置：原生 TS，由开发者工具内置 tsc 编译",
+  "miniprogramRoot": "./",
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "projectname": "b2b-miniprogram",
+  "setting": {
+    "useCompilerPlugins": ["typescript"],
+    "es6": true,
+    "enhance": true,
+    "minified": true,
+    "urlCheck": false
+  },
+  "libVersion": "3.5.0"
+}

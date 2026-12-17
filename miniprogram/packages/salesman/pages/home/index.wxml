@@ -1,0 +1,4 @@
+<view class="page">
+  <view class="title">业务员</view>
+  <view class="hint">{{placeholder}}</view>
+</view>

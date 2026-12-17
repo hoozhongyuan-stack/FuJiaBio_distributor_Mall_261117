@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "lib": ["ES2020"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "types": ["miniprogram-api-typings"]
+  },
+  "include": ["app.ts", "pages/**/*.ts", "packages/**/*.ts", "utils/**/*.ts", "typings/**/*.d.ts"]
+}
