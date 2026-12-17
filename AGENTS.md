@@ -25,7 +25,7 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 | R2 | **跨模块调用只走门面**。不得引用其他模块的表、内部结构体或私有函数；需要新能力先在对方模块加门面方法。 | 写入主权被打散，后续无法定位唯一写入口 |
 | R3 | **确定性锁序**。既有约定：券 → 批次 → 实例（撤回批次）；订单 → 预留 → 库存行（出库扣减）；单任务单行（抢单/转单）。任何新增多行锁必须按同一顺序获取，并在本文件登记。 | 死锁概率随并发上升，且难以复现 |
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
-| R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `PgAdapter::begin_funds_transaction()`；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
+| R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
 | R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减 |
 | R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |

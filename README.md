@@ -56,6 +56,10 @@ DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' 
 每个迁移文件自带 `BEGIN/COMMIT`，失败整体回滚。直接 `psql -f 0001_init.sql` 仍可用于排障，
 但不会登记版本，readiness 会按版本报未迁移。
 
+> 历史遗留：早期环境若 `schema_migrations` 的属主不是 `b2b_migrator`（例如被超级用户建过），
+> 执行器**不会**自动改属主（切换角色后无此权限），需 DBA 手工执行一次
+> `ALTER TABLE schema_migrations OWNER TO b2b_migrator;`，之后的默认权限才靠得住。
+
 角色分工：`b2b_migrator`（迁移，NOINHERIT）/ `b2b_app`（运行权限集合）/ `b2b_ro`（只读权限集合）
 三个 NOLOGIN 权限组，加两个登录角色 —— `b2b_login` 只被 `GRANT b2b_app`（无 DDL、不能改只追加表），
 `b2b_migrator` 只给迁移容器用。**应用连接串不得用 `POSTGRES_USER` 超级用户**。

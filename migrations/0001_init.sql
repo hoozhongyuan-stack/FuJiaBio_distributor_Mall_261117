@@ -36,9 +36,6 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_login') THEN
     CREATE ROLE b2b_login NOLOGIN;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_migrator') THEN
-    CREATE ROLE b2b_migrator NOLOGIN;
-  END IF;
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -1080,6 +1077,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO b2b_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
   GRANT SELECT ON TABLES TO b2b_ro;
+-- 后续迁移新建的序列（自增/编号）同样自动可用：否则运行账号取号会 42501（N2）
+ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO b2b_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
+  GRANT SELECT ON SEQUENCES TO b2b_ro;
 
 -- 运行账号不得建表/改表（等价于 REVOKE CREATE ON SCHEMA）
 REVOKE CREATE ON SCHEMA public FROM b2b_app, b2b_ro;

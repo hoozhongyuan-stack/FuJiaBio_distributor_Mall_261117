@@ -19,6 +19,13 @@
 //!
 //! 前提：迁移用的登录角色必须是 `b2b_migrator` 本身，或它的成员/超级用户，
 //! 否则 `SET ROLE` 会直接报 42501（部署见 `deploy/postgres/10_bootstrap_roles.sh`）。
+//!
+//! 历史遗留：早期环境的 `schema_migrations` 可能是别的角色建的，执行器不再自动改属主
+//! （`SET LOCAL ROLE b2b_migrator` 之后不具备该权限，改了也必然失败），需 **DBA 手工**
+//! `ALTER TABLE schema_migrations OWNER TO b2b_migrator;` 纠正一次，README 有说明。
+//!
+//! 已知缺口（N7，暂不修）：执行器没有 advisory lock。多实例同时执行迁移时靠
+//! `schema_migrations` 主键冲突兜底报错，而不是排队；单机 compose 场景可接受。
 
 use std::path::Path;
 
@@ -31,8 +38,8 @@ use crate::pg::{PgAdapter, map_sqlx_error};
 /// 期望的 schema 版本（readiness 用它判断是否迁移到位）。新增迁移时同步 +1。
 pub const EXPECTED_SCHEMA_VERSION: i64 = 1;
 
-/// 迁移角色：版本表与所有迁移对象的属主。
-pub const MIGRATION_ROLE: &str = "b2b_migrator";
+/// 迁移角色名。`SET ROLE` 不能参数化，SQL 里按此字面量拼接/书写。
+const MIGRATION_ROLE: &str = "b2b_migrator";
 
 /// 迁移错误。
 #[derive(Debug, thiserror::Error)]
@@ -121,7 +128,7 @@ impl Migrator {
     /// 建版本表。在 `SET LOCAL ROLE b2b_migrator` 下创建，保证属主是迁移角色。
     async fn ensure_bookkeeping(&self) -> Result<(), MigrationError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET LOCAL ROLE b2b_migrator")
+        sqlx::query(&format!("SET LOCAL ROLE {MIGRATION_ROLE}"))
             .execute(&mut *tx)
             .await?;
 
@@ -132,27 +139,6 @@ impl Migrator {
               checksum   text NOT NULL,
               applied_at timestamptz NOT NULL DEFAULT now()
             )
-            "#,
-        )
-        .execute(&mut *tx)
-        .await?;
-
-        // 历史环境可能把版本表建在了别的属主名下：纠正过来，默认权限才靠得住。
-        sqlx::raw_sql(
-            r#"
-            DO $$
-            BEGIN
-              IF EXISTS (
-                SELECT 1
-                FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = 'public'
-                  AND c.relname = 'schema_migrations'
-                  AND pg_get_userbyid(c.relowner) <> 'b2b_migrator'
-              ) THEN
-                ALTER TABLE public.schema_migrations OWNER TO b2b_migrator;
-              END IF;
-            END $$;
             "#,
         )
         .execute(&mut *tx)
@@ -170,7 +156,7 @@ impl Migrator {
     /// 版本表对运行账号只读（P0-1）：应用只能查版本，不能改迁移台账。
     async fn restrict_bookkeeping(&self) -> Result<(), MigrationError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET LOCAL ROLE b2b_migrator")
+        sqlx::query(&format!("SET LOCAL ROLE {MIGRATION_ROLE}"))
             .execute(&mut *tx)
             .await?;
         sqlx::raw_sql(
@@ -196,7 +182,7 @@ impl Migrator {
         let mut conn = self.pool.acquire().await?;
 
         let result = async {
-            sqlx::query("SET ROLE b2b_migrator")
+            sqlx::query(&format!("SET ROLE {MIGRATION_ROLE}"))
                 .execute(&mut *conn)
                 .await?;
             sqlx::raw_sql(sql).execute(&mut *conn).await?;

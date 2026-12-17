@@ -11,6 +11,8 @@ RUN apt-get update \
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml ./
 COPY crates ./crates
+# 迁移文件随构建上下文进入 builder，运行阶段从 /src/migrations 取（N1）
+COPY migrations ./migrations
 # query! 的编译期校验走离线元数据（cargo sqlx prepare 生成并提交）
 COPY .sqlx ./.sqlx
 
