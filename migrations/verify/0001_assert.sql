@@ -6,6 +6,8 @@
 --       任何一条与预期 SQLSTATE 不符，立即 RAISE EXCEPTION，psql 退出码非 0（通常为 3）。
 -- 口径：只比对 SQLSTATE，不匹配错误文案（locale / 语言环境不同会失效）。
 --
+-- 覆盖：部分唯一索引、复合外键、编号扩位、CHECK 约束、只追加表权限、授权版本失效、
+--       出库单来源约束（销售必须绑单 / 非销售不得绑单 / 一单一出库单）、流水类型与报损原因。
 -- 注意：断言在事务内执行，结束时整体 ROLLBACK，不留任何测试数据。
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -38,7 +40,7 @@ BEGIN
   RAISE NOTICE 'PASS % (%)', p_label, v_state;
 END $$;
 
--- ---------- 种子数据 ----------
+-- ---------- 种子 ----------
 INSERT INTO users (openid, phone) VALUES ('o_t1', '13000000001');
 INSERT INTO identities (user_id, kind, code) SELECT id, 'customer', 'KH000001' FROM users WHERE openid = 'o_t1';
 INSERT INTO customer_levels (name, discount_bps) VALUES ('测试等级', 1000);
@@ -73,14 +75,13 @@ FROM orders o CROSS JOIN skus s CROSS JOIN sku_units su
 WHERE o.order_no = 'XS202612150001' AND s.code = 'S0001' AND su.unit_name = '箱';
 
 -- ---------- T1 部分唯一索引：同一订单同一 SKU 只能一条 active 预留 ----------
--- 第一条 active 必须成功（否则后面的唯一性断言无从谈起）
+-- 第一条 active 必须成功，否则后面的唯一性断言无从谈起
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
   SELECT o.id, w.id, s.id, 1, 'active' FROM orders o, warehouses w, skus s
   WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001'
 $sql$, 'T1a_reservation_first_active');
 
--- 第二条 active 必须撞部分唯一索引
 SELECT pg_temp.expect_sqlstate('23505', $sql$
   INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
   SELECT o.id, w.id, s.id, 2, 'active' FROM orders o, warehouses w, skus s
@@ -102,8 +103,8 @@ $sql$, 'T2_composite_fk');
 -- ---------- T3 编号：9999 内 4 位，第 10000 笔扩为 5 位 ----------
 DO $$
 DECLARE
-  v_no   text;
-  i      int;
+  v_no text;
+  i    int;
 BEGIN
   FOR i IN 1..10000 LOOP
     v_no := next_document_no('TS', DATE '2026-12-16');
@@ -142,7 +143,7 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   UPDATE orders SET payable_cent = payable_cent + 1 WHERE order_no = 'XS202612150001'
 $sql$, 'T5b_amount_identity');
 
--- ---------- T6 取消单 + 退货入库单（含来源一致性、只回补一次） ----------
+-- ---------- T6 取消单 + 退货入库单：同一入库单只能回补一次 ----------
 INSERT INTO cancellations (cancel_no, order_id, status, reason, collected_handling)
 SELECT 'QX202612150001', id, 'awaiting_return', '客户要求取消', 'none' FROM orders WHERE order_no = 'XS202612150001';
 INSERT INTO return_inbounds (inbound_no, source, cancellation_id, order_id, warehouse_id)
@@ -152,7 +153,6 @@ INSERT INTO return_inbound_items (inbound_id, order_item_id, qty_expected)
 SELECT ri.id, oi.id, 1 FROM return_inbounds ri CROSS JOIN order_items oi
 WHERE ri.inbound_no = 'RT202612150001' AND oi.order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');
 
--- 同一入库单只能回补一次：第一次成功，第二次撞唯一约束
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
   SELECT ri.warehouse_id, oi.sku_id, 'cancel_return_in', 1, 'return_inbound', ri.id
@@ -216,20 +216,19 @@ RESET ROLE;
 INSERT INTO principal_auth_version (identity_id, auth_version)
 SELECT id, 1 FROM identities WHERE code = 'KH000001';
 
--- 模拟会话缓存里读到的版本（旧值 1）
+-- 模拟会话缓存里读到的版本（旧值 1），后续用来判断是否被判失效
 CREATE TEMP TABLE stale_session AS
 SELECT identity_id, auth_version AS cached_version
 FROM principal_auth_version
 WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
 
--- 权限变更：与业务变更同事务 bump
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   UPDATE principal_auth_version
   SET auth_version = auth_version + 1, updated_at = now()
   WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001')
 $sql$, 'T13a_auth_version_bump');
 
--- 会话校验口径：缓存版本 = 当前版本即视为旧会话仍有效 → 必须为 0 行
+-- 会话校验口径：缓存版本 = 当前版本即视为旧会话仍有效 → 命中行数必须为 0
 DO $$
 DECLARE
   v_stale_rows int;
@@ -251,10 +250,52 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001')
 $sql$, 'T13c_auth_version_positive');
 
--- ---------- T14 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
+-- ---------- T14 销售出库必须绑定订单 ----------
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO outbounds (outbound_no, order_id, warehouse_id, kind)
+  SELECT 'CK202612150001', NULL, w.id, 'sale' FROM warehouses w WHERE w.code = 'CK01'
+$sql$, 'T14_sale_outbound_order_required');
+
+-- ---------- T15 同一订单只能一张销售出库单（部分唯一） ----------
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO outbounds (outbound_no, order_id, warehouse_id, kind)
+  SELECT 'CK202612150002', o.id, o.warehouse_id, 'sale' FROM orders o WHERE o.order_no = 'XS202612150001'
+$sql$, 'T15a_first_sale_outbound');
+
+SELECT pg_temp.expect_sqlstate('23505', $sql$
+  INSERT INTO outbounds (outbound_no, order_id, warehouse_id, kind)
+  SELECT 'CK202612150003', o.id, o.warehouse_id, 'sale' FROM orders o WHERE o.order_no = 'XS202612150001'
+$sql$, 'T15b_sale_outbound_once');
+
+-- ---------- T16 报损流水必须填原因 ----------
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
+  SELECT b.warehouse_id, b.sku_id, 'loss_out', -1, 'outbound_item', 999999
+  FROM stock_balances b
+  WHERE b.warehouse_id = (SELECT id FROM warehouses WHERE code = 'CK01')
+    AND b.sku_id = (SELECT id FROM skus WHERE code = 'S0001')
+$sql$, 'T16_loss_out_reason_required');
+
+-- ---------- T17 库存流水类型值域 ----------
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta)
+  SELECT b.warehouse_id, b.sku_id, 'unknown_kind', 0
+  FROM stock_balances b
+  WHERE b.warehouse_id = (SELECT id FROM warehouses WHERE code = 'CK01')
+    AND b.sku_id = (SELECT id FROM skus WHERE code = 'S0001')
+$sql$, 'T17_movement_kind_domain');
+
+-- ---------- T18 非销售出库不得绑定订单 ----------
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO outbounds (outbound_no, order_id, warehouse_id, kind)
+  SELECT 'CK202612150004', o.id, o.warehouse_id, 'loss'
+  FROM orders o WHERE o.order_no = 'XS202612150001'
+$sql$, 'T18_nonsale_outbound_no_order');
+
+-- ---------- T19 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
 SET ROLE b2b_login;
 SELECT pg_temp.expect_sqlstate('42501', 'CREATE TABLE should_not_exist_login (id int)',
-  'T14_login_no_ddl');
+  'T19_login_no_ddl');
 RESET ROLE;
 
 -- ---------- T11 客户侧派生状态（正向） ----------

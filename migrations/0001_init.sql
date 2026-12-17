@@ -9,7 +9,8 @@
 -- 数量口径：一律 bigint 基础单位（PRD §6.2「数量按基础单位记录」）
 --
 -- 执行方式：本文件自带事务包裹（S2），
---   1) 迁移执行器：cargo run --bin b2b-migrate（记录 schema_migrations 版本与校验和）
+--   1) 迁移执行器：cargo build --bin b2b-migrate && DATABASE_URL=... ./target/debug/b2b-migrate
+--      （执行并登记 schema_migrations 的版本与校验和，重复执行自动跳过）
 --   2) 手工排障：psql -v ON_ERROR_STOP=1 -f migrations/0001_init.sql（不登记版本）
 -- =============================================================================
 
@@ -339,10 +340,12 @@ CREATE TABLE stock_movements (                     -- §6.3 库存流水（只�
   sku_id         bigint NOT NULL,
   kind           text NOT NULL CHECK (kind IN (
                    'purchase_in','opening','sale_out','return_in','adjust_in','adjust_out',
+                   'purchase_return_out','loss_out',
                    'cancel_return_in','shortage_return_in',
                    'reserve','release','consume','count_gain','count_loss','transfer_out','transfer_in')),
                    -- cancel_return_in：出库后取消的客户退回回补（Q01，2026-12-16）
                    -- shortage_return_in：部分签收少货回补（Q12，2026-12-16；与售后 return_in 区分）
+                   -- purchase_return_out：采购退货出库（C08）；loss_out：报损出库（C08，不再借 adjust_out）
   qty_delta      bigint NOT NULL DEFAULT 0,
   reserved_delta bigint NOT NULL DEFAULT 0,
   unit_cost      numeric(28,8),
@@ -350,13 +353,32 @@ CREATE TABLE stock_movements (                     -- §6.3 库存流水（只�
   ref_type       text,
   ref_id         bigint,
   ref_no         text,
+  reason         text,                              -- 出库/调整原因；见 ck_movements_reason_required
   created_by     bigint REFERENCES users(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT fk_movements_balance FOREIGN KEY (warehouse_id, sku_id)
-    REFERENCES stock_balances (warehouse_id, sku_id) ON DELETE RESTRICT
+    REFERENCES stock_balances (warehouse_id, sku_id) ON DELETE RESTRICT,
+  -- 报损出库、人工调整出库必须可追溯原因；其余类型可空
+  CONSTRAINT ck_movements_reason_required CHECK (
+    kind NOT IN ('loss_out','adjust_out') OR btrim(COALESCE(reason, '')) <> '')
 );
 CREATE INDEX ix_movements_trace ON stock_movements (warehouse_id, sku_id, created_at DESC);
 CREATE INDEX ix_movements_ref ON stock_movements (ref_type, ref_id);
+
+-- 过账幂等（PRD §6.3）：同一来源明细同一过账动作最多一条流水，重复确认不得二次影响库存。
+-- 采购入库/退货、盘点、统一出库、调拨出/入各一条；调拨同一明细有两笔（出、入），按 kind 拆分。
+CREATE UNIQUE INDEX ux_movements_purchase_receipt_item ON stock_movements (ref_id)
+  WHERE ref_type = 'purchase_receipt_item';
+CREATE UNIQUE INDEX ux_movements_purchase_return_item ON stock_movements (ref_id)
+  WHERE ref_type = 'purchase_return_item';
+CREATE UNIQUE INDEX ux_movements_stock_count_item ON stock_movements (ref_id)
+  WHERE ref_type = 'stock_count_item';
+CREATE UNIQUE INDEX ux_movements_outbound_item ON stock_movements (ref_id)
+  WHERE ref_type = 'outbound_item';
+CREATE UNIQUE INDEX ux_movements_transfer_out_item ON stock_movements (ref_id)
+  WHERE ref_type = 'transfer_item' AND kind = 'transfer_out';
+CREATE UNIQUE INDEX ux_movements_transfer_in_item ON stock_movements (ref_id)
+  WHERE ref_type = 'transfer_item' AND kind = 'transfer_in';
 
 -- 订单锁定（ADR-001 已验证：部分唯一索引 + 复合外键 + 条件扣减）
 CREATE TABLE reservations (
@@ -585,15 +607,19 @@ CREATE INDEX ix_refunds_order ON refunds (order_id);
 CREATE TABLE outbounds (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   outbound_no  text NOT NULL UNIQUE,
-  order_id     bigint NOT NULL UNIQUE REFERENCES orders(id) ON DELETE RESTRICT,  -- 唯一销售出库单（§7.2）
+  order_id     bigint REFERENCES orders(id) ON DELETE RESTRICT,  -- 仅销售出库绑定订单（C08）
   warehouse_id bigint NOT NULL REFERENCES warehouses(id) ON DELETE RESTRICT,
   kind         text NOT NULL DEFAULT 'sale' CHECK (kind IN ('sale','purchase_return','transfer','loss','other')), -- C08 五项枚举
   status       text NOT NULL DEFAULT 'confirmed' CHECK (status IN ('draft','confirmed')),
   total_cost   numeric(28,8) NOT NULL DEFAULT 0 CHECK (total_cost >= 0),
   confirmed_by bigint REFERENCES users(id),
   confirmed_at timestamptz,
-  created_at   timestamptz NOT NULL DEFAULT now()
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  -- 销售出库必须绑定订单；采购退货/调拨/报损/其他不得绑定订单
+  CONSTRAINT ck_outbounds_sale_order CHECK ((kind = 'sale') = (order_id IS NOT NULL))
 );
+-- 销售出库一单一出库单；非销售出库按 kind 区分，不占用订单唯一性
+CREATE UNIQUE INDEX ux_outbounds_sale_order ON outbounds (order_id) WHERE kind = 'sale';
 
 CREATE TABLE outbound_items (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1064,11 +1090,18 @@ REVOKE UPDATE, DELETE ON order_status_logs FROM b2b_app;
 
 -- -----------------------------------------------------------------------------
 -- 17. 非主链模块（不在 0001 建表，按里程碑分批；此处仅登记，避免空表）
---   0002：采购（suppliers / purchase_orders / purchase_receipts / purchase_returns）
---   0003：仓库作业（stock_counts / stock_count_items / transfers / transfer_items /
---         loss_outbound 复用 outbounds.kind='loss'）
---   0004：财务（invoices / invoice_red_flushes / supplier_settlements /
---         commission_settlements / delivery_fee_settlements / cash_ledger）
+--   0002：采购与供应商（doc_status_logs / suppliers / purchase_orders /
+--         purchase_order_items / purchase_receipts / purchase_receipt_items /
+--         purchase_returns / purchase_return_items / supplier_payments /
+--         supplier_ledger_entries）
+--   0003：库存作业（stock_counts / stock_count_items / stock_shortage_tickets /
+--         transfers / transfer_items / transfer_variances；报损/其他出库写
+--         outbounds(kind='loss'|'other')，采购退货/调拨以各自单据明细过账，
+--         需要独立出库单时统一写 outbounds，不再另建出库表）
+--   0004：财务（invoice_applications / invoices / invoice_red_flushes /
+--         commission_settlements / commission_settlement_items /
+--         delivery_fee_settlements / delivery_fee_settlement_items /
+--         supplier_settlements / cash_ledger_entries）
 --   0005：营销装修（pages / page_versions / page_components / banners /
 --         materials / popup_ads / nav_items）
 --   0006：通知与报表（notifications / notification_untouched / report_daily_orders /
