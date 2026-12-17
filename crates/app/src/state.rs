@@ -10,6 +10,7 @@ use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{PgDocumentSequence, PgOrders, PgReservations, PgSessions};
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::UnitOfWork;
+use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
 use b2b_workflows::SubmitOrderWorkflow;
 
@@ -21,6 +22,8 @@ pub struct AppState {
     pub db_health_timeout: Duration,
     /// 事务入口：只由用例层使用，处理函数不得自行开启事务。
     uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     pub identity: Arc<IdentityFacade>,
     pub platform: Arc<PlatformFacade>,
     pub inventory: Arc<InventoryFacade>,
@@ -29,7 +32,11 @@ pub struct AppState {
 
 impl AppState {
     #[must_use]
-    pub fn new(pg: Option<Arc<PgAdapter>>, db_health_timeout: Duration) -> Self {
+    pub fn new(
+        pg: Option<Arc<PgAdapter>>,
+        db_health_timeout: Duration,
+        shop_tz: ShopTimeZone,
+    ) -> Self {
         let (uow, identity, platform, inventory, trade) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -54,6 +61,8 @@ impl AppState {
             pg,
             db_health_timeout,
             uow,
+            clock: Arc::new(SystemClock),
+            shop_tz,
             identity,
             platform,
             inventory,
@@ -64,7 +73,7 @@ impl AppState {
     /// 无数据库形态，用于本地起壳与单元测试。
     #[must_use]
     pub fn without_database() -> Self {
-        Self::new(None, Duration::from_millis(500))
+        Self::new(None, Duration::from_millis(500), ShopTimeZone::default_cn())
     }
 
     /// 组装「提交订单」用例：workflow 只持有工作单元与门面，不持有连接池。
@@ -72,6 +81,8 @@ impl AppState {
     pub fn submit_order_workflow(&self) -> SubmitOrderWorkflow {
         SubmitOrderWorkflow::new(
             Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
             Arc::clone(&self.platform),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),

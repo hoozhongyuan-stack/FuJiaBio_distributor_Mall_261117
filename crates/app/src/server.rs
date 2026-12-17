@@ -24,7 +24,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let state = AppState::new(Some(Arc::new(pg)), config.db_health_timeout);
+    let state = AppState::new(Some(Arc::new(pg)), config.db_health_timeout, config.shop_tz);
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;

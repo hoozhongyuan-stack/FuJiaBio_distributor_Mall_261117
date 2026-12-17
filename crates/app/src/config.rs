@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use b2b_core::ShopTimeZone;
+
 /// 日志输出形态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
@@ -23,6 +25,8 @@ pub struct Config {
     pub db_max_connections: u32,
     /// readiness 探针超时。
     pub db_health_timeout: Duration,
+    /// 店铺时区：业务日期按它折算（不看 UTC 日期）。
+    pub shop_tz: ShopTimeZone,
     pub log_format: LogFormat,
 }
 
@@ -46,6 +50,22 @@ impl Config {
             Err(_) => 24,
         };
 
+        // 业务日期按店铺时区折算；中国区无夏令时，用固定偏移表达。
+        let shop_tz = match std::env::var("SHOP_TZ_OFFSET_MINUTES") {
+            Ok(raw) => {
+                let minutes = raw.parse::<i32>().map_err(|err| {
+                    ConfigError::Invalid("SHOP_TZ_OFFSET_MINUTES", err.to_string())
+                })?;
+                ShopTimeZone::from_offset_minutes(minutes).ok_or_else(|| {
+                    ConfigError::Invalid(
+                        "SHOP_TZ_OFFSET_MINUTES",
+                        format!("偏移超出 ±24h：{minutes}"),
+                    )
+                })?
+            }
+            Err(_) => ShopTimeZone::default_cn(),
+        };
+
         let log_format = match std::env::var("LOG_FORMAT").as_deref() {
             Ok("json") => LogFormat::Json,
             Ok("pretty") | Err(_) => LogFormat::Pretty,
@@ -62,6 +82,7 @@ impl Config {
             database_url,
             db_max_connections,
             db_health_timeout: Duration::from_millis(500),
+            shop_tz,
             log_format,
         })
     }
@@ -86,6 +107,7 @@ mod tests {
             database_url: "postgres://b2b_app@127.0.0.1:5432/b2b".to_owned(),
             db_max_connections: 24,
             db_health_timeout: Duration::from_millis(500),
+            shop_tz: ShopTimeZone::default_cn(),
             log_format: LogFormat::Pretty,
         };
 

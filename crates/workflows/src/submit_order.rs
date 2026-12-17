@@ -1,23 +1,28 @@
 //! 「提交订单」用例编排骨架。
 //!
 //! 真实规则（M2）：报价未过期 → 整单锁库 → 取号 → 落单 → 券占用 → outbox。
-//! M0 只固定三件事：依赖方向（platform/inventory/trade 三个门面）、事务边界（本层开启）、
-//! 调用顺序。每一步都必须经模块门面，HTTP 层不得越层写库存表。
+//! M0 固定的是**顺序与事务语义**：
+//!
+//! 1. 先分配 `order_id`，让库存预留与订单行引用同一个 id（order_id 贯穿整个用例）；
+//! 2. 先锁库再取号：库存不足时不必消耗一个单号（单号不回收，浪费即永久缺号）；
+//! 3. 锁库成功之后任何一步失败，都在同一事务内释放预留，避免「锁了不释放」；
+//! 4. 取号与落单同事务；单号只有一个来源（本层），落单不再自己取号。
 
 use std::sync::Arc;
 
 use b2b_core::ports::{TransactionHandle, UnitOfWork};
-use b2b_core::{AppError, DocumentNo, OrderId};
+use b2b_core::{AppError, Clock, DocumentNo, OrderId, ShopTimeZone};
 use b2b_modules::{
     InventoryFacade, PlatformFacade, ReservationLine, SubmitOrderInput, TradeFacade,
 };
-use chrono::Utc;
 use tracing::warn;
 
 /// 提交订单用例。
 #[derive(Clone)]
 pub struct SubmitOrderWorkflow {
     uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     platform: Arc<PlatformFacade>,
     inventory: Arc<InventoryFacade>,
     trade: Arc<TradeFacade>,
@@ -27,12 +32,16 @@ impl SubmitOrderWorkflow {
     #[must_use]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
+        clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
         platform: Arc<PlatformFacade>,
         inventory: Arc<InventoryFacade>,
         trade: Arc<TradeFacade>,
     ) -> Self {
         Self {
             uow,
+            clock,
+            shop_tz,
             platform,
             inventory,
             trade,
@@ -64,19 +73,17 @@ impl SubmitOrderWorkflow {
         tx: &mut dyn TransactionHandle,
         input: SubmitOrderInput,
     ) -> Result<DocumentNo, AppError> {
-        // 订单 id 贯穿库存预留与落单：先分配，再锁库、取号、落单。
-        let order_id: OrderId = self.trade.allocate_order_id(tx).await?;
+        let order_id = self.trade.allocate_order_id(tx).await?;
+        if order_id.get() <= 0 {
+            // 真实断言：id 非正数说明序列/装配有问题，直接失败，不带着脏 id 继续写。
+            return Err(AppError::Internal(format!("订单 id 分配异常：{order_id}")));
+        }
+
         let business_date = input
             .requested_date
-            .unwrap_or_else(|| Utc::now().date_naive());
+            .unwrap_or_else(|| self.shop_tz.business_date(self.clock.now()));
 
-        // 1) 取号：与落单同事务，取号失败不回收复用（C23）。
-        let order_no = self
-            .platform
-            .next_document_no(tx, "XS", business_date)
-            .await?;
-
-        // 2) 整单锁定：任一行不足则整单失败（STOCK_INSUFFICIENT）。
+        // 1) 整单锁定：任一行不足则整单失败（STOCK_INSUFFICIENT）。
         let lines: Vec<ReservationLine> = input
             .lines
             .iter()
@@ -89,9 +96,41 @@ impl SubmitOrderWorkflow {
             .reserve(tx, order_id, input.warehouse_id, &lines)
             .await?;
 
-        // 3) 落单：状态迁移走条件更新，0 行即 409。
+        // 2) 锁库成功后的每一步失败都要释放预留；失败信息以业务错误为准。
+        match self
+            .take_number_and_place(tx, order_id, business_date, &input)
+            .await
+        {
+            Ok(order_no) => Ok(order_no),
+            Err(err) => {
+                if let Err(release_err) = self.inventory.release(tx, order_id).await {
+                    warn!(
+                        error = %release_err,
+                        order_id = order_id.get(),
+                        "取号/落单失败后释放预留也失败"
+                    );
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 取号 + 落单。单号只在这里产生，落单原样使用，不存在第二个来源。
+    async fn take_number_and_place(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        business_date: chrono::NaiveDate,
+        input: &SubmitOrderInput,
+    ) -> Result<DocumentNo, AppError> {
+        // 取号与落单同事务，取号失败不回收复用（C23）。
+        let order_no = self
+            .platform
+            .next_document_no(tx, "XS", business_date)
+            .await?;
+
         self.trade
-            .submit_order(tx, order_id, &order_no, &input)
+            .submit_order(tx, order_id, &order_no, input)
             .await?;
 
         Ok(order_no)
@@ -104,30 +143,55 @@ mod tests {
     use b2b_core::ports::{BoxFuture, TransactionHandle};
     use b2b_core::{CustomerId, Money, Quantity, QuoteId, SkuId, WarehouseId};
     use b2b_modules::{DocumentSequenceRepository, OrderRepository, ReservationRepository};
+    use chrono::{DateTime, Utc};
     use std::any::Any;
     use std::sync::Mutex;
 
-    /// 记录事务动作与门面调用顺序，验证「失败必回滚」。
+    const FIXED_ORDER_ID: i64 = 77;
+
+    /// 记录「事务动作 + 门面调用」的统一日志，用于断言调用顺序。
     #[derive(Debug, Default)]
-    struct FakeUow {
-        log: Arc<Mutex<Vec<String>>>,
+    struct Recorder {
+        log: Mutex<Vec<String>>,
+        /// 指定在第几步之后失败（`None` 表示全部成功）。
+        fail_at: Option<&'static str>,
     }
 
-    impl FakeUow {
-        fn new() -> Self {
-            Self::default()
+    impl Recorder {
+        fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+
+        fn failing_at(step: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                log: Mutex::new(Vec::new()),
+                fail_at: Some(step),
+            })
+        }
+
+        fn push(&self, entry: impl Into<String>) {
+            self.log.lock().unwrap().push(entry.into());
         }
 
         fn calls(&self) -> Vec<String> {
             self.log.lock().unwrap().clone()
         }
+
+        fn should_fail(&self, step: &str) -> bool {
+            self.fail_at == Some(step)
+        }
+    }
+
+    #[derive(Debug)]
+    struct FakeUow {
+        recorder: Arc<Recorder>,
     }
 
     impl UnitOfWork for FakeUow {
         fn begin(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
             Box::pin(async {
                 Ok(Box::new(FakeTransaction {
-                    log: Arc::clone(&self.log),
+                    recorder: Arc::clone(&self.recorder),
                 }) as Box<dyn TransactionHandle>)
             })
         }
@@ -139,7 +203,7 @@ mod tests {
 
     #[derive(Debug)]
     struct FakeTransaction {
-        log: Arc<Mutex<Vec<String>>>,
+        recorder: Arc<Recorder>,
     }
 
     impl TransactionHandle for FakeTransaction {
@@ -149,53 +213,63 @@ mod tests {
 
         fn commit(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
             Box::pin(async move {
-                self.log.lock().unwrap().push("commit".to_owned());
+                self.recorder.push("commit");
                 Ok(())
             })
         }
 
         fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
             Box::pin(async move {
-                self.log.lock().unwrap().push("rollback".to_owned());
+                self.recorder.push("rollback");
                 Ok(())
             })
         }
     }
 
-    /// 仅实现取号，其余端口一律未实现：用于验证失败路径的事务语义。
-    #[derive(Debug, Default, Clone, Copy)]
-    struct OnlySequence;
+    #[derive(Debug)]
+    struct FakeClock(DateTime<Utc>);
 
-    impl DocumentSequenceRepository for OnlySequence {
-        fn next_document_no<'a>(
-            &'a self,
-            _tx: &'a mut dyn TransactionHandle,
-            _prefix: &'a str,
-            _date: chrono::NaiveDate,
-        ) -> BoxFuture<'a, Result<DocumentNo, AppError>> {
-            Box::pin(async {
-                DocumentNo::parse("XS202612150001")
-                    .map_err(|err| AppError::Internal(err.to_string()))
-            })
+    impl Clock for FakeClock {
+        fn now(&self) -> DateTime<Utc> {
+            self.0
         }
     }
 
-    impl OrderRepository for OnlySequence {
+    /// 三个端口共用一个 recorder，从而按时间顺序断言跨门面调用。
+    #[derive(Debug)]
+    struct FakeRepos {
+        recorder: Arc<Recorder>,
+    }
+
+    impl OrderRepository for FakeRepos {
         fn allocate_order_id<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
         ) -> BoxFuture<'a, Result<OrderId, AppError>> {
-            Box::pin(async { Ok(OrderId::new(1)) })
+            Box::pin(async move {
+                self.recorder.push("allocate_order_id");
+                Ok(OrderId::new(FIXED_ORDER_ID))
+            })
         }
 
         fn submit_order<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
-            _order_id: OrderId,
-            _order_no: &'a DocumentNo,
+            order_id: OrderId,
+            order_no: &'a DocumentNo,
             _input: &'a SubmitOrderInput,
         ) -> BoxFuture<'a, Result<(), AppError>> {
-            Box::pin(async { Err(AppError::NotImplemented("trade::submit_order")) })
+            Box::pin(async move {
+                self.recorder
+                    .push(format!("submit_order#{order_id}#{order_no}"));
+                if self.recorder.should_fail("submit_order") {
+                    return Err(AppError::StateConflict {
+                        current_status: "pending_payment".to_owned(),
+                        allowed_actions: vec!["cancel".to_owned()],
+                    });
+                }
+                Ok(())
+            })
         }
 
         fn cancel_order<'a>(
@@ -208,23 +282,35 @@ mod tests {
         }
     }
 
-    impl ReservationRepository for OnlySequence {
+    impl ReservationRepository for FakeRepos {
         fn reserve<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
-            _order_id: OrderId,
+            order_id: OrderId,
             _warehouse_id: WarehouseId,
             _lines: &'a [ReservationLine],
         ) -> BoxFuture<'a, Result<(), AppError>> {
-            Box::pin(async { Err(AppError::NotImplemented("inventory::reserve")) })
+            Box::pin(async move {
+                self.recorder.push(format!("reserve#{order_id}"));
+                if self.recorder.should_fail("reserve") {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "qty",
+                        "库存不足",
+                    )]));
+                }
+                Ok(())
+            })
         }
 
         fn release<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
-            _order_id: OrderId,
+            order_id: OrderId,
         ) -> BoxFuture<'a, Result<(), AppError>> {
-            Box::pin(async { Err(AppError::NotImplemented("inventory::release")) })
+            Box::pin(async move {
+                self.recorder.push(format!("release#{order_id}"));
+                Ok(())
+            })
         }
 
         fn consume<'a>(
@@ -236,6 +322,41 @@ mod tests {
         }
     }
 
+    impl DocumentSequenceRepository for FakeRepos {
+        fn next_document_no<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _prefix: &'a str,
+            business_date: chrono::NaiveDate,
+        ) -> BoxFuture<'a, Result<DocumentNo, AppError>> {
+            Box::pin(async move {
+                self.recorder
+                    .push(format!("next_document_no#{business_date}"));
+                if self.recorder.should_fail("next_document_no") {
+                    return Err(AppError::Internal("取号失败".to_owned()));
+                }
+                DocumentNo::parse(format!("XS{}{}", business_date.format("%Y%m%d"), "0001"))
+                    .map_err(|err| AppError::Internal(err.to_string()))
+            })
+        }
+    }
+
+    fn build(recorder: Arc<Recorder>, now: DateTime<Utc>) -> SubmitOrderWorkflow {
+        let repos = Arc::new(FakeRepos {
+            recorder: Arc::clone(&recorder),
+        });
+        SubmitOrderWorkflow::new(
+            Arc::new(FakeUow {
+                recorder: Arc::clone(&recorder),
+            }),
+            Arc::new(FakeClock(now)),
+            ShopTimeZone::default_cn(),
+            Arc::new(PlatformFacade::new(repos.clone())),
+            Arc::new(InventoryFacade::new(repos.clone())),
+            Arc::new(TradeFacade::new(repos)),
+        )
+    }
+
     fn sample_input() -> SubmitOrderInput {
         SubmitOrderInput {
             quote_id: QuoteId::new(1),
@@ -245,7 +366,7 @@ mod tests {
             idempotency_key: "idem-1".to_owned(),
             goods_amount: Money::from_cent(6000),
             payable: Money::from_cent(6000),
-            requested_date: Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap()),
+            requested_date: None,
             lines: vec![b2b_modules::SubmitOrderLine {
                 sku_id: SkuId::new(4),
                 qty: Quantity::new(12),
@@ -253,27 +374,105 @@ mod tests {
         }
     }
 
+    fn fixed_now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-17T16:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
     #[tokio::test]
-    async fn facade_failure_is_returned_and_transaction_is_rolled_back() {
-        let repo = Arc::new(OnlySequence);
-        let uow = Arc::new(FakeUow::new());
-        let workflow = SubmitOrderWorkflow::new(
-            uow.clone(),
-            Arc::new(PlatformFacade::new(repo.clone())),
-            Arc::new(InventoryFacade::new(repo.clone())),
-            Arc::new(TradeFacade::new(repo)),
+    async fn happy_path_locks_stock_before_taking_number_and_shares_order_id() {
+        let recorder = Recorder::new();
+        let workflow = build(Arc::clone(&recorder), fixed_now());
+
+        let order_no = workflow.execute(sample_input()).await.unwrap();
+
+        assert_eq!(order_no.as_str(), "XS202612180001");
+        assert_eq!(
+            recorder.calls(),
+            vec![
+                "allocate_order_id".to_owned(),
+                format!("reserve#{FIXED_ORDER_ID}"),
+                // 业务日期按店铺时区（UTC+8）折算，跨零点算到次日
+                "next_document_no#2026-12-18".to_owned(),
+                format!("submit_order#{FIXED_ORDER_ID}#XS202612180001"),
+                "commit".to_owned(),
+            ],
+            "顺序必须是 锁库 → 取号 → 落单，且 order_id 贯穿"
         );
+    }
+
+    #[tokio::test]
+    async fn requested_date_wins_over_shop_timezone() {
+        let recorder = Recorder::new();
+        let workflow = build(Arc::clone(&recorder), fixed_now());
+
+        let mut input = sample_input();
+        input.requested_date = chrono::NaiveDate::from_ymd_opt(2026, 12, 20);
+        let order_no = workflow.execute(input).await.unwrap();
+
+        assert_eq!(order_no.as_str(), "XS202612200001");
+    }
+
+    #[tokio::test]
+    async fn failed_number_allocation_releases_reservation_and_rolls_back() {
+        let recorder = Recorder::failing_at("next_document_no");
+        let workflow = build(Arc::clone(&recorder), fixed_now());
 
         let err = workflow.execute(sample_input()).await.unwrap_err();
 
-        assert!(
-            matches!(err, AppError::NotImplemented("inventory::reserve")),
-            "取号后应当进入锁库，实际错误：{err:?}"
-        );
+        assert!(matches!(err, AppError::Internal(_)));
         assert_eq!(
-            uow.calls(),
-            vec!["rollback".to_owned()],
-            "用例失败必须回滚，不得提交半截数据"
+            recorder.calls(),
+            vec![
+                "allocate_order_id".to_owned(),
+                format!("reserve#{FIXED_ORDER_ID}"),
+                "next_document_no#2026-12-18".to_owned(),
+                format!("release#{FIXED_ORDER_ID}"),
+                "rollback".to_owned(),
+            ],
+            "取号失败必须释放已锁定库存并回滚"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_submit_releases_reservation_and_keeps_business_error() {
+        let recorder = Recorder::failing_at("submit_order");
+        let workflow = build(Arc::clone(&recorder), fixed_now());
+
+        let err = workflow.execute(sample_input()).await.unwrap_err();
+
+        // 业务错误不能被释放动作掩盖
+        assert_eq!(err.http_status(), 409);
+        assert_eq!(
+            recorder.calls(),
+            vec![
+                "allocate_order_id".to_owned(),
+                format!("reserve#{FIXED_ORDER_ID}"),
+                "next_document_no#2026-12-18".to_owned(),
+                format!("submit_order#{FIXED_ORDER_ID}#XS202612180001"),
+                format!("release#{FIXED_ORDER_ID}"),
+                "rollback".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reserve_failure_does_not_release_anything() {
+        let recorder = Recorder::failing_at("reserve");
+        let workflow = build(Arc::clone(&recorder), fixed_now());
+
+        let err = workflow.execute(sample_input()).await.unwrap_err();
+
+        assert_eq!(err.http_status(), 422);
+        assert_eq!(
+            recorder.calls(),
+            vec![
+                "allocate_order_id".to_owned(),
+                format!("reserve#{FIXED_ORDER_ID}"),
+                "rollback".to_owned(),
+            ],
+            "锁库本身失败时没有预留可释放，不得调用 release"
         );
     }
 }
