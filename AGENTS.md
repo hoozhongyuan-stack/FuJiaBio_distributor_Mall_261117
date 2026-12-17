@@ -69,8 +69,8 @@ sudo -u postgres env POSTGRES_USER=postgres POSTGRES_DB=b2b_dev \
 cargo build --bin b2b-migrate
 DATABASE_URL='postgres://b2b_migrator:local_migrator@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
 ./target/debug/b2b-migrate                       # 第二次必须全部跳过（幂等）
-psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql   # 按退出码判定
-psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_assert.sql   # 新增迁移各自一份断言
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_init_assert.sql   # 按退出码判定
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql   # 新增迁移各自一份断言
 ```
 
 人工确认项：

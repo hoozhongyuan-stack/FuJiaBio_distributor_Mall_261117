@@ -20,9 +20,13 @@ migrations/
                           PG18 计数含 NOT NULL 约束与部分唯一索引；执行器另建 schema_migrations，
                           迁移到位后库里是 64 表 / 847 约束，属主 b2b_migrator）
   0002_session_permission_ratelimit.sql  M0 增量：sessions.auth_version 快照、
-                          permission_groups.permissions、rate_limit_counters（不改 0001）
-  verify/0001_assert.sql 行为断言（28 条调用，按退出码判定），只比对 SQLSTATE
-  verify/0002_assert.sql 0002 行为断言（16 条：会话版本快照、授权项、限频表、幂等键 actor 隔离与运行账号权限）
+                          permission_groups.permissions、rate_limit_counters、
+                          idempotency_keys.actor_identity_id（L4：可空列 → 清空重放缓存 →
+                          NOT NULL → FK/唯一约束，已有 0001 数据的库也能升级）
+  0003_customer_catalog_pricing.sql     M1 增量：客户目录与定价（不改 0001/0002）
+  verify/0001_init_assert.sql          行为断言（28 条调用，按退出码判定），只比对 SQLSTATE
+  verify/0002_session_assert.sql       0002 行为断言（16 条：会话版本快照、授权项、限频表、幂等键 actor 隔离与运行账号权限）
+  verify/0003_catalog_pricing_assert.sql 0003 行为断言（目录/客户/定价/期初导入）
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
@@ -63,6 +67,11 @@ DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' 
 > 执行器**不会**自动改属主（切换角色后无此权限），需 DBA 手工执行一次
 > `ALTER TABLE schema_migrations OWNER TO b2b_migrator;`，之后的默认权限才靠得住。
 
+> **已应用旧版 0002 的本地库需要重建**（L4 升级兼容改动）：`0002` 的幂等键列改成了
+> 「可空列 → 清空重放缓存 → `SET NOT NULL` → FK/唯一约束」，文件内容变化会触发执行器的
+> 校验和比对失败（`迁移 2 的校验和不一致`）。本地/测试库直接 `dropdb` 后按上面两步重建；
+> 生产类环境按发布单执行「升级窗口停服 → 清空 `idempotency_keys` → 重跑 0002」。
+
 角色分工：`b2b_migrator`（迁移，NOINHERIT）/ `b2b_app`（运行权限集合）/ `b2b_ro`（只读权限集合）
 三个 NOLOGIN 权限组，加两个登录角色 —— `b2b_login` 只被 `GRANT b2b_app`（无 DDL、不能改只追加表），
 `b2b_migrator` 只给迁移容器用。**应用连接串不得用 `POSTGRES_USER` 超级用户**。
@@ -71,8 +80,9 @@ DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' 
 可选：跑行为断言（按退出码判定，全部通过时打印 `ALL ASSERTIONS PASSED`）。
 
 ```bash
-sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0001_assert.sql
-sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0002_assert.sql
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0001_init_assert.sql
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0002_session_assert.sql
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0003_catalog_pricing_assert.sql
 echo $?   # 0 = 通过；非 0 会打印 FAIL <label>: 期望 <SQLSTATE>, 实际 <SQLSTATE>
 ```
 
@@ -168,8 +178,9 @@ docker compose up -d --build
 
 | 项目 | PostgreSQL 17.12（5432，`b2b_dev`） | PostgreSQL 18.7（5433，`b2b_pg18`） |
 |---|---|---|
-| `migrations/verify/0001_assert.sql` | exit 0，`ALL ASSERTIONS PASSED` | exit 0，`ALL ASSERTIONS PASSED` |
-| `migrations/verify/0002_assert.sql` | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） |
+| `migrations/verify/0001_init_assert.sql` | exit 0，`ALL ASSERTIONS PASSED` | exit 0，`ALL ASSERTIONS PASSED` |
+| `migrations/verify/0002_session_assert.sql` | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） |
+| `migrations/verify/0003_catalog_pricing_assert.sql` | exit 0，`ALL 0003 ASSERTIONS PASSED` | exit 0，`ALL 0003 ASSERTIONS PASSED` |
 | 迁移执行 | 空库 `执行 [1,2]`，复跑全跳过 | 空库 `执行 [1,2]`，复跑全跳过 |
 | `m0_features` | 通过（含 200 并发零重号、第 10000 笔扩位、429） | 通过 |
 | `outbox_pg` / `ports_pg` | 通过 | 通过 |

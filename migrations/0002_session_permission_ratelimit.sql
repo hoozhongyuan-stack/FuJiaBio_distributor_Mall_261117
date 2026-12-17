@@ -65,9 +65,23 @@ GRANT SELECT ON rate_limit_counters TO b2b_ro;
 -- 4. 幂等键按操作者隔离（评审 N2：A 的 key 被 B 复用不得拿到 A 的响应）
 --    0001 的唯一键只有 (scope, key)；这里补 actor 维度并替换唯一约束。
 --    过期清理按 (scope, key, actor) 就地删除后重新占位，查询一律带 expires_at > now()。
+--
+--    L4 升级路径（已有 0001 数据的库也能升级）：
+--    直接 `ADD COLUMN ... NOT NULL` 在表里已有行时会 23502。0001 的这张表可能已有
+--    M0 运行期的幂等记录，因此分四步：可空列 → 清空重放缓存 → SET NOT NULL → 补 FK/唯一约束。
+--    幂等键只是 7 天重放缓存，不是业务事实：升级窗口停服（不接受请求），清空不影响正确性；
+--    旧行也无法推断归属身份，留空会破坏 NOT NULL 与唯一约束，故整体清空。
 -- -----------------------------------------------------------------------------
 ALTER TABLE idempotency_keys
-  ADD COLUMN actor_identity_id bigint NOT NULL
+  ADD COLUMN actor_identity_id bigint;
+
+DELETE FROM idempotency_keys;
+
+ALTER TABLE idempotency_keys
+  ALTER COLUMN actor_identity_id SET NOT NULL;
+
+ALTER TABLE idempotency_keys
+  ADD CONSTRAINT fk_idempotency_actor FOREIGN KEY (actor_identity_id)
     REFERENCES identities(id) ON DELETE CASCADE;
 
 ALTER TABLE idempotency_keys

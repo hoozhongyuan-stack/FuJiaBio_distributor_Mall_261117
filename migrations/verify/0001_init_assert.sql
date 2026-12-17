@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 0001 行为断言（PG 18 / 17 均通过）
 --
--- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0001_assert.sql
+-- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0001_init_assert.sql
 -- 判定：**看退出码**。全部通过时退出码 0 并打印 ALL ASSERTIONS PASSED；
 --       任何一条与预期 SQLSTATE 不符，立即 RAISE EXCEPTION，psql 退出码非 0（通常为 3）。
 -- 口径：只比对 SQLSTATE，不匹配错误文案（locale / 语言环境不同会失效）。

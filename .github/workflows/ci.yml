@@ -105,9 +105,9 @@ jobs:
 
       - name: 行为断言（按退出码判定）
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0002_assert.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0003_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_init_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0003_catalog_pricing_assert.sql
 
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
       - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
