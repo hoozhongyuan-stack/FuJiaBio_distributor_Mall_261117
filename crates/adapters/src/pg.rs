@@ -1,19 +1,27 @@
-//! PostgreSQL 连接池与事务基元。
+//! PostgreSQL 连接池、工作单元与事务基元。
 //!
 //! 参数基线见 ADR-001 §5：单实例连接按「交互 24 + 回调 4 + 任务 4」分配，
 //! 本骨架用 `DB_MAX_CONNECTIONS` 注入，默认 24。
 //!
 //! 事务档位见 ADR-002 D8：连接级默认 `synchronous_commit = off`（部署时注入），
-//! 仅支付入账 / 退款 / 结算交款 / 账户调账四类资金事务在事务内显式抬回 `on`。
+//! 仅支付入账 / 退款 / 结算交款 / 账户调账四类资金事务用 [`UnitOfWork::begin_funds`]
+//! 在事务内显式抬回 `on`。
 
+use std::any::Any;
 use std::time::Duration;
 
-use b2b_core::health::Check;
+use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
+use b2b_core::{AppError, Check};
 use sqlx::postgres::{PgPool, PgPoolOptions, Postgres};
 use sqlx::{Executor, Transaction};
 use tracing::warn;
 
-/// 数据库适配器。
+/// 把 `sqlx` 错误收敛成对内错误；细节只进日志，不回显给客户端。
+pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
+    AppError::Internal(format!("数据库错误：{err}"))
+}
+
+/// 数据库适配器：连接池 + 探针 + 工作单元入口。
 #[derive(Debug, Clone)]
 pub struct PgAdapter {
     pool: PgPool,
@@ -39,9 +47,12 @@ impl PgAdapter {
         Ok(Self { pool })
     }
 
+    /// 工作单元（事务入口）。事务边界由用例层决定。
     #[must_use]
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
+    pub fn unit_of_work(&self) -> PgUnitOfWork {
+        PgUnitOfWork {
+            pool: self.pool.clone(),
+        }
     }
 
     /// readiness 探针：`SELECT 1`，带超时，不重试。
@@ -75,25 +86,94 @@ impl PgAdapter {
         }
     }
 
-    /// 普通业务事务（默认 `synchronous_commit=off`）。
-    pub async fn begin(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        self.pool.begin().await
-    }
-
-    /// 资金类事务：白名单四类必须在**第一条写语句之前**显式抬回 `synchronous_commit = on`。
-    ///
-    /// 适用：支付入账、退款、结算交款、账户调账。白名单之外不得调用本方法（ADR-002 D8）。
-    pub async fn begin_funds_transaction(
-        &self,
-    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        // SET LOCAL 随事务结束失效，不影响同一连接上的后续请求。
-        tx.execute("SET LOCAL synchronous_commit = on").await?;
-        Ok(tx)
-    }
-
     pub async fn close(&self) {
         self.pool.close().await;
+    }
+}
+
+/// PostgreSQL 工作单元实现。
+#[derive(Debug, Clone)]
+pub struct PgUnitOfWork {
+    pool: PgPool,
+}
+
+impl UnitOfWork for PgUnitOfWork {
+    fn begin(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async move {
+            let tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+            Ok(Box::new(PgTransaction { tx: Some(tx) }) as Box<dyn TransactionHandle>)
+        })
+    }
+
+    fn begin_funds(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+            // SET LOCAL 随事务结束失效，不影响同一连接上的后续请求；
+            // 必须在第一条写语句之前，且与业务 SQL 同一事务（AGENTS.md R5）。
+            tx.execute("SET LOCAL synchronous_commit = on")
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(Box::new(PgTransaction { tx: Some(tx) }) as Box<dyn TransactionHandle>)
+        })
+    }
+}
+
+/// PostgreSQL 事务句柄。未显式提交时由 `sqlx::Transaction` 析构兜底回滚。
+pub struct PgTransaction {
+    tx: Option<Transaction<'static, Postgres>>,
+}
+
+impl std::fmt::Debug for PgTransaction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgTransaction")
+            .field("open", &self.tx.is_some())
+            .finish()
+    }
+}
+
+impl PgTransaction {
+    /// 供 repository 端口向下转型后取用底层事务。
+    pub(crate) fn take_tx(&mut self) -> Result<&mut Transaction<'static, Postgres>, AppError> {
+        self.tx
+            .as_mut()
+            .ok_or_else(|| AppError::Internal("事务句柄已被消费".to_owned()))
+    }
+}
+
+/// 把门面传入的不透明句柄还原成 PostgreSQL 事务；类型不符说明装配错了实现。
+pub fn downcast_tx(
+    handle: &mut dyn TransactionHandle,
+) -> Result<&mut Transaction<'static, Postgres>, AppError> {
+    let concrete = handle
+        .as_any_mut()
+        .downcast_mut::<PgTransaction>()
+        .ok_or_else(|| AppError::Internal("事务句柄类型与适配器不匹配".to_owned()))?;
+    concrete.take_tx()
+}
+
+impl TransactionHandle for PgTransaction {
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn commit(mut self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = self
+                .tx
+                .take()
+                .ok_or_else(|| AppError::Internal("事务句柄已被消费".to_owned()))?;
+            tx.commit().await.map_err(map_sqlx_error)
+        })
+    }
+
+    fn rollback(mut self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = self
+                .tx
+                .take()
+                .ok_or_else(|| AppError::Internal("事务句柄已被消费".to_owned()))?;
+            tx.rollback().await.map_err(map_sqlx_error)
+        })
     }
 }
 
@@ -111,5 +191,30 @@ mod tests {
 
         assert_eq!(check.name, "database");
         assert_eq!(check.status, b2b_core::CheckStatus::Down);
+    }
+
+    #[test]
+    fn downcast_rejects_foreign_transaction_handles() {
+        #[derive(Debug)]
+        struct ForeignTx;
+
+        impl TransactionHandle for ForeignTx {
+            fn as_any_mut(&mut self) -> &mut dyn Any {
+                self
+            }
+
+            fn commit(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let mut foreign = ForeignTx;
+        let err = downcast_tx(&mut foreign).unwrap_err();
+
+        assert!(matches!(err, AppError::Internal(_)));
     }
 }

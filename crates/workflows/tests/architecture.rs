@@ -1,0 +1,94 @@
+//! 架构约束测试（B3）。
+//!
+//! 依赖方向只能向内：`core ← modules ← workflows ← app`，`adapters` 只被 `app` 装配。
+//! 这里用「读 Cargo.toml + 扫描源码」的硬断言替代口头约定，改坏了 CI 直接失败。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("定位仓库根目录")
+}
+
+/// 收集某个 crate 的全部 `.rs` 源码。
+fn rust_sources(root: &Path, crate_dir: &str) -> Vec<(PathBuf, String)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = fs::read_to_string(&path).expect("读取源码");
+                out.push((path, text));
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    walk(&root.join(crate_dir), &mut out);
+    assert!(!out.is_empty(), "{crate_dir} 下应有 Rust 源码");
+    out
+}
+
+#[test]
+fn modules_and_workflows_never_depend_on_sqlx_or_adapters() {
+    let root = workspace_root();
+
+    for crate_dir in ["crates/modules", "crates/workflows"] {
+        let manifest =
+            fs::read_to_string(root.join(crate_dir).join("Cargo.toml")).expect("读取 Cargo.toml");
+
+        for forbidden in ["sqlx", "b2b-adapters"] {
+            let declared = manifest.lines().any(|line| {
+                let line = line.trim();
+                !line.starts_with('#') && line.split(['=', '.', ' ']).next() == Some(forbidden)
+            });
+            assert!(
+                !declared,
+                "{crate_dir} 不得依赖 {forbidden}：数据库访问只能出现在 adapters 层"
+            );
+        }
+
+        for (path, source) in rust_sources(&root, crate_dir) {
+            // 本测试自身要写下被禁止的字面量，跳过自己。
+            if path.ends_with("tests/architecture.rs") {
+                continue;
+            }
+            for forbidden in ["use sqlx", "sqlx::", "b2b_adapters"] {
+                assert!(
+                    !source.contains(forbidden),
+                    "{} 出现 {forbidden}：违反分层依赖方向",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn facades_do_not_start_transactions() {
+    // 事务边界只能在用例层：门面源码里不得出现事务开启调用。
+    let root = workspace_root();
+
+    for (path, source) in rust_sources(&root, "crates/modules") {
+        for forbidden in [
+            "begin()",
+            "begin_funds()",
+            ".begin(",
+            "commit(",
+            "rollback(",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{} 出现 {forbidden}：门面不得自己开启/提交事务",
+                path.display()
+            );
+        }
+    }
+}

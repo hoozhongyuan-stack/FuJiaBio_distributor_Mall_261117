@@ -10,6 +10,7 @@ pub mod error;
 pub mod health;
 pub mod id;
 pub mod money;
+pub mod ports;
 pub mod state_machine;
 
 pub use error::{AppError, FieldError};
@@ -19,3 +20,4 @@ pub use id::{
     ProductId, QuoteId, SessionId, SkuId, SkuUnitId, UserId, WarehouseId,
 };
 pub use money::{Money, Quantity};
+pub use ports::{BoxFuture, TransactionHandle, UnitOfWork};

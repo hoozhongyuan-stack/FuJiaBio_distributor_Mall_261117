@@ -1,9 +1,15 @@
-//! 应用状态：适配器与模块门面的组装结果，由 axum `State` 注入处理函数。
+//! 应用状态：适配器、工作单元与模块门面的装配结果，由 axum `State` 注入处理函数。
+//!
+//! 装配顺序：连接池 → 工作单元 + 各模块 repository（适配器实现）→ 模块门面 → workflow。
+//! HTTP 层只拿到门面，拿不到连接池与 SQL（见 `AGENTS.md` R1/R2）。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
+use b2b_adapters::repositories::{PgDocumentSequence, PgOrders, PgReservations, PgSessions};
+use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
+use b2b_core::ports::UnitOfWork;
 use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
 use b2b_workflows::SubmitOrderWorkflow;
 
@@ -13,6 +19,8 @@ pub struct AppState {
     /// 数据库适配器；`None` 表示未配置数据库，readiness 会如实报 down。
     pub pg: Option<Arc<PgAdapter>>,
     pub db_health_timeout: Duration,
+    /// 事务入口：只由用例层使用，处理函数不得自行开启事务。
+    uow: Arc<dyn UnitOfWork>,
     pub identity: Arc<IdentityFacade>,
     pub platform: Arc<PlatformFacade>,
     pub inventory: Arc<InventoryFacade>,
@@ -22,13 +30,34 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(pg: Option<Arc<PgAdapter>>, db_health_timeout: Duration) -> Self {
+        let (uow, identity, platform, inventory, trade) = match pg.as_deref() {
+            Some(adapter) => (
+                Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
+                Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
+                Arc::new(PlatformFacade::new(Arc::new(PgDocumentSequence))),
+                Arc::new(InventoryFacade::new(Arc::new(PgReservations))),
+                Arc::new(TradeFacade::new(Arc::new(PgOrders))),
+            ),
+            None => {
+                let stub = StubRepositories::shared();
+                (
+                    Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
+                    Arc::new(IdentityFacade::new(stub.clone())),
+                    Arc::new(PlatformFacade::new(stub.clone())),
+                    Arc::new(InventoryFacade::new(stub.clone())),
+                    Arc::new(TradeFacade::new(stub)),
+                )
+            }
+        };
+
         Self {
             pg,
             db_health_timeout,
-            identity: Arc::new(IdentityFacade::new()),
-            platform: Arc::new(PlatformFacade::new()),
-            inventory: Arc::new(InventoryFacade::new()),
-            trade: Arc::new(TradeFacade::new()),
+            uow,
+            identity,
+            platform,
+            inventory,
+            trade,
         }
     }
 
@@ -38,10 +67,11 @@ impl AppState {
         Self::new(None, Duration::from_millis(500))
     }
 
-    /// 组装「提交订单」用例：workflow 只持有门面，不持有连接池。
+    /// 组装「提交订单」用例：workflow 只持有工作单元与门面，不持有连接池。
     #[must_use]
     pub fn submit_order_workflow(&self) -> SubmitOrderWorkflow {
         SubmitOrderWorkflow::new(
+            Arc::clone(&self.uow),
             Arc::clone(&self.platform),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),

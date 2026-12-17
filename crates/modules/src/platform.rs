@@ -2,27 +2,50 @@
 //!
 //! M0 的「能取号、能审计」由本模块承担写入主权；其他模块不得自行拼接单号
 //! 或直接写 `audit_logs`（见 `AGENTS.md` 流水只追加约定）。
+//!
+//! 取号端口 [`DocumentSequenceRepository`] 由 `b2b-adapters` 用
+//! `next_document_no()` 数据库函数实现；门面只负责把事务句柄透传下去。
 
-use b2b_core::{AppError, DocumentNo};
+use std::sync::Arc;
+
+use b2b_core::{AppError, BoxFuture, DocumentNo, TransactionHandle};
 use chrono::NaiveDate;
 
+/// 取号仓库端口（写入主权在 platform）。
+///
+/// 必须与单据创建同事务：`tx` 由用例层传入，本端口不得自行开启事务。
+pub trait DocumentSequenceRepository: Send + Sync + std::fmt::Debug {
+    /// 取号：`<prefix><YYYYMMDD><serial>`，流水超过 9999 自然扩位（C23）。
+    fn next_document_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        prefix: &'a str,
+        business_date: NaiveDate,
+    ) -> BoxFuture<'a, Result<DocumentNo, AppError>>;
+}
+
 /// platform 门面。
-#[derive(Debug, Clone, Default)]
-pub struct PlatformFacade;
+#[derive(Debug, Clone)]
+pub struct PlatformFacade {
+    sequence: Arc<dyn DocumentSequenceRepository>,
+}
 
 impl PlatformFacade {
     #[must_use]
-    pub fn new() -> Self {
-        Self
+    pub fn new(sequence: Arc<dyn DocumentSequenceRepository>) -> Self {
+        Self { sequence }
     }
 
     /// 取号。必须与单据创建同事务，取号失败不回收复用（C23）。
     pub async fn next_document_no(
         &self,
-        _prefix: &str,
-        _business_date: NaiveDate,
+        tx: &mut dyn TransactionHandle,
+        prefix: &str,
+        business_date: NaiveDate,
     ) -> Result<DocumentNo, AppError> {
-        Err(AppError::NotImplemented("platform::next_document_no"))
+        self.sequence
+            .next_document_no(tx, prefix, business_date)
+            .await
     }
 
     /// 幂等键占位：同键同摘要返回首次结果，同键不同摘要 → 409 `IDEMPOTENCY_KEY_REUSED`。

@@ -110,6 +110,8 @@ name = "b2b-adapters"
 version = "0.1.0"
 dependencies = [
  "b2b-core",
+ "b2b-modules",
+ "chrono",
  "sqlx",
  "tokio",
  "tracing",
@@ -162,6 +164,7 @@ dependencies = [
  "b2b-modules",
  "chrono",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

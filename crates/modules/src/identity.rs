@@ -9,7 +9,9 @@
 //! `permission_groups` 的四维数据范围表达，不新增身份类型——避免「一类岗位一个枚举」
 //! 导致权限判断散落各处。
 
-use b2b_core::{AppError, IdentityId, SessionId, UserId};
+use std::sync::Arc;
+
+use b2b_core::{AppError, BoxFuture, IdentityId, SessionId, TransactionHandle, UserId};
 use chrono::{DateTime, Utc};
 
 /// 身份类型。
@@ -72,47 +74,74 @@ pub struct SessionSnapshot {
     pub expires_at: DateTime<Utc>,
 }
 
+/// 会话仓库端口（身份与授权版本的唯一读写出入口）。
+pub trait SessionRepository: Send + Sync + std::fmt::Debug {
+    /// 按令牌摘要读取有效会话（已过期/已撤销返回 `None`）。
+    fn load_session<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        token_hash: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<SessionSnapshot>, AppError>>;
+
+    /// 读取身份当前授权版本。
+    fn auth_version<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 权限/状态变更同事务调用：版本 +1 并返回新值。
+    fn bump_auth_version<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+}
+
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
-#[derive(Debug, Clone, Default)]
-pub struct IdentityFacade;
+#[derive(Debug, Clone)]
+pub struct IdentityFacade {
+    sessions: Arc<dyn SessionRepository>,
+}
 
 impl IdentityFacade {
     #[must_use]
-    pub fn new() -> Self {
-        Self
+    pub fn new(sessions: Arc<dyn SessionRepository>) -> Self {
+        Self { sessions }
     }
 
     /// 按令牌读取会话快照（未命中缓存时回表）。
-    pub async fn load_session(&self, _token: &str) -> Result<SessionSnapshot, AppError> {
-        Err(AppError::NotImplemented("identity::load_session"))
+    pub async fn load_session(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        token: &str,
+    ) -> Result<Option<SessionSnapshot>, AppError> {
+        // 只把摘要交给仓库，明文令牌不出本层（日志与缓存里都不出现）。
+        self.sessions.load_session(tx, token.as_bytes()).await
     }
 
     /// 读取身份当前授权版本，用于每请求失效校验。
-    pub async fn auth_version(&self, _identity_id: IdentityId) -> Result<i64, AppError> {
-        Err(AppError::NotImplemented("identity::auth_version"))
+    pub async fn auth_version(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<i64, AppError> {
+        self.sessions.auth_version(tx, identity_id).await
     }
 
     /// 权限变更同事务调用：版本 +1 并广播失效通知。
-    pub async fn bump_auth_version(&self, _identity_id: IdentityId) -> Result<i64, AppError> {
-        Err(AppError::NotImplemented("identity::bump_auth_version"))
+    pub async fn bump_auth_version(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<i64, AppError> {
+        self.sessions.bump_auth_version(tx, identity_id).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn unimplemented_facade_reports_not_implemented() {
-        let err = IdentityFacade::new()
-            .load_session("token")
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            AppError::NotImplemented("identity::load_session")
-        ));
-    }
 
     #[test]
     fn kind_literals_are_stable_and_closed() {
