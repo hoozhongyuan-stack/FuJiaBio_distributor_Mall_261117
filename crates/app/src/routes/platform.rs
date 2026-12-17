@@ -76,7 +76,13 @@ pub async fn issue_document_no(
     headers: HeaderMap,
     Json(body): Json<IssueDocumentNoBody>,
 ) -> Result<Json<IssueDocumentNoResponse>, ApiError> {
-    admin::require_permission(&state, &view, "order.edit").await?;
+    admin::require_permission(
+        &state,
+        &view,
+        "order.edit",
+        &b2b_modules::AccessTarget::scoped_rows(),
+    )
+    .await?;
 
     let idempotency_key = parse_idempotency_key(&headers)?;
 

@@ -32,6 +32,13 @@ type PermissionGroupRow = (
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
+/// 「最后管理员」判定用的 advisory lock 键（评审 M5 并发窗口）。
+///
+/// 两名管理员并发互停时，只有先拿到该锁的事务能完成「统计剩余管理员 → 停用」；
+/// 后到的事务等前者提交后重新统计，看到 0 就返回 409 `LAST_ADMIN`。
+/// 锁序：本锁在身份行写入之前获取，不与其他行锁交叉（AGENTS.md R3）。
+const ADMIN_GUARD_LOCK_KEY: i64 = 0x6232_6200_0000_0001;
+
 /// 会话仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgSessions;
@@ -349,6 +356,13 @@ impl SessionRepository for PgSessions {
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 先串行化「统计 + 停用」：事务级 advisory lock 到提交才释放（评审 M5）。
+            // `count(*)` 不能直接挂 `FOR UPDATE`，故用 advisory lock 关闭并发窗口。
+            sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                .bind(ADMIN_GUARD_LOCK_KEY)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
             let count: i64 = sqlx::query_scalar(
                 r#"
                 SELECT count(*)

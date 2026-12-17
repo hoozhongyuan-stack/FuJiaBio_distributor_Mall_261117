@@ -138,7 +138,7 @@ impl OpeningStockRepository for PgOpeningStock {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT m.id, m.kind, m.qty_delta,
+                SELECT m.id, m.warehouse_id, m.kind, m.qty_delta,
                        COALESCE(ROUND(m.amount_delta * 100)::bigint, 0) AS amount_cent,
                        m.ref_type, m.ref_no
                   FROM stock_movements m
@@ -158,6 +158,9 @@ impl OpeningStockRepository for PgOpeningStock {
                 .map(|row| {
                     Ok(StockMovementView {
                         movement_id: row.try_get("id").map_err(map_sqlx_error)?,
+                        warehouse_id: WarehouseId::new(
+                            row.try_get("warehouse_id").map_err(map_sqlx_error)?,
+                        ),
                         kind: row.try_get("kind").map_err(map_sqlx_error)?,
                         qty_delta: row.try_get("qty_delta").map_err(map_sqlx_error)?,
                         amount_cent: row.try_get("amount_cent").map_err(map_sqlx_error)?,

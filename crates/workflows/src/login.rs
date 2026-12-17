@@ -94,7 +94,7 @@ impl LoginWorkflow {
             .peek_rate_limit(&subject, "auth.login", LOGIN_WINDOW_SECONDS)
             .await?
         {
-            if state.hits >= LOGIN_FAILURE_LIMIT {
+            if is_locked_out(state.hits) {
                 let retry_after_seconds = lock_seconds(state.hits, state.retry_after_seconds);
                 self.audit_failure(
                     login_name,
@@ -139,7 +139,7 @@ impl LoginWorkflow {
                             LOGIN_FAILURE_LIMIT,
                         )
                         .await?;
-                    if outcome.hits >= LOGIN_FAILURE_LIMIT {
+                    if is_locked_out(outcome.hits) {
                         let retry_after_seconds =
                             lock_seconds(outcome.hits, outcome.retry_after_seconds);
                         self.audit_failure(
@@ -277,10 +277,21 @@ impl LoginWorkflow {
     }
 }
 
+/// 是否已进入锁定：累计失败**超过**上限（即第 11 次尝试）才拒绝。
+///
+/// 与 M0 口径一致（H2 off-by-one）：前 10 次失败仍返回 401 `INVALID_CREDENTIALS`，
+/// 第 11 次才 429 `RATE_LIMITED`；成功登录清零计数（见 `execute`）。
+#[must_use]
+pub fn is_locked_out(hits: i32) -> bool {
+    hits > LOGIN_FAILURE_LIMIT
+}
+
 /// 渐进退避：首次锁定 60s，之后每多失败一次 +60s，上限 10 分钟；不低于窗口剩余时间。
 #[must_use]
 pub fn lock_seconds(hits: i32, window_remaining: u64) -> u64 {
-    let over = u64::try_from(hits - LOGIN_FAILURE_LIMIT + 1).unwrap_or(1);
+    let over = u64::try_from(hits - LOGIN_FAILURE_LIMIT)
+        .unwrap_or(1)
+        .max(1);
     let progressive = (over * LOGIN_WINDOW_SECONDS).min(LOGIN_MAX_LOCK_SECONDS);
     progressive.max(window_remaining.max(1))
 }
@@ -335,14 +346,23 @@ mod tests {
     }
 
     #[test]
+    fn lockout_starts_at_eleventh_failure() {
+        // H2 边界：前 10 次失败不锁（仍 401），第 11 次才 429。
+        for hits in 1..=LOGIN_FAILURE_LIMIT {
+            assert!(!is_locked_out(hits), "第 {hits} 次失败不应锁定");
+        }
+        assert!(is_locked_out(LOGIN_FAILURE_LIMIT + 1));
+    }
+
+    #[test]
     fn lock_backoff_is_progressive_and_capped() {
-        // 第 10 次失败开始锁 60s
-        assert_eq!(lock_seconds(10, 12), 60);
-        // 第 11 次失败锁 120s
-        assert_eq!(lock_seconds(11, 12), 120);
+        // 第 11 次失败（首次锁定）锁 60s
+        assert_eq!(lock_seconds(11, 12), 60);
+        // 第 12 次失败锁 120s
+        assert_eq!(lock_seconds(12, 12), 120);
         // 上限 600s
         assert_eq!(lock_seconds(100, 12), LOGIN_MAX_LOCK_SECONDS);
         // 不低于当前窗口剩余时间
-        assert_eq!(lock_seconds(10, 300), 300);
+        assert_eq!(lock_seconds(11, 300), 300);
     }
 }

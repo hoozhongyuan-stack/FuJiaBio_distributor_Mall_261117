@@ -486,10 +486,13 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Vec<FollowUpRecord>, AppError>>;
 
     /// 按公司分组名统计「成交客户数」：按客户账号去重，不按分组计 1（U24）。
+    ///
+    /// `owner` 是数据范围过滤（`None` = 不限）：受限组只能统计自己名下客户（安全复核 M1）。
     fn count_customers_by_group<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         group_name: &'a str,
+        owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<i64, AppError>>;
 
     /// 期初应收应付（导入用；整批事务内调用）。
@@ -871,8 +874,11 @@ impl CustomerFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         group_name: &str,
+        owner: Option<IdentityId>,
     ) -> Result<i64, AppError> {
-        self.repo.count_customers_by_group(tx, group_name).await
+        self.repo
+            .count_customers_by_group(tx, group_name, owner)
+            .await
     }
 
     pub async fn upsert_opening_balance(

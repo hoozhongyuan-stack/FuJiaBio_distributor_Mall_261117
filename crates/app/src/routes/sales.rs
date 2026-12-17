@@ -10,13 +10,13 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use b2b_core::{AppError, CustomerId, FileId, IdentityId};
-use b2b_modules::{CustomerScope, IdentityKind};
+use b2b_modules::{AccessTarget, CustomerScope, IdentityKind};
 use b2b_workflows::NewVisit;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::routes::admin::require_permission;
+use crate::routes::admin::{require_permission, salesperson_target};
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -71,7 +71,13 @@ pub async fn create_invite(
     AuthedSession(view): AuthedSession,
     Json(body): Json<InviteBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "sales.edit").await?;
+    require_permission(
+        &state,
+        &view,
+        "sales.edit",
+        &AccessTarget::for_salesperson(view.session.identity_id),
+    )
+    .await?;
     let salesperson_id = require_salesperson(&view)?;
     let invite = state
         .customer_admin_workflow()
@@ -123,7 +129,13 @@ pub async fn create_visit(
     AuthedSession(view): AuthedSession,
     Json(body): Json<VisitBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "sales.edit").await?;
+    require_permission(
+        &state,
+        &view,
+        "sales.edit",
+        &AccessTarget::for_salesperson(view.session.identity_id),
+    )
+    .await?;
     let salesperson_id = require_salesperson(&view)?;
 
     if body.source != "camera" {
@@ -167,7 +179,7 @@ pub async fn list_visits(
     AuthedSession(view): AuthedSession,
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "sales.edit").await?;
+    require_permission(&state, &view, "sales.edit", &salesperson_target(&view)).await?;
     let salesperson_id = scope_salesperson(&view, query.salesperson_id);
     let visits = state
         .visit_workflow()
@@ -198,7 +210,13 @@ pub async fn create_follow_up(
     AuthedSession(view): AuthedSession,
     Json(body): Json<FollowUpBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "sales.edit").await?;
+    require_permission(
+        &state,
+        &view,
+        "sales.edit",
+        &AccessTarget::for_salesperson(view.session.identity_id),
+    )
+    .await?;
     let salesperson_id = require_salesperson(&view)?;
     let record = state
         .visit_workflow()
@@ -223,7 +241,7 @@ pub async fn list_follow_ups(
     AuthedSession(view): AuthedSession,
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "sales.edit").await?;
+    require_permission(&state, &view, "sales.edit", &salesperson_target(&view)).await?;
     let salesperson_id = scope_salesperson(&view, query.salesperson_id);
     let records = state
         .visit_workflow()

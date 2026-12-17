@@ -258,11 +258,17 @@ impl CustomerAdminWorkflow {
     }
 
     /// 按公司分组名统计客户账号数（U24：按账号计 2，不按分组计 1）。
-    pub async fn count_by_group(&self, group_name: &str) -> Result<i64, AppError> {
+    ///
+    /// `owner` 是数据范围过滤：受限组只能统计自己名下客户（安全复核 M1）。
+    pub async fn count_by_group(
+        &self,
+        group_name: &str,
+        owner: Option<IdentityId>,
+    ) -> Result<i64, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = self
             .customer
-            .count_customers_by_group(&mut *tx, group_name)
+            .count_customers_by_group(&mut *tx, group_name, owner)
             .await;
         finish(tx, result).await
     }

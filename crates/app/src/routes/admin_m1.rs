@@ -13,8 +13,8 @@ use b2b_core::{
     SkuUnitId,
 };
 use b2b_modules::{
-    CustomerFilter, CustomerLevelInput, CustomerStatus, ImportKind, PaymentMethodSet, ProductInput,
-    ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
+    AccessTarget, CustomerFilter, CustomerLevelInput, CustomerScope, CustomerStatus, ImportKind,
+    PaymentMethodSet, ProductInput, ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
 };
 use b2b_workflows::AuditActor;
 use serde::Deserialize;
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::require_permission;
+use crate::routes::admin::{customer_target, require_permission};
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -201,7 +201,7 @@ pub async fn list_levels(
     AuthedSession(view): AuthedSession,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.view").await?;
+    require_permission(&state, &view, "customer.view", &AccessTarget::scoped_rows()).await?;
     let active_only = query
         .get("active_only")
         .is_some_and(|raw| raw == "true" || raw == "1");
@@ -227,7 +227,7 @@ pub async fn upsert_level(
     AuthedSession(view): AuthedSession,
     Json(body): Json<LevelBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.edit").await?;
+    require_permission(&state, &view, "customer.edit", &AccessTarget::scoped_rows()).await?;
     let level = state
         .customer_admin_workflow()
         .upsert_level(
@@ -256,7 +256,7 @@ pub async fn list_customers(
     AuthedSession(view): AuthedSession,
     Query(query): Query<CustomerListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.view").await?;
+    require_permission(&state, &view, "customer.view", &customer_target(&view)).await?;
 
     let status = match query.status.as_deref() {
         None => None,
@@ -270,8 +270,8 @@ pub async fn list_customers(
 
     // 数据范围：本人客户时强制只看自己名下（不信任前端传的 salesperson_id）。
     let salesperson_id = match view.group.data.customer_scope {
-        b2b_modules::CustomerScope::Own => Some(view.session.identity_id),
-        b2b_modules::CustomerScope::All => query.salesperson_id.map(IdentityId::new),
+        CustomerScope::Own => Some(view.session.identity_id),
+        CustomerScope::All => query.salesperson_id.map(IdentityId::new),
     };
 
     let filter = CustomerFilter {
@@ -307,7 +307,7 @@ pub async fn review_customer(
     Path(customer_id): Path<i64>,
     Json(body): Json<ReviewBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.approve").await?;
+    require_permission(&state, &view, "customer.approve", &customer_target(&view)).await?;
 
     let decision = match body.decision.as_str() {
         "approve" => ReviewDecision::Approve {
@@ -358,7 +358,7 @@ pub async fn transfer_customer(
     Path(customer_id): Path<i64>,
     Json(body): Json<TransferBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.edit").await?;
+    require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
     let profile = state
@@ -385,7 +385,7 @@ pub async fn ownership_changes(
     AuthedSession(view): AuthedSession,
     Path(customer_id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.view").await?;
+    require_permission(&state, &view, "customer.view", &customer_target(&view)).await?;
     let changes = state
         .customer_admin_workflow()
         .ownership_changes(CustomerId::new(customer_id))
@@ -407,7 +407,7 @@ pub async fn replace_payment_methods(
     AuthedSession(view): AuthedSession,
     Json(body): Json<PaymentMethodsBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.edit").await?;
+    require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
     let ids: Vec<CustomerId> = body
         .customer_ids
         .iter()
@@ -431,7 +431,7 @@ pub async fn customer_payment_methods(
     AuthedSession(view): AuthedSession,
     Path(customer_id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.view").await?;
+    require_permission(&state, &view, "customer.view", &customer_target(&view)).await?;
     let methods = state
         .customer_admin_workflow()
         .effective_payment_methods(CustomerId::new(customer_id))
@@ -446,11 +446,16 @@ pub async fn customer_stats(
     AuthedSession(view): AuthedSession,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "customer.view").await?;
+    require_permission(&state, &view, "customer.view", &customer_target(&view)).await?;
     let group_name = query.get("group_name").cloned().unwrap_or_default();
+    // 数据范围：受限组只能统计自己名下客户（安全复核 M1），不能把全部客户一次看光。
+    let owner = view
+        .group
+        .data
+        .customer_owner_filter(view.session.identity_id);
     let count = state
         .customer_admin_workflow()
-        .count_by_group(&group_name)
+        .count_by_group(&group_name, owner)
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({
@@ -466,7 +471,7 @@ pub async fn price_overview(
     AuthedSession(view): AuthedSession,
     Path(customer_id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.view").await?;
+    require_permission(&state, &view, "price.view", &customer_target(&view)).await?;
     let overview = state
         .customer_pricing_workflow()
         .overview(CustomerId::new(customer_id))
@@ -497,7 +502,7 @@ pub async fn set_customer_price(
     Path(customer_id): Path<i64>,
     Json(body): Json<CustomerPriceBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.edit").await?;
+    require_permission(&state, &view, "price.edit", &customer_target(&view)).await?;
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
     state
@@ -526,7 +531,7 @@ pub async fn clear_customer_price(
     AuthedSession(view): AuthedSession,
     Path((customer_id, sku_unit_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.edit").await?;
+    require_permission(&state, &view, "price.edit", &customer_target(&view)).await?;
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
     let removed = state
@@ -549,7 +554,7 @@ pub async fn bulk_preview(
     Path(customer_id): Path<i64>,
     Json(body): Json<BulkPriceBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.view").await?;
+    require_permission(&state, &view, "price.view", &customer_target(&view)).await?;
     let mode = parse_bulk_mode(&body)?;
     let preview = state
         .customer_pricing_workflow()
@@ -566,7 +571,7 @@ pub async fn bulk_apply(
     Path(customer_id): Path<i64>,
     Json(body): Json<BulkPriceBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.edit").await?;
+    require_permission(&state, &view, "price.edit", &customer_target(&view)).await?;
     let mode = parse_bulk_mode(&body)?;
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -592,7 +597,7 @@ pub async fn create_category(
     AuthedSession(view): AuthedSession,
     Json(body): Json<CategoryBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "catalog.edit").await?;
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
     let category = state
         .catalog_admin_workflow()
         .create_category(
@@ -618,7 +623,7 @@ pub async fn create_product(
     AuthedSession(view): AuthedSession,
     Json(body): Json<ProductBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "catalog.edit").await?;
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
     let status = ProductStatus::from_literal(&body.status).ok_or_else(|| {
         ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
             "status",
@@ -684,7 +689,7 @@ pub async fn set_product_status(
     Path(product_id): Path<i64>,
     Json(body): Json<ProductStatusBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "catalog.edit").await?;
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
     let status = ProductStatus::from_literal(&body.status).ok_or_else(|| {
         ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
             "status",
@@ -709,7 +714,7 @@ pub async fn set_level_price(
     Path((sku_unit_id, level_id)): Path<(i64, i64)>,
     Json(body): Json<LevelPriceSetBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "price.edit").await?;
+    require_permission(&state, &view, "price.edit", &AccessTarget::scoped_rows()).await?;
     state
         .catalog_admin_workflow()
         .set_level_price(
@@ -728,35 +733,40 @@ pub async fn set_level_price(
 }
 
 /// `GET /api/v1/admin/inventory/stock?sku_code=`
+///
+/// 数据范围：受限仓库的组只返回 `warehouse_ids` 内的余额与流水，空集合 fail-closed（403）；
+/// 成本字段必须「`can_view_cost` 列 + `cost.view` 授权项」同时满足才返回（R12）。
 pub async fn stock_report(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
     Query(query): Query<StockQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "cost.view").await?;
-    require_permission(&state, &view, "price.view").await?;
+    require_permission(&state, &view, "cost.view", &AccessTarget::scoped_rows()).await?;
+    require_permission(&state, &view, "price.view", &AccessTarget::scoped_rows()).await?;
     let report = state
         .inventory_report_workflow()
-        .stock(&query.sku_code)
+        .stock(&query.sku_code, &view.group.data)
         .await
         .map_err(ApiError)?;
+    let cost_visible = view.group.cost_visible();
     Ok(Json(json!({
         "sku_code": query.sku_code,
         "on_hand_total": report.on_hand_total(),
-        "cost_value_cent_total": report.cost_value_cent_total(),
+        "cost_value_cent_total": cost_visible.then(|| report.cost_value_cent_total()),
         "sales_order_count": report.sales_order_count,
         "balances": report.balance.iter().map(|row| json!({
             "warehouse_id": row.warehouse_id.get(),
             "warehouse_name": row.warehouse_name,
             "on_hand": row.on_hand,
             "reserved": row.reserved,
-            "cost_value_cent": row.cost_value_cent,
+            "cost_value_cent": cost_visible.then_some(row.cost_value_cent),
         })).collect::<Vec<_>>(),
         "movements": report.movements.iter().map(|row| json!({
             "movement_id": row.movement_id,
+            "warehouse_id": row.warehouse_id.get(),
             "kind": row.kind,
             "qty_delta": row.qty_delta,
-            "amount_cent": row.amount_cent,
+            "amount_cent": cost_visible.then_some(row.amount_cent),
             "ref_type": row.ref_type,
             "ref_no": row.ref_no,
         })).collect::<Vec<_>>(),
@@ -769,7 +779,13 @@ pub async fn run_import(
     AuthedSession(view): AuthedSession,
     Json(body): Json<ImportBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "import.execute").await?;
+    require_permission(
+        &state,
+        &view,
+        "import.execute",
+        &AccessTarget::scoped_rows(),
+    )
+    .await?;
     let kind = ImportKind::from_literal(&body.kind).ok_or_else(|| {
         ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
             "kind",
@@ -806,7 +822,13 @@ pub async fn import_detail(
     AuthedSession(view): AuthedSession,
     Path(batch_no): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "import.execute").await?;
+    require_permission(
+        &state,
+        &view,
+        "import.execute",
+        &AccessTarget::scoped_rows(),
+    )
+    .await?;
     let (batch, rows) = state
         .import_workflow()
         .batch(&batch_no)
@@ -833,7 +855,13 @@ pub async fn failed_rows_csv(
     AuthedSession(view): AuthedSession,
     Path(batch_no): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    require_permission(&state, &view, "import.execute").await?;
+    require_permission(
+        &state,
+        &view,
+        "import.execute",
+        &AccessTarget::scoped_rows(),
+    )
+    .await?;
     let (batch, rows) = state
         .import_workflow()
         .batch(&batch_no)

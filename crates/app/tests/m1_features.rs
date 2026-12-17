@@ -32,6 +32,10 @@ const ADMIN_PASSWORD: &str = "M1-admin-pass";
 const SALES_A_LOGIN: &str = "m1_sales_a";
 const SALES_B_LOGIN: &str = "m1_sales_b";
 const SALES_PASSWORD: &str = "M1-sales-pass";
+const LIMITED_LOGIN: &str = "m1_limited";
+const LIMITED_PASSWORD: &str = "M1-limited-pass";
+const NOWHERE_LOGIN: &str = "m1_nowhere";
+const NOWHERE_PASSWORD: &str = "M1-nowhere-pass";
 const PHONE_A: &str = "13900010001";
 const PHONE_B: &str = "13900010002";
 const PHONE_C: &str = "13900010003";
@@ -147,19 +151,25 @@ async fn seed_group(
     permissions: &[&str],
     customer_scope: &str,
     can_view_cost: bool,
+    all_warehouses: bool,
+    warehouse_ids: &[i64],
 ) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO permission_groups
-           (name, all_warehouses, salesperson_scope, customer_scope, permissions, can_view_cost)
-         VALUES ($1, true, 'all', $2, $3, $4)
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost)
+         VALUES ($1, $2, $3, 'all', $4, $5, $6)
          ON CONFLICT (name) DO UPDATE SET
            customer_scope = EXCLUDED.customer_scope,
            permissions = EXCLUDED.permissions,
            can_view_cost = EXCLUDED.can_view_cost,
-           all_warehouses = true
+           all_warehouses = EXCLUDED.all_warehouses,
+           warehouse_ids = EXCLUDED.warehouse_ids
          RETURNING id",
     )
     .bind(name)
+    .bind(all_warehouses)
+    .bind(warehouse_ids.to_vec())
     .bind(customer_scope)
     .bind(
         permissions
@@ -377,6 +387,8 @@ async fn m1_end_to_end() {
         ],
         "all",
         true,
+        true,
+        &[],
     )
     .await;
     seed_login(
@@ -403,6 +415,8 @@ async fn m1_end_to_end() {
         ],
         "own",
         false,
+        true,
+        &[],
     )
     .await;
     let sales_a = seed_login(
@@ -435,6 +449,66 @@ async fn m1_end_to_end() {
     .execute(&pool)
     .await
     .expect("种仓库");
+
+    // 第二个仓库：用于验证「受限仓库组只能看到授权仓库」（安全复核：范围没落地）。
+    let warehouse2_code = format!("M1WH2{run}");
+    sqlx::query(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'M1 第二仓', false)
+         ON CONFLICT (code) DO NOTHING",
+    )
+    .bind(&warehouse2_code)
+    .execute(&pool)
+    .await
+    .expect("种第二个仓库");
+    let warehouse_id: i64 = sqlx::query_scalar("SELECT id FROM warehouses WHERE code = $1")
+        .bind(&warehouse_code)
+        .fetch_one(&pool)
+        .await
+        .expect("仓库 id");
+
+    // 受限仓库组：只看得到上面第一个仓库，成本字段可见（can_view_cost=true）。
+    let limited_group = seed_group(
+        &pool,
+        "M1-limited-warehouse",
+        &["price.view", "cost.view", "customer.view"],
+        "all",
+        true,
+        false,
+        &[warehouse_id],
+    )
+    .await;
+    seed_login(
+        &pool,
+        "m1_limited",
+        "M1SP0002",
+        "staff",
+        LIMITED_LOGIN,
+        LIMITED_PASSWORD,
+        limited_group,
+    )
+    .await;
+
+    // 受限但没有授权仓库：必须 fail-closed（403），不能退化成「看全部仓库」。
+    let empty_group = seed_group(
+        &pool,
+        "M1-empty-warehouse",
+        &["price.view", "cost.view"],
+        "all",
+        true,
+        false,
+        &[],
+    )
+    .await;
+    seed_login(
+        &pool,
+        "m1_nowhere",
+        "M1SP0003",
+        "staff",
+        NOWHERE_LOGIN,
+        NOWHERE_PASSWORD,
+        empty_group,
+    )
+    .await;
 
     let state = b2b_app::AppState::new(
         Some(Arc::clone(&adapter)),
@@ -1876,6 +1950,149 @@ async fn m1_end_to_end() {
         "失败行号：{csv}"
     );
     assert!(csv.contains("规格编码/销售单位不存在"), "失败原因：{csv}");
+
+    // ---------- 安全复核：受限范围组（现有用例全程管理员，这里单独覆盖） ----------
+    // 第二个仓库再放一批：同一规格两个仓库，受限组只应看到授权仓库。
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/imports",
+        Some(&admin),
+        None,
+        Some(json!({
+            "kind": "opening_stock",
+            "rows": [{
+                "warehouse_code": warehouse2_code.clone(),
+                "sku_code": sku_code.clone(),
+                "unit_name": "箱",
+                "qty": 10,
+                "unit_cost_yuan": "30.00"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "第二仓期初导入失败：{body}");
+    assert_eq!(body["succeeded"].as_bool(), Some(true), "{body}");
+
+    let limited = staff_login(&router, LIMITED_LOGIN, LIMITED_PASSWORD).await;
+    let (status, _, scoped) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/admin/inventory/stock?sku_code={sku_code}"),
+        Some(&limited),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限组库存报表失败：{scoped}");
+    let balances = scoped["balances"].as_array().expect("balances");
+    assert_eq!(balances.len(), 1, "受限组只能看到授权仓库：{scoped}");
+    assert_eq!(balances[0]["warehouse_id"].as_i64(), Some(warehouse_id));
+    assert_eq!(
+        scoped["on_hand_total"].as_i64(),
+        Some(2400),
+        "受限组不得累计范围外仓库的库存：{scoped}"
+    );
+    assert_eq!(
+        scoped["cost_value_cent_total"].as_i64(),
+        Some(780_000),
+        "受限组成本金额同样只算授权仓库：{scoped}"
+    );
+    let scoped_movements = scoped["movements"].as_array().expect("movements");
+    assert_eq!(scoped_movements.len(), 2, "范围外的流水不得返回：{scoped}");
+    for movement in scoped_movements {
+        assert_eq!(
+            movement["warehouse_id"].as_i64(),
+            Some(warehouse_id),
+            "受限组不得看到其他仓库的流水：{scoped}"
+        );
+    }
+
+    // 管理员对照：两个仓库都可见，证明上面的「1 行」确实是过滤出来的。
+    let (status, _, all) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/admin/inventory/stock?sku_code={sku_code}"),
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["balances"].as_array().expect("balances").len(), 2);
+    assert_eq!(
+        all["on_hand_total"].as_i64(),
+        Some(2520),
+        "管理员看到 2,400 + 120 瓶：{all}"
+    );
+    assert_eq!(
+        all["cost_value_cent_total"].as_i64(),
+        Some(810_000),
+        "管理员看到 7,800 元 + 300 元：{all}"
+    );
+
+    // 空仓库集合 fail-closed：受限但没有授权仓库 → 403，不返回任何库存。
+    let nowhere = staff_login(&router, NOWHERE_LOGIN, NOWHERE_PASSWORD).await;
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/admin/inventory/stock?sku_code={sku_code}"),
+        Some(&nowhere),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "受限组没有授权仓库时必须拒绝：{body}"
+    );
+    assert_eq!(body["code"], "FORBIDDEN");
+
+    // 客户统计：`own` 范围只统计自己名下客户（甲集团客户已交接给业务员 B）。
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/customers/stats?group_name=M1%E7%94%B2%E9%9B%86%E5%9B%A2",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "管理员分组统计失败：{body}");
+    assert_eq!(body["customer_count"].as_i64(), Some(1), "{body}");
+
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/customers/stats?group_name=M1%E7%94%B2%E9%9B%86%E5%9B%A2",
+        Some(&sales_a_token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员分组统计失败：{body}");
+    assert_eq!(
+        body["customer_count"].as_i64(),
+        Some(0),
+        "本人范围不得统计别人名下客户：{body}"
+    );
+
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/customers/stats?group_name=M1%E7%94%B2%E9%9B%86%E5%9B%A2",
+        Some(&sales_b_token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员 B 分组统计失败：{body}");
+    assert_eq!(
+        body["customer_count"].as_i64(),
+        Some(1),
+        "交接后归业务员 B，本人范围应计 1：{body}"
+    );
 
     cleanup(&pool).await;
 }

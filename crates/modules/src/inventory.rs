@@ -50,6 +50,8 @@ pub struct StockBalanceView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StockMovementView {
     pub movement_id: i64,
+    /// 发生仓库：受限范围的报表按它过滤，不能返回范围外的流水。
+    pub warehouse_id: WarehouseId,
     pub kind: String,
     pub qty_delta: i64,
     pub amount_cent: i64,

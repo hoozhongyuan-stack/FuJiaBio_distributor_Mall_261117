@@ -194,6 +194,25 @@ pub struct DataScope {
 }
 
 impl DataScope {
+    /// 仓库维度的可见集合：`None` = 全部仓库；`Some(vec)` = 受限集合（可能为空，调用方必须 fail-closed）。
+    #[must_use]
+    pub fn visible_warehouses(&self) -> Option<&[i64]> {
+        if self.all_warehouses {
+            None
+        } else {
+            Some(&self.warehouse_ids)
+        }
+    }
+
+    /// 客户类业务行的归属过滤：`own` 收敛为本人，`all` 不限。
+    #[must_use]
+    pub const fn customer_owner_filter(&self, viewer: IdentityId) -> Option<IdentityId> {
+        match self.customer_scope {
+            CustomerScope::Own => Some(viewer),
+            CustomerScope::All => None,
+        }
+    }
+
     /// 拒绝全权的空范围：无仓库、无客户、近 1 月——用于「新建权限组未配置」的默认值。
     #[must_use]
     pub fn deny_all() -> Self {
@@ -414,6 +433,22 @@ impl AccessTarget {
     /// 需要按客户/仓库读取数据时必须用下面的专用构造函数。
     #[must_use]
     pub const fn administrative() -> Self {
+        Self {
+            warehouse: WarehouseTarget::All,
+            salesperson: SalespersonTarget::Any,
+            customer_owner: CustomerOwnerTarget::Any,
+            months_back: MonthsBack::NotApplicable,
+        }
+    }
+
+    /// 业务行入口：只判定授权项，具体范围由用例层按 `DataScope` 逐行过滤。
+    ///
+    /// 与 [`Self::administrative`] 的区别是**义务**：使用本构造的入口必须在同一请求内
+    /// 按 `DataScope` 过滤返回行，范围为空时 fail-closed（架构测试与「受限范围组」
+    /// 用例共同守住）。管理类入口（身份停用、权限组维护）才用 `administrative()`；
+    /// 业务路由文件里不允许出现后者（安全复核：M2 订单列表重演）。
+    #[must_use]
+    pub const fn scoped_rows() -> Self {
         Self {
             warehouse: WarehouseTarget::All,
             salesperson: SalespersonTarget::Any,

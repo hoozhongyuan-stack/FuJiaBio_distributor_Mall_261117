@@ -1040,14 +1040,19 @@ impl CustomerRepository for PgCustomers {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         group_name: &'a str,
+        owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 按客户账号计数：同一公司两家门店各建一份档案 → 计 2，不按分组计 1（U24）。
+            // `owner` 为数据范围：受限组只统计自己名下客户（安全复核 M1）。
             let count: i64 = sqlx::query_scalar(
-                "SELECT count(DISTINCT id) FROM customers WHERE group_name = $1 AND status = 'approved'",
+                "SELECT count(DISTINCT id) FROM customers
+                  WHERE group_name = $1 AND status = 'approved'
+                    AND ($2::bigint IS NULL OR salesperson_id = $2)",
             )
             .bind(group_name)
+            .bind(owner.map(IdentityId::get))
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

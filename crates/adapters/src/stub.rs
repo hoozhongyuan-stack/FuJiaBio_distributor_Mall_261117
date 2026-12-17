@@ -617,6 +617,7 @@ impl CustomerRepository for StubRepositories {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _group_name: &'a str,
+        _owner: Option<b2b_core::IdentityId>,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(

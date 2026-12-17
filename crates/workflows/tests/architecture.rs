@@ -170,3 +170,43 @@ fn modules_never_issue_sql_against_stock_tables() {
         }
     }
 }
+
+#[test]
+fn business_routes_never_use_administrative_access_target() {
+    // 安全复核：`require_permission` 的目标由调用方显式给出，`administrative()` 只允许
+    // 出现在身份停用 / 权限组维护所在的 `routes/admin.rs`。业务路由（客户、定价、目录、
+    // 库存、业务员、平台）必须声明具体范围，避免 M2 订单列表重演「默认全放行」。
+    let root = workspace_root();
+    for (path, source) in rust_sources(&root, "crates/app/src") {
+        if path.ends_with("routes/admin.rs") {
+            continue;
+        }
+        assert!(
+            !source.contains("AccessTarget::administrative()"),
+            "{} 使用了 AccessTarget::administrative()：业务入口必须显式声明数据范围\
+             （customer_target / salesperson_target / AccessTarget::scoped_rows）",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn scoped_reports_actually_filter_rows_by_data_scope() {
+    // 阻断项「库存报表 / 客户统计的范围没落地」：光传 AccessTarget 不够，必须在用例里过滤行。
+    let root = workspace_root();
+
+    let stock = fs::read_to_string(root.join("crates/workflows/src/inventory_report.rs"))
+        .expect("读取库存报表用例源码");
+    assert!(
+        stock.contains("visible_warehouses") && stock.contains("warehouse_ids"),
+        "库存报表必须按 DataScope.warehouse_ids 过滤余额与流水，空集合 fail-closed"
+    );
+
+    let routes = fs::read_to_string(root.join("crates/app/src/routes/admin_m1.rs"))
+        .expect("读取 M1 路由源码");
+    assert!(
+        routes.contains("customer_owner_filter")
+            && routes.contains("stock(&query.sku_code, &view.group.data)"),
+        "客户统计与库存报表必须把数据范围传进用例，不能只判授权项"
+    );
+}
