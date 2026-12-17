@@ -14,6 +14,8 @@ use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
 use b2b_workflows::SubmitOrderWorkflow;
 
+use crate::config::Environment;
+
 /// 全局共享状态。
 ///
 /// 连接池与事务入口都不对外暴露：处理函数只能经门面（`platform` / `inventory` / `trade` /
@@ -25,6 +27,8 @@ pub struct AppState {
     pg: Option<Arc<PgAdapter>>,
     /// readiness 探针超时。
     pub db_health_timeout: Duration,
+    /// 运行环境：决定探针是否回显细节、是否强制必需配置。
+    pub environment: Environment,
     /// 事务入口：只由用例层使用，处理函数不得自行开启事务。
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
@@ -41,6 +45,7 @@ impl AppState {
         pg: Option<Arc<PgAdapter>>,
         db_health_timeout: Duration,
         shop_tz: ShopTimeZone,
+        environment: Environment,
     ) -> Self {
         let (uow, identity, platform, inventory, trade) = match pg.as_deref() {
             Some(adapter) => (
@@ -65,6 +70,7 @@ impl AppState {
         Self {
             pg,
             db_health_timeout,
+            environment,
             uow,
             clock: Arc::new(SystemClock),
             shop_tz,
@@ -78,7 +84,12 @@ impl AppState {
     /// 无数据库形态，用于本地起壳与单元测试。
     #[must_use]
     pub fn without_database() -> Self {
-        Self::new(None, Duration::from_millis(500), ShopTimeZone::default_cn())
+        Self::new(
+            None,
+            Duration::from_millis(500),
+            ShopTimeZone::default_cn(),
+            Environment::Development,
+        )
     }
 
     /// 仅限本 crate 的健康检查读取数据库适配器（不提供连接池本身）。

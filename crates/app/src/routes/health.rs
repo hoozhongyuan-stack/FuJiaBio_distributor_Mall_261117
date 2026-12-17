@@ -33,14 +33,26 @@ pub async fn live() -> impl IntoResponse {
     )
 }
 
-/// readiness：数据库连通性与 schema 版本。
+/// readiness：数据库连通性与 schema 迁移版本。
+///
+/// 生产环境（`APP_ENV=production`）不回显数据库错误细节，只回「不可用」，细节进日志。
 pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
+    let expose_detail = !state.environment.is_production();
     let checks = match state.database() {
         Some(pg) => vec![
-            pg.health_check(state.db_health_timeout).await,
-            pg.schema_check(state.db_health_timeout).await,
+            pg.health_check(state.db_health_timeout, expose_detail)
+                .await,
+            pg.schema_check(state.db_health_timeout, expose_detail)
+                .await,
         ],
-        None => vec![Check::down("database", "未注入数据库适配器")],
+        None => vec![Check::down(
+            "database",
+            if expose_detail {
+                "未注入数据库适配器"
+            } else {
+                "不可用"
+            },
+        )],
     };
 
     let readiness = Readiness::from_checks(checks);

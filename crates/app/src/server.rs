@@ -16,7 +16,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let pg = PgAdapter::connect_lazy(&config.database_url, config.db_max_connections)
         .map_err(|err| format!("数据库连接池初始化失败：{err}"))?;
 
-    let initial = pg.health_check(config.db_health_timeout).await;
+    let expose_detail = !config.environment.is_production();
+    let initial = pg
+        .health_check(config.db_health_timeout, expose_detail)
+        .await;
     if initial.status == b2b_core::CheckStatus::Down {
         tracing::warn!(
             detail = initial.detail.as_deref().unwrap_or_default(),
@@ -24,7 +27,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let state = AppState::new(Some(Arc::new(pg)), config.db_health_timeout, config.shop_tz);
+    let state = AppState::new(
+        Some(Arc::new(pg)),
+        config.db_health_timeout,
+        config.shop_tz,
+        config.environment,
+    );
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;

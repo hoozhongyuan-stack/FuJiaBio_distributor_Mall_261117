@@ -21,6 +21,23 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
     AppError::Internal(format!("数据库错误：{err}"))
 }
 
+/// 探针细节的对外口径：生产环境只给「不可用」，避免回显连接串/主机名/账号。
+fn detail(expose_detail: bool, raw: &str) -> String {
+    if expose_detail {
+        raw.to_owned()
+    } else {
+        "不可用".to_owned()
+    }
+}
+
+/// schema 迁移状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SchemaState {
+    Current { version: i64 },
+    Outdated { version: i64, expected: i64 },
+    NotRecorded,
+}
+
 /// 数据库适配器：连接池 + 探针 + 工作单元入口。
 #[derive(Debug, Clone)]
 pub struct PgAdapter {
@@ -57,34 +74,88 @@ impl PgAdapter {
     }
 
     /// readiness 探针：`SELECT 1`，带超时，不重试。
-    pub async fn health_check(&self, timeout: Duration) -> Check {
+    ///
+    /// `expose_detail = false`（生产）时只回 `不可用`，错误细节只进日志，
+    /// 避免把连接串/主机名/账号等通过探针接口暴露出去。
+    pub async fn health_check(&self, timeout: Duration, expose_detail: bool) -> Check {
         match tokio::time::timeout(timeout, sqlx::query("SELECT 1").execute(&self.pool)).await {
             Ok(Ok(_)) => Check::up("database"),
             Ok(Err(err)) => {
                 warn!(error = %err, "数据库连通性检查失败");
-                Check::down("database", err.to_string())
+                Check::down("database", detail(expose_detail, &err.to_string()))
             }
             Err(_) => {
                 warn!("数据库连通性检查超时");
-                Check::down("database", format!("check timed out after {timeout:?}"))
+                Check::down(
+                    "database",
+                    detail(expose_detail, &format!("check timed out after {timeout:?}")),
+                )
             }
         }
     }
 
-    /// readiness 探针：schema 是否已迁移（M0 验收要求「migrations 能在空库跑通」）。
-    pub async fn schema_check(&self, timeout: Duration) -> Check {
-        let query =
-            sqlx::query_scalar::<_, bool>("SELECT to_regclass('public.orders') IS NOT NULL");
+    /// readiness 探针：schema 是否已迁移到期望版本（按 `schema_migrations` 判定）。
+    pub async fn schema_check(&self, timeout: Duration, expose_detail: bool) -> Check {
+        let ok = self.schema_version_at_least(timeout).await;
 
-        match tokio::time::timeout(timeout, query.fetch_one(&self.pool)).await {
-            Ok(Ok(true)) => Check::up("schema"),
-            Ok(Ok(false)) => Check::down("schema", "0001_init.sql 尚未执行"),
-            Ok(Err(err)) => {
-                warn!(error = %err, "schema 检查失败");
-                Check::down("schema", err.to_string())
+        match ok {
+            Ok(SchemaState::Current { version }) => {
+                Check::up("schema").with_detail(format!("version={version}"))
             }
-            Err(_) => Check::down("schema", format!("check timed out after {timeout:?}")),
+            Ok(SchemaState::Outdated { version, expected }) => Check::down(
+                "schema",
+                detail(
+                    expose_detail,
+                    &format!("schema 版本 {version} 低于期望 {expected}"),
+                ),
+            ),
+            Ok(SchemaState::NotRecorded) => Check::down(
+                "schema",
+                detail(
+                    expose_detail,
+                    "schema_migrations 未登记版本（请用 b2b-migrate 执行迁移）",
+                ),
+            ),
+            Err(err) => {
+                warn!(error = %err, "schema 检查失败");
+                Check::down("schema", detail(expose_detail, &err.to_string()))
+            }
         }
+    }
+
+    /// 读取库内已登记的最高迁移版本，与 [`EXPECTED_SCHEMA_VERSION`] 比较。
+    async fn schema_version_at_least(&self, timeout: Duration) -> Result<SchemaState, sqlx::Error> {
+        use crate::migrate::EXPECTED_SCHEMA_VERSION;
+
+        let registered = async {
+            let has_table: bool =
+                sqlx::query_scalar("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
+                    .fetch_one(&self.pool)
+                    .await?;
+            if !has_table {
+                return Ok(SchemaState::NotRecorded);
+            }
+
+            let version: Option<i64> =
+                sqlx::query_scalar("SELECT max(version) FROM schema_migrations")
+                    .fetch_one(&self.pool)
+                    .await?;
+
+            Ok(match version {
+                None => SchemaState::NotRecorded,
+                Some(version) if version >= EXPECTED_SCHEMA_VERSION => {
+                    SchemaState::Current { version }
+                }
+                Some(version) => SchemaState::Outdated {
+                    version,
+                    expected: EXPECTED_SCHEMA_VERSION,
+                },
+            })
+        };
+
+        tokio::time::timeout(timeout, registered)
+            .await
+            .unwrap_or_else(|_| Err(sqlx::Error::PoolTimedOut))
     }
 
     pub async fn close(&self) {
@@ -188,10 +259,26 @@ mod tests {
             PgAdapter::connect_lazy("postgres://b2b_app@127.0.0.1:1/b2b?connect_timeout=1", 1)
                 .expect("惰性连接不应在构造时失败");
 
-        let check = adapter.health_check(Duration::from_millis(500)).await;
+        let check = adapter.health_check(Duration::from_millis(500), true).await;
 
         assert_eq!(check.name, "database");
         assert_eq!(check.status, b2b_core::CheckStatus::Down);
+    }
+
+    #[tokio::test]
+    async fn production_probe_does_not_leak_error_detail() {
+        let adapter = PgAdapter::connect_lazy(
+            "postgres://b2b_login:secret@127.0.0.1:1/b2b?connect_timeout=1",
+            1,
+        )
+        .expect("惰性连接不应在构造时失败");
+
+        let check = adapter
+            .health_check(Duration::from_millis(500), false)
+            .await;
+
+        assert_eq!(check.status, b2b_core::CheckStatus::Down);
+        assert_eq!(check.detail.as_deref(), Some("不可用"));
     }
 
     #[test]

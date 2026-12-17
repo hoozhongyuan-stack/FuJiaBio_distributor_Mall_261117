@@ -14,11 +14,27 @@ pub enum LogFormat {
     Json,
 }
 
+/// 运行环境。生产环境收紧：错误细节不外露、缺少必需配置直接启动失败。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Environment {
+    Development,
+    Production,
+}
+
+impl Environment {
+    #[must_use]
+    pub fn is_production(self) -> bool {
+        matches!(self, Self::Production)
+    }
+}
+
 /// 运行期配置。
 #[derive(Debug, Clone)]
 pub struct Config {
     /// 监听地址，默认 `0.0.0.0:8080`。
     pub bind: SocketAddr,
+    /// 运行环境（`APP_ENV`，默认 development）。
+    pub environment: Environment,
     /// 数据库连接串（含口令，只从环境注入）。
     pub database_url: String,
     /// 连接池上限，ADR-001 §5 建议交互 24。
@@ -38,6 +54,17 @@ impl Config {
                 .parse::<SocketAddr>()
                 .map_err(|err| ConfigError::Invalid("APP_BIND", err.to_string()))?,
             Err(_) => SocketAddr::from(([0, 0, 0, 0], 8080)),
+        };
+
+        let environment = match std::env::var("APP_ENV").as_deref() {
+            Ok("production") | Ok("prod") => Environment::Production,
+            Ok("development") | Ok("dev") | Err(_) => Environment::Development,
+            Ok(other) => {
+                return Err(ConfigError::Invalid(
+                    "APP_ENV",
+                    format!("只接受 production / development，收到 {other}"),
+                ));
+            }
         };
 
         let database_url = std::env::var("DATABASE_URL")
@@ -79,6 +106,7 @@ impl Config {
 
         Ok(Self {
             bind,
+            environment,
             database_url,
             db_max_connections,
             db_health_timeout: Duration::from_millis(500),
@@ -104,6 +132,7 @@ mod tests {
         // 只验证默认值构造路径，不依赖进程环境（CI 上环境变量可能已被外部设置）。
         let config = Config {
             bind: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            environment: Environment::Development,
             database_url: "postgres://b2b_app@127.0.0.1:5432/b2b".to_owned(),
             db_max_connections: 24,
             db_health_timeout: Duration::from_millis(500),

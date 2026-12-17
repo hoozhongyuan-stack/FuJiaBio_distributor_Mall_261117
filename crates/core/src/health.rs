@@ -39,6 +39,13 @@ impl Check {
             detail: Some(detail.into()),
         }
     }
+
+    /// 补充说明（例如已迁移到的 schema 版本）。仅当本条检查通过时使用。
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
 }
 
 /// readiness 聚合结果。任一检查 down 即整体 down。
