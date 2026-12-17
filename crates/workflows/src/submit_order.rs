@@ -6,12 +6,11 @@
 
 use std::sync::Arc;
 
-use b2b_core::{AppError, DocumentNo};
+use b2b_core::{AppError, DocumentNo, OrderId};
 use b2b_modules::{
     InventoryFacade, PlatformFacade, ReservationLine, SubmitOrderInput, TradeFacade,
 };
 use chrono::Utc;
-use uuid::Uuid;
 
 /// 提交订单用例。
 #[derive(Clone)]
@@ -37,7 +36,8 @@ impl SubmitOrderWorkflow {
 
     /// 执行提交订单。骨架阶段返回第一个门面的 `NOT_IMPLEMENTED`，用于守住调用顺序。
     pub async fn execute(&self, input: SubmitOrderInput) -> Result<DocumentNo, AppError> {
-        let order_id = Uuid::new_v4();
+        // 订单 id 由 trade 分配后贯穿库存预留与落单（M2 接入真实分配）。
+        let order_id = OrderId::new(0);
         let business_date = input
             .requested_date
             .unwrap_or_else(|| Utc::now().date_naive());
@@ -59,30 +59,34 @@ impl SubmitOrderWorkflow {
             .await?;
 
         // 3) 落单：状态迁移走条件更新，0 行即 409。
-        let persisted = self.trade.submit_order(&input).await?;
+        let persisted = self.trade.submit_order(order_id, &input).await?;
 
-        debug_assert_eq!(persisted, order_no.as_str());
-        DocumentNo::parse(persisted).map_err(|err| AppError::Internal(err.to_string()))
+        if persisted != order_no {
+            return Err(AppError::Internal(format!(
+                "落单返回的单号 {persisted} 与已取号 {order_no} 不一致"
+            )));
+        }
+        Ok(persisted)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use b2b_core::{Money, Quantity};
+    use b2b_core::{CustomerId, Money, Quantity, QuoteId, SkuId, WarehouseId};
 
     fn sample_input() -> SubmitOrderInput {
         SubmitOrderInput {
-            quote_id: Uuid::new_v4(),
-            customer_id: Uuid::new_v4(),
-            warehouse_id: Uuid::new_v4(),
+            quote_id: QuoteId::new(1),
+            customer_id: CustomerId::new(2),
+            warehouse_id: WarehouseId::new(3),
             acting_identity_id: None,
             idempotency_key: "idem-1".to_owned(),
             goods_amount: Money::from_cent(6000),
             payable: Money::from_cent(6000),
             requested_date: None,
             lines: vec![b2b_modules::SubmitOrderLine {
-                sku_id: Uuid::new_v4(),
+                sku_id: SkuId::new(4),
                 qty: Quantity::new(12),
             }],
         }
@@ -98,10 +102,9 @@ mod tests {
 
         let err = workflow.execute(sample_input()).await.unwrap_err();
 
-        assert_eq!(err.code(), "NOT_IMPLEMENTED");
         assert!(
-            err.to_string().contains("platform::next_document_no"),
-            "应当先取号：取号是单据创建的前置"
+            matches!(err, AppError::NotImplemented("platform::next_document_no")),
+            "应当先取号：取号是单据创建的前置，实际错误：{err:?}"
         );
     }
 }

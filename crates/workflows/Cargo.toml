@@ -11,7 +11,6 @@ publish.workspace = true
 b2b-core.workspace = true
 b2b-modules.workspace = true
 chrono.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

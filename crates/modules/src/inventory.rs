@@ -5,13 +5,12 @@
 //! - 释放锁定必须走统一释放流程，禁止直接改库存数量；
 //! - `stock_movements` 只追加（运行账号无 UPDATE/DELETE 权限），`(kind, ref_type, ref_id)` 唯一兜底重复回补。
 
-use b2b_core::{AppError, Quantity};
-use uuid::Uuid;
+use b2b_core::{AppError, OrderId, Quantity, SkuId, WarehouseId};
 
 /// 一条预留行。
 #[derive(Debug, Clone)]
 pub struct ReservationLine {
-    pub sku_id: Uuid,
+    pub sku_id: SkuId,
     pub qty: Quantity,
 }
 
@@ -28,20 +27,20 @@ impl InventoryFacade {
     /// 整单锁定：任一行不足则整单失败（返回缺口明细，对应 `STOCK_INSUFFICIENT`）。
     pub async fn reserve(
         &self,
-        _order_id: Uuid,
-        _warehouse_id: Uuid,
+        _order_id: OrderId,
+        _warehouse_id: WarehouseId,
         _lines: &[ReservationLine],
     ) -> Result<(), AppError> {
         Err(AppError::NotImplemented("inventory::reserve"))
     }
 
     /// 释放锁定（取消/关单/换仓转出），必须与券释放同事务。
-    pub async fn release(&self, _order_id: Uuid) -> Result<(), AppError> {
+    pub async fn release(&self, _order_id: OrderId) -> Result<(), AppError> {
         Err(AppError::NotImplemented("inventory::release"))
     }
 
     /// 确认出库：锁定转消耗、扣减 `on_hand` 并追加 `consume` 流水。
-    pub async fn consume(&self, _order_id: Uuid) -> Result<(), AppError> {
+    pub async fn consume(&self, _order_id: OrderId) -> Result<(), AppError> {
         Err(AppError::NotImplemented("inventory::consume"))
     }
 }

@@ -1,11 +1,114 @@
-//! 单据/档案编号。
+//! 标识与单据编号。
 //!
-//! 形态：`<前缀 2 位大写><业务日期 YYYYMMDD><流水>`，流水默认 4 位，
-//! 超过 9999 自然扩展为 5 位，不截断、不回绕（`design/state-machines.md` 与 0001_init.sql
-//! 中 `next_document_no` 的既定行为）。取号本身由 `platform` 模块经数据库函数完成，
-//! 本类型只负责格式校验与承载。
+//! 两类东西放这里：
+//!
+//! 1. **主键标识**：数据库主键一律 `bigint`（`GENERATED ALWAYS AS IDENTITY`），
+//!    因此代码里用 `i64` newtype 承载，禁止用 `Uuid` 表示业务实体 id
+//!    （`uuid` 只用于 `request_id`）。newtype 只做类型区分，不做 IO 与校验。
+//! 2. **单据编号** [`DocumentNo`]：`<前缀 2 位大写><业务日期 YYYYMMDD><流水>`，
+//!    流水默认 4 位，超过 9999 自然扩展为 5 位，不截断、不回绕
+//!    （`design/state-machines.md` 与 0001_init.sql 中 `next_document_no` 的既定行为）。
 
 use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+/// 主键标识 newtype：`i64` 一一对应数据库 `bigint`。
+///
+/// 只做类型区分（防止 `OrderId` 与 `SkuId` 混用），不带 IO、不做合法性校验；
+/// 合法性由数据库主键约束与写入主权模块保证。
+macro_rules! id_type {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(
+            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+        )]
+        #[serde(transparent)]
+        pub struct $name(i64);
+
+        impl $name {
+            #[must_use]
+            pub const fn new(value: i64) -> Self {
+                Self(value)
+            }
+
+            #[must_use]
+            pub const fn get(self) -> i64 {
+                self.0
+            }
+        }
+
+        impl From<i64> for $name {
+            fn from(value: i64) -> Self {
+                Self(value)
+            }
+        }
+
+        impl From<$name> for i64 {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+    };
+}
+
+id_type!(
+    /// 账号 id（`users.id`）。一个账号可挂多个身份。
+    UserId
+);
+id_type!(
+    /// 身份 id（`identities.id`）。权限、版本、单据归属都按身份维度。
+    IdentityId
+);
+id_type!(
+    /// 会话 id（`sessions.id`）。
+    SessionId
+);
+id_type!(
+    /// 客户档案 id（`customers.id`）。
+    CustomerId
+);
+id_type!(
+    /// 商品 id（`products.id`）。
+    ProductId
+);
+id_type!(
+    /// SKU id（`skus.id`）。
+    SkuId
+);
+id_type!(
+    /// 销售单位 id（`sku_units.id`）。
+    SkuUnitId
+);
+id_type!(
+    /// 仓库 id（`warehouses.id`）。
+    WarehouseId
+);
+id_type!(
+    /// 报价 id（`quotes.id`）。
+    QuoteId
+);
+id_type!(
+    /// 订单 id（`orders.id`）。库存预留与状态流水都以它为外键。
+    OrderId
+);
+id_type!(
+    /// 订单行 id（`order_items.id`）。
+    OrderItemId
+);
+id_type!(
+    /// 配送任务 id（`delivery_tasks.id`）。
+    DeliveryTaskId
+);
+id_type!(
+    /// 自增事件 id（`outbox_events.id`）。
+    OutboxEventId
+);
 
 /// 已校验格式的单据编号。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -82,6 +185,19 @@ pub enum InvalidDocumentNo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_round_trip_as_i64_and_serialize_as_number() {
+        let order_id = OrderId::new(42);
+
+        assert_eq!(order_id.get(), 42);
+        assert_eq!(i64::from(order_id), 42);
+        assert_eq!(OrderId::from(42), order_id);
+        assert_eq!(order_id.to_string(), "42");
+        // 契约为 integer(int64)，JSON 里必须是数字而不是字符串或对象。
+        assert_eq!(serde_json::to_string(&order_id).unwrap(), "42");
+        assert_eq!(serde_json::from_str::<OrderId>("42").unwrap(), order_id);
+    }
 
     #[test]
     fn accepts_four_and_five_digit_serials() {

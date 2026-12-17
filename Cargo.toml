@@ -30,7 +30,6 @@ sqlx = { version = "0.8.6", default-features = false, features = [
     "postgres",
     "chrono",
     "rust_decimal",
-    "uuid",
     "json",
 ] }
 thiserror = "2"
@@ -39,7 +38,6 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace", "request-id", "timeout"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
-uuid = { version = "1", features = ["v4", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

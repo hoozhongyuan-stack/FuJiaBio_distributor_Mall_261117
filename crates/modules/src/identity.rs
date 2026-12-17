@@ -2,31 +2,72 @@
 //!
 //! 依据 ADR-003：会话校验 = 进程内缓存（TTL 30s）+ 每请求读 `principal_auth_version`；
 //! 权限变更必须同事务 bump `auth_version`，漏 bump 视为缺陷。
+//!
+//! 身份类型只有四种（与 `migrations/0001_init.sql` 的 `identities.kind` CHECK、
+//! `contracts/openapi.yaml` 的 `Session.identities[].kind` 三处必须一致）：
+//! 仓库、财务、运营、客服等后台岗位一律归 [`IdentityKind::Staff`]，差别只由
+//! `permission_groups` 的四维数据范围表达，不新增身份类型——避免「一类岗位一个枚举」
+//! 导致权限判断散落各处。
 
-use b2b_core::AppError;
+use b2b_core::{AppError, IdentityId, SessionId, UserId};
 use chrono::{DateTime, Utc};
-use uuid::Uuid;
 
-/// 身份类型。同一账号可有多个身份，权限与版本按身份维度独立（ADR-003 D7）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 身份类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdentityKind {
+    /// 客户（采购方）：小程序自购或业务员代客。
     Customer,
+    /// 业务员：归属客户、代客下单、业绩归属。
     Salesperson,
-    Deliveryman,
-    Warehouse,
-    Finance,
-    Admin,
+    /// 配送员：抢单/派单、签收、代收交款。
+    Courier,
+    /// 后台员工：仓库、财务、运营、管理员统一归此类，能力由权限组决定。
+    Staff,
+}
+
+impl IdentityKind {
+    /// 全部取值，供契约/迁移一致性测试遍历。
+    pub const ALL: [Self; 4] = [
+        Self::Customer,
+        Self::Salesperson,
+        Self::Courier,
+        Self::Staff,
+    ];
+
+    /// 落库与对外 JSON 使用的稳定字面量（不得随意改名，前后端与库约束都依赖它）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Customer => "customer",
+            Self::Salesperson => "salesperson",
+            Self::Courier => "courier",
+            Self::Staff => "staff",
+        }
+    }
+
+    /// 由库/契约字面量解析。未收敛的旧类型（如 `warehouse`）一律视为非法，防止回潮。
+    #[must_use]
+    pub fn from_literal(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == raw)
+    }
+}
+
+impl std::fmt::Display for IdentityKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// 会话快照：缓存内容的形态，权限判定必须配 `auth_version` 使用。
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
-    pub session_id: Uuid,
-    pub user_id: Uuid,
-    pub identity_id: Uuid,
+    pub session_id: SessionId,
+    pub user_id: UserId,
+    pub identity_id: IdentityId,
     pub identity_kind: IdentityKind,
     /// 身份编号，如 `KH000001`（客户）、`YW000001`（业务员）。
     pub identity_code: String,
+    /// 读取时的授权版本；与 `principal_auth_version.auth_version` 不一致即会话失效（ADR-003）。
     pub auth_version: i64,
     pub expires_at: DateTime<Utc>,
 }
@@ -47,12 +88,12 @@ impl IdentityFacade {
     }
 
     /// 读取身份当前授权版本，用于每请求失效校验。
-    pub async fn auth_version(&self, _identity_id: Uuid) -> Result<i64, AppError> {
+    pub async fn auth_version(&self, _identity_id: IdentityId) -> Result<i64, AppError> {
         Err(AppError::NotImplemented("identity::auth_version"))
     }
 
     /// 权限变更同事务调用：版本 +1 并广播失效通知。
-    pub async fn bump_auth_version(&self, _identity_id: Uuid) -> Result<i64, AppError> {
+    pub async fn bump_auth_version(&self, _identity_id: IdentityId) -> Result<i64, AppError> {
         Err(AppError::NotImplemented("identity::bump_auth_version"))
     }
 }
@@ -67,6 +108,25 @@ mod tests {
             .load_session("token")
             .await
             .unwrap_err();
-        assert_eq!(err.code(), "NOT_IMPLEMENTED");
+        assert!(matches!(
+            err,
+            AppError::NotImplemented("identity::load_session")
+        ));
+    }
+
+    #[test]
+    fn kind_literals_are_stable_and_closed() {
+        assert_eq!(
+            IdentityKind::ALL.map(IdentityKind::as_str),
+            ["customer", "salesperson", "courier", "staff"]
+        );
+        assert_eq!(
+            IdentityKind::from_literal("courier"),
+            Some(IdentityKind::Courier)
+        );
+        // 旧枚举值必须解析失败：仓库/财务/管理已收敛到 staff + 权限组。
+        for legacy in ["warehouse", "finance", "admin", "deliveryman"] {
+            assert_eq!(IdentityKind::from_literal(legacy), None);
+        }
     }
 }

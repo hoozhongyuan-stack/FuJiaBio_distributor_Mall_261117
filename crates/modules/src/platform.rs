@@ -5,7 +5,6 @@
 
 use b2b_core::{AppError, DocumentNo};
 use chrono::NaiveDate;
-use uuid::Uuid;
 
 /// platform 门面。
 #[derive(Debug, Clone, Default)]
@@ -27,20 +26,23 @@ impl PlatformFacade {
     }
 
     /// 幂等键占位：同键同摘要返回首次结果，同键不同摘要 → 409 `IDEMPOTENCY_KEY_REUSED`。
+    /// 返回值为该幂等记录的 id（`idempotency_keys.id`，bigint）。
     pub async fn remember_idempotency(
         &self,
         _key: &str,
         _request_digest: &str,
-    ) -> Result<Uuid, AppError> {
+    ) -> Result<i64, AppError> {
         Err(AppError::NotImplemented("platform::remember_idempotency"))
     }
 
     /// 审计只追加（`audit_logs` 对运行账号只授予 INSERT/SELECT）。
+    ///
+    /// `object_id` 是跨表多态引用（订单/退款单/券批次…），因此用裸 `i64` 而非具体 newtype。
     pub async fn append_audit(
         &self,
         _action: &str,
         _object_type: &str,
-        _object_id: Option<Uuid>,
+        _object_id: Option<i64>,
     ) -> Result<(), AppError> {
         Err(AppError::NotImplemented("platform::append_audit"))
     }
