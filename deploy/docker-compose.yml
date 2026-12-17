@@ -1,0 +1,112 @@
+# 说明：本文件为工程骨架的部署样例，不是生产配置。
+# 密钥一律来自同目录 `.env`（已被 .gitignore 忽略），仓库内只保留 `.env.example` 占位。
+
+name: b2b
+
+services:
+  postgres:
+    # 固定小版本 tag，避免 latest/大版本漂移（S9）
+    image: postgres:18.0-bookworm
+    # 参数基线见 ADR-001 §5；生产值随主机规格调整，此处只对齐可确定项。
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - work_mem=8MB
+      - -c
+      - deadlock_timeout=100ms
+      - -c
+      - log_lock_waits=on
+      - -c
+      - max_wal_size=8GB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - lc_messages=C
+      # 显式声明持久性档位（ADR-002 D8）：普通事务 off，资金类事务在事务内 SET LOCAL 抬回 on
+      - -c
+      - synchronous_commit=off
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # 两个登录角色的口令：只用于 10_bootstrap_roles.sh 的 ALTER ROLE，不入库、不入仓
+      B2B_LOGIN_PASSWORD: ${B2B_LOGIN_PASSWORD}
+      B2B_MIGRATOR_PASSWORD: ${B2B_MIGRATOR_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # initdb 只做角色引导（口令注入），不建任何业务表：
+      # 建表唯一路径是下面的 migrate 服务，避免「initdb + migrate」双路径。
+      - ./postgres/10_bootstrap_roles.sh:/docker-entrypoint-initdb.d/10_bootstrap_roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 一次性迁移：建表 + 登记 schema_migrations。app 必须等它成功退出后才启动。
+  migrate:
+    image: b2b/app:0.1.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["/usr/local/bin/b2b-migrate"]
+    environment:
+      # 迁移用 b2b_migrator（SET ROLE 后建对象），不是应用账号
+      DATABASE_URL: postgres://b2b_migrator:${B2B_MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MIGRATIONS_DIR: /opt/b2b/migrations
+      RUST_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # 迁移要么成功退出，要么让编排如实失败；不自动重启（重启解决不了校验和/语法问题）
+    restart: "no"
+
+  app:
+    image: b2b/app:0.1.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      APP_BIND: 0.0.0.0:8080
+      APP_ENV: production
+      SHOP_TZ_OFFSET_MINUTES: 480
+      # 应用只用最小权限登录角色 b2b_login（仅被授予 b2b_app），不得用 POSTGRES_USER
+      DATABASE_URL: postgres://b2b_login:${B2B_LOGIN_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DB_MAX_CONNECTIONS: 24
+      LOG_FORMAT: json
+      RUST_LOG: info
+      # 附件（回单照片、售后凭证）落本地卷，容器重建不丢
+      FILE_STORAGE_DIR: /var/lib/b2b/attachments
+    volumes:
+      - attachments:/var/lib/b2b/attachments
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # 等迁移成功结束再起服务：未迁移的库不应接流量
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # liveness 只看进程；readiness 由编排/监控单独探测 /health/ready。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/live || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: deploy/nginx.Dockerfile
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  # 附件卷：打印回单、售后凭证等文件，独立于容器与数据库卷（S10）
+  attachments:

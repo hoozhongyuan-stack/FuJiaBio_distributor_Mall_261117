@@ -1,0 +1,5 @@
+[toolchain]
+# 与部署镜像一致：deploy/Dockerfile 的 FROM rust:1.85.0-slim-bookworm
+channel = "1.85.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

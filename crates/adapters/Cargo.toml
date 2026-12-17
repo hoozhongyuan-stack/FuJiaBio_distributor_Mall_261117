@@ -1,0 +1,22 @@
+[package]
+name = "b2b-adapters"
+description = "适配器层：PostgreSQL 连接池、事务基元等外部依赖实现"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+b2b-core.workspace = true
+b2b-modules.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

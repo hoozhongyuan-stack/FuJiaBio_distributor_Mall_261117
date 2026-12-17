@@ -1,0 +1,377 @@
+//! platform 模块：单号、幂等键、outbox、审计、限频计数、系统配置。
+//!
+//! M0 的「能取号、能审计、能幂等」由本模块承担写入主权；其他模块不得自行拼接单号
+//! 或直接写 `audit_logs` / `idempotency_keys` / `outbox_events`
+//! （见 `AGENTS.md` 流水只追加与幂等三原则）。
+//!
+//! 取号端口 [`DocumentSequenceRepository`] 由 `b2b-adapters` 用
+//! `next_document_no()` 数据库函数实现；门面只负责把事务句柄透传下去。
+//!
+//! 限频计数是唯一**不走调用方事务**的端口（ADR-002 P1/D3：限流判定必须单独提交，
+//! 与业务事务共用会把吞吐打到 373 TPS）。适配器自己开连接、自己提交。
+
+use std::sync::Arc;
+
+use b2b_core::{
+    AppError, BoxFuture, DocumentNo, IdentityId, OutboxEventId, TransactionHandle, UserId,
+};
+use chrono::NaiveDate;
+use serde_json::Value;
+
+/// 取号仓库端口（写入主权在 platform）。
+///
+/// 必须与单据创建同事务：`tx` 由用例层传入，本端口不得自行开启事务。
+pub trait DocumentSequenceRepository: Send + Sync + std::fmt::Debug {
+    /// 取号：`<prefix><YYYYMMDD><serial>`，流水超过 9999 自然扩位（C23）。
+    fn next_document_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        prefix: &'a str,
+        business_date: NaiveDate,
+    ) -> BoxFuture<'a, Result<DocumentNo, AppError>>;
+}
+
+/// 审计结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditResult {
+    Ok,
+    Failed,
+}
+
+impl AuditResult {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// 一条审计记录（只追加，不更新、不删除）。
+///
+/// `object_id` 是跨表多态引用（订单/退款单/券批次/权限组…），因此用裸 `i64`。
+#[derive(Debug, Clone)]
+pub struct AuditEntry {
+    pub actor_user_id: Option<UserId>,
+    /// 操作者身份描述，如 `staff:SP000001`；不记录凭据。
+    pub actor_identity: Option<String>,
+    pub action: String,
+    pub object_type: String,
+    pub object_id: Option<i64>,
+    pub before_data: Option<Value>,
+    pub after_data: Option<Value>,
+    pub result: AuditResult,
+    pub request_id: Option<String>,
+}
+
+impl AuditEntry {
+    /// 成功审计的最小构造：动作 + 对象 + 操作者。
+    #[must_use]
+    pub fn ok(
+        action: impl Into<String>,
+        object_type: impl Into<String>,
+        object_id: Option<i64>,
+    ) -> Self {
+        Self {
+            actor_user_id: None,
+            actor_identity: None,
+            action: action.into(),
+            object_type: object_type.into(),
+            object_id,
+            before_data: None,
+            after_data: None,
+            result: AuditResult::Ok,
+            request_id: None,
+        }
+    }
+}
+
+/// 审计仓库端口。
+pub trait AuditRepository: Send + Sync + std::fmt::Debug {
+    /// 追加一条审计（库层已对运行账号收回 UPDATE/DELETE）。
+    fn append<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        entry: &'a AuditEntry,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+}
+
+/// 幂等键占位结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdempotencyOutcome {
+    /// 首次使用：已占位，调用方继续执行，成功后必须回填响应。
+    Proceed,
+    /// 同键同参：直接返回首次结果（不再执行业务）。
+    Replay {
+        response_code: i32,
+        response_body: Value,
+    },
+    /// 同键不同参：409 `IDEMPOTENCY_KEY_REUSED`。
+    Conflict,
+}
+
+/// 幂等仓库端口（`idempotency_keys` 的唯一写入口）。
+///
+/// 幂等键按操作者隔离：唯一键是 `(scope, key, actor_identity_id)`，
+/// 不同身份用同一个 key 互不影响，也不会读到对方的响应（评审 N2）。
+pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
+    /// 占位：同键同摘要且未过期 → `Replay`；同键不同摘要 → `Conflict`；否则 `Proceed`。
+    /// 过期行在占位前按 `(scope, key, actor)` 就地清理。
+    fn claim<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+    ) -> BoxFuture<'a, Result<IdempotencyOutcome, AppError>>;
+
+    /// 回填首次结果。只有占位成功的那次请求可以回填。
+    fn save_response<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        response_code: i32,
+        response_body: &'a Value,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+}
+
+/// 待投递事件（写入侧）。
+#[derive(Debug, Clone)]
+pub struct NewOutboxEvent<'a> {
+    pub event_type: &'a str,
+    pub aggregate_type: &'a str,
+    pub aggregate_id: i64,
+    pub payload: Value,
+    /// 异步级幂等键：同一事件重复入队只会落一条。
+    pub dedupe_key: Option<&'a str>,
+}
+
+/// 已认领的事件（消费侧）。
+#[derive(Debug, Clone)]
+pub struct OutboxEvent {
+    pub id: OutboxEventId,
+    pub event_type: String,
+    pub aggregate_type: String,
+    pub aggregate_id: i64,
+    pub payload: Value,
+    pub attempts: i32,
+}
+
+/// outbox 仓库端口。
+pub trait OutboxRepository: Send + Sync + std::fmt::Debug {
+    /// 入队。`dedupe_key` 冲突时返回 `None`（事件已存在，不重复写）。
+    fn enqueue<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        event: NewOutboxEvent<'a>,
+    ) -> BoxFuture<'a, Result<Option<OutboxEventId>, AppError>>;
+
+    /// 租约认领：只取到期的 `pending` 与租约超时的 `processing`，并置为 `processing`。
+    ///
+    /// 认领必须单独提交，之后的处理在事务外进行（事务内不发任何外部 IO）。
+    fn claim_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
+        limit: i64,
+        lease_seconds: i64,
+    ) -> BoxFuture<'a, Result<Vec<OutboxEvent>, AppError>>;
+
+    /// 标记完成。只有仍持有租约的消费者能改（`lease_owner` 不符即失败）。
+    fn mark_done<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
+        id: OutboxEventId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 标记失败：退避后再试，超过上限置 `failed`。同样校验 `lease_owner`。
+    fn mark_failed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
+        id: OutboxEventId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+}
+
+/// 限频判定结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimitOutcome {
+    pub allowed: bool,
+    /// 当前窗口内已记录的次数（含本次）。
+    pub hits: i32,
+    /// 距窗口结束的秒数，用于 429 的 `Retry-After`。
+    pub retry_after_seconds: u64,
+}
+
+/// 限频计数端口。**自己提交事务**（ADR-002 D3），只做计数，不认识业务。
+pub trait RateLimitRepository: Send + Sync + std::fmt::Debug {
+    /// 固定窗口计数：窗口按 `window_seconds` 对齐到 Unix 时间轴。
+    /// 超过 `limit` 时返回 `allowed = false`，但仍计数（用于监控）。
+    fn hit_fixed_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+        window_seconds: u64,
+        limit: i32,
+    ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>>;
+}
+
+/// platform 门面。
+#[derive(Debug, Clone)]
+pub struct PlatformFacade {
+    sequence: Arc<dyn DocumentSequenceRepository>,
+    audit: Arc<dyn AuditRepository>,
+    idempotency: Arc<dyn IdempotencyRepository>,
+    outbox: Arc<dyn OutboxRepository>,
+    rate_limit: Arc<dyn RateLimitRepository>,
+}
+
+impl PlatformFacade {
+    #[must_use]
+    pub fn new(
+        sequence: Arc<dyn DocumentSequenceRepository>,
+        audit: Arc<dyn AuditRepository>,
+        idempotency: Arc<dyn IdempotencyRepository>,
+        outbox: Arc<dyn OutboxRepository>,
+        rate_limit: Arc<dyn RateLimitRepository>,
+    ) -> Self {
+        Self {
+            sequence,
+            audit,
+            idempotency,
+            outbox,
+            rate_limit,
+        }
+    }
+
+    /// 取号。必须与单据创建同事务，取号失败不回收复用（C23）。
+    pub async fn next_document_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        prefix: &str,
+        business_date: NaiveDate,
+    ) -> Result<DocumentNo, AppError> {
+        self.sequence
+            .next_document_no(tx, prefix, business_date)
+            .await
+    }
+
+    /// 请求级幂等占位：同键同参重放首次结果，同键不同参 409。
+    pub async fn claim_idempotency(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        request_hash: &str,
+    ) -> Result<IdempotencyOutcome, AppError> {
+        self.idempotency
+            .claim(tx, actor, scope, key, request_hash)
+            .await
+    }
+
+    /// 回填首次结果（与业务写入同事务）。
+    pub async fn save_idempotent_response(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        response_code: i32,
+        response_body: &Value,
+    ) -> Result<(), AppError> {
+        self.idempotency
+            .save_response(tx, actor, scope, key, response_code, response_body)
+            .await
+    }
+
+    /// 审计只追加（`audit_logs` 对运行账号只授予 INSERT/SELECT）。
+    pub async fn append_audit(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        entry: &AuditEntry,
+    ) -> Result<(), AppError> {
+        self.audit.append(tx, entry).await
+    }
+
+    /// 写入 outbox 事件（与业务写入同事务；事务内不发外部 IO）。
+    pub async fn enqueue_event(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        event: NewOutboxEvent<'_>,
+    ) -> Result<Option<OutboxEventId>, AppError> {
+        self.outbox.enqueue(tx, event).await
+    }
+
+    /// 认领一批待投递事件（单独提交，之后在事务外处理）。
+    pub async fn claim_events(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        owner: &str,
+        limit: i64,
+        lease_seconds: i64,
+    ) -> Result<Vec<OutboxEvent>, AppError> {
+        self.outbox
+            .claim_batch(tx, owner, limit, lease_seconds)
+            .await
+    }
+
+    /// 标记事件完成（校验租约归属）。
+    pub async fn mark_event_done(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        owner: &str,
+        id: OutboxEventId,
+    ) -> Result<(), AppError> {
+        self.outbox.mark_done(tx, owner, id).await
+    }
+
+    /// 标记事件失败（含退避与上限，校验租约归属）。
+    pub async fn mark_event_failed(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        owner: &str,
+        id: OutboxEventId,
+    ) -> Result<(), AppError> {
+        self.outbox.mark_failed(tx, owner, id).await
+    }
+
+    /// 限频计数（ADR-002 D2：低频写动作固定窗口 60s）。
+    pub async fn hit_rate_limit(
+        &self,
+        subject: &str,
+        action: &str,
+        window_seconds: u64,
+        limit: i32,
+    ) -> Result<RateLimitOutcome, AppError> {
+        self.rate_limit
+            .hit_fixed_window(subject, action, window_seconds, limit)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audit_entry_defaults_to_success_and_has_no_credentials() {
+        let entry = AuditEntry::ok("price.change", "customer_price", Some(9));
+
+        assert_eq!(entry.result.as_str(), "ok");
+        assert_eq!(entry.action, "price.change");
+        assert!(entry.before_data.is_none());
+        assert!(entry.request_id.is_none());
+    }
+
+    #[test]
+    fn idempotency_outcome_is_comparable() {
+        assert_eq!(IdempotencyOutcome::Proceed, IdempotencyOutcome::Proceed);
+        assert_ne!(IdempotencyOutcome::Conflict, IdempotencyOutcome::Proceed);
+    }
+}

@@ -1,0 +1,39 @@
+# 构建产物
+/target
+**/*.rs.bk
+
+# 前端依赖与产物
+node_modules/
+dist/
+*.local
+
+# 部署密钥（只提交 .env.example）
+deploy/.env
+.env
+# 环境变体：本地/预发/生产都可能带真实口令，一律不入库
+.env.*
+!.env.example
+deploy/.env.*
+!deploy/.env.example
+
+# 证书与私钥（支付证书、TLS 证书、小程序密钥）
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+certificates/
+secrets/
+
+# 附件与上传文件（运行时数据，不入库）
+attachments/
+uploads/
+
+# 编辑器与系统文件
+.DS_Store
+.idea/
+.vscode/
+*.log

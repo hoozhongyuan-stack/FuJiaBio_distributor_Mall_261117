@@ -1,0 +1,169 @@
+//! HTTP 错误渲染：把 [`AppError`] 转成统一响应体。
+//!
+//! 响应形态（与 `contracts/openapi.yaml` 的 `Error` 一致）：
+//!
+//! ```json
+//! {"code":"STATE_CONFLICT","message":"...","request_id":"...",
+//!  "current_status":"pending_payment","allowed_actions":["cancel"],
+//!  "details":[{"field":"qty","reason":"库存不足"}]}
+//! ```
+//!
+//! - `request_id` 恒在；
+//! - 409 的 `current_status` / `allowed_actions` **平铺顶层**，不放 `details`；
+//! - `details` 只放数组（当前只有 422 使用）；
+//! - 内部错误统一 `INTERNAL`，细节只进日志；`NOT_IMPLEMENTED` 不出现在对外响应里。
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use b2b_core::{AppError, FieldError};
+use serde::Serialize;
+use tracing::error;
+
+use crate::request_id;
+
+/// HTTP 层错误包装（因孤儿规则不能直接为 `AppError` 实现 `IntoResponse`）。
+#[derive(Debug)]
+pub struct ApiError(pub AppError);
+
+#[derive(Debug, Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: String,
+    request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_actions: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Vec<FieldError>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_seconds: Option<u64>,
+}
+
+impl From<AppError> for ApiError {
+    fn from(err: AppError) -> Self {
+        Self(err)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status =
+            StatusCode::from_u16(self.0.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+
+        // 内部细节只进日志，不回给客户端；占位实现也要留痕，便于定位未接线的门面。
+        let message = match &self.0 {
+            AppError::Internal(_) => {
+                error!(
+                    error = self.0.internal_detail().unwrap_or_default(),
+                    "未处理的服务端错误"
+                );
+                "服务器内部错误".to_owned()
+            }
+            AppError::NotImplemented(target) => {
+                error!(feature = %target, "门面尚未实现，按内部错误对外呈现");
+                "服务器内部错误".to_owned()
+            }
+            other => other.to_string(),
+        };
+
+        let (current_status, allowed_actions) = match self.0.conflict() {
+            Some((current_status, allowed_actions)) => (
+                Some(current_status.to_owned()),
+                Some(allowed_actions.to_vec()),
+            ),
+            None => (None, None),
+        };
+
+        let body = ErrorBody {
+            code: self.0.code(),
+            message,
+            request_id: request_id::current_or_unknown(),
+            current_status,
+            allowed_actions,
+            details: self.0.field_errors().map(<[FieldError]>::to_vec),
+            retry_after_seconds: self.0.retry_after_seconds(),
+        };
+
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = self.0.retry_after_seconds() {
+            // ADR-002 D6：429 必须带 Retry-After，客户端按它退避，不重试风暴。
+            if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+        }
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    async fn render(err: AppError) -> (StatusCode, serde_json::Value) {
+        let response = ApiError(err).into_response();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn state_conflict_is_flattened_and_carries_request_id() {
+        let (status, body) = render(AppError::StateConflict {
+            current_status: "pending_payment".to_owned(),
+            allowed_actions: vec!["cancel".to_owned(), "pay".to_owned()],
+        })
+        .await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "STATE_CONFLICT");
+        assert_eq!(body["current_status"], "pending_payment");
+        assert_eq!(body["allowed_actions"][1], "pay");
+        // 平铺顶层：不得再塞进 details
+        assert!(body.get("details").is_none(), "409 不应带 details");
+        assert!(body.get("request_id").is_some_and(|id| id.is_string()));
+    }
+
+    #[tokio::test]
+    async fn validation_details_is_an_array() {
+        let (status, body) = render(AppError::Validation(vec![FieldError::new(
+            "qty",
+            "库存不足",
+        )]))
+        .await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "VALIDATION_FAILED");
+        assert_eq!(body["details"][0]["field"], "qty");
+        assert!(body["details"].is_array(), "details 只放数组");
+        assert!(body.get("current_status").is_none());
+    }
+
+    #[tokio::test]
+    async fn not_implemented_never_reaches_the_client() {
+        let (status, body) = render(AppError::NotImplemented("inventory::reserve")).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], "INTERNAL");
+        assert_eq!(body["message"], "服务器内部错误");
+        let raw = body.to_string();
+        assert!(
+            !raw.contains("NOT_IMPLEMENTED") && !raw.contains("inventory::reserve"),
+            "占位标记与门面名不得出现在对外响应：{raw}"
+        );
+    }
+
+    #[tokio::test]
+    async fn internal_detail_is_hidden() {
+        let (_, body) = render(AppError::Internal(
+            "connection refused: postgres://b2b_app:secret@db/b2b".to_owned(),
+        ))
+        .await;
+
+        let raw = body.to_string();
+        assert_eq!(body["code"], "INTERNAL");
+        assert!(!raw.contains("secret"), "内部细节不得回显：{raw}");
+    }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "b2b-app"
+description = "HTTP 入口：配置注入、路由、健康检查、结构化日志与优雅停机"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "b2b-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "b2b-migrate"
+path = "src/bin/migrate.rs"
+
+[dependencies]
+axum.workspace = true
+b2b-adapters.workspace = true
+b2b-core.workspace = true
+b2b-modules.workspace = true
+b2b-workflows.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+sqlx.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

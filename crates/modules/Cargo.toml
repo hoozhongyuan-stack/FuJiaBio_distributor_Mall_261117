@@ -1,0 +1,20 @@
+[package]
+name = "b2b-modules"
+description = "业务模块层：每个模块只有一处写入主权，对外只暴露门面（不含 SQL 与 HTTP）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+b2b-core.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

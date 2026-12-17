@@ -1,0 +1,104 @@
+# AGENTS.md · 工程纪律
+
+本文件约束所有进入本仓库的代码。业务规则以 `migrations/`、`contracts/openapi.yaml`
+与设计要求为准；本文件只写「怎么改代码不算违规」。
+
+## 1. 分层与依赖方向
+
+```text
+app（HTTP/配置/装配）
+  └─ workflows（用例编排，只串门面）
+       └─ modules（业务模块门面 + 写入主权）
+            └─ core（错误码、金额、单号、状态机基元，无 IO）
+adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
+```
+
+- 依赖只能向内：`core ← modules ← workflows ← app`。禁止反向引用与循环依赖。
+- `modules` 与 `workflows` 不得直接 `use sqlx`；数据库访问只出现在 `adapters`。
+- `core` 保持 HTTP 无关（不 `use axum`），响应体渲染在 `app`。
+
+## 2. 硬性规则
+
+| # | 规则 | 违反后果 |
+|---|---|---|
+| R1 | **HTTP 层不得直接写库存表**。handler 内不得出现 `stock_balances` / `stock_movements` / `reservations` 的 SQL，改库存只能调 `InventoryFacade`。 | 库存与单据脱钩，出现「货没扣、单已出」的假账 |
+| R2 | **跨模块调用只走门面**。不得引用其他模块的表、内部结构体或私有函数；需要新能力先在对方模块加门面方法。 | 写入主权被打散，后续无法定位唯一写入口 |
+| R3 | **确定性锁序**。既有约定：券 → 批次 → 实例（撤回批次）；订单 → 预留 → 库存行（出库扣减）；单任务单行（抢单/转单）。任何新增多行锁必须按同一顺序获取，并在本文件登记。 | 死锁概率随并发上升，且难以复现 |
+| R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
+| R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
+| R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
+| R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要，且唯一键是 `(scope, key, actor_identity_id)`——**按操作者隔离**，跨用户复用同 key 不得重放他人响应；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减；跨用户拿到别人的单号/响应 |
+| R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |
+| R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。 | 凭据泄露 |
+| R10 | **契约先行**。新增或变更端点先改 `contracts/openapi.yaml`，再改实现；两端类型以契约为来源，不得各写一套。 | 前后端字段漂移，联调返工 |
+| R11 | **会话与授权失效同源**。会话校验必须每请求比对 `principal_auth_version`；停用身份、撤销会话、改权限都必须**同事务 bump**（或等价撤销），漏 bump 视为缺陷。401 只表示「未登录/旧会话失效」，停用身份返回 403 `IDENTITY_DISABLED`。 | 停用/改权后旧会话仍可操作，越权窗口不可控 |
+| R12 | **四类入口分别校验**。列表、详情、导出、附件必须各自做身份 + 数据范围判定；导出是独立授权项（`export.execute`），未授权时后端返回 403，不得只靠前端隐藏按钮；成本字段要 **`can_view_cost` 列与 `cost.view` 授权项同时满足**才返回（缺一不可）。 | 越权导出、成本泄露，前端隐藏不能算权限 |
+
+**限频口径（M0，评审 N1 选定方案 b）**：登录限频只按账号维度（`login:<登录名>`，60s 内 10 次）。
+来源 IP 维度未接线——`X-Forwarded-For` 还没有可信注入点，因此不保留伪造 `source_ip` 的死代码；
+等网关注入可信 XFF 后再加 `ip:<addr>` 计数，并补「只信网关注入」的开关与测试。
+
+## 3. 提交前检查项
+
+在仓库根执行（全部通过才算完成）：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+```
+
+**检查命令不接管道**（不要 `| grep`、`| tail` 后只看片段）：彩色输出会让过滤条件漏掉
+`error[...]` 行，管道还会吞掉真实退出码，必须直接看命令自身的 exit code。
+
+改动前端或小程序时追加：
+
+```bash
+cd admin && npm run typecheck && npm run test && npm run build
+cd miniprogram && npm run typecheck
+```
+
+改动迁移时追加（空库路径，建表只能走执行器）：
+
+```bash
+createdb b2b_dev
+# 角色引导只需一次；执行器会 SET ROLE b2b_migrator 建对象，角色不存在会 42501
+sudo -u postgres env POSTGRES_USER=postgres POSTGRES_DB=b2b_dev \
+  B2B_LOGIN_PASSWORD=local_login B2B_MIGRATOR_PASSWORD=local_migrator \
+  sh deploy/postgres/10_bootstrap_roles.sh
+cargo build --bin b2b-migrate
+DATABASE_URL='postgres://b2b_migrator:local_migrator@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
+./target/debug/b2b-migrate                       # 第二次必须全部跳过（幂等）
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql   # 按退出码判定
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_assert.sql   # 新增迁移各自一份断言
+```
+
+人工确认项：
+
+- [ ] 没有把调试用的 `dbg!` / `console.log` / 临时路由留在代码里
+- [ ] 没有提交 `.env`、证书、真实口令或生产连接串
+- [ ] 新增/变更接口已同步 `contracts/openapi.yaml`
+- [ ] 新增多行锁已登记到 R3 的锁序表
+- [ ] 新增资金类事务若不在四类白名单内，已在 PR/提交说明中给出理由
+
+## 4. 前端与小程序
+
+- **改 JS/TS 必须跑测试**：`npm run test`（admin）。仅通过 typecheck 不算验证行为。
+- `admin` 用 Element Plus + Vue 3 组合式 API；金额展示统一走 `src/utils/money.ts`，不要在模板里做除法。
+- `miniprogram` 用原生 TS，业务按分包组织（`packages/salesman`、`packages/delivery`、`packages/aftersale`）；
+  请求一律经 `utils/request.ts`，禁止页面内直接 `wx.request`。
+- 小程序错误分支按后端 `code` 处理：401/403 回登录；409 读响应体**顶层** `current_status` 与
+  `allowed_actions` 刷新界面（不在 `details` 里）；`request_id` 用于反馈问题时对日志。不自行猜测状态。
+
+## 5. 迁移纪律
+
+- 文件命名 `NNNN_<描述>.sql`，序号递增且不复用；**已合并的迁移不得修改**，变更走新迁移。
+- 每个迁移必须同时验证两条路径：空库执行、上一版升级执行。
+- 断言脚本放 `migrations/verify/`，只比对 SQLSTATE，不匹配错误文案（locale 不同会失效）。
+- 结构变更同步检查：表数、约束数、外键 `convalidated` 是否与预期一致。
+
+## 6. 分支与协作
+
+- `main` 只接受通过 CI 的合并；开发在 `feat/*` 或 `fix/*` 分支进行。
+- 未经要求不要开 PR、不要合并、不要改写他人分支历史。
+- 一个提交只做一件事；提交信息写明动机与影响面（迁移/契约/对外行为）。

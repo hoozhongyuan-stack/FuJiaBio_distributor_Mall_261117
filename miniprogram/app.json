@@ -1,0 +1,29 @@
+{
+  "pages": ["pages/index/index"],
+  "subPackages": [
+    {
+      "root": "packages/salesman",
+      "name": "salesman",
+      "pages": ["pages/home/index"]
+    },
+    {
+      "root": "packages/delivery",
+      "name": "delivery",
+      "pages": ["pages/home/index"]
+    },
+    {
+      "root": "packages/aftersale",
+      "name": "aftersale",
+      "pages": ["pages/home/index"]
+    }
+  ],
+  "window": {
+    "navigationBarTitleText": "订货",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f6f8"
+  },
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}
