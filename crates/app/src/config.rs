@@ -29,7 +29,9 @@ impl Environment {
 }
 
 /// 运行期配置。
-#[derive(Debug, Clone)]
+///
+/// `Debug` 手写实现：`DATABASE_URL` 含口令，打印配置时必须脱敏（AGENTS.md R9）。
+#[derive(Clone)]
 pub struct Config {
     /// 监听地址，默认 `0.0.0.0:8080`。
     pub bind: SocketAddr,
@@ -67,8 +69,7 @@ impl Config {
             }
         };
 
-        let database_url = std::env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://b2b_app@127.0.0.1:5432/b2b".to_owned());
+        let database_url = resolve_database_url(environment, std::env::var("DATABASE_URL").ok())?;
 
         let db_max_connections = match std::env::var("DB_MAX_CONNECTIONS") {
             Ok(raw) => raw
@@ -121,6 +122,48 @@ impl Config {
 pub enum ConfigError {
     #[error("环境变量 {0} 取值非法：{1}")]
     Invalid(&'static str, String),
+    #[error("生产环境必须显式设置环境变量 {0}（不使用默认值，避免连错库）")]
+    Missing(&'static str),
+}
+
+/// 连接串的来源规则：生产必须显式注入，开发允许本地默认值。
+fn resolve_database_url(
+    environment: Environment,
+    value: Option<String>,
+) -> Result<String, ConfigError> {
+    let value = value.filter(|url| !url.trim().is_empty());
+
+    match (value, environment.is_production()) {
+        (Some(url), _) => Ok(url),
+        (None, true) => Err(ConfigError::Missing("DATABASE_URL")),
+        (None, false) => Ok("postgres://b2b_app@127.0.0.1:5432/b2b".to_owned()),
+    }
+}
+
+/// 连接串脱敏：保留 scheme、账号、主机与库名，口令一律替换为 `***`。
+fn redact_database_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return "<脱敏>".to_owned();
+    };
+    let Some((userinfo, host)) = rest.rsplit_once('@') else {
+        return format!("{scheme}://{rest}");
+    };
+    let user = userinfo.split(':').next().unwrap_or("");
+    format!("{scheme}://{user}:***@{host}")
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("bind", &self.bind)
+            .field("environment", &self.environment)
+            .field("database_url", &redact_database_url(&self.database_url))
+            .field("db_max_connections", &self.db_max_connections)
+            .field("db_health_timeout", &self.db_health_timeout)
+            .field("shop_tz", &self.shop_tz)
+            .field("log_format", &self.log_format)
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -142,5 +185,65 @@ mod tests {
 
         assert_eq!(config.bind.port(), 8080);
         assert_eq!(config.log_format, LogFormat::Pretty);
+    }
+
+    fn sample_config(database_url: &str) -> Config {
+        Config {
+            bind: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            environment: Environment::Production,
+            database_url: database_url.to_owned(),
+            db_max_connections: 24,
+            db_health_timeout: Duration::from_millis(500),
+            shop_tz: ShopTimeZone::default_cn(),
+            log_format: LogFormat::Json,
+        }
+    }
+
+    #[test]
+    fn debug_output_redacts_database_password() {
+        let rendered = format!(
+            "{:?}",
+            sample_config("postgres://b2b_login:s3cret_pw@postgres:5432/b2b")
+        );
+
+        assert!(
+            !rendered.contains("s3cret_pw"),
+            "Debug 输出泄露了口令：{rendered}"
+        );
+        assert!(
+            rendered.contains("b2b_login:***@postgres:5432/b2b"),
+            "应保留账号与主机、仅替换口令：{rendered}"
+        );
+    }
+
+    #[test]
+    fn database_url_without_credentials_is_left_readable() {
+        assert_eq!(
+            redact_database_url("postgres://127.0.0.1:5432/b2b"),
+            "postgres://127.0.0.1:5432/b2b"
+        );
+        assert_eq!(redact_database_url("not-a-url"), "<脱敏>");
+    }
+
+    #[test]
+    fn production_requires_explicit_database_url() {
+        assert_eq!(
+            resolve_database_url(Environment::Production, None),
+            Err(ConfigError::Missing("DATABASE_URL"))
+        );
+        assert_eq!(
+            resolve_database_url(Environment::Production, Some("   ".to_owned())),
+            Err(ConfigError::Missing("DATABASE_URL"))
+        );
+        assert_eq!(
+            resolve_database_url(
+                Environment::Production,
+                Some("postgres://b2b_login@db:5432/b2b".to_owned())
+            ),
+            Ok("postgres://b2b_login@db:5432/b2b".to_owned())
+        );
+
+        // 开发环境保留本地默认值，开箱即用
+        assert!(resolve_database_url(Environment::Development, None).is_ok());
     }
 }
