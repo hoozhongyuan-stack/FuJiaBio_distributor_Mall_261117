@@ -21,8 +21,8 @@ migrations/
                           迁移到位后库里是 64 表 / 847 约束，属主 b2b_migrator）
   0002_session_permission_ratelimit.sql  M0 增量：sessions.auth_version 快照、
                           permission_groups.permissions、rate_limit_counters（不改 0001）
-  verify/0001_assert.sql 行为断言（31 条，按退出码判定），只比对 SQLSTATE
-  verify/0002_assert.sql 0002 行为断言（11 条：会话版本快照、授权项、限频表与运行账号权限）
+  verify/0001_assert.sql 行为断言（28 条调用，按退出码判定），只比对 SQLSTATE
+  verify/0002_assert.sql 0002 行为断言（10 条：会话版本快照、授权项、限频表与运行账号权限）
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
