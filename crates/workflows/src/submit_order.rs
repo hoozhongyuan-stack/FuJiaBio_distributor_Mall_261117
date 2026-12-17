@@ -145,9 +145,14 @@ impl SubmitOrderWorkflow {
 mod tests {
     use super::*;
     use b2b_core::ports::{BoxFuture, TransactionHandle};
-    use b2b_core::{CustomerId, Money, Quantity, QuoteId, SkuId, WarehouseId};
-    use b2b_modules::{DocumentSequenceRepository, OrderRepository, ReservationRepository};
+    use b2b_core::{CustomerId, Money, OutboxEventId, Quantity, QuoteId, SkuId, WarehouseId};
+    use b2b_modules::{
+        AuditEntry, AuditRepository, DocumentSequenceRepository, IdempotencyOutcome,
+        IdempotencyRepository, NewOutboxEvent, OrderRepository, OutboxEvent, OutboxRepository,
+        RateLimitOutcome, RateLimitRepository, ReservationRepository,
+    };
     use chrono::{DateTime, Utc};
+    use serde_json::Value;
     use std::any::Any;
     use std::sync::Mutex;
 
@@ -345,6 +350,93 @@ mod tests {
         }
     }
 
+    impl AuditRepository for FakeRepos {
+        fn append<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _entry: &'a AuditEntry,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    impl IdempotencyRepository for FakeRepos {
+        fn claim<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _scope: &'a str,
+            _key: &'a str,
+            _request_hash: &'a str,
+        ) -> BoxFuture<'a, Result<IdempotencyOutcome, AppError>> {
+            Box::pin(async { Ok(IdempotencyOutcome::Proceed) })
+        }
+
+        fn save_response<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _scope: &'a str,
+            _key: &'a str,
+            _response_code: i32,
+            _response_body: &'a Value,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    impl OutboxRepository for FakeRepos {
+        fn enqueue<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _event: NewOutboxEvent<'a>,
+        ) -> BoxFuture<'a, Result<Option<OutboxEventId>, AppError>> {
+            Box::pin(async { Ok(Some(OutboxEventId::new(1))) })
+        }
+
+        fn claim_batch<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _owner: &'a str,
+            _limit: i64,
+            _lease_seconds: i64,
+        ) -> BoxFuture<'a, Result<Vec<OutboxEvent>, AppError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn mark_done<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _id: OutboxEventId,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn mark_failed<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _id: OutboxEventId,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    impl RateLimitRepository for FakeRepos {
+        fn hit_fixed_window<'a>(
+            &'a self,
+            _subject: &'a str,
+            _action: &'a str,
+            _window_seconds: u64,
+            _limit: i32,
+        ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>> {
+            Box::pin(async {
+                Ok(RateLimitOutcome {
+                    allowed: true,
+                    hits: 1,
+                    retry_after_seconds: 60,
+                })
+            })
+        }
+    }
+
     fn build(recorder: Arc<Recorder>, now: DateTime<Utc>) -> SubmitOrderWorkflow {
         let repos = Arc::new(FakeRepos {
             recorder: Arc::clone(&recorder),
@@ -355,7 +447,13 @@ mod tests {
             }),
             Arc::new(FakeClock(now)),
             ShopTimeZone::default_cn(),
-            Arc::new(PlatformFacade::new(repos.clone())),
+            Arc::new(PlatformFacade::new(
+                repos.clone(),
+                repos.clone(),
+                repos.clone(),
+                repos.clone(),
+                repos.clone(),
+            )),
             Arc::new(InventoryFacade::new(repos.clone())),
             Arc::new(TradeFacade::new(repos)),
         )

@@ -11,15 +11,18 @@
 ```text
 crates/
   core/       领域基础类型：错误码、金额/数量、单号、健康检查、状态机基元（无 IO）
-  modules/    业务模块门面：identity / platform / inventory / trade（M0 仅骨架，方法返回 NOT_IMPLEMENTED）
-  workflows/  用例编排：只串门面，不写 SQL
+  modules/    业务模块门面：identity（会话/权限组四维已落）/ platform（取号/幂等/审计/outbox/限频已落）/ inventory / trade（M2 骨架）
+  workflows/  用例编排：登录、会话校验、停用身份、授权变更、取号、outbox 消费、提交订单骨架
   adapters/   外部依赖实现：PostgreSQL 连接池、事务基元（含资金事务档位）
   app/        HTTP 入口：配置注入、路由、liveness/readiness、request_id、结构化日志、优雅停机
 migrations/
   0001_init.sql          已验证的初始化迁移（63 表 / 843 约束 / 115 外键 / 161 索引，
                           PG18 计数含 NOT NULL 约束与部分唯一索引；执行器另建 schema_migrations，
                           迁移到位后库里是 64 表 / 847 约束，属主 b2b_migrator）
+  0002_session_permission_ratelimit.sql  M0 增量：sessions.auth_version 快照、
+                          permission_groups.permissions、rate_limit_counters（不改 0001）
   verify/0001_assert.sql 行为断言（31 条，按退出码判定），只比对 SQLSTATE
+  verify/0002_assert.sql 0002 行为断言（11 条：会话版本快照、授权项、限频表与运行账号权限）
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
@@ -69,6 +72,7 @@ DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' 
 
 ```bash
 sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0001_assert.sql
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0002_assert.sql
 echo $?   # 0 = 通过；非 0 会打印 FAIL <label>: 期望 <SQLSTATE>, 实际 <SQLSTATE>
 ```
 
@@ -132,17 +136,24 @@ docker compose up -d --build
 | 后台测试 | `cd admin && npm run test` |
 | 后台构建 | `cd admin && npm run build` |
 | 小程序类型 | `cd miniprogram && npm run typecheck` |
+| M0 端到端（②③⑤⑦④⑥+outbox） | `B2B_TEST_DATABASE_URL='postgres://b2b_login:<口令>@127.0.0.1:5432/b2b_dev' cargo test -p b2b-app --test m0_features -- --nocapture` |
+
+`m0_features` 未设置 `B2B_TEST_DATABASE_URL` 时整条跳过（纯 Rust CI 任务不需要数据库）；
+设置后必须真跑通：200 并发取号零重号、第 10000 笔扩 5 位、停用身份旧会话即失效、
+同键同参重放/同键不同参 409、调价与授权变更各一条审计且只可追加、登录失败 429。
 
 ## 当前未完成项（M0 骨架边界）
 
-- `identity` / `platform` / `inventory` / `trade` 门面均为骨架，方法返回 `NOT_IMPLEMENTED`；会话、取号、幂等键、
-  outbox、审计写入、权限组四维范围等 M0 编码内容尚未实现。
+- M0 ②–⑦ 与 outbox 骨架已落地：登录/会话校验、权限组四维与四类入口判定、请求级幂等、
+  审计只追加、编号接线、登录失败限频、outbox 消费循环（事件表 + 租约认领 + 三个可测事件）。
+- 仍未实现：`inventory` / `trade` 的业务门面（M2）、PC 前端的登录页接线与 Cookie + CSRF 双提交、
+  小程序业务页面、`pricing`/`catalog`/`customer`（M1）。
+- 会话缓存（ADR-003 的进程内 TTL 30s）未实现：M0 每请求回表（ADR-003 §1 的 S1 形态），
+  语义等价、开销更高；引入缓存时不得绕开「每请求比对 auth_version」。
 - `.sqlx` 离线元数据已提交（取号与订单 id 分配两条 `sqlx::query!`），CI 与镜像构建全程 `SQLX_OFFLINE=true`；
   新增/修改带 `query!` 的 SQL 后必须重跑 `cargo sqlx prepare --workspace -- --all-targets` 并提交 `.sqlx`，
-  CI 的「.sqlx 漂移检查」会拒绝未同步的元数据。
+  CI 的「.sqlx 漂移检查」会拒绝未同步的元数据。M0 新增的仓库使用运行时绑定，不需要新增元数据。
 - Compose 未在本机跑起来（当前环境无 Docker）；本机只做了 YAML/结构断言，镜像构建与 `docker compose config` 由 CI 执行。
-- 后台登录、小程序业务页面、限流与会话失效均未实现。
-- 契约 `contracts/openapi.yaml` 为设计初稿（`1.1.0-draft`），实现与契约的一致性由后续里程碑的 CI 校验保证。
 
 ## 设计依据
 

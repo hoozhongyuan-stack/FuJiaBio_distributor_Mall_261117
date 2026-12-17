@@ -21,6 +21,7 @@ b2b-adapters.workspace = true
 b2b-core.workspace = true
 b2b-modules.workspace = true
 b2b-workflows.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -31,6 +32,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
+sqlx.workspace = true
 tower.workspace = true
 
 [lints]

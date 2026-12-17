@@ -33,6 +33,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.shop_tz,
         config.environment,
     );
+    // outbox 消费循环：认领与处理分离，事务内不发外部 IO。
+    let _outbox = crate::worker::spawn(&state);
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;

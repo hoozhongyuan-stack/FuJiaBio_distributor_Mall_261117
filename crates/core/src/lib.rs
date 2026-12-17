@@ -6,6 +6,7 @@
 //! 主键约定：数据库主键一律 `bigint`，代码里用 [`id`] 中的 newtype 承载，业务实体不使用 `Uuid`；
 //! `uuid` 仅用于 HTTP 的 `request_id`（由 tower-http 的 `MakeRequestUuid` 生成）。
 
+pub mod auth;
 pub mod clock;
 pub mod error;
 pub mod health;

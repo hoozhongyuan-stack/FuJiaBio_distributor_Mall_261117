@@ -14,7 +14,7 @@
 //! - 内部错误统一 `INTERNAL`，细节只进日志；`NOT_IMPLEMENTED` 不出现在对外响应里。
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use b2b_core::{AppError, FieldError};
 use serde::Serialize;
@@ -37,6 +37,8 @@ struct ErrorBody {
     allowed_actions: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<Vec<FieldError>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_seconds: Option<u64>,
 }
 
 impl From<AppError> for ApiError {
@@ -81,9 +83,17 @@ impl IntoResponse for ApiError {
             current_status,
             allowed_actions,
             details: self.0.field_errors().map(<[FieldError]>::to_vec),
+            retry_after_seconds: self.0.retry_after_seconds(),
         };
 
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = self.0.retry_after_seconds() {
+            // ADR-002 D6：429 必须带 Retry-After，客户端按它退避，不重试风暴。
+            if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }
 

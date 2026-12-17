@@ -11,6 +11,7 @@ pub mod routes;
 pub mod server;
 pub mod state;
 pub mod telemetry;
+pub mod worker;
 
 pub use config::Config;
 pub use router::build_router;

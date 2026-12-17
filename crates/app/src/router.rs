@@ -11,14 +11,14 @@ use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderName;
 use axum::middleware::Next;
-use axum::routing::get;
+use axum::routing::{delete, get, post, put};
 use b2b_core::AppError;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::{auth, health};
+use crate::routes::{admin, auth, health, platform};
 use crate::state::AppState;
 
 /// 业务接口基路径（改这里要同步契约、Nginx、Vite 与冒烟测试）。
@@ -29,7 +29,22 @@ pub fn build_router(state: AppState) -> Router {
     let request_id_header = HeaderName::from_static(request_id::HEADER);
     let correlate = request_id_header.clone();
 
-    let api = Router::new().route("/auth/me", get(auth::me));
+    let api = Router::new()
+        .route("/auth/staff/login", post(auth::staff_login))
+        .route("/auth/session", delete(auth::logout))
+        .route("/auth/me", get(auth::me))
+        .route(
+            "/admin/identities/{identity_id}/disable",
+            post(admin::disable_identity),
+        )
+        .route(
+            "/admin/permission-groups/{group_id}/permissions",
+            put(admin::update_permissions),
+        )
+        .route(
+            "/platform/document-numbers",
+            post(platform::issue_document_no),
+        );
 
     Router::new()
         .route("/health/live", get(health::live))

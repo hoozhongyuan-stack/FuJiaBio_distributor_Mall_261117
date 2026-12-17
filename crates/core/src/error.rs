@@ -31,6 +31,14 @@ pub enum AppError {
     #[error("需要登录")]
     AuthRequired,
 
+    /// 登录名或口令不正确。对外文案统一，不区分「账号不存在」与「口令错误」。
+    #[error("登录名或口令不正确")]
+    InvalidCredentials,
+
+    /// 登录失败限频（PRD §14.2 / ADR-002 D2、D6）：返回 429 + `Retry-After`。
+    #[error("请求过于频繁")]
+    RateLimited { retry_after_seconds: u64 },
+
     #[error("无权访问")]
     Forbidden,
 
@@ -67,6 +75,8 @@ impl AppError {
     pub fn http_status(&self) -> u16 {
         match self {
             Self::AuthRequired => 401,
+            Self::InvalidCredentials => 401,
+            Self::RateLimited { .. } => 429,
             Self::Forbidden | Self::IdentityDisabled => 403,
             Self::NotFound => 404,
             Self::Validation(_) => 422,
@@ -80,6 +90,8 @@ impl AppError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::AuthRequired => "AUTH_REQUIRED",
+            Self::InvalidCredentials => "INVALID_CREDENTIALS",
+            Self::RateLimited { .. } => "RATE_LIMITED",
             Self::Forbidden => "FORBIDDEN",
             Self::IdentityDisabled => "IDENTITY_DISABLED",
             Self::NotFound => "NOT_FOUND",
@@ -107,6 +119,17 @@ impl AppError {
                 current_status,
                 allowed_actions,
             } => Some((current_status.as_str(), allowed_actions.as_slice())),
+            _ => None,
+        }
+    }
+
+    /// 429 的 `Retry-After` 秒数；其他错误没有该语义。
+    #[must_use]
+    pub fn retry_after_seconds(&self) -> Option<u64> {
+        match self {
+            Self::RateLimited {
+                retry_after_seconds,
+            } => Some(*retry_after_seconds),
             _ => None,
         }
     }
@@ -150,6 +173,19 @@ mod tests {
         assert_eq!(err.field_errors().unwrap()[0].field, "qty");
         // 409 专属字段不得出现在其他错误上
         assert!(err.conflict().is_none());
+    }
+
+    #[test]
+    fn rate_limited_carries_retry_after() {
+        let err = AppError::RateLimited {
+            retry_after_seconds: 42,
+        };
+
+        assert_eq!(err.http_status(), 429);
+        assert_eq!(err.code(), "RATE_LIMITED");
+        assert_eq!(err.retry_after_seconds(), Some(42));
+        assert_eq!(AppError::InvalidCredentials.http_status(), 401);
+        assert_eq!(AppError::InvalidCredentials.code(), "INVALID_CREDENTIALS");
     }
 
     #[test]

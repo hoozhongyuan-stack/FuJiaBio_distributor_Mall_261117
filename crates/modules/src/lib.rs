@@ -16,7 +16,15 @@ pub mod inventory;
 pub mod platform;
 pub mod trade;
 
-pub use identity::{IdentityFacade, IdentityKind, SessionRepository, SessionSnapshot};
+pub use identity::{
+    AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerScope, DataScope, IdentityFacade,
+    IdentityKind, IdentityStatus, NewSession, PERMISSION_CODES, PermissionGroupView,
+    SalespersonScope, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+};
 pub use inventory::{InventoryFacade, ReservationLine, ReservationRepository};
-pub use platform::{DocumentSequenceRepository, PlatformFacade};
+pub use platform::{
+    AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
+    IdempotencyRepository, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade,
+    RateLimitOutcome, RateLimitRepository,
+};
 pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};

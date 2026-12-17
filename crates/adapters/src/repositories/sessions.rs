@@ -1,39 +1,482 @@
 //! 会话仓库（PostgreSQL）。
 //!
-//! M0 不做会话校验（M1 落地：令牌摘要查会话 + 每请求比对 `principal_auth_version`），
-//! 端口形状先固定，避免后续把「读版本」写成门面内部 SQL。
+//! 实现 ADR-003 的两段式校验：登录时把 `principal_auth_version.auth_version` 快照进
+//! `sessions.auth_version`，之后每个请求回表读一行业务版本并与快照比对。
+//! 停用身份（`identities.status = 'disabled'`）与权限变更（bump 版本）都会让旧会话失效，
+//! 无需逐条撤销会话。
+//!
+//! SQL 只出现在本层（AGENTS.md R1/R2）；端口形状见 `b2b_modules::identity`。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, IdentityId, TransactionHandle};
+use b2b_core::{AppError, IdentityId, SessionId, TransactionHandle, UserId};
+use chrono::{DateTime, Utc};
+use sqlx::FromRow;
 
-use b2b_modules::{SessionRepository, SessionSnapshot};
+use b2b_modules::{
+    CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupView,
+    SalespersonScope, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+};
+
+use crate::pg::{downcast_tx, map_sqlx_error};
 
 /// 会话仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgSessions;
 
+#[derive(Debug, FromRow)]
+struct SessionRow {
+    session_id: i64,
+    user_id: i64,
+    identity_id: i64,
+    kind: String,
+    code: String,
+    snapshot_version: i64,
+    current_version: i64,
+    expires_at: DateTime<Utc>,
+    status: String,
+    group_id: Option<i64>,
+    group_name: Option<String>,
+    permissions: Option<Vec<String>>,
+    warehouse_ids: Option<Vec<i64>>,
+    all_warehouses: Option<bool>,
+    salesperson_scope: Option<String>,
+    customer_scope: Option<String>,
+    months_limit: Option<i32>,
+    can_view_cost: Option<bool>,
+}
+
+fn bad_literal(kind: &str, raw: &str) -> AppError {
+    AppError::Internal(format!("库内 {kind} 取值非法：{raw}"))
+}
+
 impl SessionRepository for PgSessions {
     fn load_session<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _token_hash: &'a [u8],
-    ) -> BoxFuture<'a, Result<Option<SessionSnapshot>, AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("identity::load_session")) })
+        tx: &'a mut dyn TransactionHandle,
+        token_hash: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<SessionView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query_as::<_, SessionRow>(
+                r#"
+                SELECT s.id               AS session_id,
+                       s.user_id          AS user_id,
+                       i.id               AS identity_id,
+                       i.kind             AS kind,
+                       COALESCE(i.code, '') AS code,
+                       s.auth_version     AS snapshot_version,
+                       COALESCE(v.auth_version, s.auth_version) AS current_version,
+                       s.expires_at       AS expires_at,
+                       i.status           AS status,
+                       pg.id              AS group_id,
+                       pg.name            AS group_name,
+                       pg.permissions     AS permissions,
+                       pg.warehouse_ids   AS warehouse_ids,
+                       pg.all_warehouses  AS all_warehouses,
+                       pg.salesperson_scope AS salesperson_scope,
+                       pg.customer_scope  AS customer_scope,
+                       pg.months_limit    AS months_limit,
+                       pg.can_view_cost   AS can_view_cost
+                  FROM sessions s
+                  JOIN identities i ON i.id = s.active_identity_id
+                  LEFT JOIN principal_auth_version v ON v.identity_id = i.id
+                  LEFT JOIN staff_credentials sc ON sc.identity_id = i.id
+                  LEFT JOIN permission_groups pg ON pg.id = sc.group_id
+                 WHERE s.token_hash = $1
+                   AND s.revoked_at IS NULL
+                   AND s.expires_at > now()
+                "#,
+            )
+            .bind(token_hash)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let Some(row) = row else {
+                return Ok(None);
+            };
+
+            let kind = IdentityKind::from_literal(&row.kind)
+                .ok_or_else(|| bad_literal("identities.kind", &row.kind))?;
+            let status = IdentityStatus::from_literal(&row.status)
+                .ok_or_else(|| bad_literal("identities.status", &row.status))?;
+
+            let group = match row.group_id {
+                Some(group_id) => {
+                    let salesperson_scope = row
+                        .salesperson_scope
+                        .as_deref()
+                        .and_then(SalespersonScope::from_literal)
+                        .ok_or_else(|| {
+                            bad_literal(
+                                "permission_groups.salesperson_scope",
+                                row.salesperson_scope.as_deref().unwrap_or(""),
+                            )
+                        })?;
+                    let customer_scope = row
+                        .customer_scope
+                        .as_deref()
+                        .and_then(CustomerScope::from_literal)
+                        .ok_or_else(|| {
+                            bad_literal(
+                                "permission_groups.customer_scope",
+                                row.customer_scope.as_deref().unwrap_or(""),
+                            )
+                        })?;
+                    PermissionGroupView {
+                        group_id: Some(group_id),
+                        name: row.group_name.unwrap_or_default(),
+                        permissions: row.permissions.unwrap_or_default(),
+                        data: DataScope {
+                            warehouse_ids: row.warehouse_ids.unwrap_or_default(),
+                            all_warehouses: row.all_warehouses.unwrap_or(false),
+                            salesperson_scope,
+                            customer_scope,
+                            months_limit: row.months_limit,
+                        },
+                        can_view_cost: row.can_view_cost.unwrap_or(false),
+                    }
+                }
+                None => PermissionGroupView::without_group(),
+            };
+
+            Ok(Some(SessionView {
+                session: SessionSnapshot {
+                    session_id: SessionId::new(row.session_id),
+                    user_id: UserId::new(row.user_id),
+                    identity_id: IdentityId::new(row.identity_id),
+                    identity_kind: kind,
+                    identity_code: row.code,
+                    auth_version: row.snapshot_version,
+                    expires_at: row.expires_at,
+                },
+                identity_status: status,
+                current_auth_version: row.current_version,
+                group,
+            }))
+        })
     }
 
     fn auth_version<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _identity_id: IdentityId,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("identity::auth_version")) })
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let version: Option<i64> = sqlx::query_scalar(
+                "SELECT auth_version FROM principal_auth_version WHERE identity_id = $1",
+            )
+            .bind(identity_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            // 未建行说明身份从未授权变更过；按初始版本 1 处理，避免把「没有记录」当成失效。
+            Ok(version.unwrap_or(1))
+        })
     }
 
     fn bump_auth_version<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _identity_id: IdentityId,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("identity::bump_auth_version")) })
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let version: i64 = sqlx::query_scalar(
+                r#"
+                INSERT INTO principal_auth_version (identity_id, auth_version) VALUES ($1, 2)
+                ON CONFLICT (identity_id) DO UPDATE
+                   SET auth_version = principal_auth_version.auth_version + 1,
+                       updated_at  = now()
+                RETURNING auth_version
+                "#,
+            )
+            .bind(identity_id.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(version)
+        })
+    }
+
+    fn find_staff_login<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        login_name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StaffLogin>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: Option<(i64, i64, String, String, String, Option<i64>)> = sqlx::query_as(
+                r#"
+                SELECT i.id, i.user_id, COALESCE(i.code, ''), i.status, sc.password_hash, sc.group_id
+                  FROM staff_credentials sc
+                  JOIN identities i ON i.id = sc.identity_id
+                 WHERE sc.login_name = $1
+                "#,
+            )
+            .bind(login_name)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let Some((identity_id, user_id, code, status, password_hash, group_id)) = row else {
+                return Ok(None);
+            };
+            let status = IdentityStatus::from_literal(&status)
+                .ok_or_else(|| bad_literal("identities.status", &status))?;
+
+            Ok(Some(StaffLogin {
+                identity_id: IdentityId::new(identity_id),
+                user_id: UserId::new(user_id),
+                identity_code: code,
+                password_hash,
+                identity_status: status,
+                group_id,
+            }))
+        })
+    }
+
+    fn create_session<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        session: NewSession<'a>,
+    ) -> BoxFuture<'a, Result<SessionId, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let id: i64 = sqlx::query_scalar(
+                r#"
+                INSERT INTO sessions
+                  (user_id, token_hash, channel, active_identity_id, auth_version, expires_at)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING id
+                "#,
+            )
+            .bind(session.user_id.get())
+            .bind(session.token_hash)
+            .bind(session.channel.as_str())
+            .bind(session.identity_id.get())
+            .bind(session.auth_version)
+            .bind(session.expires_at)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(SessionId::new(id))
+        })
+    }
+
+    fn revoke_session<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        session_id: SessionId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
+            )
+            .bind(session_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected > 0)
+        })
+    }
+
+    fn set_identity_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+        status: IdentityStatus,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected =
+                sqlx::query("UPDATE identities SET status = $2 WHERE id = $1 AND status <> $2")
+                    .bind(identity_id.get())
+                    .bind(status.as_str())
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn load_permission_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<PermissionGroupView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: Option<(
+                i64,
+                String,
+                Vec<String>,
+                Vec<i64>,
+                bool,
+                String,
+                String,
+                Option<i32>,
+                bool,
+            )> = sqlx::query_as(
+                r#"
+                SELECT pg.id, pg.name, pg.permissions, pg.warehouse_ids, pg.all_warehouses,
+                       pg.salesperson_scope, pg.customer_scope, pg.months_limit, pg.can_view_cost
+                  FROM staff_credentials sc
+                  JOIN permission_groups pg ON pg.id = sc.group_id
+                 WHERE sc.identity_id = $1
+                "#,
+            )
+            .bind(identity_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let Some((
+                group_id,
+                name,
+                permissions,
+                warehouse_ids,
+                all_warehouses,
+                salesperson_scope,
+                customer_scope,
+                months_limit,
+                can_view_cost,
+            )) = row
+            else {
+                return Ok(None);
+            };
+
+            let salesperson_scope =
+                SalespersonScope::from_literal(&salesperson_scope).ok_or_else(|| {
+                    bad_literal("permission_groups.salesperson_scope", &salesperson_scope)
+                })?;
+            let customer_scope = CustomerScope::from_literal(&customer_scope)
+                .ok_or_else(|| bad_literal("permission_groups.customer_scope", &customer_scope))?;
+
+            Ok(Some(PermissionGroupView {
+                group_id: Some(group_id),
+                name,
+                permissions,
+                data: DataScope {
+                    warehouse_ids,
+                    all_warehouses,
+                    salesperson_scope,
+                    customer_scope,
+                    months_limit,
+                },
+                can_view_cost,
+            }))
+        })
+    }
+
+    fn group_by_id<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PermissionGroupView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: Option<(
+                i64,
+                String,
+                Vec<String>,
+                Vec<i64>,
+                bool,
+                String,
+                String,
+                Option<i32>,
+                bool,
+            )> = sqlx::query_as(
+                r#"
+                SELECT id, name, permissions, warehouse_ids, all_warehouses,
+                       salesperson_scope, customer_scope, months_limit, can_view_cost
+                  FROM permission_groups
+                 WHERE id = $1
+                "#,
+            )
+            .bind(group_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let Some((
+                group_id,
+                name,
+                permissions,
+                warehouse_ids,
+                all_warehouses,
+                salesperson_scope,
+                customer_scope,
+                months_limit,
+                can_view_cost,
+            )) = row
+            else {
+                return Ok(None);
+            };
+
+            let salesperson_scope =
+                SalespersonScope::from_literal(&salesperson_scope).ok_or_else(|| {
+                    bad_literal("permission_groups.salesperson_scope", &salesperson_scope)
+                })?;
+            let customer_scope = CustomerScope::from_literal(&customer_scope)
+                .ok_or_else(|| bad_literal("permission_groups.customer_scope", &customer_scope))?;
+
+            Ok(Some(PermissionGroupView {
+                group_id: Some(group_id),
+                name,
+                permissions,
+                data: DataScope {
+                    warehouse_ids,
+                    all_warehouses,
+                    salesperson_scope,
+                    customer_scope,
+                    months_limit,
+                },
+                can_view_cost,
+            }))
+        })
+    }
+
+    fn replace_group_permissions<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+        permissions: &'a [String],
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected =
+                sqlx::query("UPDATE permission_groups SET permissions = $2 WHERE id = $1")
+                    .bind(group_id)
+                    .bind(permissions)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn identities_in_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT identity_id FROM staff_credentials WHERE group_id = $1 ORDER BY identity_id",
+            )
+            .bind(group_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(ids.into_iter().map(IdentityId::new).collect())
+        })
     }
 }

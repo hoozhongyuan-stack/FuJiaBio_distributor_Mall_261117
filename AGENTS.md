@@ -31,6 +31,8 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 | R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |
 | R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。 | 凭据泄露 |
 | R10 | **契约先行**。新增或变更端点先改 `contracts/openapi.yaml`，再改实现；两端类型以契约为来源，不得各写一套。 | 前后端字段漂移，联调返工 |
+| R11 | **会话与授权失效同源**。会话校验必须每请求比对 `principal_auth_version`；停用身份、撤销会话、改权限都必须**同事务 bump**（或等价撤销），漏 bump 视为缺陷。401 只表示「未登录/旧会话失效」，停用身份返回 403 `IDENTITY_DISABLED`。 | 停用/改权后旧会话仍可操作，越权窗口不可控 |
+| R12 | **四类入口分别校验**。列表、详情、导出、附件必须各自做身份 + 数据范围判定；导出是独立授权项（`export.execute`），未授权时后端返回 403，不得只靠前端隐藏按钮；未授权 `cost.view` 时接口不返回成本字段。 | 越权导出、成本泄露，前端隐藏不能算权限 |
 
 ## 3. 提交前检查项
 
@@ -61,6 +63,7 @@ cargo build --bin b2b-migrate
 DATABASE_URL='postgres://b2b_migrator:local_migrator@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
 ./target/debug/b2b-migrate                       # 第二次必须全部跳过（幂等）
 psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql   # 按退出码判定
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_assert.sql   # 新增迁移各自一份断言
 ```
 
 人工确认项：

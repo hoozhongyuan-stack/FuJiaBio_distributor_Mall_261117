@@ -5,10 +5,12 @@
 
 mod document_sequence;
 mod orders;
+mod platform;
 mod reservations;
 mod sessions;
 
 pub use document_sequence::PgDocumentSequence;
 pub use orders::PgOrders;
+pub use platform::{PgAudit, PgIdempotency, PgOutbox, PgRateLimits};
 pub use reservations::PgReservations;
 pub use sessions::PgSessions;

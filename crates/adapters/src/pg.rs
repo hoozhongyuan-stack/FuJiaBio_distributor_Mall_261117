@@ -73,6 +73,12 @@ impl PgAdapter {
         }
     }
 
+    /// 限频计数仓库：**独立提交**，不与业务事务共用连接（ADR-002 D3）。
+    #[must_use]
+    pub fn rate_limits(&self) -> crate::repositories::PgRateLimits {
+        crate::repositories::PgRateLimits::new(self.pool.clone())
+    }
+
     /// readiness 探针：`SELECT 1`，带超时，不重试。
     ///
     /// `expose_detail = false`（生产）时只回 `不可用`，错误细节只进日志，

@@ -7,12 +7,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
-use b2b_adapters::repositories::{PgDocumentSequence, PgOrders, PgReservations, PgSessions};
+use b2b_adapters::repositories::{
+    PgAudit, PgDocumentSequence, PgIdempotency, PgOrders, PgOutbox, PgReservations, PgSessions,
+};
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
-use b2b_workflows::SubmitOrderWorkflow;
+use b2b_workflows::{
+    DisableIdentityWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
+    OutboxDispatcher, OutboxWorker, SessionAuthenticator, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow,
+};
 
 use crate::config::Environment;
 
@@ -51,7 +57,13 @@ impl AppState {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
                 Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
-                Arc::new(PlatformFacade::new(Arc::new(PgDocumentSequence))),
+                Arc::new(PlatformFacade::new(
+                    Arc::new(PgDocumentSequence),
+                    Arc::new(PgAudit),
+                    Arc::new(PgIdempotency),
+                    Arc::new(PgOutbox),
+                    Arc::new(adapter.rate_limits()),
+                )),
                 Arc::new(InventoryFacade::new(Arc::new(PgReservations))),
                 Arc::new(TradeFacade::new(Arc::new(PgOrders))),
             ),
@@ -60,7 +72,13 @@ impl AppState {
                 (
                     Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
                     Arc::new(IdentityFacade::new(stub.clone())),
-                    Arc::new(PlatformFacade::new(stub.clone())),
+                    Arc::new(PlatformFacade::new(
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                    )),
                     Arc::new(InventoryFacade::new(stub.clone())),
                     Arc::new(TradeFacade::new(stub)),
                 )
@@ -92,6 +110,12 @@ impl AppState {
         )
     }
 
+    /// 是否装配了数据库（决定是否启动 outbox 消费循环）。
+    #[must_use]
+    pub fn has_database(&self) -> bool {
+        self.pg.is_some()
+    }
+
     /// 仅限本 crate 的健康检查读取数据库适配器（不提供连接池本身）。
     pub(crate) fn database(&self) -> Option<&Arc<PgAdapter>> {
         self.pg.as_ref()
@@ -107,6 +131,71 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),
+        )
+    }
+
+    /// 组装「登录」用例。
+    #[must_use]
+    pub fn login_workflow(&self) -> LoginWorkflow {
+        LoginWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.clock),
+        )
+    }
+
+    /// 组装每请求会话校验器。
+    #[must_use]
+    pub fn session_authenticator(&self) -> SessionAuthenticator {
+        SessionAuthenticator::new(Arc::clone(&self.uow), Arc::clone(&self.identity))
+    }
+
+    /// 组装退出登录用例。
+    #[must_use]
+    pub fn logout_workflow(&self) -> LogoutWorkflow {
+        LogoutWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.identity))
+    }
+
+    /// 组装停用身份用例。
+    #[must_use]
+    pub fn disable_identity_workflow(&self) -> DisableIdentityWorkflow {
+        DisableIdentityWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装授权变更用例。
+    #[must_use]
+    pub fn update_permissions_workflow(&self) -> UpdatePermissionsWorkflow {
+        UpdatePermissionsWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装取号用例（④ 编号接线 + ⑤ 幂等）。
+    #[must_use]
+    pub fn issue_document_no_workflow(&self) -> IssueDocumentNoWorkflow {
+        IssueDocumentNoWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+        )
+    }
+
+    /// 组装 outbox 消费者。
+    #[must_use]
+    pub fn outbox_worker(&self, dispatcher: Arc<OutboxDispatcher>) -> OutboxWorker {
+        OutboxWorker::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            dispatcher,
+            format!("b2b-app:{}", std::process::id()),
         )
     }
 }

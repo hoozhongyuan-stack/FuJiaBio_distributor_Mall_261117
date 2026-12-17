@@ -40,6 +40,8 @@ tags:
     description: 支付发起、查询与渠道回调
   - name: fulfillment
     description: 出库、送货单打印视图
+  - name: admin
+    description: 后台管理：停用身份、授权变更、取号（M0）
   - name: delivery
     description: 配送任务、抢单、派单、转单、签收
   - name: finance
@@ -93,18 +95,23 @@ paths:
                 password: { type: string, format: password }
       responses:
         '200':
-          description: 成功后下发 HttpOnly 会话 Cookie 与 CSRF Token
-          headers:
-            Set-Cookie:
-              schema: { type: string }
+          description: |
+            M0 返回不透明 Bearer 令牌（明文只出现这一次，库内只存摘要）。
+            PC 前端的 HttpOnly Cookie + CSRF 双提交随前端接入补齐，本接口形状不变。
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Session'
+                $ref: '#/components/schemas/StaffLoginResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 身份已停用（`IDENTITY_DISABLED`），不签发会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429':
-          description: 登录失败限频（§14.2）
+          $ref: '#/components/responses/TooManyRequests'
 
   /auth/session:
     delete:
@@ -118,16 +125,157 @@ paths:
   /auth/me:
     get:
       tags: [auth]
-      summary: 当前账号、全部身份与激活身份
+      summary: 当前账号、激活身份与权限快照
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Session'
+                $ref: '#/components/schemas/MeResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 身份已停用（`IDENTITY_DISABLED`），旧会话下一次请求即失效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/identities/{identity_id}/disable:
+    post:
+      tags: [admin]
+      summary: 停用身份（旧会话下一次请求即失效）
+      parameters:
+        - name: identity_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 已停用；`changed=false` 表示此前已是停用状态（幂等，不重复审计）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  identity_id: { type: integer, format: int64 }
+                  changed: { type: boolean }
+                  auth_version: { type: integer, format: int64 }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 缺少 `admin.identity` 授权项（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/permission-groups/{group_id}/permissions:
+    put:
+      tags: [admin]
+      summary: 变更权限组授权项（同事务 bump 组内身份授权版本并落审计）
+      parameters:
+        - name: group_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions:
+                  type: array
+                  items: { type: string }
+                  description: 授权项编码；未知编码返回 422
+      responses:
+        '200':
+          description: 已变更；组内成员的旧会话全部失效
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group_id: { type: integer, format: int64 }
+                  permissions:
+                    type: array
+                    items: { type: string }
+                  affected_identities: { type: integer }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 缺少 `admin.permission` 授权项（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 权限组不存在（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 授权项编码非法（`VALIDATION_FAILED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /platform/document-numbers:
+    post:
+      tags: [admin]
+      summary: 取号（④ 编号接线 + ⑤ 请求级幂等）
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+          description: 同键同参重放首次结果；同键不同参返回 409 `IDEMPOTENCY_KEY_REUSED`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prefix]
+              properties:
+                prefix: { type: string, description: 2 位大写业务前缀，如 XS、TS }
+                business_date: { type: string, format: date, description: 缺省按店铺时区取当天 }
+      responses:
+        '200':
+          description: 取号成功；`replayed=true` 表示命中幂等重放（没有真的再取号）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document_no: { type: string }
+                  replayed: { type: boolean }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 缺少 `order.edit` 授权项（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同键不同参（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 前缀非法（`VALIDATION_FAILED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /categories:
     get:
@@ -1326,6 +1474,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: 登录失败限频（429，§14.2）；`Retry-After` 为距窗口结束的秒数
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
 
   schemas:
     Error:
@@ -1336,6 +1493,7 @@ components:
           type: string
           enum:
             - AUTH_REQUIRED
+            - INVALID_CREDENTIALS
             - IDENTITY_DISABLED
             - FORBIDDEN
             - NOT_FOUND
@@ -1378,6 +1536,47 @@ components:
               field: { type: string }
               index: { type: integer }
               reason: { type: string }
+        retry_after_seconds:
+          type: integer
+          description: 仅 RATE_LIMITED 返回，与 `Retry-After` 响应头一致
+
+    StaffLoginResponse:
+      type: object
+      required: [token, expires_at, user_id, identity_id, identity_code]
+      properties:
+        token:
+          type: string
+          description: 不透明令牌；明文只返回这一次，库内只存 sha256 摘要
+        expires_at: { type: string, format: date-time }
+        user_id: { type: integer, format: int64 }
+        identity_id: { type: integer, format: int64 }
+        identity_code: { type: string }
+
+    MeResponse:
+      type: object
+      required: [user_id, identity_id, identity_code, identity_kind, permissions]
+      properties:
+        user_id: { type: integer, format: int64 }
+        identity_id: { type: integer, format: int64 }
+        identity_code: { type: string }
+        identity_kind: { type: string, enum: [customer, salesperson, courier, staff] }
+        group_name: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        data_scope:
+          type: object
+          properties:
+            warehouse_ids:
+              type: array
+              items: { type: integer, format: int64 }
+            all_warehouses: { type: boolean }
+            salesperson_scope: { type: string, enum: [self, assigned, all] }
+            customer_scope: { type: string, enum: [own, all] }
+            months_limit: { type: [integer, 'null'] }
+        can_view_cost:
+          type: boolean
+          description: 未授权时接口不返回成本字段（PRD T-07）
 
     PageMeta:
       type: object

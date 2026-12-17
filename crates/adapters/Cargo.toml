@@ -11,6 +11,7 @@ publish.workspace = true
 b2b-core.workspace = true
 b2b-modules.workspace = true
 chrono.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
