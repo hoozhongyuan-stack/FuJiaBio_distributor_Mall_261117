@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # 全流程强制离线编译：验证 .sqlx 元数据完整，不依赖 CI 里的数据库
+  SQLX_OFFLINE: "true"
+
 jobs:
   rust:
     name: rust fmt / clippy / test
@@ -23,12 +27,59 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: cargo test
+      - name: cargo test（SQLX_OFFLINE=true）
         run: cargo test --workspace --all-targets
 
       # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）。
       - name: 契约校验
         run: node contracts/check.mjs
+
+  sqlx:
+    name: 迁移+断言 / .sqlx 漂移
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci_only_not_a_secret
+          POSTGRES_DB: b2b_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci
+      # 这个 job 要连库，显式关掉离线模式
+      SQLX_OFFLINE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 空库执行 0001_init.sql
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
+
+      - name: 行为断言（按退出码判定）
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql
+
+      - name: 安装 sqlx-cli
+        run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features postgres,rustls --locked
+
+      - name: .sqlx 漂移检查
+        run: cargo sqlx prepare --check --workspace -- --all-targets
+
+  compose:
+    name: compose config 校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 准备仅用于校验的 .env（占位值，不是凭据）
+        run: cp deploy/.env.example deploy/.env
+      - name: 渲染 compose 配置
+        run: docker compose -f deploy/docker-compose.yml config >/dev/null
 
   admin:
     name: admin typecheck / test / build

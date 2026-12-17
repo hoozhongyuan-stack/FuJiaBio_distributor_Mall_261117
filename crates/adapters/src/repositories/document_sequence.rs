@@ -2,6 +2,10 @@
 //!
 //! 取号与单据创建必须同事务：流水一旦分配即不回收，因此本实现不自己开事务，
 //! 只使用门面传入的句柄。
+//!
+//! 这里是**第一条 `query!`**：SQL 与结果类型在编译期由数据库校验（类型、可空性都对齐），
+//! 元数据提交在 `.sqlx/`，CI 用 `SQLX_OFFLINE=true` 离线构建、用
+//! `cargo sqlx prepare --check` 卡漂移。
 
 use b2b_core::ports::BoxFuture;
 use b2b_core::{AppError, DocumentNo, TransactionHandle};
@@ -24,14 +28,17 @@ impl DocumentSequenceRepository for PgDocumentSequence {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // `&mut **tx` 解引用到 PgConnection：sqlx 的 Executor 实现在连接上，而非 Transaction 包装器上。
-            let raw: String = sqlx::query_scalar("SELECT next_document_no($1, $2)")
-                .bind(prefix)
-                .bind(business_date)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
+            let record = sqlx::query!(
+                r#"SELECT next_document_no($1, $2) AS "document_no!""#,
+                prefix,
+                business_date
+            )
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
 
-            DocumentNo::parse(raw).map_err(|err| AppError::Internal(err.to_string()))
+            DocumentNo::parse(record.document_no)
+                .map_err(|err| AppError::Internal(err.to_string()))
         })
     }
 }

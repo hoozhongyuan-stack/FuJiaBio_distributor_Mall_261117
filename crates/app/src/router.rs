@@ -11,7 +11,6 @@ use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderName;
 use axum::middleware::Next;
-use axum::response::Response;
 use axum::routing::get;
 use b2b_core::AppError;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};

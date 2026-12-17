@@ -21,12 +21,13 @@ impl OrderRepository for PgOrders {
     ) -> BoxFuture<'a, Result<OrderId, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let id: i64 =
-                sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('orders', 'id'))")
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?;
-            Ok(OrderId::new(id))
+            let record = sqlx::query!(
+                r#"SELECT nextval(pg_get_serial_sequence('orders', 'id')) AS "order_id!""#
+            )
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(OrderId::new(record.order_id))
         })
     }
 
