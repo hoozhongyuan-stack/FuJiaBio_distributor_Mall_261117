@@ -37,8 +37,7 @@ impl DocumentSequenceRepository for PgDocumentSequence {
             .await
             .map_err(map_sqlx_error)?;
 
-            DocumentNo::parse(record.document_no)
-                .map_err(|err| AppError::Internal(err.to_string()))
+            DocumentNo::parse(record.document_no).map_err(|err| AppError::Internal(err.to_string()))
         })
     }
 }
