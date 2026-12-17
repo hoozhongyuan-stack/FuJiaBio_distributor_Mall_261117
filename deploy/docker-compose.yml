@@ -31,14 +31,14 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      # 应用登录角色口令：只用于 10_login_role.sh 的 ALTER ROLE，不入库、不入仓
+      # 两个登录角色的口令：只用于 10_bootstrap_roles.sh 的 ALTER ROLE，不入库、不入仓
       B2B_LOGIN_PASSWORD: ${B2B_LOGIN_PASSWORD}
+      B2B_MIGRATOR_PASSWORD: ${B2B_MIGRATOR_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # 首次初始化执行 0001_init.sql；verify/ 为子目录，entrypoint 不会自动执行。
-      - ../migrations:/docker-entrypoint-initdb.d:ro
-      # 同一目录下的单文件挂载：给 b2b_login 注入口令（由 0001 创建角色、GRANT b2b_app）
-      - ./postgres/10_login_role.sh:/docker-entrypoint-initdb.d/10_login_role.sh:ro
+      # initdb 只做角色引导（口令注入），不建任何业务表：
+      # 建表唯一路径是下面的 migrate 服务，避免「initdb + migrate」双路径。
+      - ./postgres/10_bootstrap_roles.sh:/docker-entrypoint-initdb.d/10_bootstrap_roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -46,7 +46,26 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # 一次性迁移：建表 + 登记 schema_migrations。app 必须等它成功退出后才启动。
+  migrate:
+    image: b2b/app:0.1.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["/usr/local/bin/b2b-migrate"]
+    environment:
+      # 迁移用 b2b_migrator（SET ROLE 后建对象），不是应用账号
+      DATABASE_URL: postgres://b2b_migrator:${B2B_MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MIGRATIONS_DIR: /opt/b2b/migrations
+      RUST_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # 迁移要么成功退出，要么让编排如实失败；不自动重启（重启解决不了校验和/语法问题）
+    restart: "no"
+
   app:
+    image: b2b/app:0.1.0
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -66,6 +85,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # 等迁移成功结束再起服务：未迁移的库不应接流量
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       # liveness 只看进程；readiness 由编排/监控单独探测 /health/ready。
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/live || exit 1"]

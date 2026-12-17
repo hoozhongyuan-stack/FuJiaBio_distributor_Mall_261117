@@ -7,6 +7,18 @@
 //!   防止「改了已合并的迁移」导致各环境结构悄悄分叉。
 //!
 //! 版本表由执行器自己创建（不写进 0001）：它是迁移基础设施，不属于业务模型。
+//!
+//! ## 角色（P0-1）
+//!
+//! 执行器不假设部署方给的是哪种登录身份：建版本表与执行每个迁移前都 `SET ROLE b2b_migrator`。
+//! 这样 `schema_migrations` 与 0001 建出的对象都归迁移角色所有，
+//! 0001 §16 的 `ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator` 才对后续对象真正生效。
+//!
+//! 另因版本表建在 0001 之前，默认权限覆盖不到它，执行器显式授予读权限并收回写权限：
+//! `b2b_app`（进而 `b2b_login`）与 `b2b_ro` 只有 `SELECT`，readiness 的 `max(version)` 不会 42501。
+//!
+//! 前提：迁移用的登录角色必须是 `b2b_migrator` 本身，或它的成员/超级用户，
+//! 否则 `SET ROLE` 会直接报 42501（部署见 `deploy/postgres/10_bootstrap_roles.sh`）。
 
 use std::path::Path;
 
@@ -18,6 +30,9 @@ use crate::pg::{PgAdapter, map_sqlx_error};
 
 /// 期望的 schema 版本（readiness 用它判断是否迁移到位）。新增迁移时同步 +1。
 pub const EXPECTED_SCHEMA_VERSION: i64 = 1;
+
+/// 迁移角色：版本表与所有迁移对象的属主。
+pub const MIGRATION_ROLE: &str = "b2b_migrator";
 
 /// 迁移错误。
 #[derive(Debug, thiserror::Error)]
@@ -93,21 +108,24 @@ impl Migrator {
             }
 
             // 迁移文件自带 BEGIN/COMMIT：要么整体成功，要么整体回滚。
-            sqlx::raw_sql(&sql).execute(&self.pool).await?;
-            sqlx::query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)")
-                .bind(version)
-                .bind(&checksum)
-                .execute(&self.pool)
-                .await?;
-
+            self.apply_one(version, &checksum, &sql).await?;
             report.applied.push(version);
         }
+
+        // 0001 的 `GRANT ... ON ALL TABLES` 会把版本表也授成可写，这里收回，只留 SELECT。
+        self.restrict_bookkeeping().await?;
 
         Ok(report)
     }
 
+    /// 建版本表。在 `SET LOCAL ROLE b2b_migrator` 下创建，保证属主是迁移角色。
     async fn ensure_bookkeeping(&self) -> Result<(), MigrationError> {
-        sqlx::query(
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET LOCAL ROLE b2b_migrator")
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::raw_sql(
             r#"
             CREATE TABLE IF NOT EXISTS schema_migrations (
               version    bigint PRIMARY KEY,
@@ -116,8 +134,86 @@ impl Migrator {
             )
             "#,
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+
+        // 历史环境可能把版本表建在了别的属主名下：纠正过来，默认权限才靠得住。
+        sqlx::raw_sql(
+            r#"
+            DO $$
+            BEGIN
+              IF EXISTS (
+                SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relname = 'schema_migrations'
+                  AND pg_get_userbyid(c.relowner) <> 'b2b_migrator'
+              ) THEN
+                ALTER TABLE public.schema_migrations OWNER TO b2b_migrator;
+              END IF;
+            END $$;
+            "#,
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        // 版本表先于 0001 存在，默认权限覆盖不到，必须显式授予。
+        sqlx::raw_sql("GRANT SELECT ON schema_migrations TO b2b_app, b2b_ro")
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// 版本表对运行账号只读（P0-1）：应用只能查版本，不能改迁移台账。
+    async fn restrict_bookkeeping(&self) -> Result<(), MigrationError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET LOCAL ROLE b2b_migrator")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(
+            "REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM b2b_app;
+             GRANT SELECT ON schema_migrations TO b2b_app, b2b_ro;",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// 在迁移角色下执行单个迁移并登记版本。
+    ///
+    /// 迁移文件自带 BEGIN/COMMIT，不能用外层事务包，因此用会话级 `SET ROLE` + `RESET ROLE`；
+    /// 失败时直接关闭该连接，避免带着已切换的角色回到池里。
+    async fn apply_one(
+        &self,
+        version: i64,
+        checksum: &str,
+        sql: &str,
+    ) -> Result<(), MigrationError> {
+        let mut conn = self.pool.acquire().await?;
+
+        let result = async {
+            sqlx::query("SET ROLE b2b_migrator")
+                .execute(&mut *conn)
+                .await?;
+            sqlx::raw_sql(sql).execute(&mut *conn).await?;
+            sqlx::query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)")
+                .bind(version)
+                .bind(checksum)
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+            Ok::<(), sqlx::Error>(())
+        }
+        .await;
+
+        if let Err(err) = result {
+            let _ = conn.close().await;
+            return Err(err.into());
+        }
         Ok(())
     }
 
