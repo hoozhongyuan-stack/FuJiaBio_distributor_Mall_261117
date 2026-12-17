@@ -97,6 +97,10 @@ impl SubmitOrderWorkflow {
             .await?;
 
         // 2) 锁库成功后的每一步失败都要释放预留；失败信息以业务错误为准。
+        //
+        // 注意：这里的 release 目前等价空操作——取号/落单失败后整个事务会回滚，
+        // active 预留随事务一起消失。保留调用是占位：M2 若改为「预留先落库、
+        // 单据后补」的跨事务流程，释放才真正必要，届时由 InventoryFacade 实现。
         match self
             .take_number_and_place(tx, order_id, business_date, &input)
             .await

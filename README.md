@@ -17,8 +17,9 @@ crates/
   app/        HTTP 入口：配置注入、路由、liveness/readiness、request_id、结构化日志、优雅停机
 migrations/
   0001_init.sql          已验证的初始化迁移（63 表 / 843 约束 / 115 外键 / 161 索引，
-                          PG18 计数含 NOT NULL 约束与部分唯一索引）
-  verify/0001_assert.sql 行为断言（29 条，按退出码判定），只比对 SQLSTATE
+                          PG18 计数含 NOT NULL 约束与部分唯一索引；执行器另建 schema_migrations，
+                          迁移到位后库里是 64 表 / 847 约束，属主 b2b_migrator）
+  verify/0001_assert.sql 行为断言（31 条，按退出码判定），只比对 SQLSTATE
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
@@ -32,36 +33,39 @@ AGENTS.md                工程纪律（分层、锁序、流水、资金事务�
 
 ### 1. 准备数据库（PostgreSQL 18）
 
+**建表只有一条路径：`b2b-migrate`**（compose 里是一次性 `migrate` 服务）。
+initdb 阶段只做角色引导，不执行 0001，避免「initdb 建表 + migrate 再建表」双路径。
+
 ```bash
-# 方式 A：本机已装 PG18。迁移需要建表/建角色权限，本地用管理员角色执行
 # 口令均为本地占位示例，不是任何环境的真实凭据
 createdb b2b_dev
-cargo build --bin b2b-migrate
-DATABASE_URL='postgres://postgres@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
 
-# 方式 B：Docker（首次初始化由 entrypoint 自动执行 0001_init.sql）
-docker run -d --name b2b-pg -p 5432:5432 \
-  -e POSTGRES_PASSWORD=dev_only_local -e POSTGRES_DB=b2b_dev postgres:18
+# 1) 角色引导（与 compose 的 initdb 脚本同一份，只需一次）
+sudo -u postgres env POSTGRES_USER=postgres POSTGRES_DB=b2b_dev \
+  B2B_LOGIN_PASSWORD=dev_only_local B2B_MIGRATOR_PASSWORD=dev_migrator_only \
+  sh deploy/postgres/10_bootstrap_roles.sh
+
+# 2) 迁移（以 b2b_migrator 登录；执行器会 SET ROLE b2b_migrator 建对象）
+cargo build --bin b2b-migrate
+DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' \
+  ./target/debug/b2b-migrate
 ```
 
-迁移执行器会建 `schema_migrations(version, checksum, applied_at)` 并登记版本：
+迁移执行器会建 `schema_migrations(version, checksum, applied_at)`（**属主是 `b2b_migrator`**）并登记版本：
 重复执行只跳过已应用的版本，**校验和与库内不一致时拒绝执行**（已合并的迁移不得修改）。
 每个迁移文件自带 `BEGIN/COMMIT`，失败整体回滚。直接 `psql -f 0001_init.sql` 仍可用于排障，
 但不会登记版本，readiness 会按版本报未迁移。
 
-迁移自带 `b2b_migrator`（迁移）/ `b2b_app`（运行）/ `b2b_ro`（只读）三个 NOLOGIN 角色，
-以及应用实际使用的登录角色 `b2b_login`（仅被 `GRANT b2b_app`，无 DDL、不能改只追加表）。
-本地联调只需给它一个口令，**不要**用 `POSTGRES_USER` 超级用户连库：
+角色分工：`b2b_migrator`（迁移，NOINHERIT）/ `b2b_app`（运行权限集合）/ `b2b_ro`（只读权限集合）
+三个 NOLOGIN 权限组，加两个登录角色 —— `b2b_login` 只被 `GRANT b2b_app`（无 DDL、不能改只追加表），
+`b2b_migrator` 只给迁移容器用。**应用连接串不得用 `POSTGRES_USER` 超级用户**。
+版本表对 `b2b_app`/`b2b_ro` 只授 `SELECT`，readiness 的 `max(version)` 因此不会 42501。
 
-```sql
--- 0001_init.sql 已创建 b2b_login 并 GRANT b2b_app TO b2b_login
-ALTER ROLE b2b_login LOGIN PASSWORD 'dev_only_local';
-```
-
-可选：跑行为断言（应看到 `T1=23505`、`T9=42501`、`T14_login_no_ddl=42501` 等固定 SQLSTATE）。
+可选：跑行为断言（按退出码判定，全部通过时打印 `ALL ASSERTIONS PASSED`）。
 
 ```bash
-psql -d b2b_dev -f migrations/verify/0001_assert.sql
+sudo -u postgres psql -v ON_ERROR_STOP=1 -d b2b_dev -f migrations/verify/0001_assert.sql
+echo $?   # 0 = 通过；非 0 会打印 FAIL <label>: 期望 <SQLSTATE>, 实际 <SQLSTATE>
 ```
 
 ### 2. 启动后端
@@ -69,6 +73,7 @@ psql -d b2b_dev -f migrations/verify/0001_assert.sql
 ```bash
 export DATABASE_URL='postgres://b2b_login:dev_only_local@127.0.0.1:5432/b2b_dev'
 export APP_BIND=127.0.0.1:8080
+export APP_ENV=development          # production 时探针不回显数据库错误、缺 DATABASE_URL 直接启动失败
 export SHOP_TZ_OFFSET_MINUTES=480   # 店铺时区（分钟），决定单号里的业务日期，默认 480=UTC+8
 cargo run --bin b2b-app
 ```
@@ -102,12 +107,14 @@ npm run dev      # http://127.0.0.1:5173 ，/api/v1 已代理到 127.0.0.1:8080
 
 ```bash
 cd deploy
-cp .env.example .env        # 填写 POSTGRES_PASSWORD 等，.env 不入库
+cp .env.example .env        # 填写 POSTGRES_PASSWORD / B2B_LOGIN_PASSWORD / B2B_MIGRATOR_PASSWORD，.env 不入库
 docker compose up -d --build
 ```
 
-- PostgreSQL 首次初始化会自动执行挂载的 `migrations/0001_init.sql`（`verify/` 是子目录，不会被 entrypoint 执行）。
-- Nginx 托管 `admin` 构建产物，并把 `/api/`、`/health/*` 反代到 `app:8080`。
+- PostgreSQL 首次初始化只执行 `10_bootstrap_roles.sh`（建角色、注入两个登录口令），**不建业务表**。
+- `migrate` 是一次性服务：以 `b2b_migrator` 登录执行 `b2b-migrate`，建表并登记 `schema_migrations`；
+  `app` 通过 `service_completed_successfully` 依赖它，迁移失败时服务不会起来。
+- `app` 用 `b2b_login` 连库；Nginx 托管 `admin` 构建产物，并把 `/api/v1`、`/health/*` 反代到 `app:8080`。
 
 ## 验证命令
 
@@ -126,9 +133,10 @@ docker compose up -d --build
 
 - `identity` / `platform` / `inventory` / `trade` 门面均为骨架，方法返回 `NOT_IMPLEMENTED`；会话、取号、幂等键、
   outbox、审计写入、权限组四维范围等 M0 编码内容尚未实现。
-- 尚无 SQL 查询，因此未生成 `.sqlx` 离线元数据；接入第一条 `sqlx::query!` 前需按 ADR-001 §4 执行
-  `cargo sqlx prepare` 并提交 `.sqlx`，CI 再用 `SQLX_OFFLINE=true` 构建。
-- Compose 与 Dockerfile 未在本机构建验证（当前环境无 Docker）；仅做语法与挂载路径检查。
+- `.sqlx` 离线元数据已提交（取号与订单 id 分配两条 `sqlx::query!`），CI 与镜像构建全程 `SQLX_OFFLINE=true`；
+  新增/修改带 `query!` 的 SQL 后必须重跑 `cargo sqlx prepare --workspace -- --all-targets` 并提交 `.sqlx`，
+  CI 的「.sqlx 漂移检查」会拒绝未同步的元数据。
+- Compose 未在本机跑起来（当前环境无 Docker）；本机只做了 YAML/结构断言，镜像构建与 `docker compose config` 由 CI 执行。
 - 后台登录、小程序业务页面、限流与会话失效均未实现。
 - 契约 `contracts/openapi.yaml` 为设计初稿（`1.1.0-draft`），实现与契约的一致性由后续里程碑的 CI 校验保证。
 

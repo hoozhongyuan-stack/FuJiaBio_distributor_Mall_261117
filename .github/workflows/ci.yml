@@ -42,7 +42,13 @@ jobs:
             echo "::error::app/workflows 不得出现库存表名，改库存只能经 InventoryFacade" >&2
             exit 1
           fi
-          echo "OK：app/src 与 workflows/src 未出现库存表名"
+          # 模块层持有写主权，但同样只能经 repository 端口：只认 SQL 语句里的表引用，
+          # 不误判 Rust 标识符（InventoryFacade 的字段名就叫 reservations）。
+          if grep -RnEi '(from|join|into|update)[[:space:]]+(stock_balances|stock_movements|reservations)' crates/modules/src; then
+            echo "::error::modules 不得直接拼库存表 SQL，必须经 repository 端口" >&2
+            exit 1
+          fi
+          echo "OK：app/src、workflows/src 无库存表名；modules/src 无库存表 SQL"
 
   sqlx:
     name: 迁移+断言 / .sqlx 漂移
@@ -69,14 +75,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: 迁移执行器（空库：自带事务 + 版本表）
+      # 建表前必须有角色：执行器会 SET ROLE b2b_migrator，角色不存在会直接 42501。
+      # 与 compose 的 initdb 用同一份脚本，避免两套角色定义。
+      - name: 角色引导（与 compose 同一份脚本）
+        env:
+          PGHOST: localhost
+          PGPASSWORD: ci_only_not_a_secret
+          POSTGRES_USER: postgres
+          POSTGRES_DB: b2b_ci
+          B2B_LOGIN_PASSWORD: ci_login_only
+          B2B_MIGRATOR_PASSWORD: ci_migrator_only
+        run: sh deploy/postgres/10_bootstrap_roles.sh
+
+      - name: 迁移执行器（空库：SET ROLE b2b_migrator + 自带事务 + 版本表）
         env:
           # 编译期走离线元数据，避免「空库 + DATABASE_URL」导致 query! 校验失败
           SQLX_OFFLINE: "true"
+          # 生产同款：迁移用 b2b_migrator 登录，不走超级用户
+          DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
         run: |
           cargo build --bin b2b-migrate
           ./target/debug/b2b-migrate
           ./target/debug/b2b-migrate   # 幂等：第二次必须全部跳过
+
+      - name: 应用角色可读版本表（P0-1：不得 42501）
+        run: |
+          psql "postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci" \
+            -v ON_ERROR_STOP=1 -tAc "SELECT max(version) FROM schema_migrations"
 
       - name: 行为断言（按退出码判定）
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql
@@ -104,12 +129,33 @@ jobs:
           echo "$rendered" | grep -q 'attachments'          || { echo "::error::缺少附件卷"; exit 1; }
           echo "$rendered" | grep -q 'b2b_login'            || { echo "::error::应用必须用 b2b_login 连库"; exit 1; }
           echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式 APP_ENV=production"; exit 1; }
+          # P0-1：迁移只能有一条路径——一次性 migrate 服务；initdb 不得再挂 0001
+          echo "$rendered" | grep -q 'b2b-migrate'                       || { echo "::error::缺少一次性 migrate 服务"; exit 1; }
+          echo "$rendered" | grep -q 'service_completed_successfully'    || { echo "::error::app 必须等 migrate 成功后再起"; exit 1; }
+          echo "$rendered" | grep -q 'b2b_migrator'                      || { echo "::error::migrate 必须用 b2b_migrator 登录"; exit 1; }
+          if echo "$rendered" | grep -q 'docker-entrypoint-initdb.d:ro'; then
+            echo "::error::initdb 不得挂载 migrations 目录（建表只允许走 b2b-migrate）"; exit 1
+          fi
       - name: Dockerfile 固定 tag 与 --locked
         run: |
           set -euo pipefail
           grep -qE '^FROM rust:[0-9]+\.[0-9]+' deploy/Dockerfile || { echo "::error::基础镜像必须固定 tag"; exit 1; }
           grep -q 'cargo build --release --locked' deploy/Dockerfile || { echo "::error::构建必须 --locked"; exit 1; }
           grep -q 'SQLX_OFFLINE=true' deploy/Dockerfile || { echo "::error::构建必须走得 .sqlx 离线模式"; exit 1; }
+          grep -q 'b2b-migrate' deploy/Dockerfile || { echo "::error::镜像必须同时产出 b2b-migrate"; exit 1; }
+
+  docker:
+    name: docker build（app 镜像）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建镜像（离线 .sqlx + --locked）
+        run: docker build -f deploy/Dockerfile -t b2b/app:ci .
+      - name: 镜像内两个二进制与迁移目录齐全
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /usr/local/bin/b2b-migrate b2b/app:ci --help >/dev/null 2>&1 || true
+          docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
 
   admin:
     name: admin typecheck / test / build

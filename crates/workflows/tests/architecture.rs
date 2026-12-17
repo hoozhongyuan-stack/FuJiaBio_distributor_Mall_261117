@@ -112,3 +112,28 @@ fn app_and_workflows_never_touch_stock_tables() {
         }
     }
 }
+
+#[test]
+fn modules_never_issue_sql_against_stock_tables() {
+    // 模块层持有写主权，但写库存也只能经 repository 端口，不得出现针对库存表的 SQL。
+    // 只认 SQL 里的表引用（FROM / JOIN / INTO / UPDATE），不误判 Rust 标识符
+    // （`InventoryFacade` 的字段名就叫 reservations）。
+    const STOCK_TABLES: [&str; 3] = ["stock_balances", "stock_movements", "reservations"];
+    const SQL_VERBS: [&str; 4] = ["from ", "join ", "into ", "update "];
+
+    let root = workspace_root();
+    for (path, source) in rust_sources(&root, "crates/modules/src") {
+        let lowered = source.to_lowercase();
+        for table in STOCK_TABLES {
+            for verb in SQL_VERBS {
+                let needle = format!("{verb}{table}");
+                assert!(
+                    !lowered.contains(&needle),
+                    "{} 出现针对 {table} 的 SQL（{needle}）：库存写入只能经 repository 端口，\
+                     不得在模块层拼 SQL（AGENTS.md R1/R2）",
+                    path.display()
+                );
+            }
+        }
+    }
+}

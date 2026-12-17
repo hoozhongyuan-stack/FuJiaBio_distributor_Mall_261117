@@ -26,7 +26,7 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 | R3 | **确定性锁序**。既有约定：券 → 批次 → 实例（撤回批次）；订单 → 预留 → 库存行（出库扣减）；单任务单行（抢单/转单）。任何新增多行锁必须按同一顺序获取，并在本文件登记。 | 死锁概率随并发上升，且难以复现 |
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `PgAdapter::begin_funds_transaction()`；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
-| R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应必须带 `current_status` 与 `allowed_actions[]`；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
+| R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
 | R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减 |
 | R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |
 | R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。 | 凭据泄露 |
@@ -49,12 +49,18 @@ cd admin && npm run typecheck && npm run test && npm run build
 cd miniprogram && npm run typecheck
 ```
 
-改动迁移时追加（空库路径）：
+改动迁移时追加（空库路径，建表只能走执行器）：
 
 ```bash
 createdb b2b_dev
-psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
-psql -d b2b_dev -f migrations/verify/0001_assert.sql   # 只比对 SQLSTATE
+# 角色引导只需一次；执行器会 SET ROLE b2b_migrator 建对象，角色不存在会 42501
+sudo -u postgres env POSTGRES_USER=postgres POSTGRES_DB=b2b_dev \
+  B2B_LOGIN_PASSWORD=local_login B2B_MIGRATOR_PASSWORD=local_migrator \
+  sh deploy/postgres/10_bootstrap_roles.sh
+cargo build --bin b2b-migrate
+DATABASE_URL='postgres://b2b_migrator:local_migrator@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
+./target/debug/b2b-migrate                       # 第二次必须全部跳过（幂等）
+psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql   # 按退出码判定
 ```
 
 人工确认项：
@@ -71,7 +77,8 @@ psql -d b2b_dev -f migrations/verify/0001_assert.sql   # 只比对 SQLSTATE
 - `admin` 用 Element Plus + Vue 3 组合式 API；金额展示统一走 `src/utils/money.ts`，不要在模板里做除法。
 - `miniprogram` 用原生 TS，业务按分包组织（`packages/salesman`、`packages/delivery`、`packages/aftersale`）；
   请求一律经 `utils/request.ts`，禁止页面内直接 `wx.request`。
-- 小程序错误分支按后端 `code` 处理：401/403 回登录，409 用 `details.current_status` 刷新，不自行猜测状态。
+- 小程序错误分支按后端 `code` 处理：401/403 回登录；409 读响应体**顶层** `current_status` 与
+  `allowed_actions` 刷新界面（不在 `details` 里）；`request_id` 用于反馈问题时对日志。不自行猜测状态。
 
 ## 5. 迁移纪律
 
