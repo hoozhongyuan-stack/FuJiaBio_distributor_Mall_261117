@@ -1,0 +1,389 @@
+//! 客户侧路由：小程序登录、我的档案、注册申请、地址、扫码来源、支付方式。
+//!
+//! 客户只能操作自己的档案与地址：客户 id 一律从会话推导，不接受请求体指定他人 id。
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use b2b_core::{AppError, CustomerId};
+use b2b_modules::{AddressInput, CustomerApplicationInput, CustomerProfile, IdentityKind};
+use b2b_workflows::AuditActor;
+use serde::{Deserialize, Serialize};
+
+use crate::error::ApiError;
+use crate::request_id;
+use crate::routes::extract::{AuthedSession, OptionalSession};
+use crate::state::AppState;
+
+/// 小程序登录请求（M1 开发期：手机号；生产环境关闭）。
+#[derive(Debug, Deserialize)]
+pub struct MiniLoginBody {
+    pub phone: String,
+}
+
+/// 小程序登录响应。
+#[derive(Debug, Serialize)]
+pub struct MiniLoginResponse {
+    pub token: String,
+    pub identity_id: i64,
+    pub expires_in_seconds: i64,
+}
+
+/// 注册/重新申请请求。
+#[derive(Debug, Deserialize)]
+pub struct ApplicationBody {
+    pub company_name: String,
+    #[serde(default)]
+    pub store_short_name: String,
+    #[serde(default)]
+    pub group_name: String,
+    pub contact_name: String,
+    pub phone: String,
+}
+
+/// 注册结果。
+#[derive(Debug, Serialize)]
+pub struct ApplicationResponse {
+    pub customer_id: i64,
+    pub status: &'static str,
+}
+
+/// 我的档案。
+#[derive(Debug, Serialize)]
+pub struct ProfileResponse {
+    pub customer_id: i64,
+    pub status: &'static str,
+    pub company_name: String,
+    pub store_short_name: String,
+    pub group_name: String,
+    pub contact_name: String,
+    pub phone: String,
+    pub level_id: Option<i64>,
+    pub level_name: Option<String>,
+    pub discount_bps: Option<i32>,
+    pub payment_methods: Vec<&'static str>,
+    pub reject_reason: Option<String>,
+}
+
+/// 地址请求。
+#[derive(Debug, Deserialize)]
+pub struct AddressBody {
+    pub receiver: String,
+    pub phone: String,
+    pub province: String,
+    pub city: String,
+    pub district: String,
+    pub detail: String,
+    pub area_id: Option<i64>,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+/// 地址响应。
+#[derive(Debug, Serialize)]
+pub struct AddressResponse {
+    pub address_id: i64,
+    pub receiver: String,
+    pub phone: String,
+    pub province: String,
+    pub city: String,
+    pub district: String,
+    pub detail: String,
+    pub area_id: Option<i64>,
+    pub is_default: bool,
+}
+
+/// 扫码结果。
+#[derive(Debug, Serialize)]
+pub struct InviteResolutionResponse {
+    pub salesperson_id: i64,
+    pub ownership_changed: bool,
+    pub current_owner_id: Option<i64>,
+}
+
+/// 支付方式响应。
+#[derive(Debug, Serialize)]
+pub struct PaymentMethodsResponse {
+    pub payment_methods: Vec<&'static str>,
+}
+
+/// `POST /api/v1/auth/mini/login`（仅非生产环境）
+pub async fn mini_login(
+    State(state): State<AppState>,
+    Json(body): Json<MiniLoginBody>,
+) -> Result<Json<MiniLoginResponse>, ApiError> {
+    if state.environment.is_production() {
+        // 生产环境不开放手机号直登：等 V4 接入微信 code2Session。
+        return Err(ApiError(AppError::Forbidden));
+    }
+
+    let result = state
+        .mini_login_workflow()
+        .execute(&body.phone)
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(MiniLoginResponse {
+        token: result.token,
+        identity_id: result.identity_id.get(),
+        expires_in_seconds: result.expires_in_seconds,
+    }))
+}
+
+/// `POST /api/v1/customers/applications`
+pub async fn submit_application(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<ApplicationBody>,
+) -> Result<Json<ApplicationResponse>, ApiError> {
+    require_customer(&view)?;
+
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let outcome = state
+        .customer_admin_workflow()
+        .submit_application(
+            view.session.identity_id,
+            &CustomerApplicationInput {
+                company_name: body.company_name,
+                store_short_name: body.store_short_name,
+                group_name: body.group_name,
+                contact_name: body.contact_name,
+                phone: body.phone,
+            },
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(ApplicationResponse {
+        customer_id: outcome.customer_id.get(),
+        status: outcome.status.as_str(),
+    }))
+}
+
+/// `GET /api/v1/customers/me`
+pub async fn me(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<ProfileResponse>, ApiError> {
+    require_customer(&view)?;
+    let profile = state
+        .customer_admin_workflow()
+        .profile_by_identity(view.session.identity_id)
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    Ok(Json(profile_body(profile)))
+}
+
+/// `GET /api/v1/customers/me/payment-methods`
+pub async fn my_payment_methods(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<PaymentMethodsResponse>, ApiError> {
+    require_customer(&view)?;
+    let profile = state
+        .customer_admin_workflow()
+        .profile_by_identity(view.session.identity_id)
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    let methods = state
+        .customer_admin_workflow()
+        .effective_payment_methods(profile.customer_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(PaymentMethodsResponse {
+        payment_methods: methods.methods(),
+    }))
+}
+
+/// `GET /api/v1/customers/me/addresses`
+pub async fn addresses(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Vec<AddressResponse>>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let addresses = state
+        .customer_admin_workflow()
+        .addresses(customer_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(addresses.into_iter().map(address_body).collect()))
+}
+
+/// `POST /api/v1/customers/me/addresses`
+pub async fn create_address(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<AddressBody>,
+) -> Result<Json<AddressResponse>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let address = state
+        .customer_admin_workflow()
+        .save_address(customer_id, None, &address_input(body))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(address_body(address)))
+}
+
+/// `PUT /api/v1/customers/me/addresses/{address_id}`
+pub async fn update_address(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(address_id): Path<i64>,
+    Json(body): Json<AddressBody>,
+) -> Result<Json<AddressResponse>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let address = state
+        .customer_admin_workflow()
+        .save_address(customer_id, Some(address_id), &address_input(body))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(address_body(address)))
+}
+
+/// `DELETE /api/v1/customers/me/addresses/{address_id}`
+pub async fn delete_address(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(address_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let removed = state
+        .customer_admin_workflow()
+        .delete_address(customer_id, address_id)
+        .await
+        .map_err(ApiError)?;
+    if removed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError(AppError::NotFound))
+    }
+}
+
+/// `POST /api/v1/customers/me/addresses/{address_id}/default`
+pub async fn set_default_address(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(address_id): Path<i64>,
+) -> Result<Json<AddressResponse>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let address = state
+        .customer_admin_workflow()
+        .set_default_address(customer_id, address_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(address_body(address)))
+}
+
+/// `POST /api/v1/invites/{token}/resolve`（扫码只记录来源，不改归属）
+pub async fn resolve_invite(
+    State(state): State<AppState>,
+    OptionalSession(session): OptionalSession,
+    Path(token): Path<String>,
+) -> Result<Json<InviteResolutionResponse>, ApiError> {
+    let (user_id, customer_id) = match session.as_ref() {
+        Some(view) => {
+            let customer_id = state
+                .customer_admin_workflow()
+                .profile_by_identity(view.session.identity_id)
+                .await
+                .map_err(ApiError)?
+                .map(|profile| profile.customer_id);
+            (Some(view.session.user_id), customer_id)
+        }
+        None => (None, None),
+    };
+
+    let resolution = state
+        .customer_admin_workflow()
+        .resolve_invite(&token, user_id, customer_id)
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(InviteResolutionResponse {
+        salesperson_id: resolution.salesperson_id.get(),
+        ownership_changed: resolution.ownership_changed,
+        current_owner_id: resolution.current_owner_id.map(|id| id.get()),
+    }))
+}
+
+fn require_customer(view: &b2b_modules::SessionView) -> Result<(), ApiError> {
+    if view.session.identity_kind == IdentityKind::Customer {
+        Ok(())
+    } else {
+        Err(ApiError(AppError::Forbidden))
+    }
+}
+
+async fn require_customer_profile(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+) -> Result<CustomerId, ApiError> {
+    require_customer(view)?;
+    state
+        .customer_admin_workflow()
+        .profile_by_identity(view.session.identity_id)
+        .await
+        .map_err(ApiError)?
+        .map(|profile| profile.customer_id)
+        .ok_or(ApiError(AppError::NotFound))
+}
+
+fn profile_body(profile: CustomerProfile) -> ProfileResponse {
+    ProfileResponse {
+        customer_id: profile.customer_id.get(),
+        status: profile.status.as_str(),
+        company_name: profile.company_name,
+        store_short_name: profile.store_short_name,
+        group_name: profile.group_name,
+        contact_name: profile.contact_name,
+        phone: profile.phone,
+        level_id: profile.level_id.map(|id| id.get()),
+        level_name: profile.level_name,
+        discount_bps: profile.discount_bps,
+        payment_methods: profile.payment.methods(),
+        reject_reason: profile.reject_reason,
+    }
+}
+
+fn address_body(address: b2b_modules::CustomerAddress) -> AddressResponse {
+    AddressResponse {
+        address_id: address.address_id,
+        receiver: address.receiver,
+        phone: address.phone,
+        province: address.province,
+        city: address.city,
+        district: address.district,
+        detail: address.detail,
+        area_id: address.area_id,
+        is_default: address.is_default,
+    }
+}
+
+fn address_input(body: AddressBody) -> AddressInput {
+    AddressInput {
+        receiver: body.receiver,
+        phone: body.phone,
+        province: body.province,
+        city: body.city,
+        district: body.district,
+        detail: body.detail,
+        area_id: body.area_id,
+        is_default: body.is_default,
+    }
+}
+
+fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
+    AuditActor {
+        user_id: Some(view.session.user_id),
+        identity: Some(format!(
+            "{}:{}",
+            view.session.identity_kind.as_str(),
+            view.session.identity_code
+        )),
+    }
+}

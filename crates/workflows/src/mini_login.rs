@@ -1,0 +1,103 @@
+//! 小程序客户登录（M1 开发期形态）。
+//!
+//! 微信 `code2Session` 换取 openid 属 V4 登录集成，M1 验收需要可复现的客户会话，
+//! 因此这里先按**手机号**建立账号 + 客户身份并签发小程序会话：
+//! - 只在小程序渠道（Bearer 不透明令牌）使用；
+//! - 生产环境由接口层拒绝（`Environment::Production` 返回 403），不会成为登录旁路；
+//! - 令牌只落摘要，明文只在响应里出现一次（与后台登录同口径）。
+
+use std::sync::Arc;
+
+use b2b_core::ports::UnitOfWork;
+use b2b_core::{auth, AppError, Clock, IdentityId, UserId};
+use b2b_modules::{IdentityFacade, SessionChannel};
+use chrono::Duration;
+
+/// 小程序会话时长（与后台登录保持一致的 12 小时）。
+const MINI_SESSION_HOURS: i64 = 12;
+
+/// 小程序登录结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MiniLoginResult {
+    pub token: String,
+    pub user_id: UserId,
+    pub identity_id: IdentityId,
+    pub expires_in_seconds: i64,
+}
+
+/// 小程序登录用例。
+#[derive(Clone)]
+pub struct MiniLoginWorkflow {
+    uow: Arc<dyn UnitOfWork>,
+    identity: Arc<IdentityFacade>,
+    clock: Arc<dyn Clock>,
+}
+
+impl MiniLoginWorkflow {
+    #[must_use]
+    pub fn new(
+        uow: Arc<dyn UnitOfWork>,
+        identity: Arc<IdentityFacade>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            uow,
+            identity,
+            clock,
+        }
+    }
+
+    pub async fn execute(&self, phone: &str) -> Result<MiniLoginResult, AppError> {
+        let phone = phone.trim();
+        if phone.len() < 6 || !phone.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "phone",
+                "手机号必须是数字",
+            )]));
+        }
+
+        let token = auth::generate_session_token()?;
+        let token_hash = auth::session_token_hash(&token);
+        let expires_at = self.clock.now() + Duration::hours(MINI_SESSION_HOURS);
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let (user_id, identity_id, _) = self
+                .identity
+                .ensure_customer_identity(&mut *tx, phone)
+                .await?;
+            let auth_version = self.identity.auth_version(&mut *tx, identity_id).await?;
+            self.identity
+                .create_session(
+                    &mut *tx,
+                    b2b_modules::NewSession {
+                        user_id,
+                        identity_id,
+                        channel: SessionChannel::Mini,
+                        token_hash: &token_hash,
+                        auth_version,
+                        expires_at,
+                    },
+                )
+                .await?;
+            Ok(MiniLoginResult {
+                token,
+                user_id,
+                identity_id,
+                expires_in_seconds: MINI_SESSION_HOURS * 3600,
+            })
+        }
+        .await;
+
+        match result {
+            Ok(value) => {
+                tx.commit().await?;
+                Ok(value)
+            }
+            Err(err) => {
+                tx.rollback().await.ok();
+                Err(err)
+            }
+        }
+    }
+}

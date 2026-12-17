@@ -1,0 +1,962 @@
+//! M1 后台路由：客户与定价、目录维护、期初导入、库存核对。
+//!
+//! 每个入口先做独立授权项判定（PRD §14.2：不能只靠前端隐藏按钮）：
+//! `customer.view` / `customer.approve` / `customer.edit` / `price.view` / `price.edit`
+//! / `catalog.edit` / `import.execute`。
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::header;
+use axum::response::IntoResponse;
+use b2b_core::{
+    AppError, BulkPriceMode, CategoryId, CustomerId, CustomerLevelId, IdentityId, ProductId,
+    SkuUnitId,
+};
+use b2b_modules::{
+    CustomerFilter, CustomerLevelInput, CustomerStatus, ImportKind, PaymentMethodSet, ProductInput,
+    ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
+};
+use b2b_workflows::AuditActor;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::error::ApiError;
+use crate::request_id;
+use crate::routes::admin::require_permission;
+use crate::routes::extract::AuthedSession;
+use crate::state::AppState;
+
+/// 客户列表查询。
+#[derive(Debug, Deserialize)]
+pub struct CustomerListQuery {
+    pub status: Option<String>,
+    pub level_id: Option<i64>,
+    pub salesperson_id: Option<i64>,
+    pub unassigned: Option<bool>,
+    pub keyword: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 审核请求。
+#[derive(Debug, Deserialize)]
+pub struct ReviewBody {
+    pub decision: String,
+    pub level_id: Option<i64>,
+    #[serde(default)]
+    pub payment_methods: Vec<String>,
+    pub salesperson_id: Option<i64>,
+    pub reject_reason: Option<String>,
+}
+
+/// 交接请求。
+#[derive(Debug, Deserialize)]
+pub struct TransferBody {
+    pub to_salesperson_id: i64,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// 批量支付方式请求。
+#[derive(Debug, Deserialize)]
+pub struct PaymentMethodsBody {
+    pub customer_ids: Vec<i64>,
+    #[serde(default)]
+    pub payment_methods: Vec<String>,
+}
+
+/// 等级维护请求。
+#[derive(Debug, Deserialize)]
+pub struct LevelBody {
+    pub level_id: Option<i64>,
+    pub name: String,
+    pub discount_bps: i32,
+    #[serde(default)]
+    pub sort_no: i32,
+    #[serde(default = "default_true")]
+    pub active: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// 客户专属价维护请求。
+#[derive(Debug, Deserialize)]
+pub struct CustomerPriceBody {
+    pub sku_unit_id: i64,
+    pub amount_cent: i64,
+    #[serde(default = "default_true")]
+    pub coupon_allowed: bool,
+}
+
+/// 批量改价请求。
+#[derive(Debug, Deserialize)]
+pub struct BulkPriceBody {
+    pub mode: String,
+    /// discount 模式为折数 bps（900 = 9 折）；decrease/fixed 为分。
+    pub value: i64,
+    #[serde(default)]
+    pub include_existing: bool,
+}
+
+/// 分类创建请求。
+#[derive(Debug, Deserialize)]
+pub struct CategoryBody {
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub icon_key: Option<String>,
+    #[serde(default)]
+    pub sort_no: i32,
+}
+
+/// 商品创建请求。
+#[derive(Debug, Deserialize)]
+pub struct ProductBody {
+    pub code: Option<String>,
+    pub name: String,
+    pub category_id: i64,
+    #[serde(default = "default_status")]
+    pub status: String,
+    #[serde(default)]
+    pub detail_html: String,
+    #[serde(default)]
+    pub image_keys: Vec<String>,
+    #[serde(default)]
+    pub skus: Vec<SkuBody>,
+}
+
+fn default_status() -> String {
+    "draft".to_owned()
+}
+
+/// 规格请求。
+#[derive(Debug, Deserialize)]
+pub struct SkuBody {
+    pub code: Option<String>,
+    #[serde(default)]
+    pub spec_text: String,
+    pub base_unit: String,
+    pub weight_kg: Option<f64>,
+    pub units: Vec<UnitBody>,
+    #[serde(default)]
+    pub level_prices: Vec<LevelPriceBody>,
+}
+
+/// 单位请求。
+#[derive(Debug, Deserialize)]
+pub struct UnitBody {
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub base_price_cent: i64,
+    #[serde(default = "default_qty")]
+    pub min_order_qty: i64,
+    #[serde(default = "default_true")]
+    pub sellable: bool,
+}
+
+fn default_qty() -> i64 {
+    1
+}
+
+/// 等级价请求。
+#[derive(Debug, Deserialize)]
+pub struct LevelPriceBody {
+    pub level_id: i64,
+    pub amount_cent: Option<i64>,
+    #[serde(default = "default_true")]
+    pub coupon_allowed: bool,
+}
+
+/// 商品状态请求。
+#[derive(Debug, Deserialize)]
+pub struct ProductStatusBody {
+    pub status: String,
+}
+
+/// 等级价维护请求。
+#[derive(Debug, Deserialize)]
+pub struct LevelPriceSetBody {
+    pub amount_cent: Option<i64>,
+    #[serde(default = "default_true")]
+    pub coupon_allowed: bool,
+}
+
+/// 导入请求。
+#[derive(Debug, Deserialize)]
+pub struct ImportBody {
+    pub kind: String,
+    pub rows: Vec<Value>,
+}
+
+/// 库存查询。
+#[derive(Debug, Deserialize)]
+pub struct StockQuery {
+    pub sku_code: String,
+}
+
+/// `GET /api/v1/admin/customer-levels`
+pub async fn list_levels(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.view")?;
+    let active_only = query
+        .get("active_only")
+        .is_some_and(|raw| raw == "true" || raw == "1");
+    let levels = state
+        .customer_admin_workflow()
+        .levels(active_only)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "items": levels.iter().map(|level| json!({
+            "level_id": level.level_id.get(),
+            "name": level.name,
+            "discount_bps": level.discount_bps,
+            "sort_no": level.sort_no,
+            "active": level.active,
+        })).collect::<Vec<_>>()
+    })))
+}
+
+/// `POST /api/v1/admin/customer-levels`
+pub async fn upsert_level(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<LevelBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.edit")?;
+    let level = state
+        .customer_admin_workflow()
+        .upsert_level(
+            body.level_id.map(CustomerLevelId::new),
+            &CustomerLevelInput {
+                name: body.name,
+                discount_bps: body.discount_bps,
+                sort_no: body.sort_no,
+                active: body.active,
+            },
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "level_id": level.level_id.get(),
+        "name": level.name,
+        "discount_bps": level.discount_bps,
+        "sort_no": level.sort_no,
+        "active": level.active,
+    })))
+}
+
+/// `GET /api/v1/admin/customers`
+pub async fn list_customers(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<CustomerListQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.view")?;
+
+    let status = match query.status.as_deref() {
+        None => None,
+        Some(raw) => Some(CustomerStatus::from_literal(raw).ok_or_else(|| {
+            ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                "status",
+                "未知客户状态",
+            )]))
+        })?),
+    };
+
+    // 数据范围：本人客户时强制只看自己名下（不信任前端传的 salesperson_id）。
+    let salesperson_id = match view.group.data.customer_scope {
+        b2b_modules::CustomerScope::Own => Some(view.session.identity_id),
+        b2b_modules::CustomerScope::All => query.salesperson_id.map(IdentityId::new),
+    };
+
+    let filter = CustomerFilter {
+        status,
+        level_id: query.level_id.map(CustomerLevelId::new),
+        salesperson_id,
+        unassigned_only: query.unassigned.unwrap_or(false),
+        keyword: query.keyword,
+        page: query.page.unwrap_or(1).max(1),
+        page_size: query.page_size.unwrap_or(20).clamp(1, 100),
+    };
+
+    let (items, total) = state
+        .customer_admin_workflow()
+        .list(&filter)
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(json!({
+        "items": items.iter().map(customer_json).collect::<Vec<_>>(),
+        "page": {
+            "page": filter.page,
+            "page_size": filter.page_size,
+            "total": total,
+        }
+    })))
+}
+
+/// `POST /api/v1/admin/customers/{customer_id}/review`
+pub async fn review_customer(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<ReviewBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.approve")?;
+
+    let decision = match body.decision.as_str() {
+        "approve" => ReviewDecision::Approve {
+            level_id: CustomerLevelId::new(body.level_id.ok_or_else(|| {
+                ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "level_id",
+                    "审核通过必须指定客户等级",
+                )]))
+            })?),
+            payment: parse_payment(&body.payment_methods)?,
+            salesperson_id: body.salesperson_id.map(IdentityId::new),
+        },
+        "reject" => ReviewDecision::Reject {
+            reason: body.reject_reason.unwrap_or_default(),
+        },
+        _ => {
+            return Err(ApiError(AppError::Validation(vec![
+                b2b_core::FieldError::new("decision", "只支持 approve / reject"),
+            ])));
+        }
+    };
+
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let outcome = state
+        .customer_admin_workflow()
+        .review(
+            CustomerId::new(customer_id),
+            &decision,
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(json!({
+        "customer_id": outcome.customer_id.get(),
+        "status": outcome.status.as_str(),
+        "ownership_changed": outcome.ownership_changed,
+        "before_status": outcome.before.status.as_str(),
+    })))
+}
+
+/// `POST /api/v1/admin/customers/{customer_id}/transfer`
+pub async fn transfer_customer(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<TransferBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.edit")?;
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let profile = state
+        .customer_admin_workflow()
+        .transfer(
+            CustomerId::new(customer_id),
+            IdentityId::new(body.to_salesperson_id),
+            &body.reason,
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(json!({
+        "customer_id": profile.customer_id.get(),
+        "salesperson_id": profile.salesperson_id.map(IdentityId::get),
+    })))
+}
+
+/// `GET /api/v1/admin/customers/{customer_id}/ownership-changes`
+pub async fn ownership_changes(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.view")?;
+    let changes = state
+        .customer_admin_workflow()
+        .ownership_changes(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "items": changes.iter().map(|change| json!({
+            "from_salesperson_id": change.from_salesperson_id.map(IdentityId::get),
+            "to_salesperson_id": change.to_salesperson_id.get(),
+            "reason": change.reason,
+            "created_at": change.created_at.to_rfc3339(),
+        })).collect::<Vec<_>>()
+    })))
+}
+
+/// `PUT /api/v1/admin/customers/payment-methods`
+pub async fn replace_payment_methods(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<PaymentMethodsBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.edit")?;
+    let ids: Vec<CustomerId> = body.customer_ids.iter().map(|id| CustomerId::new(*id)).collect();
+    let payment = parse_payment(&body.payment_methods)?;
+    let affected = state
+        .customer_admin_workflow()
+        .replace_payment_methods(&ids, payment)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "affected": affected,
+        "payment_methods": payment.methods(),
+    })))
+}
+
+/// `GET /api/v1/admin/customers/{customer_id}/payment-methods`
+pub async fn customer_payment_methods(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.view")?;
+    let methods = state
+        .customer_admin_workflow()
+        .effective_payment_methods(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({ "payment_methods": methods.methods() })))
+}
+
+/// `GET /api/v1/admin/customers/stats`
+pub async fn customer_stats(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "customer.view")?;
+    let group_name = query.get("group_name").cloned().unwrap_or_default();
+    let count = state
+        .customer_admin_workflow()
+        .count_by_group(&group_name)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "group_name": group_name,
+        // 成交客户数按客户账号去重计数，不按分组计 1（U24）。
+        "customer_count": count,
+    })))
+}
+
+/// `GET /api/v1/admin/customers/{customer_id}/prices`
+pub async fn price_overview(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.view")?;
+    let overview = state
+        .customer_pricing_workflow()
+        .overview(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "items": overview.effective.iter().map(|row| json!({
+            "sku_unit_id": row.sku_unit_id.get(),
+            "sku_code": row.sku_code,
+            "unit_name": row.unit_name,
+            "amount_cent": row.amount.cent(),
+            "price_source": row.source.as_str(),
+            "coupon_allowed": row.coupon_allowed,
+            "has_customer_price": row.has_customer_price,
+        })).collect::<Vec<_>>(),
+        "customer_prices": overview.customer_prices.iter().map(|row| json!({
+            "sku_unit_id": row.sku_unit_id.get(),
+            "amount_cent": row.amount.cent(),
+            "coupon_allowed": row.coupon_allowed,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+/// `PUT /api/v1/admin/customers/{customer_id}/prices`
+pub async fn set_customer_price(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<CustomerPriceBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.edit")?;
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    state
+        .customer_pricing_workflow()
+        .set_price(
+            CustomerId::new(customer_id),
+            SkuUnitId::new(body.sku_unit_id),
+            body.amount_cent,
+            body.coupon_allowed,
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "customer_id": customer_id,
+        "sku_unit_id": body.sku_unit_id,
+        "amount_cent": body.amount_cent,
+        "price_source": "customer",
+    })))
+}
+
+/// `DELETE /api/v1/admin/customers/{customer_id}/prices/{sku_unit_id}`
+pub async fn clear_customer_price(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path((customer_id, sku_unit_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.edit")?;
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let removed = state
+        .customer_pricing_workflow()
+        .clear_price(
+            CustomerId::new(customer_id),
+            SkuUnitId::new(sku_unit_id),
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({ "removed": removed })))
+}
+
+/// `POST /api/v1/admin/customers/{customer_id}/prices/bulk-preview`
+pub async fn bulk_preview(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<BulkPriceBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.view")?;
+    let mode = parse_bulk_mode(&body)?;
+    let preview = state
+        .customer_pricing_workflow()
+        .preview(CustomerId::new(customer_id), mode, body.include_existing)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(preview_json(&preview)))
+}
+
+/// `POST /api/v1/admin/customers/{customer_id}/prices/bulk-apply`
+pub async fn bulk_apply(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<BulkPriceBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.edit")?;
+    let mode = parse_bulk_mode(&body)?;
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let applied = state
+        .customer_pricing_workflow()
+        .apply(
+            CustomerId::new(customer_id),
+            mode,
+            body.include_existing,
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    let mut body = preview_json(&applied.preview);
+    body["written_count"] = json!(applied.written.len());
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/categories`
+pub async fn create_category(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CategoryBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "catalog.edit")?;
+    let category = state
+        .catalog_admin_workflow()
+        .create_category(
+            &body.name,
+            body.parent_id.map(CategoryId::new),
+            body.icon_key.as_deref(),
+            body.sort_no,
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "category_id": category.category_id.get(),
+        "name": category.name,
+        "parent_id": category.parent_id.map(CategoryId::get),
+        "icon_url": category.icon_key,
+        "sort_no": category.sort_no,
+    })))
+}
+
+/// `POST /api/v1/admin/products`
+pub async fn create_product(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<ProductBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "catalog.edit")?;
+    let status = ProductStatus::from_literal(&body.status).ok_or_else(|| {
+        ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+            "status",
+            "只支持 draft / on / off",
+        )]))
+    })?;
+
+    let mut skus = Vec::with_capacity(body.skus.len());
+    for sku in body.skus {
+        skus.push(SkuInput {
+            code: sku.code,
+            spec_text: sku.spec_text,
+            base_unit: sku.base_unit,
+            weight_kg_milli: sku
+                .weight_kg
+                .map(|kg| (kg * 1000.0).round() as i64),
+            units: sku
+                .units
+                .into_iter()
+                .map(|unit| SkuUnitInput {
+                    unit_name: unit.unit_name,
+                    factor_to_base: unit.factor_to_base,
+                    base_price_cent: unit.base_price_cent,
+                    min_order_qty: unit.min_order_qty,
+                    sellable: unit.sellable,
+                })
+                .collect(),
+            level_prices: sku
+                .level_prices
+                .into_iter()
+                .map(|price| b2b_modules::LevelPriceInput {
+                    level_id: CustomerLevelId::new(price.level_id),
+                    amount_cent: price.amount_cent,
+                    coupon_allowed: price.coupon_allowed,
+                })
+                .collect(),
+        });
+    }
+
+    let product = state
+        .catalog_admin_workflow()
+        .create_product(&ProductInput {
+            code: body.code,
+            name: body.name,
+            category_id: CategoryId::new(body.category_id),
+            status,
+            detail_html: body.detail_html,
+            image_keys: body.image_keys,
+            skus,
+        })
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(json!({
+        "product_id": product.product_id.get(),
+        "code": product.code,
+        "status": product.status.as_str(),
+    })))
+}
+
+/// `PUT /api/v1/admin/products/{product_id}/status`
+pub async fn set_product_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(product_id): Path<i64>,
+    Json(body): Json<ProductStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "catalog.edit")?;
+    let status = ProductStatus::from_literal(&body.status).ok_or_else(|| {
+        ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+            "status",
+            "只支持 draft / on / off",
+        )]))
+    })?;
+    let product = state
+        .catalog_admin_workflow()
+        .set_product_status(ProductId::new(product_id), status)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "product_id": product.product_id.get(),
+        "status": product.status.as_str(),
+    })))
+}
+
+/// `PUT /api/v1/admin/sku-units/{sku_unit_id}/level-prices/{level_id}`
+pub async fn set_level_price(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path((sku_unit_id, level_id)): Path<(i64, i64)>,
+    Json(body): Json<LevelPriceSetBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "price.edit")?;
+    state
+        .catalog_admin_workflow()
+        .set_level_price(
+            SkuUnitId::new(sku_unit_id),
+            CustomerLevelId::new(level_id),
+            body.amount_cent,
+            body.coupon_allowed,
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "sku_unit_id": sku_unit_id,
+        "level_id": level_id,
+        "amount_cent": body.amount_cent,
+    })))
+}
+
+/// `GET /api/v1/admin/inventory/stock?sku_code=`
+pub async fn stock_report(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<StockQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "cost.view")?;
+    require_permission(&view, "price.view")?;
+    let report = state
+        .inventory_report_workflow()
+        .stock(&query.sku_code)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "sku_code": query.sku_code,
+        "on_hand_total": report.on_hand_total(),
+        "cost_value_cent_total": report.cost_value_cent_total(),
+        "sales_order_count": report.sales_order_count,
+        "balances": report.balance.iter().map(|row| json!({
+            "warehouse_id": row.warehouse_id.get(),
+            "warehouse_name": row.warehouse_name,
+            "on_hand": row.on_hand,
+            "reserved": row.reserved,
+            "cost_value_cent": row.cost_value_cent,
+        })).collect::<Vec<_>>(),
+        "movements": report.movements.iter().map(|row| json!({
+            "movement_id": row.movement_id,
+            "kind": row.kind,
+            "qty_delta": row.qty_delta,
+            "amount_cent": row.amount_cent,
+            "ref_type": row.ref_type,
+            "ref_no": row.ref_no,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+/// `POST /api/v1/admin/imports`
+pub async fn run_import(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<ImportBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "import.execute")?;
+    let kind = ImportKind::from_literal(&body.kind).ok_or_else(|| {
+        ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+            "kind",
+            "只支持 customer / product / opening_stock / receivable",
+        )]))
+    })?;
+
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let outcome = state
+        .import_workflow()
+        .run(kind, &body.rows, &actor, Some(request_id.as_str()))
+        .await
+        .map_err(ApiError)?;
+
+    Ok(Json(json!({
+        "batch_no": outcome.batch_no,
+        "kind": outcome.kind.as_str(),
+        "total_rows": outcome.total_rows,
+        "success_rows": outcome.success_rows,
+        "failed_rows": outcome.failed.len(),
+        "succeeded": outcome.succeeded(),
+        "failed": outcome.failed.iter().map(|failure| json!({
+            "row_no": failure.row_no,
+            "reason": failure.reason,
+            "payload": failure.payload,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+/// `GET /api/v1/admin/imports/{batch_no}`
+pub async fn import_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(batch_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&view, "import.execute")?;
+    let (batch, rows) = state
+        .import_workflow()
+        .batch(&batch_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "batch_no": batch.batch_no,
+        "kind": batch.kind,
+        "status": batch.status,
+        "total_rows": batch.total_rows,
+        "success_rows": batch.success_rows,
+        "failed_rows": batch.failed_rows,
+        "failed": rows.iter().map(|row| json!({
+            "row_no": row.row_no,
+            "reason": row.error_reason,
+            "payload": row.payload,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+/// `GET /api/v1/admin/imports/{batch_no}/failed-rows.csv`
+pub async fn failed_rows_csv(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(batch_no): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_permission(&view, "import.execute")?;
+    let (batch, rows) = state
+        .import_workflow()
+        .batch(&batch_no)
+        .await
+        .map_err(ApiError)?;
+
+    let mut csv = String::from("row_no,reason,payload\n");
+    for row in &rows {
+        csv.push_str(&csv_field(&row.row_no.to_string()));
+        csv.push(',');
+        csv.push_str(&csv_field(row.error_reason.as_deref().unwrap_or("")));
+        csv.push(',');
+        csv.push_str(&csv_field(&row.payload.to_string()));
+        csv.push('\n');
+    }
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}-failed-rows.csv\"", batch.batch_no),
+            ),
+        ],
+        csv,
+    ))
+}
+
+fn csv_field(raw: &str) -> String {
+    if raw.contains(',') || raw.contains('"') || raw.contains('\n') {
+        format!("\"{}\"", raw.replace('"', "\"\""))
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn parse_payment(methods: &[String]) -> Result<PaymentMethodSet, ApiError> {
+    let mut payment = PaymentMethodSet::default();
+    for method in methods {
+        match method.as_str() {
+            "cod" => payment.cod = true,
+            "online" => payment.online = true,
+            other => {
+                return Err(ApiError(AppError::Validation(vec![
+                    b2b_core::FieldError::new("payment_methods", format!("未知支付方式：{other}")),
+                ])));
+            }
+        }
+    }
+    if payment.is_empty() {
+        return Err(ApiError(AppError::Validation(vec![
+            b2b_core::FieldError::new("payment_methods", "至少选择一种支付方式"),
+        ])));
+    }
+    Ok(payment)
+}
+
+fn parse_bulk_mode(body: &BulkPriceBody) -> Result<BulkPriceMode, ApiError> {
+    match body.mode.as_str() {
+        "discount" => Ok(BulkPriceMode::Discount {
+            discount_bps: i32::try_from(body.value).map_err(|_| {
+                ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "value",
+                    "折扣折数超出范围",
+                )]))
+            })?,
+        }),
+        "decrease" => Ok(BulkPriceMode::Decrease {
+            amount_cent: body.value,
+        }),
+        "fixed" => Ok(BulkPriceMode::Fixed {
+            amount_cent: body.value,
+        }),
+        _ => Err(ApiError(AppError::Validation(vec![
+            b2b_core::FieldError::new("mode", "只支持 discount / decrease / fixed"),
+        ]))),
+    }
+}
+
+fn preview_json(preview: &b2b_modules::BulkChangePreview) -> Value {
+    json!({
+        "customer_id": preview.customer_id.get(),
+        "mode": preview.mode,
+        "include_existing": preview.include_existing,
+        "changed_count": preview.changed_count,
+        "skipped_count": preview.skipped_count,
+        "rows": preview.rows.iter().map(|row| json!({
+            "sku_unit_id": row.sku_unit_id.get(),
+            "sku_code": row.sku_code,
+            "unit_name": row.unit_name,
+            "original_amount_cent": row.current_amount.cent(),
+            "original_source": row.current_source.as_str(),
+            "new_amount_cent": row.new_amount.map(|amount| amount.cent()),
+            "new_source": row.new_source.map(|source| source.as_str()),
+            "has_customer_price": row.has_customer_price,
+            "skipped": row.skipped,
+            "skip_reason": row.skip_reason,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn customer_json(profile: &b2b_modules::CustomerProfile) -> Value {
+    json!({
+        "customer_id": profile.customer_id.get(),
+        "company_name": profile.company_name,
+        "store_short_name": profile.store_short_name,
+        "group_name": profile.group_name,
+        "contact_name": profile.contact_name,
+        "phone": profile.phone,
+        "status": profile.status.as_str(),
+        "level_id": profile.level_id.map(|id| id.get()),
+        "level_name": profile.level_name,
+        "salesperson_id": profile.salesperson_id.map(|id| id.get()),
+        "payment_methods": profile.payment.methods(),
+        "reject_reason": profile.reject_reason,
+    })
+}
+
+fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
+    AuditActor {
+        user_id: Some(view.session.user_id),
+        identity: Some(format!(
+            "{}:{}",
+            view.session.identity_kind.as_str(),
+            view.session.identity_code
+        )),
+    }
+}

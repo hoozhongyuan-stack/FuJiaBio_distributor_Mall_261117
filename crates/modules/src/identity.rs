@@ -219,6 +219,15 @@ pub const PERMISSION_CODES: &[&str] = &[
     "cost.view",
     "admin.identity",
     "admin.permission",
+    // M1：客户、定价、目录与期初导入各自独立授权项（PRD §3.2 / §5.3 / §13.1）。
+    "customer.view",
+    "customer.approve",
+    "customer.edit",
+    "price.view",
+    "price.edit",
+    "catalog.edit",
+    "import.execute",
+    "sales.edit",
 ];
 
 /// 权限组（角色）。
@@ -538,6 +547,15 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>>;
+
+    /// 期初导入客户时按手机号确保「账号 + 客户身份」存在（C29）。
+    ///
+    /// 返回 `(user_id, identity_id, created)`；已存在则复用，不覆盖手机号以外的资料。
+    fn ensure_customer_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
 }
 
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
@@ -658,6 +676,15 @@ impl IdentityFacade {
         group_id: i64,
     ) -> Result<Vec<IdentityId>, AppError> {
         self.sessions.identities_in_group(tx, group_id).await
+    }
+
+    /// 期初导入客户：按手机号确保账号与客户身份存在。
+    pub async fn ensure_customer_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<(UserId, IdentityId, bool), AppError> {
+        self.sessions.ensure_customer_identity(tx, phone).await
     }
 }
 

@@ -58,6 +58,15 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         order_no: &'a DocumentNo,
         reason: &'a str,
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 该规格的历史销售订单数（只读）。
+    ///
+    /// 期初导入验收（U39）需要证明「只导期初、不迁移历史订单」：导入后该值为 0。
+    fn count_historical_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        sku_code: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
 }
 
 /// trade 门面。
@@ -101,5 +110,14 @@ impl TradeFacade {
         reason: &str,
     ) -> Result<(), AppError> {
         self.orders.cancel_order(tx, order_no, reason).await
+    }
+
+    /// 历史销售订单数（只读）。
+    pub async fn count_historical_orders(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        sku_code: &str,
+    ) -> Result<i64, AppError> {
+        self.orders.count_historical_orders(tx, sku_code).await
     }
 }

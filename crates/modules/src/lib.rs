@@ -6,25 +6,48 @@
 //! - 每个模块对外的 repository 端口定义在本层，实现放 `b2b-adapters`，由 `app` 装配；
 //! - **门面不开启事务**：事务句柄由用例层传进来（见 `b2b_core::ports::UnitOfWork`）。
 //!
-//! M0 阶段除取号（platform）外的方法体仍返回 `NOT_IMPLEMENTED`，业务规则随 M1–M5 落地。
-//!
-//! 模块划分与里程碑归属见 `design/delivery-plan.md` §1；M0 只落 `identity`、`platform`
-//! 与两个被主链依赖的写入主权模块 `inventory`、`trade`，其余模块随 M1–M5 增补。
+//! 模块划分与里程碑归属见 `design/delivery-plan.md` §1：
+//! M0 落 `identity`、`platform` 与被主链依赖的 `inventory`、`trade`；
+//! M1 增补 `customer`、`catalog`、`pricing` 与只读 `cart`。
 
+pub mod cart;
+pub mod catalog;
+pub mod customer;
 pub mod identity;
 pub mod inventory;
 pub mod platform;
+pub mod pricing;
 pub mod trade;
 
+pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
+pub use catalog::{
+    CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput,
+    ProductStatus, ProductView, SkuInput, SkuUnitInput, SkuUnitRef, SkuUnitView, SkuView,
+};
+pub use customer::{
+    AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
+    CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
+    FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange,
+    PaymentMethodSet, ReviewDecision, ReviewOutcome, SalespersonInvite, VisitInput, VisitRecord,
+    effective_payment_methods,
+};
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerScope, DataScope, IdentityFacade,
     IdentityKind, IdentityStatus, NewSession, PERMISSION_CODES, PermissionGroupView,
     SalespersonScope, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
 };
-pub use inventory::{InventoryFacade, ReservationLine, ReservationRepository};
+pub use inventory::{
+    InventoryFacade, OpeningStockLine, OpeningStockRepository, ReservationLine,
+    ReservationRepository, StockBalanceView, StockMovementView,
+};
 pub use platform::{
     AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
-    IdempotencyRepository, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade,
-    RateLimitOutcome, RateLimitRepository,
+    IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind, ImportRepository,
+    ImportRowView, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade, RateLimitOutcome,
+    RateLimitRepository,
+};
+pub use pricing::{
+    BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,
+    PriceQueryLine, PriceQuote, PricedLine, PricingFacade, PricingRepository, UnitPriceFacts,
 };
 pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};

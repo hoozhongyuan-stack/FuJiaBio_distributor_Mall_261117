@@ -45,6 +45,10 @@ pub enum AppError {
     #[error("身份已停用")]
     IdentityDisabled,
 
+    /// 客户档案未审核通过/已停用：只拦新下单与报价，不拦在途履约（C31）。
+    #[error("客户账号不可用，请联系商家")]
+    CustomerDisabled,
+
     #[error("资源不存在")]
     NotFound,
 
@@ -77,7 +81,7 @@ impl AppError {
             Self::AuthRequired => 401,
             Self::InvalidCredentials => 401,
             Self::RateLimited { .. } => 429,
-            Self::Forbidden | Self::IdentityDisabled => 403,
+            Self::Forbidden | Self::IdentityDisabled | Self::CustomerDisabled => 403,
             Self::NotFound => 404,
             Self::Validation(_) => 422,
             Self::StateConflict { .. } | Self::IdempotencyKeyReused => 409,
@@ -94,6 +98,7 @@ impl AppError {
             Self::RateLimited { .. } => "RATE_LIMITED",
             Self::Forbidden => "FORBIDDEN",
             Self::IdentityDisabled => "IDENTITY_DISABLED",
+            Self::CustomerDisabled => "CUSTOMER_DISABLED",
             Self::NotFound => "NOT_FOUND",
             Self::Validation(_) => "VALIDATION_FAILED",
             Self::StateConflict { .. } => "STATE_CONFLICT",

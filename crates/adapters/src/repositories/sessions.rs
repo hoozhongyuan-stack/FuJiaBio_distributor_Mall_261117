@@ -472,4 +472,80 @@ impl SessionRepository for PgSessions {
             Ok(ids.into_iter().map(IdentityId::new).collect())
         })
     }
+
+    fn ensure_customer_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 手机号是账号维度唯一键（C01）：先按手机号复用账号，再按 (user, kind) 复用身份。
+            let user_row = sqlx::query(
+                r#"
+                SELECT id FROM users WHERE phone = $1
+                "#,
+            )
+            .bind(phone)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let user_id: i64 = match user_row {
+                Some(row) => sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?,
+                None => {
+                    let row = sqlx::query(
+                        r#"
+                        INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id
+                        "#,
+                    )
+                    .bind(format!("import:{phone}"))
+                    .bind(phone)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?
+                }
+            };
+
+            let identity_row = sqlx::query(
+                r#"
+                SELECT id FROM identities WHERE user_id = $1 AND kind = 'customer'
+                "#,
+            )
+            .bind(user_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            if let Some(row) = identity_row {
+                let identity_id: i64 = sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?;
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), false));
+            }
+
+            let row = sqlx::query(
+                r#"
+                INSERT INTO identities (user_id, kind) VALUES ($1, 'customer') RETURNING id
+                "#,
+            )
+            .bind(user_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let identity_id: i64 = sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?;
+            // 客户编号：KH + 6 位档案号（C22），落库后回填。
+            sqlx::query("UPDATE identities SET code = $2 WHERE id = $1")
+                .bind(identity_id)
+                .bind(format!("KH{identity_id:06}"))
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            Ok((
+                UserId::new(user_id),
+                IdentityId::new(identity_id),
+                true,
+            ))
+        })
+    }
 }

@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::{admin, auth, health, platform};
+use crate::routes::{admin, admin_m1, auth, catalog, customer, health, platform, sales};
 use crate::state::AppState;
 
 /// 业务接口基路径（改这里要同步契约、Nginx、Vite 与冒烟测试）。
@@ -31,8 +31,119 @@ pub fn build_router(state: AppState) -> Router {
 
     let api = Router::new()
         .route("/auth/staff/login", post(auth::staff_login))
+        .route("/auth/mini/login", post(customer::mini_login))
         .route("/auth/session", delete(auth::logout))
         .route("/auth/me", get(auth::me))
+        // 目录与客户侧（游客可访问的分类/商品/分享）
+        .route("/categories", get(catalog::categories))
+        .route("/products", get(catalog::products))
+        .route("/products/{product_id}", get(catalog::product))
+        .route("/pricing/quote", post(catalog::quote))
+        .route("/cart", get(catalog::cart))
+        .route("/customers/me", get(customer::me))
+        .route(
+            "/customers/me/payment-methods",
+            get(customer::my_payment_methods),
+        )
+        .route(
+            "/customers/applications",
+            post(customer::submit_application),
+        )
+        .route(
+            "/customers/me/addresses",
+            get(customer::addresses).post(customer::create_address),
+        )
+        .route(
+            "/customers/me/addresses/{address_id}",
+            put(customer::update_address).delete(customer::delete_address),
+        )
+        .route(
+            "/customers/me/addresses/{address_id}/default",
+            post(customer::set_default_address),
+        )
+        .route(
+            "/invites/{token}/resolve",
+            post(customer::resolve_invite),
+        )
+        // 后台客户与定价
+        .route(
+            "/admin/customer-levels",
+            get(admin_m1::list_levels).post(admin_m1::upsert_level),
+        )
+        .route("/admin/customers", get(admin_m1::list_customers))
+        .route(
+            "/admin/customers/stats",
+            get(admin_m1::customer_stats),
+        )
+        .route(
+            "/admin/customers/payment-methods",
+            put(admin_m1::replace_payment_methods),
+        )
+        .route(
+            "/admin/customers/{customer_id}/review",
+            post(admin_m1::review_customer),
+        )
+        .route(
+            "/admin/customers/{customer_id}/transfer",
+            post(admin_m1::transfer_customer),
+        )
+        .route(
+            "/admin/customers/{customer_id}/ownership-changes",
+            get(admin_m1::ownership_changes),
+        )
+        .route(
+            "/admin/customers/{customer_id}/payment-methods",
+            get(admin_m1::customer_payment_methods),
+        )
+        .route(
+            "/admin/customers/{customer_id}/prices",
+            get(admin_m1::price_overview).put(admin_m1::set_customer_price),
+        )
+        .route(
+            "/admin/customers/{customer_id}/prices/{sku_unit_id}",
+            delete(admin_m1::clear_customer_price),
+        )
+        .route(
+            "/admin/customers/{customer_id}/prices/bulk-preview",
+            post(admin_m1::bulk_preview),
+        )
+        .route(
+            "/admin/customers/{customer_id}/prices/bulk-apply",
+            post(admin_m1::bulk_apply),
+        )
+        // 后台目录与库存
+        .route("/admin/categories", post(admin_m1::create_category))
+        .route("/admin/products", post(admin_m1::create_product))
+        .route(
+            "/admin/products/{product_id}/status",
+            put(admin_m1::set_product_status),
+        )
+        .route(
+            "/admin/sku-units/{sku_unit_id}/level-prices/{level_id}",
+            put(admin_m1::set_level_price),
+        )
+        .route(
+            "/admin/inventory/stock",
+            get(admin_m1::stock_report),
+        )
+        // 期初导入
+        .route("/admin/imports", post(admin_m1::run_import))
+        .route("/admin/imports/{batch_no}", get(admin_m1::import_detail))
+        .route(
+            "/admin/imports/{batch_no}/failed-rows.csv",
+            get(admin_m1::failed_rows_csv),
+        )
+        // 业务员
+        .route("/sales/invites", post(sales::create_invite))
+        .route("/sales/invites/{token}/resolve", post(sales::resolve_invite))
+        .route(
+            "/sales/visits",
+            get(sales::list_visits).post(sales::create_visit),
+        )
+        .route(
+            "/sales/follow-ups",
+            get(sales::list_follow_ups).post(sales::create_follow_up),
+        )
         .route(
             "/admin/identities/{identity_id}/disable",
             post(admin::disable_identity),

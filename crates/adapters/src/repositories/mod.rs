@@ -3,14 +3,26 @@
 //! 每个实现只做两件事：把端口参数转成 SQL、把 SQL 结果转成领域类型。
 //! 表名与 SQL 只允许出现在本层（AGENTS.md R1/R2）。
 
+mod cart;
+mod catalog;
+mod customers;
 mod document_sequence;
+mod imports;
+mod opening_stock;
 mod orders;
 mod platform;
+mod pricing;
 mod reservations;
 mod sessions;
 
+pub use cart::PgCarts;
+pub use catalog::PgCatalog;
+pub use customers::PgCustomers;
 pub use document_sequence::PgDocumentSequence;
+pub use imports::PgImports;
+pub use opening_stock::PgOpeningStock;
 pub use orders::PgOrders;
 pub use platform::{PgAudit, PgIdempotency, PgOutbox, PgRateLimits};
+pub use pricing::PgPricing;
 pub use reservations::PgReservations;
 pub use sessions::PgSessions;

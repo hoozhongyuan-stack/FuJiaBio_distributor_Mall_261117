@@ -8,16 +8,21 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgDocumentSequence, PgIdempotency, PgOrders, PgOutbox, PgReservations, PgSessions,
+    PgAudit, PgCarts, PgCatalog, PgCustomers, PgDocumentSequence, PgIdempotency, PgImports,
+    PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgReservations, PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
-use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
+use b2b_modules::{
+    CartFacade, CatalogFacade, CustomerFacade, IdentityFacade, ImportFacade, InventoryFacade,
+    PlatformFacade, PricingFacade, TradeFacade,
+};
 use b2b_workflows::{
-    DisableIdentityWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
-    OutboxDispatcher, OutboxWorker, SessionAuthenticator, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow,
+    CatalogAdminWorkflow, CatalogQueryWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow,
+    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
+    LoginWorkflow, LogoutWorkflow, OutboxDispatcher, OutboxWorker, PriceQuoteWorkflow,
+    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -43,6 +48,11 @@ pub struct AppState {
     pub platform: Arc<PlatformFacade>,
     pub inventory: Arc<InventoryFacade>,
     pub trade: Arc<TradeFacade>,
+    pub customer: Arc<CustomerFacade>,
+    pub catalog: Arc<CatalogFacade>,
+    pub pricing: Arc<PricingFacade>,
+    pub cart: Arc<CartFacade>,
+    pub imports: Arc<ImportFacade>,
 }
 
 impl AppState {
@@ -53,37 +63,51 @@ impl AppState {
         shop_tz: ShopTimeZone,
         environment: Environment,
     ) -> Self {
-        let (uow, identity, platform, inventory, trade) = match pg.as_deref() {
-            Some(adapter) => (
-                Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
-                Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
-                Arc::new(PlatformFacade::new(
-                    Arc::new(PgDocumentSequence),
-                    Arc::new(PgAudit),
-                    Arc::new(PgIdempotency),
-                    Arc::new(PgOutbox),
-                    Arc::new(adapter.rate_limits()),
-                )),
-                Arc::new(InventoryFacade::new(Arc::new(PgReservations))),
-                Arc::new(TradeFacade::new(Arc::new(PgOrders))),
-            ),
-            None => {
-                let stub = StubRepositories::shared();
-                (
-                    Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
-                    Arc::new(IdentityFacade::new(stub.clone())),
+        let (uow, identity, platform, inventory, trade, customer, catalog, pricing, cart, imports) =
+            match pg.as_deref() {
+                Some(adapter) => (
+                    Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
+                    Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
                     Arc::new(PlatformFacade::new(
-                        stub.clone(),
-                        stub.clone(),
-                        stub.clone(),
-                        stub.clone(),
-                        stub.clone(),
+                        Arc::new(PgDocumentSequence),
+                        Arc::new(PgAudit),
+                        Arc::new(PgIdempotency),
+                        Arc::new(PgOutbox),
+                        Arc::new(adapter.rate_limits()),
                     )),
-                    Arc::new(InventoryFacade::new(stub.clone())),
-                    Arc::new(TradeFacade::new(stub)),
-                )
-            }
-        };
+                    Arc::new(InventoryFacade::new(
+                        Arc::new(PgReservations),
+                        Arc::new(PgOpeningStock),
+                    )),
+                    Arc::new(TradeFacade::new(Arc::new(PgOrders))),
+                    Arc::new(CustomerFacade::new(Arc::new(PgCustomers))),
+                    Arc::new(CatalogFacade::new(Arc::new(PgCatalog))),
+                    Arc::new(PricingFacade::new(Arc::new(PgPricing))),
+                    Arc::new(CartFacade::new(Arc::new(PgCarts))),
+                    Arc::new(ImportFacade::new(Arc::new(PgImports))),
+                ),
+                None => {
+                    let stub = StubRepositories::shared();
+                    (
+                        Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
+                        Arc::new(IdentityFacade::new(stub.clone())),
+                        Arc::new(PlatformFacade::new(
+                            stub.clone(),
+                            stub.clone(),
+                            stub.clone(),
+                            stub.clone(),
+                            stub.clone(),
+                        )),
+                        Arc::new(InventoryFacade::new(stub.clone(), stub.clone())),
+                        Arc::new(TradeFacade::new(stub.clone())),
+                        Arc::new(CustomerFacade::new(stub.clone())),
+                        Arc::new(CatalogFacade::new(stub.clone())),
+                        Arc::new(PricingFacade::new(stub.clone())),
+                        Arc::new(CartFacade::new(stub.clone())),
+                        Arc::new(ImportFacade::new(stub)),
+                    )
+                }
+            };
 
         Self {
             pg,
@@ -96,6 +120,11 @@ impl AppState {
             platform,
             inventory,
             trade,
+            customer,
+            catalog,
+            pricing,
+            cart,
+            imports,
         }
     }
 
@@ -141,6 +170,16 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.identity),
             Arc::clone(&self.platform),
+            Arc::clone(&self.clock),
+        )
+    }
+
+    /// 组装小程序客户登录用例（生产环境由路由层拒绝）。
+    #[must_use]
+    pub fn mini_login_workflow(&self) -> b2b_workflows::MiniLoginWorkflow {
+        b2b_workflows::MiniLoginWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.identity),
             Arc::clone(&self.clock),
         )
     }
@@ -196,6 +235,87 @@ impl AppState {
             Arc::clone(&self.platform),
             dispatcher,
             format!("b2b-app:{}", std::process::id()),
+        )
+    }
+
+    /// 组装商品浏览用例（列表/搜索/详情/分享/购物车共用）。
+    #[must_use]
+    pub fn catalog_query_workflow(&self) -> CatalogQueryWorkflow {
+        CatalogQueryWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.catalog),
+            Arc::clone(&self.pricing),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.cart),
+        )
+    }
+
+    /// 组装报价用例。
+    #[must_use]
+    pub fn price_quote_workflow(&self) -> PriceQuoteWorkflow {
+        PriceQuoteWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.pricing),
+        )
+    }
+
+    /// 组装客户管理用例。
+    #[must_use]
+    pub fn customer_admin_workflow(&self) -> CustomerAdminWorkflow {
+        CustomerAdminWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装客户定价用例。
+    #[must_use]
+    pub fn customer_pricing_workflow(&self) -> CustomerPricingWorkflow {
+        CustomerPricingWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.pricing),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装拜访与跟进用例。
+    #[must_use]
+    pub fn visit_workflow(&self) -> VisitWorkflow {
+        VisitWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.customer))
+    }
+
+    /// 组装期初导入用例。
+    #[must_use]
+    pub fn import_workflow(&self) -> ImportWorkflow {
+        ImportWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.imports),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.catalog),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.inventory),
+        )
+    }
+
+    /// 组装商品资料维护用例。
+    #[must_use]
+    pub fn catalog_admin_workflow(&self) -> CatalogAdminWorkflow {
+        CatalogAdminWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.catalog))
+    }
+
+    /// 组装库存核对报表用例。
+    #[must_use]
+    pub fn inventory_report_workflow(&self) -> InventoryReportWorkflow {
+        InventoryReportWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.trade),
         )
     }
 }
