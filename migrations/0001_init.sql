@@ -9,8 +9,8 @@
 -- 数量口径：一律 bigint 基础单位（PRD §6.2「数量按基础单位记录」）
 --
 -- 执行方式：本文件自带事务包裹（S2），
---   1) 迁移执行器：cargo build --bin b2b-migrate && DATABASE_URL=... ./target/debug/b2b-migrate
---      （执行并登记 schema_migrations 的版本与校验和，重复执行自动跳过）
+--   1) 迁移执行器：b2b-migrate（执行并登记 schema_migrations 的版本与校验和，重复执行自动跳过；
+--      执行前 SET ROLE b2b_migrator，对象属主归迁移角色）
 --   2) 手工排障：psql -v ON_ERROR_STOP=1 -f migrations/0001_init.sql（不登记版本）
 -- =============================================================================
 
@@ -32,9 +32,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_ro') THEN
     CREATE ROLE b2b_ro NOLOGIN;
   END IF;
-  -- 应用实际使用的登录角色：本身不带任何权限，只被授予 b2b_app（无继承放大）
+  -- 幂等兜底：部署侧（10_bootstrap_roles.sh）已预建；此处保证 psql 手工路径也可用
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_login') THEN
     CREATE ROLE b2b_login NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_migrator') THEN
+    CREATE ROLE b2b_migrator NOLOGIN;
   END IF;
 END $$;
 
@@ -454,6 +457,8 @@ CREATE TABLE quote_items (
 -- 8. 销售订单（§7.2 / C03 / C06）
 -- -----------------------------------------------------------------------------
 CREATE TABLE orders (
+  -- id 为 GENERATED ALWAYS AS IDENTITY；预分配 id 落单时必须
+  -- INSERT ... OVERRIDING SYSTEM VALUE，否则报 428C9。
   id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   order_no           text NOT NULL UNIQUE,
   quote_id           bigint NOT NULL UNIQUE REFERENCES quotes(id) ON DELETE RESTRICT,  -- 单据级幂等
@@ -1052,8 +1057,10 @@ CREATE TABLE files (                               -- 统一文件存储接口�
 -- -----------------------------------------------------------------------------
 ALTER TABLE staff_credentials
   ADD CONSTRAINT fk_staff_group FOREIGN KEY (group_id) REFERENCES permission_groups(id) ON DELETE RESTRICT;
+-- 同一事务内允许先写预留、后写订单，提交时校验（M2：allocate_order_id → reserve → 落单）
 ALTER TABLE reservations
-  ADD CONSTRAINT fk_reservations_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT;
+  ADD CONSTRAINT fk_reservations_order FOREIGN KEY (order_id) REFERENCES orders(id)
+  ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE sign_records
   ADD CONSTRAINT fk_sign_proof FOREIGN KEY (proof_file_id) REFERENCES files(id) ON DELETE SET NULL;
 ALTER TABLE return_inbounds
@@ -1077,9 +1084,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
 -- 运行账号不得建表/改表（等价于 REVOKE CREATE ON SCHEMA）
 REVOKE CREATE ON SCHEMA public FROM b2b_app, b2b_ro;
 
--- 应用登录角色：只授予 b2b_app，不授予 b2b_ro / b2b_migrator；
--- 口令由部署注入（`ALTER ROLE b2b_login LOGIN PASSWORD ...`，见 deploy/postgres/10_login_role.sh），
+-- 应用登录角色：只授予 b2b_app；口令由部署注入（deploy/postgres/10_bootstrap_roles.sh），
 -- 仓库里不出现任何口令。应用连接串必须用它，不得用 POSTGRES_USER（超级用户）。
+-- 执行者需要 b2b_app 的 ADMIN OPTION（bootstrap 脚本已把该权限给 b2b_migrator）。
 GRANT b2b_app TO b2b_login;
 
 -- 只追加表：历史流水与审计不得被修改或删除（PRD §2.2「只追加流水」、架构 9.2「审计只追加」）

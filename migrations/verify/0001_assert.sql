@@ -7,7 +7,8 @@
 -- 口径：只比对 SQLSTATE，不匹配错误文案（locale / 语言环境不同会失效）。
 --
 -- 覆盖：部分唯一索引、复合外键、编号扩位、CHECK 约束、只追加表权限、授权版本失效、
---       出库单来源约束（销售必须绑单 / 非销售不得绑单 / 一单一出库单）、流水类型与报损原因。
+--       出库单来源约束（销售必须绑单 / 非销售不得绑单 / 一单一出库单）、流水类型与报损原因、
+--       预留→订单延迟外键（T19/T20）、应用登录角色无 DDL（T21）。
 -- 注意：断言在事务内执行，结束时整体 ROLLBACK，不留任何测试数据。
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -292,10 +293,29 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   FROM orders o WHERE o.order_no = 'XS202612150001'
 $sql$, 'T18_nonsale_outbound_no_order');
 
--- ---------- T19 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
+-- ---------- T19 先写预留、后写订单：延迟外键插入时不校验 ----------
+-- fk_reservations_order 是 DEFERRABLE INITIALLY DEFERRED：M2 的
+-- allocate_order_id → reserve → 落单 顺序因此成立。
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+  SELECT 999998, w.id, s.id, 1, 'active'
+  FROM warehouses w CROSS JOIN skus s
+  WHERE w.code = 'CK01' AND s.code = 'S0001'
+$sql$, 'T19_reservation_order_deferred_insert');
+
+-- ---------- T20 延迟外键在 SET CONSTRAINTS IMMEDIATE 时立即校验并报 23503 ----------
+SELECT pg_temp.expect_sqlstate('23503', $sql$
+  INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+  SELECT 999999, w.id, s.id, 1, 'active'
+  FROM warehouses w CROSS JOIN skus s
+  WHERE w.code = 'CK01' AND s.code = 'S0001';
+  SET CONSTRAINTS fk_reservations_order IMMEDIATE
+$sql$, 'T20_reservation_order_fk_immediate');
+
+-- ---------- T21 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
 SET ROLE b2b_login;
 SELECT pg_temp.expect_sqlstate('42501', 'CREATE TABLE should_not_exist_login (id int)',
-  'T19_login_no_ddl');
+  'T21_login_no_ddl');
 RESET ROLE;
 
 -- ---------- T11 客户侧派生状态（正向） ----------
