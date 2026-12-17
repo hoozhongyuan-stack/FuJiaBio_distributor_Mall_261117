@@ -253,9 +253,12 @@ impl PermissionGroupView {
     }
 
     /// 是否需要「查看成本」字段（T-07：未授权不返回成本字段，而不是返回后隐藏）。
+    ///
+    /// 两个来源必须同时满足（评审 N3）：权限组列 `can_view_cost` **且** 授权项含
+    /// `cost.view`。只开列不授权项视为配置未完成，按不可见处理。
     #[must_use]
     pub fn cost_visible(&self) -> bool {
-        self.can_view_cost
+        self.can_view_cost && self.has_permission("cost.view")
     }
 
     /// 四类入口的授权判定：列表、详情、导出、附件分别校验（PRD §13.1 验收、C21）。
@@ -792,6 +795,17 @@ mod tests {
                 .unwrap()
                 .cost_visible
         );
+
+        // 评审 N3：列开 true 但没授予 cost.view，按不可见处理（两个来源同时满足）。
+        let column_only = group(&["order.view"], scoped(&[], None), true);
+        assert!(
+            !column_only
+                .authorize(viewer, AccessEntry::Detail, "order.view", &target)
+                .unwrap()
+                .cost_visible,
+            "can_view_cost=true 但缺 cost.view 授权项时必须不可见"
+        );
+        assert!(!column_only.cost_visible());
     }
 
     #[test]

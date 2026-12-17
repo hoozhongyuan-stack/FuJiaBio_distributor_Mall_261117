@@ -145,7 +145,9 @@ impl SubmitOrderWorkflow {
 mod tests {
     use super::*;
     use b2b_core::ports::{BoxFuture, TransactionHandle};
-    use b2b_core::{CustomerId, Money, OutboxEventId, Quantity, QuoteId, SkuId, WarehouseId};
+    use b2b_core::{
+        CustomerId, IdentityId, Money, OutboxEventId, Quantity, QuoteId, SkuId, WarehouseId,
+    };
     use b2b_modules::{
         AuditEntry, AuditRepository, DocumentSequenceRepository, IdempotencyOutcome,
         IdempotencyRepository, NewOutboxEvent, OrderRepository, OutboxEvent, OutboxRepository,
@@ -364,6 +366,7 @@ mod tests {
         fn claim<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
+            _actor: IdentityId,
             _scope: &'a str,
             _key: &'a str,
             _request_hash: &'a str,
@@ -374,6 +377,7 @@ mod tests {
         fn save_response<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
+            _actor: IdentityId,
             _scope: &'a str,
             _key: &'a str,
             _response_code: i32,
@@ -405,6 +409,7 @@ mod tests {
         fn mark_done<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
+            _owner: &'a str,
             _id: OutboxEventId,
         ) -> BoxFuture<'a, Result<(), AppError>> {
             Box::pin(async { Ok(()) })
@@ -413,6 +418,7 @@ mod tests {
         fn mark_failed<'a>(
             &'a self,
             _tx: &'a mut dyn TransactionHandle,
+            _owner: &'a str,
             _id: OutboxEventId,
         ) -> BoxFuture<'a, Result<(), AppError>> {
             Box::pin(async { Ok(()) })

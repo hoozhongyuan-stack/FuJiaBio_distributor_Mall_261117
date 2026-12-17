@@ -3,10 +3,8 @@
 //! 只返回 `NOT_IMPLEMENTED`，不伪造成功——避免出现「看起来能下单、实际没落库」的假象。
 
 use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
-use b2b_core::{
-    AppError, DocumentNo, IdentityId, OrderId, OutboxEventId, SessionId, UserId, WarehouseId,
-};
-use chrono::{DateTime, NaiveDate, Utc};
+use b2b_core::{AppError, DocumentNo, IdentityId, OrderId, OutboxEventId, SessionId, WarehouseId};
+use chrono::NaiveDate;
 use serde_json::Value;
 
 use b2b_modules::{
@@ -60,6 +58,7 @@ impl IdempotencyRepository for StubRepositories {
     fn claim<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
         _scope: &'a str,
         _key: &'a str,
         _request_hash: &'a str,
@@ -70,6 +69,7 @@ impl IdempotencyRepository for StubRepositories {
     fn save_response<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
         _scope: &'a str,
         _key: &'a str,
         _response_code: i32,
@@ -105,6 +105,7 @@ impl OutboxRepository for StubRepositories {
     fn mark_done<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _owner: &'a str,
         _id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::mark_event_done")) })
@@ -113,6 +114,7 @@ impl OutboxRepository for StubRepositories {
     fn mark_failed<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _owner: &'a str,
         _id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::mark_event_failed")) })

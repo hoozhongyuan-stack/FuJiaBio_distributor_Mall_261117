@@ -126,7 +126,11 @@ impl OutboxWorker {
             // 3) 回写结果（独立事务）。
             let mut tx = self.uow.begin().await?;
             let marked = match outcome {
-                Ok(()) => self.platform.mark_event_done(&mut *tx, event.id).await,
+                Ok(()) => {
+                    self.platform
+                        .mark_event_done(&mut *tx, &self.owner, event.id)
+                        .await
+                }
                 Err(err) => {
                     tracing::warn!(
                         event_id = event.id.get(),
@@ -134,7 +138,9 @@ impl OutboxWorker {
                         error = %err,
                         "outbox 事件处理失败，按退避重试"
                     );
-                    self.platform.mark_event_failed(&mut *tx, event.id).await
+                    self.platform
+                        .mark_event_failed(&mut *tx, &self.owner, event.id)
+                        .await
                 }
             };
             match marked {

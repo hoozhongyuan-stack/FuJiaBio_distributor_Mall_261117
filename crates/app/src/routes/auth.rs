@@ -44,7 +44,6 @@ pub async fn staff_login(
         .execute(LoginRequest {
             login_name: body.login_name,
             password: body.password,
-            source_ip: None,
         })
         .await
         .map_err(ApiError)?;

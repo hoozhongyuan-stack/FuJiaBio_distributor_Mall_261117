@@ -8,7 +8,7 @@
 //!   不参与调用方的业务事务。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, OutboxEventId, TransactionHandle};
+use b2b_core::{AppError, IdentityId, OutboxEventId, TransactionHandle};
 use serde_json::Value;
 use sqlx::FromRow;
 use sqlx::postgres::PgPool;
@@ -65,6 +65,7 @@ impl IdempotencyRepository for PgIdempotency {
     fn claim<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &'a str,
         key: &'a str,
         request_hash: &'a str,
@@ -72,17 +73,31 @@ impl IdempotencyRepository for PgIdempotency {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
 
-            // 首次占位成功；并发的同键请求会在唯一索引上等待先提交者。
+            // 过期行按 (scope, key, actor) 就地清理：过期后同键可重新占位。
+            sqlx::query(
+                "DELETE FROM idempotency_keys
+                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                    AND expires_at <= now()",
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            // 首次占位成功；并发的同键同 actor 请求会在唯一索引上等待先提交者。
             let inserted: Option<i64> = sqlx::query_scalar(
                 r#"
-                INSERT INTO idempotency_keys (scope, key, request_hash)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (scope, key) DO NOTHING
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
                 RETURNING id
                 "#,
             )
             .bind(scope)
             .bind(key)
+            .bind(actor.get())
             .bind(request_hash)
             .fetch_optional(&mut **tx)
             .await
@@ -94,10 +109,13 @@ impl IdempotencyRepository for PgIdempotency {
 
             let existing: Option<(String, Option<i32>, Option<Value>)> = sqlx::query_as(
                 "SELECT request_hash, response_code, response_body
-                   FROM idempotency_keys WHERE scope = $1 AND key = $2",
+                   FROM idempotency_keys
+                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                    AND expires_at > now()",
             )
             .bind(scope)
             .bind(key)
+            .bind(actor.get())
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -124,6 +142,7 @@ impl IdempotencyRepository for PgIdempotency {
     fn save_response<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &'a str,
         key: &'a str,
         response_code: i32,
@@ -134,12 +153,14 @@ impl IdempotencyRepository for PgIdempotency {
             let affected = sqlx::query(
                 r#"
                 UPDATE idempotency_keys
-                   SET response_code = $3, response_body = $4
-                 WHERE scope = $1 AND key = $2 AND response_code IS NULL
+                   SET response_code = $4, response_body = $5
+                 WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND response_code IS NULL AND expires_at > now()
                 "#,
             )
             .bind(scope)
             .bind(key)
+            .bind(actor.get())
             .bind(response_code)
             .bind(response_body)
             .execute(&mut **tx)
@@ -255,22 +276,31 @@ impl OutboxRepository for PgOutbox {
     fn mark_done<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
         id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            sqlx::query(
+            let affected = sqlx::query(
                 r#"
                 UPDATE outbox_events
                    SET status = 'done', processed_at = now(),
                        lease_owner = NULL, lease_until = NULL
-                 WHERE id = $1
+                 WHERE id = $1 AND lease_owner = $2 AND status = 'processing'
                 "#,
             )
             .bind(id.get())
+            .bind(owner)
             .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+
+            if affected == 0 {
+                return Err(AppError::Internal(
+                    "outbox 标记完成失败：租约不属于本消费者或事件不在处理中".to_owned(),
+                ));
+            }
             Ok(())
         })
     }
@@ -278,12 +308,13 @@ impl OutboxRepository for PgOutbox {
     fn mark_failed<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
         id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 退避 5s × 2^attempts，上限 300s；attempts ≥ 5 后置 failed，等人工介入。
-            sqlx::query(
+            let affected = sqlx::query(
                 r#"
                 UPDATE outbox_events
                    SET status = CASE WHEN attempts >= 5 THEN 'failed' ELSE 'pending' END,
@@ -292,13 +323,21 @@ impl OutboxRepository for PgOutbox {
                        ),
                        lease_owner = NULL,
                        lease_until = NULL
-                 WHERE id = $1
+                 WHERE id = $1 AND lease_owner = $2 AND status = 'processing'
                 "#,
             )
             .bind(id.get())
+            .bind(owner)
             .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+
+            if affected == 0 {
+                return Err(AppError::Internal(
+                    "outbox 标记失败时租约不属于本消费者或事件不在处理中".to_owned(),
+                ));
+            }
             Ok(())
         })
     }

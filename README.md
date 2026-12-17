@@ -22,7 +22,7 @@ migrations/
   0002_session_permission_ratelimit.sql  M0 增量：sessions.auth_version 快照、
                           permission_groups.permissions、rate_limit_counters（不改 0001）
   verify/0001_assert.sql 行为断言（28 条调用，按退出码判定），只比对 SQLSTATE
-  verify/0002_assert.sql 0002 行为断言（10 条：会话版本快照、授权项、限频表与运行账号权限）
+  verify/0002_assert.sql 0002 行为断言（16 条：会话版本快照、授权项、限频表、幂等键 actor 隔离与运行账号权限）
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
@@ -146,6 +146,13 @@ docker compose up -d --build
 
 - M0 ②–⑦ 与 outbox 骨架已落地：登录/会话校验、权限组四维与四类入口判定、请求级幂等、
   审计只追加、编号接线、登录失败限频、outbox 消费循环（事件表 + 租约认领 + 三个可测事件）。
+- **已知偏差（评审 N1，M0 选定方案 b）**：登录限频**只按账号维度**（`login:<登录名>`，60s/10 次）。
+  来源 IP 维度未接线：`X-Forwarded-For` 目前没有可信注入点（`routes/auth.rs` 不再伪造
+  `source_ip=None`，`LOGIN_IP_LIMIT` 与 IP 分支已删除），网关加可信 XFF 后再按 ADR-002 补
+  `ip:<addr>` 维度，届时需要新的开关与测试。
+- **幂等键按操作者隔离（评审 N2）**：`idempotency_keys` 唯一键为
+  `(scope, key, actor_identity_id)`，A 的 key 被 B 复用不会拿到 A 的响应；过期行按 actor 就地清理。
+- **成本可见性双源（评审 N3）**：`can_view_cost` 列与 `cost.view` 授权项**同时满足**才返回成本字段。
 - 仍未实现：`inventory` / `trade` 的业务门面（M2）、PC 前端的登录页接线与 Cookie + CSRF 双提交、
   小程序业务页面、`pricing`/`catalog`/`customer`（M1）。
 - 会话缓存（ADR-003 的进程内 TTL 30s）未实现：M0 每请求回表（ADR-003 §1 的 S1 形态），

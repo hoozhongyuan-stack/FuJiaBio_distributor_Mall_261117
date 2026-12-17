@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
+use b2b_core::{AppError, Clock, FieldError, IdentityId, ShopTimeZone};
 use b2b_modules::{IdempotencyOutcome, NewOutboxEvent, PlatformFacade};
 use chrono::NaiveDate;
 use serde_json::json;
@@ -21,6 +21,8 @@ pub const DOCUMENT_ISSUE_SCOPE: &str = "document.issue";
 /// 取号请求。
 #[derive(Debug, Clone)]
 pub struct IssueDocumentNoRequest {
+    /// 发起者身份：幂等键按 (scope, key, actor) 隔离，跨用户不得重放他人响应。
+    pub actor: IdentityId,
     pub prefix: String,
     /// 不传时按店铺时区取当天业务日期。
     pub business_date: Option<NaiveDate>,
@@ -105,7 +107,7 @@ impl IssueDocumentNoWorkflow {
         if let Some(key) = idempotency_key.as_deref() {
             match self
                 .platform
-                .claim_idempotency(tx, DOCUMENT_ISSUE_SCOPE, key, &digest)
+                .claim_idempotency(tx, request.actor, DOCUMENT_ISSUE_SCOPE, key, &digest)
                 .await?
             {
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
@@ -140,7 +142,7 @@ impl IssueDocumentNoWorkflow {
 
         if let Some(key) = idempotency_key.as_deref() {
             self.platform
-                .save_idempotent_response(tx, DOCUMENT_ISSUE_SCOPE, key, 200, &body)
+                .save_idempotent_response(tx, request.actor, DOCUMENT_ISSUE_SCOPE, key, 200, &body)
                 .await?;
         }
 

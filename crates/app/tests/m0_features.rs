@@ -36,6 +36,8 @@ const ADMIN_PASSWORD: &str = "M0-admin-pass";
 const VIEWER_LOGIN: &str = "m0_viewer";
 const VIEWER_PASSWORD: &str = "M0-viewer-pass";
 const TARGET_LOGIN: &str = "m0_target";
+const OTHER_LOGIN: &str = "m0_other";
+const OTHER_PASSWORD: &str = "M0-other-pass";
 const BRUTE_LOGIN: &str = "m0_brute";
 
 fn database_url() -> Option<String> {
@@ -49,7 +51,6 @@ fn database_url() -> Option<String> {
 }
 
 /// 统一的 HTTP 调用助手：只负责拼请求、读响应，不做断言。
-
 async fn call(
     router: &Router,
     method: Method,
@@ -232,6 +233,16 @@ async fn m0_end_to_end() {
         &["order.view"],
     )
     .await;
+    // 幂等跨用户隔离（N2）需要第二个有取号权限的身份。
+    seed_staff(
+        &pool,
+        "m0_other",
+        "M0SP0005",
+        OTHER_LOGIN,
+        OTHER_PASSWORD,
+        &["order.view", "order.edit"],
+    )
+    .await;
 
     let state = b2b_app::AppState::new(
         Some(Arc::clone(&adapter)),
@@ -266,6 +277,24 @@ async fn m0_end_to_end() {
     );
     assert_eq!(me["data_scope"]["all_warehouses"], true);
     assert_eq!(me["can_view_cost"], true);
+
+    // N7：会话只存 32 字节 sha256 摘要，既不是明文也不是明文的其它编码。
+    let (hash_len, equals_plain, equals_sha): (i32, bool, bool) = sqlx::query_as(
+        "SELECT octet_length(token_hash),
+                token_hash = convert_to($1, 'UTF8'),
+                token_hash = sha256(convert_to($1, 'UTF8'))
+           FROM sessions
+          WHERE active_identity_id = (SELECT id FROM identities WHERE code = 'M0SP0001')
+          ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&admin_token)
+    .fetch_one(&pool)
+    .await
+    .expect("读会话摘要");
+    assert_eq!(hash_len, 32, "令牌摘要必须是 32 字节 sha256");
+    assert!(!equals_plain, "库里不得出现令牌明文");
+    assert!(equals_sha, "token_hash 必须是令牌的 sha256");
+    println!("[N7] token_hash=32B，不等于明文，且等于 sha256(token)");
 
     // 错误口令 → 401 INVALID_CREDENTIALS（不泄露账号是否存在）
     let (status, body) = login(&router, ADMIN_LOGIN, "wrong-password").await;
@@ -586,6 +615,65 @@ async fn m0_end_to_end() {
         "同键不同参必须 409：{conflict}"
     );
     assert_eq!(conflict["code"], "IDEMPOTENCY_KEY_REUSED");
+
+    // N2：A 的 key 被 B 复用，B 不得拿到 A 的响应，也不得被判 409。
+    let (status, other_body) = login(&router, OTHER_LOGIN, OTHER_PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "第二个身份登录失败：{other_body}");
+    let other_token = other_body["token"].as_str().unwrap().to_owned();
+    let (status, _, a_issued) = call(
+        &router,
+        Method::POST,
+        "/api/v1/platform/document-numbers",
+        auth,
+        Some("m0-cross-1"),
+        Some(json!({"prefix": "TS", "business_date": "2026-12-17"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "A 取号失败：{a_issued}");
+    let a_no = a_issued["document_no"].as_str().unwrap().to_owned();
+
+    let (status, _, b_issued) = call(
+        &router,
+        Method::POST,
+        "/api/v1/platform/document-numbers",
+        Some(&other_token),
+        Some("m0-cross-1"),
+        Some(json!({"prefix": "TS", "business_date": "2026-12-17"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "B 用同一个 key 必须独立取号，而不是 409/重放：{b_issued}"
+    );
+    assert_eq!(b_issued["replayed"], false);
+    assert_ne!(b_issued["document_no"], a_no, "B 绝不能拿到 A 的单号（N2）");
+    let cross_rows: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT actor_identity_id) FROM idempotency_keys
+          WHERE scope = 'document.issue' AND key = 'm0-cross-1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("查幂等行");
+    assert_eq!(cross_rows, 2, "同一 key 必须按 actor 各占一行");
+
+    // A 自己重放仍然命中首次结果（隔离不破坏本用户的幂等）。
+    let (status, _, replay_a) = call(
+        &router,
+        Method::POST,
+        "/api/v1/platform/document-numbers",
+        auth,
+        Some("m0-cross-1"),
+        Some(json!({"prefix": "TS", "business_date": "2026-12-17"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay_a["replayed"], true);
+    assert_eq!(replay_a["document_no"], a_no);
+    println!(
+        "[N2] A/B 同 key 各得单号：A={a_no} B={}",
+        b_issued["document_no"]
+    );
 
     // ---------- ④ 200 并发零重号 ----------
     let mut tasks = Vec::with_capacity(200);

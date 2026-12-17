@@ -14,8 +14,21 @@ use sqlx::FromRow;
 
 use b2b_modules::{
     CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupView,
-    SalespersonScope, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+    SalespersonScope, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
 };
+
+/// 权限组行（9 列），供 `load_permission_group` / `group_by_id` 共用。
+type PermissionGroupRow = (
+    i64,
+    String,
+    Vec<String>,
+    Vec<i64>,
+    bool,
+    String,
+    String,
+    Option<i32>,
+    bool,
+);
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
@@ -312,17 +325,7 @@ impl SessionRepository for PgSessions {
     ) -> BoxFuture<'a, Result<Option<PermissionGroupView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row: Option<(
-                i64,
-                String,
-                Vec<String>,
-                Vec<i64>,
-                bool,
-                String,
-                String,
-                Option<i32>,
-                bool,
-            )> = sqlx::query_as(
+            let row: Option<PermissionGroupRow> = sqlx::query_as(
                 r#"
                 SELECT pg.id, pg.name, pg.permissions, pg.warehouse_ids, pg.all_warehouses,
                        pg.salesperson_scope, pg.customer_scope, pg.months_limit, pg.can_view_cost
@@ -381,17 +384,7 @@ impl SessionRepository for PgSessions {
     ) -> BoxFuture<'a, Result<Option<PermissionGroupView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row: Option<(
-                i64,
-                String,
-                Vec<String>,
-                Vec<i64>,
-                bool,
-                String,
-                String,
-                Option<i32>,
-                bool,
-            )> = sqlx::query_as(
+            let row: Option<PermissionGroupRow> = sqlx::query_as(
                 r#"
                 SELECT id, name, permissions, warehouse_ids, all_warehouses,
                        salesperson_scope, customer_scope, months_limit, can_view_cost

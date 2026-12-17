@@ -49,6 +49,7 @@ pub async fn issue_document_no(
     let issued = state
         .issue_document_no_workflow()
         .execute(IssueDocumentNoRequest {
+            actor: view.session.identity_id,
             prefix: body.prefix,
             business_date: body.business_date,
             idempotency_key,

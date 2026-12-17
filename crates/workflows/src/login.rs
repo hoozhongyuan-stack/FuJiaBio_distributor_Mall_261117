@@ -19,8 +19,6 @@ use chrono::{DateTime, Duration, Utc};
 pub struct LoginRequest {
     pub login_name: String,
     pub password: String,
-    /// 来源 IP（用于按来源限频；缺省时只按登录名计数）。
-    pub source_ip: Option<String>,
 }
 
 /// 登录结果。`token` 只在这里出现一次。
@@ -34,10 +32,12 @@ pub struct LoginResult {
     pub identity_code: String,
 }
 
-/// 登录失败/尝试的固定窗口：60 秒，单登录名 10 次、单来源 IP 30 次（ADR-002 D2）。
+/// 登录尝试的固定窗口：60 秒，单登录名 10 次（ADR-002 D2）。
+///
+/// M0 只落账号维度：来源 IP 需要网关注入可信 `X-Forwarded-For` 才能用，
+/// 当前没有可信注入点，故不保留不可达的 IP 分支（README「已知偏差」有登记）。
 pub const LOGIN_WINDOW_SECONDS: u64 = 60;
 pub const LOGIN_ACCOUNT_LIMIT: i32 = 10;
-pub const LOGIN_IP_LIMIT: i32 = 30;
 
 /// 会话默认有效期。
 const SESSION_TTL_HOURS: i64 = 12;
@@ -83,22 +83,6 @@ impl LoginWorkflow {
             return Err(AppError::RateLimited {
                 retry_after_seconds: account.retry_after_seconds,
             });
-        }
-        if let Some(ip) = request.source_ip.as_deref() {
-            let by_ip = self
-                .platform
-                .hit_rate_limit(
-                    &format!("ip:{ip}"),
-                    "auth.login",
-                    LOGIN_WINDOW_SECONDS,
-                    LOGIN_IP_LIMIT,
-                )
-                .await?;
-            if !by_ip.allowed {
-                return Err(AppError::RateLimited {
-                    retry_after_seconds: by_ip.retry_after_seconds,
-                });
-            }
         }
 
         // 2) 校验凭据并签发会话：同一事务。

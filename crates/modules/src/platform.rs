@@ -12,7 +12,9 @@
 
 use std::sync::Arc;
 
-use b2b_core::{AppError, BoxFuture, DocumentNo, OutboxEventId, TransactionHandle, UserId};
+use b2b_core::{
+    AppError, BoxFuture, DocumentNo, IdentityId, OutboxEventId, TransactionHandle, UserId,
+};
 use chrono::NaiveDate;
 use serde_json::Value;
 
@@ -110,11 +112,16 @@ pub enum IdempotencyOutcome {
 }
 
 /// 幂等仓库端口（`idempotency_keys` 的唯一写入口）。
+///
+/// 幂等键按操作者隔离：唯一键是 `(scope, key, actor_identity_id)`，
+/// 不同身份用同一个 key 互不影响，也不会读到对方的响应（评审 N2）。
 pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
-    /// 占位：同键同摘要且已有响应 → `Replay`；同键不同摘要 → `Conflict`；否则 `Proceed`。
+    /// 占位：同键同摘要且未过期 → `Replay`；同键不同摘要 → `Conflict`；否则 `Proceed`。
+    /// 过期行在占位前按 `(scope, key, actor)` 就地清理。
     fn claim<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &'a str,
         key: &'a str,
         request_hash: &'a str,
@@ -124,6 +131,7 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
     fn save_response<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &'a str,
         key: &'a str,
         response_code: i32,
@@ -173,17 +181,19 @@ pub trait OutboxRepository: Send + Sync + std::fmt::Debug {
         lease_seconds: i64,
     ) -> BoxFuture<'a, Result<Vec<OutboxEvent>, AppError>>;
 
-    /// 标记完成。
+    /// 标记完成。只有仍持有租约的消费者能改（`lease_owner` 不符即失败）。
     fn mark_done<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
         id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 标记失败：`attempts + 1`，退避后再试，超过上限置 `failed`。
+    /// 标记失败：退避后再试，超过上限置 `failed`。同样校验 `lease_owner`。
     fn mark_failed<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        owner: &'a str,
         id: OutboxEventId,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 }
@@ -255,24 +265,28 @@ impl PlatformFacade {
     pub async fn claim_idempotency(
         &self,
         tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &str,
         key: &str,
         request_hash: &str,
     ) -> Result<IdempotencyOutcome, AppError> {
-        self.idempotency.claim(tx, scope, key, request_hash).await
+        self.idempotency
+            .claim(tx, actor, scope, key, request_hash)
+            .await
     }
 
     /// 回填首次结果（与业务写入同事务）。
     pub async fn save_idempotent_response(
         &self,
         tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
         scope: &str,
         key: &str,
         response_code: i32,
         response_body: &Value,
     ) -> Result<(), AppError> {
         self.idempotency
-            .save_response(tx, scope, key, response_code, response_body)
+            .save_response(tx, actor, scope, key, response_code, response_body)
             .await
     }
 
@@ -307,22 +321,24 @@ impl PlatformFacade {
             .await
     }
 
-    /// 标记事件完成。
+    /// 标记事件完成（校验租约归属）。
     pub async fn mark_event_done(
         &self,
         tx: &mut dyn TransactionHandle,
+        owner: &str,
         id: OutboxEventId,
     ) -> Result<(), AppError> {
-        self.outbox.mark_done(tx, id).await
+        self.outbox.mark_done(tx, owner, id).await
     }
 
-    /// 标记事件失败（含退避与上限）。
+    /// 标记事件失败（含退避与上限，校验租约归属）。
     pub async fn mark_event_failed(
         &self,
         tx: &mut dyn TransactionHandle,
+        owner: &str,
         id: OutboxEventId,
     ) -> Result<(), AppError> {
-        self.outbox.mark_failed(tx, id).await
+        self.outbox.mark_failed(tx, owner, id).await
     }
 
     /// 限频计数（ADR-002 D2：低频写动作固定窗口 60s）。

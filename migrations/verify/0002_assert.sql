@@ -5,7 +5,8 @@
 -- 判定：看退出码。全部通过打印 ALL 0002 ASSERTIONS PASSED；失败退出码非 0。
 -- 口径：只比对 SQLSTATE 或布尔事实，不匹配错误文案（locale 不同会失效）。
 --
--- 覆盖：会话授权版本快照、权限组授权项默认值、登录失败限频表的约束与运行账号权限。
+-- 覆盖：会话授权版本快照、权限组授权项默认值、登录失败限频表的约束与运行账号权限、
+--       幂等键按 actor 隔离（N2：唯一键 (scope,key,actor)、actor 必填、过期列默认值）。
 -- 注意：断言在事务内执行，结束整体 ROLLBACK，不留测试数据。
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -51,6 +52,10 @@ END $$;
 INSERT INTO users (openid) VALUES ('o_0002');
 INSERT INTO identities (user_id, kind, code)
 SELECT id, 'staff', 'SP000001' FROM users WHERE openid = 'o_0002';
+-- 第二个身份：验证幂等键按 actor 隔离（N2）。
+INSERT INTO users (openid) VALUES ('o_0002b');
+INSERT INTO identities (user_id, kind, code)
+SELECT id, 'staff', 'SP000002' FROM users WHERE openid = 'o_0002b';
 INSERT INTO permission_groups (name) VALUES ('断言权限组');
 INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
 SELECT i.id, 'assert_login', 'placeholder', g.id
@@ -112,6 +117,46 @@ SELECT pg_temp.expect_true(
 SELECT pg_temp.expect_true(
   NOT has_table_privilege('b2b_app', 'audit_logs', 'UPDATE'),
   'T4c_audit_logs_remains_append_only'
+);
+
+-- ---------- T5 幂等键按 actor 隔离（N2） ----------
+-- actor 必填：缺列即 23502，不允许匿名幂等行。
+SELECT pg_temp.expect_sqlstate('23502', $sql$
+  INSERT INTO idempotency_keys (scope, key, request_hash)
+  VALUES ('assert.scope', 'k1', 'hash-1')
+$sql$, 'T5a_actor_identity_required');
+
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
+  SELECT 'assert.scope', 'k1', id, 'hash-1' FROM identities WHERE code = 'SP000001'
+$sql$, 'T5b_first_actor_occupies_key');
+
+-- 同 actor 同 key 重复 → 唯一键冲突。
+SELECT pg_temp.expect_sqlstate('23505', $sql$
+  INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
+  SELECT 'assert.scope', 'k1', id, 'hash-2' FROM identities WHERE code = 'SP000001'
+$sql$, 'T5c_same_actor_duplicate_rejected');
+
+-- 换一个 actor 用同一个 key → 允许，互不影响。
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
+  SELECT 'assert.scope', 'k1', id, 'hash-3' FROM identities WHERE code = 'SP000002'
+$sql$, 'T5d_other_actor_same_key_allowed');
+
+-- 0001 的 (scope, key) 唯一约束必须已被替换，而不是并存。
+SELECT pg_temp.expect_true(
+  NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'idempotency_keys_scope_key_key'
+  ),
+  'T5e_old_scope_key_unique_dropped'
+);
+
+SELECT pg_temp.expect_true(
+  (SELECT expires_at > now() + interval '6 days'
+     FROM idempotency_keys
+    WHERE scope = 'assert.scope' AND key = 'k1'
+      AND actor_identity_id = (SELECT id FROM identities WHERE code = 'SP000001')),
+  'T5f_expires_at_defaults_to_7_days'
 );
 
 ROLLBACK;

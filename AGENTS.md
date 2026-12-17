@@ -27,12 +27,16 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
-| R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减 |
+| R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要，且唯一键是 `(scope, key, actor_identity_id)`——**按操作者隔离**，跨用户复用同 key 不得重放他人响应；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减；跨用户拿到别人的单号/响应 |
 | R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |
 | R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。 | 凭据泄露 |
 | R10 | **契约先行**。新增或变更端点先改 `contracts/openapi.yaml`，再改实现；两端类型以契约为来源，不得各写一套。 | 前后端字段漂移，联调返工 |
 | R11 | **会话与授权失效同源**。会话校验必须每请求比对 `principal_auth_version`；停用身份、撤销会话、改权限都必须**同事务 bump**（或等价撤销），漏 bump 视为缺陷。401 只表示「未登录/旧会话失效」，停用身份返回 403 `IDENTITY_DISABLED`。 | 停用/改权后旧会话仍可操作，越权窗口不可控 |
-| R12 | **四类入口分别校验**。列表、详情、导出、附件必须各自做身份 + 数据范围判定；导出是独立授权项（`export.execute`），未授权时后端返回 403，不得只靠前端隐藏按钮；未授权 `cost.view` 时接口不返回成本字段。 | 越权导出、成本泄露，前端隐藏不能算权限 |
+| R12 | **四类入口分别校验**。列表、详情、导出、附件必须各自做身份 + 数据范围判定；导出是独立授权项（`export.execute`），未授权时后端返回 403，不得只靠前端隐藏按钮；成本字段要 **`can_view_cost` 列与 `cost.view` 授权项同时满足**才返回（缺一不可）。 | 越权导出、成本泄露，前端隐藏不能算权限 |
+
+**限频口径（M0，评审 N1 选定方案 b）**：登录限频只按账号维度（`login:<登录名>`，60s 内 10 次）。
+来源 IP 维度未接线——`X-Forwarded-For` 还没有可信注入点，因此不保留伪造 `source_ip` 的死代码；
+等网关注入可信 XFF 后再加 `ip:<addr>` 计数，并补「只信网关注入」的开关与测试。
 
 ## 3. 提交前检查项
 
