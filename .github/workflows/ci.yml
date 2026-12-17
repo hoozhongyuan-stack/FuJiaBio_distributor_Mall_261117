@@ -26,6 +26,10 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --all-targets
 
+      # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）。
+      - name: 契约校验
+        run: node contracts/check.mjs
+
   admin:
     name: admin typecheck / test / build
     runs-on: ubuntu-latest

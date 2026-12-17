@@ -46,7 +46,9 @@ mod tests {
 
         assert_eq!(err.code(), "STATE_CONFLICT");
         assert_eq!(err.http_status(), 409);
-        assert!(err.details().unwrap()["allowed_actions"].is_array());
+        let (current_status, allowed_actions) = err.conflict().expect("409 必须带状态与动作");
+        assert_eq!(current_status, "pending_payment");
+        assert_eq!(allowed_actions, ["cancel".to_owned(), "pay".to_owned()]);
     }
 
     #[test]

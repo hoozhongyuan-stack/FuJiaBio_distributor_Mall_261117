@@ -2,10 +2,14 @@
 //!
 //! 错误码取值对齐 `design/state-machines.md` §0.2 与 §8「非法迁移拒绝矩阵」，
 //! HTTP 状态码由本层给出，响应体渲染由 app 层完成（本层不依赖 axum）。
+//!
+//! 对外错误码**必须**在 `contracts/openapi.yaml` 的 `Error.code` 枚举里；
+//! [`AppError::NotImplemented`] 只是 M0 骨架的内部占位，对外一律渲染成 500 `INTERNAL`，
+//! 不出现在任何对外响应里（`crates/app/tests/contract_error_codes.rs` 守住这条）。
 
 use serde::Serialize;
 
-/// 字段级校验错误，用于 422 响应的 `details[]`。
+/// 字段级校验错误，用于 422 响应的 `details[]`（`details` 只放数组）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FieldError {
     pub field: String,
@@ -39,7 +43,8 @@ pub enum AppError {
     #[error("参数校验失败")]
     Validation(Vec<FieldError>),
 
-    /// 状态机冲突。响应必须带 `current_status` 与 `allowed_actions[]`（state-machines.md §0.2）。
+    /// 状态机冲突。响应必须带 `current_status` 与 `allowed_actions[]`（state-machines.md §0.2），
+    /// 且两者**平铺在顶层**，不塞进 `details`。
     #[error("状态冲突：当前状态 {current_status}")]
     StateConflict {
         current_status: String,
@@ -49,7 +54,7 @@ pub enum AppError {
     #[error("幂等键已被不同参数使用")]
     IdempotencyKeyReused,
 
-    /// M0 骨架占位：该门面尚未实现业务规则。
+    /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
 
@@ -66,8 +71,8 @@ impl AppError {
             Self::NotFound => 404,
             Self::Validation(_) => 422,
             Self::StateConflict { .. } | Self::IdempotencyKeyReused => 409,
-            Self::NotImplemented(_) => 501,
-            Self::Internal(_) => 500,
+            // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
+            Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
     }
 
@@ -81,22 +86,37 @@ impl AppError {
             Self::Validation(_) => "VALIDATION_FAILED",
             Self::StateConflict { .. } => "STATE_CONFLICT",
             Self::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
-            Self::NotImplemented(_) => "NOT_IMPLEMENTED",
-            Self::Internal(_) => "INTERNAL_ERROR",
+            Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }
 
-    /// 附加信息（422 的字段明细、409 的当前状态与允许动作）。
-    pub fn details(&self) -> Option<serde_json::Value> {
+    /// 422 的字段明细。`details` 只承载数组形式的结构化校验信息。
+    #[must_use]
+    pub fn field_errors(&self) -> Option<&[FieldError]> {
         match self {
-            Self::Validation(fields) => serde_json::to_value(fields).ok(),
+            Self::Validation(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    /// 409 的当前状态与允许动作（渲染时平铺到响应顶层）。
+    #[must_use]
+    pub fn conflict(&self) -> Option<(&str, &[String])> {
+        match self {
             Self::StateConflict {
                 current_status,
                 allowed_actions,
-            } => Some(serde_json::json!({
-                "current_status": current_status,
-                "allowed_actions": allowed_actions,
-            })),
+            } => Some((current_status.as_str(), allowed_actions.as_slice())),
+            _ => None,
+        }
+    }
+
+    /// 只进日志、不回显给客户端的内部细节。
+    #[must_use]
+    pub fn internal_detail(&self) -> Option<&str> {
+        match self {
+            Self::Internal(detail) => Some(detail.as_str()),
+            Self::NotImplemented(target) => Some(target),
             _ => None,
         }
     }
@@ -107,7 +127,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn state_conflict_renders_current_status_and_allowed_actions() {
+    fn state_conflict_exposes_flat_fields() {
         let err = AppError::StateConflict {
             current_status: "pending_payment".to_owned(),
             allowed_actions: vec!["cancel".to_owned()],
@@ -116,17 +136,32 @@ mod tests {
         assert_eq!(err.http_status(), 409);
         assert_eq!(err.code(), "STATE_CONFLICT");
 
-        let details = err.details().expect("409 必须带附加信息");
-        assert_eq!(details["current_status"], "pending_payment");
-        assert_eq!(details["allowed_actions"][0], "cancel");
+        let (current_status, allowed_actions) = err.conflict().expect("409 必须带状态与动作");
+        assert_eq!(current_status, "pending_payment");
+        assert_eq!(allowed_actions, ["cancel".to_owned()]);
     }
 
     #[test]
-    fn validation_carries_field_level_details() {
+    fn validation_carries_field_level_array() {
         let err = AppError::Validation(vec![FieldError::new("qty", "库存不足")]);
 
         assert_eq!(err.http_status(), 422);
         assert_eq!(err.code(), "VALIDATION_FAILED");
-        assert_eq!(err.details().unwrap()[0]["field"], "qty");
+        assert_eq!(err.field_errors().unwrap()[0].field, "qty");
+        // 409 专属字段不得出现在其他错误上
+        assert!(err.conflict().is_none());
+    }
+
+    #[test]
+    fn not_implemented_is_reported_as_internal() {
+        let err = AppError::NotImplemented("platform::next_document_no");
+
+        assert_eq!(err.http_status(), 500);
+        assert_eq!(err.code(), "INTERNAL");
+        assert_eq!(
+            err.internal_detail(),
+            Some("platform::next_document_no"),
+            "占位目标只进日志，不进响应"
+        );
     }
 }

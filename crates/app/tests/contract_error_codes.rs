@@ -1,0 +1,85 @@
+//! 错误码 ↔ 契约一致性测试（B4）。
+//!
+//! 每个 `AppError` 变体对外渲染出的 `code` 必须是契约 `Error.code` 枚举里的值；
+//! 内部占位 `NOT_IMPLEMENTED` 不得出现在契约，也不得作为对外 code。
+
+use b2b_core::{AppError, FieldError};
+
+const CONTRACT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../contracts/openapi.yaml"
+));
+
+/// 取出 `Error.code` 的枚举取值。
+fn contract_error_codes() -> Vec<String> {
+    let block_start = CONTRACT
+        .find("\n    Error:\n")
+        .expect("契约必须定义 components.schemas.Error");
+    let block = &CONTRACT[block_start..];
+    let block_end = block.find("\n    PageMeta:").unwrap_or(block.len());
+    let block = &block[..block_end];
+
+    let code_at = block.find("\n        code:").expect("Error 必须定义 code");
+    let rest = &block[code_at..];
+    let enum_at = rest.find("enum:").expect("Error.code 必须有 enum");
+    let rest = &rest[enum_at..];
+    let end = rest.find("message:").expect("错误码枚举后必须是 message");
+
+    rest[..end]
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .strip_prefix("- ")
+                .map(|code| code.trim().to_owned())
+        })
+        .collect()
+}
+
+fn emitted_codes() -> Vec<&'static str> {
+    vec![
+        AppError::AuthRequired.code(),
+        AppError::Forbidden.code(),
+        AppError::IdentityDisabled.code(),
+        AppError::NotFound.code(),
+        AppError::Validation(vec![FieldError::new("qty", "库存不足")]).code(),
+        AppError::StateConflict {
+            current_status: "pending_payment".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
+        AppError::IdempotencyKeyReused.code(),
+        AppError::NotImplemented("any::facade").code(),
+        AppError::Internal("boom".to_owned()).code(),
+    ]
+}
+
+#[test]
+fn every_emitted_error_code_is_in_the_contract() {
+    let codes = contract_error_codes();
+    assert!(codes.len() >= 20, "契约错误码枚举明显变少：{codes:?}");
+
+    for code in emitted_codes() {
+        assert!(
+            codes.iter().any(|declared| declared == code),
+            "错误码 {code} 不在 contracts/openapi.yaml 的 Error.code 枚举里"
+        );
+    }
+}
+
+#[test]
+fn internal_placeholder_never_surfaces() {
+    let codes = contract_error_codes();
+
+    assert!(codes.iter().any(|code| code == "INTERNAL"));
+    assert!(
+        !codes.iter().any(|code| code == "NOT_IMPLEMENTED"),
+        "内部占位不得进入契约"
+    );
+    assert_eq!(
+        AppError::NotImplemented("any::facade").code(),
+        "INTERNAL",
+        "占位实现对外必须收敛成 INTERNAL"
+    );
+    assert_eq!(AppError::Internal("boom".to_owned()).code(), "INTERNAL");
+}
