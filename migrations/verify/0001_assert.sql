@@ -210,6 +210,14 @@ WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
 \echo T13c_auth_version_positive=:SQLSTATE
 ROLLBACK TO s13v;
 
+-- ---------- T14 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
+SET ROLE b2b_login;
+SAVEPOINT s14;
+CREATE TABLE should_not_exist_login (id int);
+\echo T14_login_no_ddl=:SQLSTATE
+ROLLBACK TO s14;
+RESET ROLE;
+
 -- ---------- T11 客户侧派生状态（正向） ----------
 SELECT 'T11_pending_assign_to=' || customer_status FROM v_order_customer_status
 WHERE order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');

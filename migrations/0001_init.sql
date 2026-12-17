@@ -25,6 +25,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_ro') THEN
     CREATE ROLE b2b_ro NOLOGIN;
   END IF;
+  -- 应用实际使用的登录角色：本身不带任何权限，只被授予 b2b_app（无继承放大）
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_login') THEN
+    CREATE ROLE b2b_login NOLOGIN;
+  END IF;
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -1040,6 +1044,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE b2b_migrator IN SCHEMA public
 
 -- 运行账号不得建表/改表（等价于 REVOKE CREATE ON SCHEMA）
 REVOKE CREATE ON SCHEMA public FROM b2b_app, b2b_ro;
+
+-- 应用登录角色：只授予 b2b_app，不授予 b2b_ro / b2b_migrator；
+-- 口令由部署注入（`ALTER ROLE b2b_login LOGIN PASSWORD ...`，见 deploy/postgres/10_login_role.sh），
+-- 仓库里不出现任何口令。应用连接串必须用它，不得用 POSTGRES_USER（超级用户）。
+GRANT b2b_app TO b2b_login;
 
 -- 只追加表：历史流水与审计不得被修改或删除（PRD §2.2「只追加流水」、架构 9.2「审计只追加」）
 -- 仅在 0001 授予后立即收回，避免运行账号误用 UPDATE/DELETE 篡改既有事实

@@ -42,14 +42,16 @@ docker run -d --name b2b-pg -p 5432:5432 \
 docker exec -i b2b-pg psql -U postgres -d b2b_dev -v ON_ERROR_STOP=1 < migrations/0001_init.sql
 ```
 
-迁移自带 `b2b_migrator` / `b2b_app` / `b2b_ro` 三个 NOLOGIN 角色；本地联调需要一个可登录角色并加入 `b2b_app`：
+迁移自带 `b2b_migrator`（迁移）/ `b2b_app`（运行）/ `b2b_ro`（只读）三个 NOLOGIN 角色，
+以及应用实际使用的登录角色 `b2b_login`（仅被 `GRANT b2b_app`，无 DDL、不能改只追加表）。
+本地联调只需给它一个口令，**不要**用 `POSTGRES_USER` 超级用户连库：
 
 ```sql
-CREATE ROLE b2b_dev LOGIN PASSWORD 'dev_only_local';
-GRANT b2b_app TO b2b_dev;
+-- 0001_init.sql 已创建 b2b_login 并 GRANT b2b_app TO b2b_login
+ALTER ROLE b2b_login LOGIN PASSWORD 'dev_only_local';
 ```
 
-可选：跑行为断言（应看到 `T1=23505`、`T9=42501` 等固定 SQLSTATE）。
+可选：跑行为断言（应看到 `T1=23505`、`T9=42501`、`T14_login_no_ddl=42501` 等固定 SQLSTATE）。
 
 ```bash
 psql -d b2b_dev -f migrations/verify/0001_assert.sql
@@ -58,8 +60,9 @@ psql -d b2b_dev -f migrations/verify/0001_assert.sql
 ### 2. 启动后端
 
 ```bash
-export DATABASE_URL='postgres://b2b_dev:dev_only_local@127.0.0.1:5432/b2b_dev'
+export DATABASE_URL='postgres://b2b_login:dev_only_local@127.0.0.1:5432/b2b_dev'
 export APP_BIND=127.0.0.1:8080
+export SHOP_TZ_OFFSET_MINUTES=480   # 店铺时区（分钟），决定单号里的业务日期，默认 480=UTC+8
 cargo run --bin b2b-app
 ```
 
@@ -68,6 +71,7 @@ cargo run --bin b2b-app
 ```bash
 curl -s localhost:8080/health/live    # {"status":"up",...}                      —— 不查库
 curl -s localhost:8080/health/ready   # {"status":"up","checks":[database,schema]} —— 查库 + schema
+curl -s localhost:8080/api/v1/auth/me # 401 {"code":"AUTH_REQUIRED","request_id":"..."} —— 业务接口在 /api/v1
 ```
 
 `/health/ready` 在数据库不可达或未执行迁移时返回 **503**，并给出具体到 down 的检查项。

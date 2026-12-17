@@ -27,10 +27,14 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # 应用登录角色口令：只用于 10_login_role.sh 的 ALTER ROLE，不入库、不入仓
+      B2B_LOGIN_PASSWORD: ${B2B_LOGIN_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
       # 首次初始化执行 0001_init.sql；verify/ 为子目录，entrypoint 不会自动执行。
       - ../migrations:/docker-entrypoint-initdb.d:ro
+      # 同一目录下的单文件挂载：给 b2b_login 注入口令（由 0001 创建角色、GRANT b2b_app）
+      - ./postgres/10_login_role.sh:/docker-entrypoint-initdb.d/10_login_role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -44,7 +48,8 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       APP_BIND: 0.0.0.0:8080
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # 应用只用最小权限登录角色 b2b_login（仅被授予 b2b_app），不得用 POSTGRES_USER
+      DATABASE_URL: postgres://b2b_login:${B2B_LOGIN_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DB_MAX_CONNECTIONS: 24
       LOG_FORMAT: json
       RUST_LOG: info
