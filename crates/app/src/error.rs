@@ -82,7 +82,7 @@ impl IntoResponse for ApiError {
             request_id: request_id::current_or_unknown(),
             current_status,
             allowed_actions,
-            details: self.0.field_errors().map(<[FieldError]>::to_vec),
+            details: self.0.field_errors(),
             retry_after_seconds: self.0.retry_after_seconds(),
         };
 
@@ -138,6 +138,28 @@ mod tests {
         assert_eq!(body["code"], "VALIDATION_FAILED");
         assert_eq!(body["details"][0]["field"], "qty");
         assert!(body["details"].is_array(), "details 只放数组");
+        assert!(body.get("current_status").is_none());
+    }
+
+    #[tokio::test]
+    async fn quote_changed_flattens_state_and_actions() {
+        let (status, body) = render(AppError::quote_changed()).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "QUOTE_CHANGED");
+        assert_eq!(body["current_status"], "changed");
+        assert_eq!(body["allowed_actions"][0], "requote");
+        assert_eq!(body["allowed_actions"][1], "submit");
+        assert!(body.get("details").is_none(), "409 不得带 details");
+    }
+
+    #[tokio::test]
+    async fn m2_validation_codes_render_details_array() {
+        let (status, body) = render(AppError::CouponDuplicate { coupon_id: 7 }).await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "COUPON_DUPLICATE");
+        assert_eq!(body["details"][0]["field"], "coupons");
         assert!(body.get("current_status").is_none());
     }
 
