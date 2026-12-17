@@ -7,7 +7,13 @@
 -- 业务依据锚点：PRD-V1.1 §x.y；《待确认项建议方案》Cxx
 -- 金额口径：一律 bigint 分（_cent）；成本 numeric(28,8) 单位元（ADR-001 D6）
 -- 数量口径：一律 bigint 基础单位（PRD §6.2「数量按基础单位记录」）
+--
+-- 执行方式：本文件自带事务包裹（S2），
+--   1) 迁移执行器：cargo run --bin b2b-migrate（记录 schema_migrations 版本与校验和）
+--   2) 手工排障：psql -v ON_ERROR_STOP=1 -f migrations/0001_init.sql（不登记版本）
 -- =============================================================================
+
+BEGIN;
 
 SET client_min_messages = warning;
 
@@ -1069,3 +1075,5 @@ REVOKE UPDATE, DELETE ON order_status_logs FROM b2b_app;
 --         report_daily_stock / report_snapshots / archived_* 冷表）
 --   0007：导入（import_batches / import_rows）
 -- -----------------------------------------------------------------------------
+
+COMMIT;

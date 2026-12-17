@@ -11,6 +11,10 @@ publish.workspace = true
 name = "b2b-app"
 path = "src/main.rs"
 
+[[bin]]
+name = "b2b-migrate"
+path = "src/bin/migrate.rs"
+
 [dependencies]
 axum.workspace = true
 b2b-adapters.workspace = true

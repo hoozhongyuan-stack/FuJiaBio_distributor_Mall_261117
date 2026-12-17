@@ -69,8 +69,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: 空库执行 0001_init.sql
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
+      - name: 迁移执行器（空库：自带事务 + 版本表）
+        env:
+          # 编译期走离线元数据，避免「空库 + DATABASE_URL」导致 query! 校验失败
+          SQLX_OFFLINE: "true"
+        run: |
+          cargo build --bin b2b-migrate
+          ./target/debug/b2b-migrate
+          ./target/debug/b2b-migrate   # 幂等：第二次必须全部跳过
 
       - name: 行为断言（按退出码判定）
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_assert.sql

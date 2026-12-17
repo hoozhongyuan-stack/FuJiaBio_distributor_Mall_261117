@@ -24,7 +24,8 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
 /// 数据库适配器：连接池 + 探针 + 工作单元入口。
 #[derive(Debug, Clone)]
 pub struct PgAdapter {
-    pool: PgPool,
+    /// 仅适配器层内部可见（含迁移器）：业务层只能经工作单元与 repository 端口访问。
+    pub(crate) pool: PgPool,
 }
 
 impl PgAdapter {

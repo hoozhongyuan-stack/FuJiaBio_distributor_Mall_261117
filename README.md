@@ -32,15 +32,20 @@ AGENTS.md                工程纪律（分层、锁序、流水、资金事务�
 ### 1. 准备数据库（PostgreSQL 18）
 
 ```bash
-# 方式 A：本机已装 PG18
+# 方式 A：本机已装 PG18。迁移需要建表/建角色权限，本地用管理员角色执行
 createdb b2b_dev
-psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/0001_init.sql
+cargo build --bin b2b-migrate
+DATABASE_URL='postgres://postgres@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
 
-# 方式 B：Docker
+# 方式 B：Docker（首次初始化由 entrypoint 自动执行 0001_init.sql）
 docker run -d --name b2b-pg -p 5432:5432 \
   -e POSTGRES_PASSWORD=dev_only_local -e POSTGRES_DB=b2b_dev postgres:18
-docker exec -i b2b-pg psql -U postgres -d b2b_dev -v ON_ERROR_STOP=1 < migrations/0001_init.sql
 ```
+
+迁移执行器会建 `schema_migrations(version, checksum, applied_at)` 并登记版本：
+重复执行只跳过已应用的版本，**校验和与库内不一致时拒绝执行**（已合并的迁移不得修改）。
+每个迁移文件自带 `BEGIN/COMMIT`，失败整体回滚。直接 `psql -f 0001_init.sql` 仍可用于排障，
+但不会登记版本，readiness 会按版本报未迁移。
 
 迁移自带 `b2b_migrator`（迁移）/ `b2b_app`（运行）/ `b2b_ro`（只读）三个 NOLOGIN 角色，
 以及应用实际使用的登录角色 `b2b_login`（仅被 `GRANT b2b_app`，无 DDL、不能改只追加表）。
@@ -81,7 +86,7 @@ curl -s localhost:8080/api/v1/auth/me # 401 {"code":"AUTH_REQUIRED","request_id"
 ```bash
 cd admin
 npm ci
-npm run dev      # http://127.0.0.1:5173 ，/api 已代理到 127.0.0.1:8080
+npm run dev      # http://127.0.0.1:5173 ，/api/v1 已代理到 127.0.0.1:8080
 ```
 
 登录页只做表单校验，提交提示「登录接口尚未接入」——M0 不伪造登录成功。
