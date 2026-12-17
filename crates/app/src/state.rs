@@ -15,10 +15,15 @@ use b2b_modules::{IdentityFacade, InventoryFacade, PlatformFacade, TradeFacade};
 use b2b_workflows::SubmitOrderWorkflow;
 
 /// 全局共享状态。
+///
+/// 连接池与事务入口都不对外暴露：处理函数只能经门面（`platform` / `inventory` / `trade` /
+/// `identity`）访问数据，改库存只能走 `InventoryFacade`（AGENTS.md R1）。
 #[derive(Clone)]
 pub struct AppState {
     /// 数据库适配器；`None` 表示未配置数据库，readiness 会如实报 down。
-    pub pg: Option<Arc<PgAdapter>>,
+    /// 私有字段：只允许本 crate 的健康检查读取，不对外提供连接池。
+    pg: Option<Arc<PgAdapter>>,
+    /// readiness 探针超时。
     pub db_health_timeout: Duration,
     /// 事务入口：只由用例层使用，处理函数不得自行开启事务。
     uow: Arc<dyn UnitOfWork>,
@@ -74,6 +79,11 @@ impl AppState {
     #[must_use]
     pub fn without_database() -> Self {
         Self::new(None, Duration::from_millis(500), ShopTimeZone::default_cn())
+    }
+
+    /// 仅限本 crate 的健康检查读取数据库适配器（不提供连接池本身）。
+    pub(crate) fn database(&self) -> Option<&Arc<PgAdapter>> {
+        self.pg.as_ref()
     }
 
     /// 组装「提交订单」用例：workflow 只持有工作单元与门面，不持有连接池。

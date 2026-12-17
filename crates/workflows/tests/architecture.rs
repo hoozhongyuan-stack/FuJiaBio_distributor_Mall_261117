@@ -92,3 +92,23 @@ fn facades_do_not_start_transactions() {
         }
     }
 }
+
+#[test]
+fn app_and_workflows_never_touch_stock_tables() {
+    // R1：HTTP 层与用例层不得出现库存表名，改库存只能经 InventoryFacade。
+    // 只扫 src：测试与架构断言本身需要写出表名来守住这条规则。
+    const STOCK_TABLES: [&str; 3] = ["stock_balances", "stock_movements", "reservations"];
+    let root = workspace_root();
+
+    for crate_src in ["crates/app/src", "crates/workflows/src"] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            for table in STOCK_TABLES {
+                assert!(
+                    !source.contains(table),
+                    "{} 出现库存表名 {table}：改库存只能经 InventoryFacade（AGENTS.md R1）",
+                    path.display()
+                );
+            }
+        }
+    }
+}

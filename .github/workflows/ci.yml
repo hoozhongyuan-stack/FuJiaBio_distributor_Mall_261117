@@ -34,6 +34,16 @@ jobs:
       - name: 契约校验
         run: node contracts/check.mjs
 
+      # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
+      - name: 库存表名越层检查（B8）
+        run: |
+          set -euo pipefail
+          if grep -RnE 'stock_balances|stock_movements|reservations' crates/app/src crates/workflows/src; then
+            echo "::error::app/workflows 不得出现库存表名，改库存只能经 InventoryFacade" >&2
+            exit 1
+          fi
+          echo "OK：app/src 与 workflows/src 未出现库存表名"
+
   sqlx:
     name: 迁移+断言 / .sqlx 漂移
     runs-on: ubuntu-latest

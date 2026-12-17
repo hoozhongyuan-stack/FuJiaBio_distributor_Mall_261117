@@ -35,7 +35,7 @@ pub async fn live() -> impl IntoResponse {
 
 /// readiness：数据库连通性与 schema 版本。
 pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
-    let checks = match state.pg.as_ref() {
+    let checks = match state.database() {
         Some(pg) => vec![
             pg.health_check(state.db_health_timeout).await,
             pg.schema_check(state.db_health_timeout).await,
