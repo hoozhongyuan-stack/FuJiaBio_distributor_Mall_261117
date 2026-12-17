@@ -140,6 +140,15 @@ CREATE TABLE sessions (
 );
 CREATE INDEX ix_sessions_user ON sessions (user_id) WHERE revoked_at IS NULL;
 
+-- 身份授权版本（ADR-003 D7：每身份一行，权限/状态变更必须同事务 +1）
+-- 会话快照缓存 30s，每个请求比对 `auth_version`；版本不相等即判定旧会话失效，
+-- 无需逐条撤销会话。漏 bump 视为缺陷（变更权限却未失效旧会话）。
+CREATE TABLE principal_auth_version (
+  identity_id  bigint PRIMARY KEY REFERENCES identities(id) ON DELETE CASCADE,
+  auth_version bigint NOT NULL DEFAULT 1 CHECK (auth_version > 0),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
 -- -----------------------------------------------------------------------------
 -- 4. 客户（§3 / C02 / C31）
 -- -----------------------------------------------------------------------------

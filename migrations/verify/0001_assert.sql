@@ -180,6 +180,36 @@ DELETE FROM stock_movements;
 ROLLBACK TO s13;
 RESET ROLE;
 
+-- ---------- T13 授权版本：bump 后旧会话失效（ADR-003 D7） ----------
+INSERT INTO principal_auth_version (identity_id, auth_version)
+SELECT id, 1 FROM identities WHERE code = 'KH000001';
+
+-- 模拟会话缓存里读到的版本（旧值 1），后续用来判断是否被判失效
+CREATE TEMP TABLE stale_session AS
+SELECT identity_id, auth_version AS cached_version
+FROM principal_auth_version
+WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
+
+-- 权限变更：与业务变更同事务 bump
+UPDATE principal_auth_version
+SET auth_version = auth_version + 1, updated_at = now()
+WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
+\echo T13a_auth_version_bump=:SQLSTATE
+
+-- 会话校验口径：缓存版本 <> 当前版本即失效；命中行数必须为 0
+SELECT 'T13b_old_session_invalid=' ||
+       CASE WHEN count(*) = 0 THEN 'ok' ELSE 'STALE_SESSION_ACCEPTED' END
+FROM principal_auth_version p
+JOIN stale_session s ON s.identity_id = p.identity_id
+WHERE p.auth_version = s.cached_version;
+
+-- 版本不得回退到 0（CHECK auth_version > 0）
+SAVEPOINT s13v;
+UPDATE principal_auth_version SET auth_version = 0
+WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
+\echo T13c_auth_version_positive=:SQLSTATE
+ROLLBACK TO s13v;
+
 -- ---------- T11 客户侧派生状态（正向） ----------
 SELECT 'T11_pending_assign_to=' || customer_status FROM v_order_customer_status
 WHERE order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');

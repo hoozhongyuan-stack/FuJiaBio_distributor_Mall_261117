@@ -16,8 +16,8 @@ crates/
   adapters/   外部依赖实现：PostgreSQL 连接池、事务基元（含资金事务档位）
   app/        HTTP 入口：配置注入、路由、liveness/readiness、request_id、结构化日志、优雅停机
 migrations/
-  0001_init.sql          已验证的初始化迁移（62 表 / 837 约束 / 114 外键）
-  verify/0001_assert.sql 19 项行为断言，只比对 SQLSTATE
+  0001_init.sql          已验证的初始化迁移（63 表 / 843 约束 / 115 外键，PG18 计数含 NOT NULL 约束）
+  verify/0001_assert.sql 行为断言，只比对 SQLSTATE
 contracts/
   openapi.yaml           两端接口契约（类型来源）
 admin/                   Vue 3 + TS 后台（登录页 + 空布局）
