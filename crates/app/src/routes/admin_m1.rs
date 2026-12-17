@@ -408,7 +408,11 @@ pub async fn replace_payment_methods(
     Json(body): Json<PaymentMethodsBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&view, "customer.edit")?;
-    let ids: Vec<CustomerId> = body.customer_ids.iter().map(|id| CustomerId::new(*id)).collect();
+    let ids: Vec<CustomerId> = body
+        .customer_ids
+        .iter()
+        .map(|id| CustomerId::new(*id))
+        .collect();
     let payment = parse_payment(&body.payment_methods)?;
     let affected = state
         .customer_admin_workflow()
@@ -628,9 +632,7 @@ pub async fn create_product(
             code: sku.code,
             spec_text: sku.spec_text,
             base_unit: sku.base_unit,
-            weight_kg_milli: sku
-                .weight_kg
-                .map(|kg| (kg * 1000.0).round() as i64),
+            weight_kg_milli: sku.weight_kg.map(|kg| (kg * 1000.0).round() as i64),
             units: sku
                 .units
                 .into_iter()
@@ -853,7 +855,10 @@ pub async fn failed_rows_csv(
             (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}-failed-rows.csv\"", batch.batch_no),
+                format!(
+                    "attachment; filename=\"{}-failed-rows.csv\"",
+                    batch.batch_no
+                ),
             ),
         ],
         csv,

@@ -405,6 +405,78 @@ async fn m0_end_to_end() {
         "新会话应读到变更后的授权：{me}"
     );
 
+    // ---------- H1：授权委派不得提权、不得改自己所在组 ----------
+    let (_, _, admin2_group) = seed_staff(
+        &pool,
+        "m0_admin2",
+        "M0SP0006",
+        "m0_admin2",
+        "M0-admin2-pass",
+        &["admin.permission", "order.view"],
+    )
+    .await;
+    let (status, admin2_body) = login(&router, "m0_admin2", "M0-admin2-pass").await;
+    assert_eq!(status, StatusCode::OK, "admin2 登录失败：{admin2_body}");
+    let admin2_token = admin2_body["token"].as_str().unwrap().to_owned();
+
+    // 改自己所在组 → 403（不能给自己加/减权）。
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/permission-groups/{admin2_group}/permissions"),
+        Some(&admin2_token),
+        None,
+        Some(json!({"permissions": ["admin.permission", "order.view"]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "修改自己所在权限组必须 403：{body}"
+    );
+
+    // 授予自己没有的 cost.view → 403（授予集合必须是操作者当前授权的子集）。
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/permission-groups/{target_group}/permissions"),
+        Some(&admin2_token),
+        None,
+        Some(json!({"permissions": ["order.view", "cost.view"]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "超出操作者授权范围的授予必须 403：{body}"
+    );
+
+    let denied_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'permission.change.denied' AND object_id = $1",
+    )
+    .bind(target_group)
+    .fetch_one(&pool)
+    .await
+    .expect("查提权拒绝审计");
+    assert!(
+        denied_audits >= 1,
+        "提权尝试必须留审计（permission.change.denied），实际 {denied_audits} 条"
+    );
+
+    // 子集内的正常委派仍放行（不是一刀切禁止）。
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/permission-groups/{target_group}/permissions"),
+        Some(&admin2_token),
+        None,
+        Some(json!({"permissions": ["order.view"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "子集委派应放行：{body}");
+    println!("[H1] 自我提权/改自己组均 403 且留审计，子集委派放行");
+
     // ---------- ② 停用身份 → 旧会话下一次请求即失效（U03 / §13.1） ----------
     let (status, _, body) = call(
         &router,
@@ -776,6 +848,66 @@ async fn m0_end_to_end() {
         last_status,
         last_headers.get("retry-after")
     );
+
+    // H2：锁定期内即使口令正确也不能登录（先判锁、再验口令）。
+    let (status, body) = login(&router, BRUTE_LOGIN, "M0-brute-pass").await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "锁定期内正确口令也必须 429：{body}"
+    );
+
+    // H2：成功登录不计数——连续 15 次正确登录都必须 200。
+    for attempt in 1..=15 {
+        let (status, body) = login(&router, OTHER_LOGIN, OTHER_PASSWORD).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "第 {attempt} 次正确登录被限频（说明成功也计数了）：{body}"
+        );
+    }
+
+    // H2：失败计数在成功登录后清零，不会长期拖累正常用户。
+    for _ in 0..5 {
+        let _ = login(&router, OTHER_LOGIN, "wrong-password").await;
+    }
+    let (status, body) = login(&router, OTHER_LOGIN, OTHER_PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "清零后正确登录必须成功：{body}");
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM rate_limit_counters WHERE subject = $1 AND action = 'auth.login'",
+    )
+    .bind(format!("login:{}", OTHER_LOGIN.to_lowercase()))
+    .fetch_one(&pool)
+    .await
+    .expect("查失败计数");
+    assert_eq!(remaining, 0, "成功登录必须清零失败计数");
+
+    // H2：登录名/口令长度上限（超长直接 422，不进哈希）。
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/auth/staff/login",
+        None,
+        None,
+        Some(json!({"login_name": "a".repeat(65), "password": "x"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "超长登录名：{body}"
+    );
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/auth/staff/login",
+        None,
+        None,
+        Some(json!({"login_name": OTHER_LOGIN, "password": "p".repeat(129)})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "超长口令：{body}");
+    println!("[H2] 失败计数/成功清零/锁定先判/长度上限均符合预期");
 
     // ---------- outbox：消费循环把事件置 done，且事务内无外部 IO ----------
     let worker = state.outbox_worker(Arc::new(b2b_app::worker::dispatcher()));

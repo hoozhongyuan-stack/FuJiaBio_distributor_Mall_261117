@@ -25,5 +25,5 @@ pub use id::{
     SkuUnitId, UserId, WarehouseId,
 };
 pub use money::{Money, Quantity};
-pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};
 pub use ports::{BoxFuture, TransactionHandle, UnitOfWork};
+pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};

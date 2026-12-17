@@ -109,7 +109,6 @@ pub struct ProductView {
 
 impl ProductView {
     /// 客户侧可售规格：上架商品下的上架规格与可售单位。
-    #[must_use]
     pub fn purchasable_units(&self) -> impl Iterator<Item = (&SkuView, &SkuUnitView)> {
         self.skus.iter().filter(|sku| sku.on_sale).flat_map(|sku| {
             sku.units
@@ -393,10 +392,7 @@ fn validate_product(input: &ProductInput) -> Result<(), AppError> {
         errors.push(b2b_core::FieldError::new("name", "商品名称不能为空"));
     }
     if input.status.is_on_sale() && input.skus.is_empty() {
-        errors.push(b2b_core::FieldError::new(
-            "skus",
-            "上架前至少需要一个规格",
-        ));
+        errors.push(b2b_core::FieldError::new("skus", "上架前至少需要一个规格"));
     }
     for sku in &input.skus {
         if sku.base_unit.trim().is_empty() {

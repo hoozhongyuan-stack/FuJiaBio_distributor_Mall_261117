@@ -29,7 +29,12 @@ pub enum CustomerStatus {
 }
 
 impl CustomerStatus {
-    pub const ALL: [Self; 4] = [Self::Pending, Self::Approved, Self::Rejected, Self::Disabled];
+    pub const ALL: [Self; 4] = [
+        Self::Pending,
+        Self::Approved,
+        Self::Rejected,
+        Self::Disabled,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -503,6 +508,7 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Option<CustomerLevelId>, AppError>>;
 
     /// 期初导入客户：按已存在的客户身份建立/更新一份已审核档案（C29）。
+    #[allow(clippy::too_many_arguments)]
     fn upsert_imported_customer<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -608,9 +614,9 @@ impl CustomerFacade {
         match reviewed {
             Ok(profile) => {
                 let ownership_changed = match decision {
-                    ReviewDecision::Approve {
-                        salesperson_id, ..
-                    } => salesperson_id.is_some_and(|to| Some(to) != before.salesperson_id),
+                    ReviewDecision::Approve { salesperson_id, .. } => {
+                        salesperson_id.is_some_and(|to| Some(to) != before.salesperson_id)
+                    }
                     ReviewDecision::Reject { .. } => false,
                 };
                 Ok(ReviewOutcome {
@@ -812,8 +818,7 @@ impl CustomerFacade {
         tx: &mut dyn TransactionHandle,
         input: &VisitInput,
     ) -> Result<VisitRecord, AppError> {
-        if !(-90.0..=90.0).contains(&input.latitude)
-            || !(-180.0..=180.0).contains(&input.longitude)
+        if !(-90.0..=90.0).contains(&input.latitude) || !(-180.0..=180.0).contains(&input.longitude)
         {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
                 "location",
@@ -890,6 +895,7 @@ impl CustomerFacade {
     }
 
     /// 期初导入客户：档案直接置为已审核，支付方式按店铺交集取可用项。
+    #[allow(clippy::too_many_arguments)]
     pub async fn upsert_imported_customer(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -938,7 +944,10 @@ pub fn opening_balance_value(receivable_cent: i64) -> Money {
 fn validate_application(input: &CustomerApplicationInput) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if input.company_name.trim().is_empty() {
-        errors.push(b2b_core::FieldError::new("company_name", "公司名称不能为空"));
+        errors.push(b2b_core::FieldError::new(
+            "company_name",
+            "公司名称不能为空",
+        ));
     }
     if input.contact_name.trim().is_empty() {
         errors.push(b2b_core::FieldError::new("contact_name", "联系人不能为空"));
@@ -1012,8 +1021,16 @@ mod tests {
             assert_eq!(status.can_purchase(), status == CustomerStatus::Approved);
         }
         // 驳回状态可重新申请（不是死状态）。
-        assert!(CustomerStatus::Rejected.allowed_actions().contains(&"resubmit"));
-        assert!(CustomerStatus::Pending.allowed_actions().contains(&"approve"));
+        assert!(
+            CustomerStatus::Rejected
+                .allowed_actions()
+                .contains(&"resubmit")
+        );
+        assert!(
+            CustomerStatus::Pending
+                .allowed_actions()
+                .contains(&"approve")
+        );
         assert!(CustomerStatus::Disabled.allowed_actions().is_empty());
     }
 
@@ -1040,7 +1057,12 @@ mod tests {
             expires_at: None,
         };
         assert_eq!(invite.sun_code_payload(), "invite:opaque-token");
-        assert!(!invite.sun_code_payload().chars().all(|c| c.is_ascii_digit()));
+        assert!(
+            !invite
+                .sun_code_payload()
+                .chars()
+                .all(|c| c.is_ascii_digit())
+        );
     }
 
     #[test]

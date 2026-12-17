@@ -9,9 +9,7 @@
 
 use std::sync::Arc;
 
-use b2b_core::{
-    AppError, BoxFuture, OrderId, Quantity, SkuId, TransactionHandle, WarehouseId,
-};
+use b2b_core::{AppError, BoxFuture, OrderId, Quantity, SkuId, TransactionHandle, WarehouseId};
 
 /// 一条预留行。
 #[derive(Debug, Clone)]
@@ -159,23 +157,23 @@ impl InventoryFacade {
     }
 
     /// 按规格编码读取库存余额（只读，用于导入后核对）。
-    pub async fn stock_balances(
+    pub async fn balances(
         &self,
         tx: &mut dyn TransactionHandle,
         sku_code: &str,
     ) -> Result<Vec<StockBalanceView>, AppError> {
-        self.opening.stock_balances(tx, sku_code).await
+        self.opening.balances_for_sku(tx, sku_code).await
     }
 
     /// 按规格编码读取库存流水（只读，默认最近 50 条）。
-    pub async fn stock_movements(
+    pub async fn movements(
         &self,
         tx: &mut dyn TransactionHandle,
         sku_code: &str,
         limit: i64,
     ) -> Result<Vec<StockMovementView>, AppError> {
         self.opening
-            .stock_movements(tx, sku_code, limit.clamp(1, 200))
+            .movements_for_sku(tx, sku_code, limit.clamp(1, 200))
             .await
     }
 
@@ -185,7 +183,7 @@ impl InventoryFacade {
         tx: &mut dyn TransactionHandle,
         sku_ids: &[SkuId],
     ) -> Result<Vec<(SkuId, i64)>, AppError> {
-        self.opening.available_stock(tx, sku_ids).await
+        self.opening.available_for_skus(tx, sku_ids).await
     }
 
     /// 按仓库编码定位仓库（期初库存导入按仓库/供应商分批，C29）。
@@ -207,13 +205,13 @@ pub trait OpeningStockRepository: Send + Sync + std::fmt::Debug {
         line: &'a OpeningStockLine,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    fn stock_balances<'a>(
+    fn balances_for_sku<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
     ) -> BoxFuture<'a, Result<Vec<StockBalanceView>, AppError>>;
 
-    fn stock_movements<'a>(
+    fn movements_for_sku<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
@@ -221,7 +219,7 @@ pub trait OpeningStockRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Vec<StockMovementView>, AppError>>;
 
     /// 可用库存汇总：`Σ(on_hand − reserved)`，按 `sku_id` 返回。
-    fn available_stock<'a>(
+    fn available_for_skus<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_ids: &'a [SkuId],

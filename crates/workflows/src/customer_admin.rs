@@ -8,10 +8,10 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, CustomerId, CustomerLevelId, IdentityId, TransactionHandle};
 use b2b_modules::{
-    AddressInput, AuditEntry, AuditResult, CustomerAddress, CustomerApplicationInput, CustomerFacade,
-    CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerStatus,
-    InviteResolution, OwnershipChange, PaymentMethodSet, PlatformFacade, ReviewDecision,
-    ReviewOutcome, SalespersonInvite,
+    AddressInput, AuditEntry, AuditResult, CustomerAddress, CustomerApplicationInput,
+    CustomerFacade, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
+    CustomerStatus, InviteResolution, OwnershipChange, PaymentMethodSet, PlatformFacade,
+    ReviewDecision, ReviewOutcome, SalespersonInvite,
 };
 use serde_json::json;
 
@@ -61,7 +61,11 @@ impl CustomerAdminWorkflow {
                 .submit_application(&mut *tx, identity_id, input)
                 .await?;
 
-            let mut entry = AuditEntry::ok("customer.application.submit", "customers", Some(customer_id.get()));
+            let mut entry = AuditEntry::ok(
+                "customer.application.submit",
+                "customers",
+                Some(customer_id.get()),
+            );
             entry.actor_user_id = actor.user_id;
             entry.actor_identity = actor.identity.clone();
             entry.after_data = Some(json!({
@@ -143,10 +147,17 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .transfer(&mut *tx, customer_id, to_salesperson_id, reason, actor.user_id)
+                .transfer(
+                    &mut *tx,
+                    customer_id,
+                    to_salesperson_id,
+                    reason,
+                    actor.user_id,
+                )
                 .await?;
 
-            let mut entry = AuditEntry::ok("customer.transfer", "customers", Some(customer_id.get()));
+            let mut entry =
+                AuditEntry::ok("customer.transfer", "customers", Some(customer_id.get()));
             entry.actor_user_id = actor.user_id;
             entry.actor_identity = actor.identity.clone();
             entry.before_data = Some(json!({
@@ -242,10 +253,7 @@ impl CustomerAdminWorkflow {
         input: &CustomerLevelInput,
     ) -> Result<CustomerLevel, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self
-            .customer
-            .upsert_level(&mut *tx, level_id, input)
-            .await;
+        let result = self.customer.upsert_level(&mut *tx, level_id, input).await;
         finish(tx, result).await
     }
 
@@ -342,10 +350,7 @@ impl CustomerAdminWorkflow {
         customer_id: CustomerId,
     ) -> Result<Vec<OwnershipChange>, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self
-            .customer
-            .ownership_changes(&mut *tx, customer_id)
-            .await;
+        let result = self.customer.ownership_changes(&mut *tx, customer_id).await;
         finish(tx, result).await
     }
 }

@@ -52,11 +52,8 @@ impl InventoryReportWorkflow {
     pub async fn stock(&self, sku_code: &str) -> Result<StockReport, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let balance = self.inventory.stock_balances(&mut *tx, sku_code).await?;
-            let movements = self
-                .inventory
-                .stock_movements(&mut *tx, sku_code, 50)
-                .await?;
+            let balance = self.inventory.balances(&mut *tx, sku_code).await?;
+            let movements = self.inventory.movements(&mut *tx, sku_code, 50).await?;
             let sales_order_count = self
                 .trade
                 .count_historical_orders(&mut *tx, sku_code)

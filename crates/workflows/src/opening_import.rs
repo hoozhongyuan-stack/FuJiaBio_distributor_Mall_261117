@@ -12,7 +12,7 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, ShopTimeZone, TransactionHandle};
 use b2b_modules::{
-    CatalogFacade, CustomerFacade, ImportBatchView, ImportFacade, ImportKind, IdentityFacade,
+    CatalogFacade, CustomerFacade, IdentityFacade, ImportBatchView, ImportFacade, ImportKind,
     InventoryFacade, OpeningStockLine, PlatformFacade, ProductInput, ProductStatus, SkuInput,
     SkuUnitInput,
 };
@@ -141,7 +141,9 @@ impl ImportWorkflow {
         let succeeded = failures.is_empty();
         if succeeded {
             for row_id in &ok_rows {
-                self.imports.mark_row(&mut *business_tx, *row_id, true, None).await?;
+                self.imports
+                    .mark_row(&mut *business_tx, *row_id, true, None)
+                    .await?;
             }
             self.imports
                 .complete_batch(
@@ -164,7 +166,9 @@ impl ImportWorkflow {
             // 已在上一步提交完成。
         } else {
             for row_id in &ok_rows {
-                self.imports.mark_row(&mut *result_tx, *row_id, true, None).await?;
+                self.imports
+                    .mark_row(&mut *result_tx, *row_id, true, None)
+                    .await?;
             }
             for failure in &failures {
                 let row_id = row_ids
@@ -189,11 +193,8 @@ impl ImportWorkflow {
 
         // 审计：只记批次维度，不含行内明细。
         let mut audit_tx = self.uow.begin().await?;
-        let mut entry = b2b_modules::AuditEntry::ok(
-            "import.execute",
-            "import_batches",
-            Some(batch_id),
-        );
+        let mut entry =
+            b2b_modules::AuditEntry::ok("import.execute", "import_batches", Some(batch_id));
         entry.actor_user_id = actor.user_id;
         entry.actor_identity = actor.identity.clone();
         entry.after_data = Some(json!({
@@ -249,7 +250,8 @@ impl ImportWorkflow {
     ) -> Result<(), String> {
         match kind {
             ImportKind::OpeningStock => {
-                self.apply_opening_stock(tx, row_id, payload, batch_no).await
+                self.apply_opening_stock(tx, row_id, payload, batch_no)
+                    .await
             }
             ImportKind::Receivable => self.apply_receivable(tx, payload).await,
             ImportKind::Customer => self.apply_customer(tx, payload).await,
@@ -419,12 +421,13 @@ impl ImportWorkflow {
             .map_err(|err| err.to_string())?
         {
             Some(id) => id,
-            None => self
-                .catalog
-                .create_category(tx, category_name, None, None, 0)
-                .await
-                .map_err(|err| err.to_string())?
-                .category_id,
+            None => {
+                self.catalog
+                    .create_category(tx, category_name, None, None, 0)
+                    .await
+                    .map_err(|err| err.to_string())?
+                    .category_id
+            }
         };
 
         let weight_kg_milli = optional_decimal_milli(payload, "weight_kg")?;
@@ -521,9 +524,7 @@ fn optional_str<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
 
 fn required_int(payload: &Value, key: &str) -> Result<i64, String> {
     match payload.get(key) {
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .ok_or_else(|| format!("{key} 必须是整数")),
+        Some(Value::Number(number)) => number.as_i64().ok_or_else(|| format!("{key} 必须是整数")),
         Some(Value::String(text)) => text
             .trim()
             .parse::<i64>()
@@ -546,9 +547,7 @@ fn required_yuan_cent_allow_negative(payload: &Value, key: &str) -> Result<i64, 
             let text = number.to_string();
             parse_yuan_cent(&text).map_err(|err| format!("{key}：{err}"))
         }
-        Some(Value::String(text)) => {
-            parse_yuan_cent(text).map_err(|err| format!("{key}：{err}"))
-        }
+        Some(Value::String(text)) => parse_yuan_cent(text).map_err(|err| format!("{key}：{err}")),
         _ => Err(format!("缺少必填列：{key}")),
     }
 }

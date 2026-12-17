@@ -48,7 +48,7 @@ impl CartRepository for PgCarts {
             let rows = sqlx::query(
                 r#"
                 SELECT ci.id, ci.sku_unit_id, ci.qty,
-                       p.name AS product_name, s.spec_text, su.factor_to_base
+                       p.name AS product_name, s.spec_text, su.factor_to_base::bigint AS factor_to_base
                   FROM cart_items ci
                   JOIN sku_units su ON su.id = ci.sku_unit_id
                   JOIN skus s ON s.id = su.sku_id

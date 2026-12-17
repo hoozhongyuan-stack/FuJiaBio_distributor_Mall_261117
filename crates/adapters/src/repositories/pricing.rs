@@ -4,9 +4,7 @@
 //! 取价顺序与金额运算在 `b2b_core::pricing`，批量改价口径在 `b2b_modules::pricing`。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{
-    AppError, CustomerId, SkuUnitId, TransactionHandle, UserId,
-};
+use b2b_core::{AppError, CustomerId, SkuUnitId, TransactionHandle, UserId};
 use sqlx::Row;
 
 use b2b_modules::{CustomerPrice, PricingRepository, UnitPriceFacts};
@@ -21,9 +19,9 @@ const FACTS_SQL: &str = r#"
     SELECT su.id                 AS sku_unit_id,
            s.code                AS sku_code,
            su.unit_name          AS unit_name,
-           su.factor_to_base     AS factor_to_base,
+           su.factor_to_base::bigint AS factor_to_base,
            su.base_price_cent    AS base_price_cent,
-           su.min_order_qty      AS min_order_qty,
+           su.min_order_qty::bigint AS min_order_qty,
            slp.amount_cent       AS level_fixed_cent,
            COALESCE(slp.coupon_allowed, true) AS level_coupon_allowed,
            COALESCE(cl.discount_bps, 1000)    AS level_discount_bps,
@@ -51,9 +49,7 @@ fn map_facts(row: &sqlx::postgres::PgRow) -> Result<UnitPriceFacts, AppError> {
         level_coupon_allowed: row
             .try_get("level_coupon_allowed")
             .map_err(map_sqlx_error)?,
-        level_discount_bps: row
-            .try_get("level_discount_bps")
-            .map_err(map_sqlx_error)?,
+        level_discount_bps: row.try_get("level_discount_bps").map_err(map_sqlx_error)?,
         customer_amount_cent: row
             .try_get("customer_amount_cent")
             .map_err(map_sqlx_error)?,
@@ -192,9 +188,7 @@ impl PricingRepository for PgPricing {
                         amount: b2b_core::Money::from_cent(
                             row.try_get("amount_cent").map_err(map_sqlx_error)?,
                         ),
-                        coupon_allowed: row
-                            .try_get("coupon_allowed")
-                            .map_err(map_sqlx_error)?,
+                        coupon_allowed: row.try_get("coupon_allowed").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()

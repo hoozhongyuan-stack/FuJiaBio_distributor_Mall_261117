@@ -78,6 +78,8 @@ pub async fn update_permissions(
         .execute(
             group_id,
             body.permissions,
+            &view.group.permissions,
+            view.group.group_id,
             &actor,
             Some(request_id.as_str()),
         )
@@ -91,7 +93,10 @@ pub async fn update_permissions(
     }))
 }
 
-/// 授权判定：四类入口里后台管理固定在「详情」入口，数据范围取默认（无仓库/客户约束）。
+/// 授权判定：四类入口里后台管理固定在「详情」入口。
+///
+/// 数据范围显式声明为「管理类操作」：不读取订单/客户业务行；
+/// 需要按客户/仓库读取的入口必须改用带具体范围的 `AccessTarget`（安全复核 M1）。
 pub(crate) fn require_permission(
     view: &b2b_modules::SessionView,
     permission: &str,
@@ -101,7 +106,7 @@ pub(crate) fn require_permission(
             view.session.identity_id,
             AccessEntry::Detail,
             permission,
-            &AccessTarget::default(),
+            &AccessTarget::administrative(),
         )
         .map(|_grant| ())
         .map_err(|_| ApiError(AppError::Forbidden))

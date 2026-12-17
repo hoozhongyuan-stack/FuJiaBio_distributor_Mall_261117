@@ -219,6 +219,24 @@ pub trait RateLimitRepository: Send + Sync + std::fmt::Debug {
         window_seconds: u64,
         limit: i32,
     ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>>;
+
+    /// 只读当前窗口计数（不增加）。无记录返回 `None`。
+    ///
+    /// 登录用它实现「先判锁、再验口令」：锁定期内即使口令正确也直接 429，
+    /// 且不会因为成功登录也计数。
+    fn peek_fixed_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+        window_seconds: u64,
+    ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>>;
+
+    /// 清零某主体/动作的计数（登录成功后调用）。
+    fn clear_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
 /// platform 门面。
@@ -352,6 +370,23 @@ impl PlatformFacade {
         self.rate_limit
             .hit_fixed_window(subject, action, window_seconds, limit)
             .await
+    }
+
+    /// 只读窗口计数：用于「先判锁、再验口令」，成功登录不计数。
+    pub async fn peek_rate_limit(
+        &self,
+        subject: &str,
+        action: &str,
+        window_seconds: u64,
+    ) -> Result<Option<RateLimitOutcome>, AppError> {
+        self.rate_limit
+            .peek_fixed_window(subject, action, window_seconds)
+            .await
+    }
+
+    /// 登录成功后清零失败计数。
+    pub async fn clear_rate_limit(&self, subject: &str, action: &str) -> Result<(), AppError> {
+        self.rate_limit.clear_window(subject, action).await
     }
 }
 

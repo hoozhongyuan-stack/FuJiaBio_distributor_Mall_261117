@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{auth, AppError, Clock, IdentityId, UserId};
+use b2b_core::{AppError, Clock, IdentityId, UserId, auth};
 use b2b_modules::{IdentityFacade, SessionChannel};
 use chrono::Duration;
 

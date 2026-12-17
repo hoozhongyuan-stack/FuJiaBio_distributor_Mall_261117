@@ -356,7 +356,9 @@ impl CatalogQueryWorkflow {
                     sku_unit_id: item.sku_unit_id.get(),
                     product_name: item.product_name.clone(),
                     spec_text: item.spec_text.clone(),
-                    unit_name: priced.map(|line| line.unit_name.clone()).unwrap_or_default(),
+                    unit_name: priced
+                        .map(|line| line.unit_name.clone())
+                        .unwrap_or_default(),
                     factor_to_base: item.factor_to_base,
                     qty: item.qty,
                     min_order_qty: priced.map_or(1, |line| line.min_order_qty),
@@ -399,9 +401,7 @@ impl CatalogQueryWorkflow {
             return Ok(out);
         }
 
-        let customer_id = viewer
-            .customer_id()
-            .ok_or_else(|| AppError::Forbidden)?;
+        let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
         let lines: Vec<PriceQueryLine> = product
             .purchasable_units()
             .map(|(_, unit)| PriceQueryLine {

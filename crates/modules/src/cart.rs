@@ -56,9 +56,7 @@ impl CartFacade {
         owner_user_id: UserId,
         acting_customer_id: Option<CustomerId>,
     ) -> Result<CartSnapshot, AppError> {
-        self.repo
-            .load(tx, owner_user_id, acting_customer_id)
-            .await
+        self.repo.load(tx, owner_user_id, acting_customer_id).await
     }
 }
 

@@ -32,9 +32,10 @@ pub use customer::{
     effective_payment_methods,
 };
 pub use identity::{
-    AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerScope, DataScope, IdentityFacade,
-    IdentityKind, IdentityStatus, NewSession, PERMISSION_CODES, PermissionGroupView,
-    SalespersonScope, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+    AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
+    DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
+    PERMISSION_CODES, PermissionGroupView, SalespersonScope, SalespersonTarget, SessionChannel,
+    SessionRepository, SessionSnapshot, SessionView, StaffLogin, WarehouseTarget,
 };
 pub use inventory::{
     InventoryFacade, OpeningStockLine, OpeningStockRepository, ReservationLine,

@@ -6,9 +6,7 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{
-    AppError, BulkPriceMode, CustomerId, SkuUnitId, TransactionHandle,
-};
+use b2b_core::{AppError, BulkPriceMode, CustomerId, SkuUnitId, TransactionHandle};
 use b2b_modules::{
     AuditEntry, BulkChangePreview, BulkChangeResult, CustomerPrice, EffectivePrice, PlatformFacade,
     PricingFacade,
@@ -49,14 +47,8 @@ impl CustomerPricingWorkflow {
     pub async fn overview(&self, customer_id: CustomerId) -> Result<PriceOverview, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let effective = self
-                .pricing
-                .effective_prices(&mut *tx, customer_id)
-                .await?;
-            let customer_prices = self
-                .pricing
-                .customer_prices(&mut *tx, customer_id)
-                .await?;
+            let effective = self.pricing.effective_prices(&mut *tx, customer_id).await?;
+            let customer_prices = self.pricing.customer_prices(&mut *tx, customer_id).await?;
             Ok(PriceOverview {
                 effective,
                 customer_prices,
@@ -78,7 +70,9 @@ impl CustomerPricingWorkflow {
     ) -> Result<(), AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let before = self.current_price(&mut *tx, customer_id, sku_unit_id).await?;
+            let before = self
+                .current_price(&mut *tx, customer_id, sku_unit_id)
+                .await?;
             self.pricing
                 .set_customer_price(
                     &mut *tx,
@@ -90,7 +84,8 @@ impl CustomerPricingWorkflow {
                 )
                 .await?;
 
-            let mut entry = AuditEntry::ok("price.change", "customer_prices", Some(customer_id.get()));
+            let mut entry =
+                AuditEntry::ok("price.change", "customer_prices", Some(customer_id.get()));
             entry.actor_user_id = actor.user_id;
             entry.actor_identity = actor.identity.clone();
             entry.before_data = Some(json!({
@@ -120,7 +115,9 @@ impl CustomerPricingWorkflow {
     ) -> Result<bool, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let before = self.current_price(&mut *tx, customer_id, sku_unit_id).await?;
+            let before = self
+                .current_price(&mut *tx, customer_id, sku_unit_id)
+                .await?;
             let removed = self
                 .pricing
                 .clear_customer_price(&mut *tx, customer_id, sku_unit_id)
@@ -176,17 +173,14 @@ impl CustomerPricingWorkflow {
         let result = async {
             let applied = self
                 .pricing
-                .apply_bulk(
-                    &mut *tx,
-                    customer_id,
-                    mode,
-                    include_existing,
-                    actor.user_id,
-                )
+                .apply_bulk(&mut *tx, customer_id, mode, include_existing, actor.user_id)
                 .await?;
 
-            let mut entry =
-                AuditEntry::ok("price.bulk_change", "customer_prices", Some(customer_id.get()));
+            let mut entry = AuditEntry::ok(
+                "price.bulk_change",
+                "customer_prices",
+                Some(customer_id.get()),
+            );
             entry.actor_user_id = actor.user_id;
             entry.actor_identity = actor.identity.clone();
             entry.before_data = Some(applied.audit_before());

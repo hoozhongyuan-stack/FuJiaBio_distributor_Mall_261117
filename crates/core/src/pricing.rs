@@ -102,16 +102,14 @@ pub fn apply_discount(amount: Money, discount_bps: i32) -> Result<Money, Vec<Fie
         return Err(vec![FieldError::new("amount_cent", "金额必须大于零")]);
     }
 
-    // 先乘后除，全程整数；+5000 实现四舍五入到分。
+    // 折数口径：1000 = 10 折 = 原价，900 = 9 折。先乘后除，全程整数；
+    // +500 实现四舍五入到分（除以 1000）。
     let numerator = i128::from(amount.cent()) * i128::from(discount_bps);
-    let rounded = (numerator + 5_000) / 10_000;
+    let rounded = (numerator + 500) / 1_000;
     let cent = i64::try_from(rounded)
         .map_err(|_| vec![FieldError::new("amount_cent", "金额超出可表示范围")])?;
     if cent <= 0 {
-        return Err(vec![FieldError::new(
-            "amount_cent",
-            "折扣后金额必须大于零",
-        )]);
+        return Err(vec![FieldError::new("amount_cent", "折扣后金额必须大于零")]);
     }
     Ok(Money::from_cent(cent))
 }
@@ -127,10 +125,7 @@ pub fn resolve_price(
     customer: Option<(Money, bool)>,
 ) -> Result<ResolvedPrice, Vec<FieldError>> {
     if base.cent() <= 0 {
-        return Err(vec![FieldError::new(
-            "base_price_cent",
-            "基础价必须大于零",
-        )]);
+        return Err(vec![FieldError::new("base_price_cent", "基础价必须大于零")]);
     }
 
     if let Some((amount, coupon_allowed)) = customer {
@@ -167,15 +162,10 @@ pub fn bulk_price(
     mode: BulkPriceMode,
 ) -> Result<Option<Money>, Vec<FieldError>> {
     let result = match mode {
-        BulkPriceMode::Discount { discount_bps } => {
-            apply_discount(level_amount, discount_bps)?
-        }
+        BulkPriceMode::Discount { discount_bps } => apply_discount(level_amount, discount_bps)?,
         BulkPriceMode::Decrease { amount_cent } => {
             if amount_cent <= 0 {
-                return Err(vec![FieldError::new(
-                    "amount_cent",
-                    "批量减额必须大于零",
-                )]);
+                return Err(vec![FieldError::new("amount_cent", "批量减额必须大于零")]);
             }
             Money::from_cent(level_amount.cent() - amount_cent)
         }
@@ -230,14 +220,8 @@ mod tests {
         assert!(!with_customer.coupon_allowed);
 
         // 清空专属价 → 指定等级价 85。
-        let without_customer = resolve_price(
-            base,
-            Some(Money::from_cent(8_500)),
-            true,
-            900,
-            None,
-        )
-        .unwrap();
+        let without_customer =
+            resolve_price(base, Some(Money::from_cent(8_500)), true, 900, None).unwrap();
         assert_eq!(without_customer.amount, Money::from_cent(8_500));
         assert_eq!(without_customer.source, PriceSource::LevelFixed);
 
@@ -318,8 +302,11 @@ mod tests {
         );
         // 减额超过等级价：该行跳过而不是写入 0/负数（customer_prices 约束 amount_cent > 0）。
         assert_eq!(
-            bulk_price(Money::from_cent(100), BulkPriceMode::Decrease { amount_cent: 300 })
-                .unwrap(),
+            bulk_price(
+                Money::from_cent(100),
+                BulkPriceMode::Decrease { amount_cent: 300 }
+            )
+            .unwrap(),
             None
         );
         assert!(

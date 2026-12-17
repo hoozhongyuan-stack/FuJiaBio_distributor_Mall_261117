@@ -114,6 +114,39 @@ fn app_and_workflows_never_touch_stock_tables() {
 }
 
 #[test]
+fn login_runs_dummy_hash_for_unknown_accounts() {
+    // 安全复核 M2：登录名不存在时也要跑一次 Argon2，避免用耗时差枚举账号。
+    let root = workspace_root();
+    let source =
+        fs::read_to_string(root.join("crates/workflows/src/login.rs")).expect("读取登录用例源码");
+    assert!(
+        source.contains("dummy_verify(&request.password)"),
+        "未知账号分支必须调用 dummy_verify，保持与真实校验相同的哈希成本（M2）"
+    );
+}
+
+#[test]
+fn access_target_has_no_implicit_default() {
+    // 安全复核 M1：数据范围不得靠 `Default` 静默跳过校验。
+    // 全仓源码里不允许出现 `AccessTarget::default`，调用方必须显式选择
+    // `administrative()` 或具体维度（for_customer_owner / for_warehouse / with_months ...）。
+    let root = workspace_root();
+    for crate_src in [
+        "crates/app/src",
+        "crates/workflows/src",
+        "crates/modules/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            assert!(
+                !source.contains("AccessTarget::default"),
+                "{} 使用了 AccessTarget::default：数据范围必须显式声明（安全复核 M1）",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn modules_never_issue_sql_against_stock_tables() {
     // 模块层持有写主权，但写库存也只能经 repository 端口，不得出现针对库存表的 SQL。
     // 只认 SQL 里的表引用（FROM / JOIN / INTO / UPDATE），不误判 Rust 标识符

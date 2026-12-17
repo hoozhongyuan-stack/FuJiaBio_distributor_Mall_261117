@@ -48,6 +48,10 @@ tags:
     description: 代收交款、纸质回单、对账
   - name: marketing
     description: 优惠券定向发放批次与撤回
+  - name: customer
+    description: 客户档案、注册审核、归属、地址、支付方式与扫码来源（M1）
+  - name: sales
+    description: 业务员邀请太阳码、拜访打卡与跟进记录（M1）
 security:
   - miniBearer: []
   - pcSession: []
@@ -55,7 +59,11 @@ paths:
   /auth/mini/login:
     post:
       tags: [auth]
-      summary: 小程序登录（换取会话与身份列表）
+      summary: 小程序客户登录（M1 开发期：手机号）
+      description: |
+        M1 验收需要可复现的客户会话，开发/测试环境用手机号建立账号 + 客户身份并签发令牌；
+        **生产环境由接口层直接 403**，等 V4 接入微信 `code2Session` 后改为 `code` 换 openid，
+        响应形状不变（令牌 + 激活身份）。
       security: []
       requestBody:
         required: true
@@ -63,20 +71,31 @@ paths:
           application/json:
             schema:
               type: object
-              required: [code]
+              required: [phone]
               properties:
-                code:
+                phone:
                   type: string
-                  description: wx.login 的临时凭证
+                  pattern: '^[0-9]{6,}$'
       responses:
         '200':
-          description: 登录成功；`active_identity` 为默认激活身份，多身份时由个人中心切换
+          description: 登录成功；令牌明文只出现这一次（库内只存摘要）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Session'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+                type: object
+                required: [token, identity_id, expires_in_seconds]
+                properties:
+                  token: { type: string }
+                  identity_id: { type: integer, format: int64 }
+                  expires_in_seconds: { type: integer, format: int64 }
+        '403':
+          description: 生产环境未开放手机号直登（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /auth/staff/login:
     post:
@@ -1398,6 +1417,1241 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaperReceiptSummary'
 
+  # ---------------------------------------------------------------------------
+  # M1：客户与定价（PRD §3/§4/§5、U01/U02/U04/U18/U19/U20/U24/U32/U39）
+  # 说明：客户侧 id 一律从会话推导，不接受请求体指定他人客户 id。
+  # ---------------------------------------------------------------------------
+  /customers/me:
+    get:
+      tags: [customer]
+      summary: 我的客户档案（注册状态、等级、支付方式、驳回原因）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 当前会话不是客户身份（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 尚未提交注册申请（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /customers/applications:
+    post:
+      tags: [customer]
+      summary: 提交/重新提交注册资料（驳回后重提回到 pending，不新建档案）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name, contact_name, phone]
+              properties:
+                company_name: { type: string }
+                store_short_name: { type: string }
+                group_name:
+                  type: string
+                  description: 公司分组名，纯检索字段，不参与权限/价格/对账/业绩（C02）
+                contact_name: { type: string }
+                phone: { type: string }
+      responses:
+        '200':
+          description: 申请已受理
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer_id: { type: integer, format: int64 }
+                  status:
+                    type: string
+                    enum: [pending, approved, rejected, disabled]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /customers/me/payment-methods:
+    get:
+      tags: [customer]
+      summary: 本人有效支付方式（店铺启用 ∩ 客户获准，U19）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment_methods:
+                    type: array
+                    items: { type: string, enum: [cod, online] }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 未审核通过/已停用（`CUSTOMER_DISABLED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /customers/me/addresses:
+    get:
+      tags: [customer]
+      summary: 本人收货地址
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CustomerAddress'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [customer]
+      summary: 新增收货地址（is_default=true 时自动取消原默认）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerAddressInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerAddress'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /customers/me/addresses/{address_id}:
+    put:
+      tags: [customer]
+      summary: 修改本人地址
+      parameters:
+        - name: address_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerAddressInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerAddress'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [customer]
+      summary: 删除本人地址
+      parameters:
+        - name: address_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '204': { description: 已删除 }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /customers/me/addresses/{address_id}/default:
+    post:
+      tags: [customer]
+      summary: 设为默认地址（同一客户仅一条默认）
+      parameters:
+        - name: address_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerAddress'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /invites/{token}/resolve:
+    post:
+      tags: [customer]
+      summary: 扫码解析业务员太阳码（只记录来源，不改归属，U02）
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: |
+            返回来源业务员与当前归属；`ownership_changed` 恒为 false —— 归属只能由后台交接修改。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  salesperson_id: { type: integer, format: int64 }
+                  ownership_changed: { type: boolean }
+                  current_owner_id:
+                    type: integer
+                    format: int64
+                    nullable: true
+        '404':
+          description: 邀请不存在/已停用/已过期（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/customer-levels:
+    get:
+      tags: [admin, customer]
+      summary: 客户等级列表（名称、默认折扣、排序、启停）
+      parameters:
+        - name: active_only
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CustomerLevel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 缺少 `customer.view`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [admin, customer]
+      summary: 新建/编辑客户等级（level_id 为空即新建）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, discount_bps]
+              properties:
+                level_id: { type: integer, format: int64 }
+                name: { type: string }
+                discount_bps:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                  description: 1000 = 10 折（原价），900 = 9 折
+                sort_no: { type: integer }
+                active: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLevel'
+        '403':
+          description: 缺少 `customer.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers:
+    get:
+      tags: [admin, customer]
+      summary: 客户列表（按本人客户范围自动收窄，不信任前端传的 salesperson_id）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, approved, rejected, disabled] }
+        - name: level_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: salesperson_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: unassigned
+          in: query
+          schema: { type: boolean }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CustomerSummary'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `customer.view`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/customers/stats:
+    get:
+      tags: [admin, customer]
+      summary: 按公司分组名统计客户账号数（按账号计，不按分组计 1，U24）
+      parameters:
+        - name: group_name
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group_name: { type: string }
+                  customer_count: { type: integer, format: int64 }
+
+  /admin/customers/payment-methods:
+    put:
+      tags: [admin, customer]
+      summary: 批量替换客户可用支付方式（覆盖式）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ids, payment_methods]
+              properties:
+                customer_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                payment_methods:
+                  type: array
+                  items: { type: string, enum: [cod, online] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  affected: { type: integer, format: int64 }
+                  payment_methods:
+                    type: array
+                    items: { type: string, enum: [cod, online] }
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/review:
+    post:
+      tags: [admin, customer]
+      summary: 审核客户（通过需等级与支付方式；驳回需原因）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                level_id:
+                  type: integer
+                  format: int64
+                  description: approve 必填
+                payment_methods:
+                  type: array
+                  items: { type: string, enum: [cod, online] }
+                salesperson_id:
+                  type: integer
+                  format: int64
+                  description: 通过时分配业务员，同事务写一条归属变更记录
+                reject_reason:
+                  type: string
+                  description: reject 必填
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer_id: { type: integer, format: int64 }
+                  status: { type: string }
+                  ownership_changed: { type: boolean }
+                  before_status: { type: string }
+        '403':
+          description: 缺少 `customer.approve`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/transfer:
+    post:
+      tags: [admin, customer]
+      summary: 客户交接（原业务员随后失去代客能力，U02）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to_salesperson_id]
+              properties:
+                to_salesperson_id: { type: integer, format: int64 }
+                reason: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer_id: { type: integer, format: int64 }
+                  salesperson_id: { type: integer, format: int64 }
+        '403':
+          description: 缺少 `customer.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /admin/customers/{customer_id}/ownership-changes:
+    get:
+      tags: [admin, customer]
+      summary: 客户归属变更记录（只追加）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        from_salesperson_id:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        to_salesperson_id: { type: integer, format: int64 }
+                        reason: { type: string }
+                        created_at: { type: string, format: date-time }
+
+  /admin/customers/{customer_id}/payment-methods:
+    get:
+      tags: [admin, customer]
+      summary: 指定客户的有效支付方式（店铺启用 ∩ 客户获准）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment_methods:
+                    type: array
+                    items: { type: string, enum: [cod, online] }
+
+  /admin/customers/{customer_id}/prices:
+    get:
+      tags: [admin, customer]
+      summary: 客户当前生效价格与专属价（含来源，U20）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EffectivePrice'
+                  customer_prices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sku_unit_id: { type: integer, format: int64 }
+                        amount_cent: { type: integer, format: int64 }
+                        coupon_allowed: { type: boolean }
+        '403':
+          description: 缺少 `price.view`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [admin, customer]
+      summary: 设置客户专属价（一客一价；清空用 DELETE）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku_unit_id, amount_cent]
+              properties:
+                sku_unit_id: { type: integer, format: int64 }
+                amount_cent: { type: integer, format: int64, minimum: 1 }
+                coupon_allowed: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer_id: { type: integer, format: int64 }
+                  sku_unit_id: { type: integer, format: int64 }
+                  amount_cent: { type: integer, format: int64 }
+                  price_source: { type: string, enum: [customer] }
+        '403':
+          description: 缺少 `price.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/prices/{sku_unit_id}:
+    delete:
+      tags: [admin, customer]
+      summary: 清空客户专属价（回落到等级价/基础价，U20）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: sku_unit_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  removed: { type: boolean }
+
+  /admin/customers/{customer_id}/prices/bulk-preview:
+    post:
+      tags: [admin, customer]
+      summary: 批量改价预览（原值 → 新值 → 来源；已有专属价默认跳过，U32）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkPriceRequest'
+      responses:
+        '200':
+          description: |
+            基数固定为「当前生效的等级价」，不把活动价/专属价当原值；
+            `skipped=true` 的行不写入，`skip_reason` 说明原因。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkPricePreview'
+        '403':
+          description: 缺少 `price.view`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/prices/bulk-apply:
+    post:
+      tags: [admin, customer]
+      summary: 执行批量改价（覆盖式，重复执行不叠加，U32）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkPriceRequest'
+      responses:
+        '200':
+          description: 预览结果 + 实际写入行数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BulkPricePreview'
+                  - type: object
+                    properties:
+                      written_count: { type: integer }
+        '403':
+          description: 缺少 `price.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/categories:
+    post:
+      tags: [admin, catalog]
+      summary: 新建分类（仅两级）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parent_id:
+                  type: integer
+                  format: int64
+                  description: 二级分类必须挂在一级分类下
+                icon_key: { type: string }
+                sort_no: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/products:
+    post:
+      tags: [admin, catalog]
+      summary: 新建商品（规格、销售单位、换算倍数、估重、等级价一次提交）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, category_id, skus]
+              properties:
+                code:
+                  type: string
+                  description: 留空按商品 id 生成 P000001（C22）
+                name: { type: string }
+                category_id: { type: integer, format: int64 }
+                status: { type: string, enum: [draft, on, off], default: draft }
+                detail_html: { type: string }
+                image_keys:
+                  type: array
+                  items: { type: string }
+                skus:
+                  type: array
+                  items:
+                    type: object
+                    required: [base_unit, units]
+                    properties:
+                      code: { type: string }
+                      spec_text: { type: string }
+                      base_unit: { type: string, description: 库存基础单位，如「瓶」 }
+                      weight_kg:
+                        type: number
+                        description: 估重（kg，未配置返回 null，显示「—」，C15）
+                      units:
+                        type: array
+                        items:
+                          type: object
+                          required: [unit_name, factor_to_base, base_price_cent]
+                          properties:
+                            unit_name: { type: string }
+                            factor_to_base: { type: integer, minimum: 1 }
+                            base_price_cent: { type: integer, format: int64, minimum: 1 }
+                            min_order_qty: { type: integer, minimum: 1, default: 1 }
+                            sellable: { type: boolean, default: true }
+                      level_prices:
+                        type: array
+                        items:
+                          type: object
+                          required: [level_id]
+                          properties:
+                            level_id: { type: integer, format: int64 }
+                            amount_cent:
+                              type: integer
+                              format: int64
+                              description: null = 按等级折扣自动计算
+                            coupon_allowed: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product_id: { type: integer, format: int64 }
+                  code: { type: string }
+                  status: { type: string, enum: [draft, on, off] }
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/products/{product_id}/status:
+    put:
+      tags: [admin, catalog]
+      summary: 上下架/草稿（草稿不影响线上）
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [draft, on, off] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product_id: { type: integer, format: int64 }
+                  status: { type: string, enum: [draft, on, off] }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/sku-units/{sku_unit_id}/level-prices/{level_id}:
+    put:
+      tags: [admin, catalog]
+      summary: 维护指定金额的等级价（amount_cent=null 恢复按折扣自动计算）
+      parameters:
+        - name: sku_unit_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: level_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_cent:
+                  type: integer
+                  format: int64
+                  nullable: true
+                coupon_allowed: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sku_unit_id: { type: integer, format: int64 }
+                  level_id: { type: integer, format: int64 }
+                  amount_cent: { type: integer, format: int64, nullable: true }
+        '403':
+          description: 缺少 `price.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/inventory/stock:
+    get:
+      tags: [admin, catalog]
+      summary: 按规格编码核对库存与流水（期初来源、金额、历史订单数，U39）
+      parameters:
+        - name: sku_code
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sku_code: { type: string }
+                  on_hand_total: { type: integer, format: int64 }
+                  cost_value_cent_total: { type: integer, format: int64 }
+                  sales_order_count:
+                    type: integer
+                    format: int64
+                    description: 期初导入后必须为 0（不迁移历史订单）
+                  balances:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        warehouse_id: { type: integer, format: int64 }
+                        warehouse_name: { type: string }
+                        on_hand: { type: integer, format: int64 }
+                        reserved: { type: integer, format: int64 }
+                        cost_value_cent: { type: integer, format: int64 }
+                  movements:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        movement_id: { type: integer, format: int64 }
+                        kind: { type: string }
+                        qty_delta: { type: integer, format: int64 }
+                        amount_cent: { type: integer, format: int64 }
+                        ref_type: { type: string, nullable: true }
+                        ref_no: { type: string, nullable: true }
+        '403':
+          description: 成本字段需 `can_view_cost` 且同时具备 `cost.view` 与 `price.view`（R12）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/imports:
+    post:
+      tags: [admin, customer]
+      summary: 期初导入（客户/商品/期初库存/应收应付；整批事务）
+      description: |
+        台账（批次与每行原始数据）先独立提交，业务数据在**一个事务**内整批过账；
+        任一行失败整批回滚并逐行记录原因，失败行可下载修正后重传（C29、U39）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, rows]
+              properties:
+                kind:
+                  type: string
+                  enum: [customer, product, opening_stock, receivable]
+                rows:
+                  type: array
+                  items:
+                    type: object
+                    description: 列名随 kind 不同，见 PRD §13.1 导入模板
+      responses:
+        '200':
+          description: 导入结果（`succeeded=false` 表示整批回滚）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_no: { type: string }
+                  kind: { type: string }
+                  total_rows: { type: integer }
+                  success_rows: { type: integer }
+                  failed_rows: { type: integer }
+                  succeeded: { type: boolean }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        row_no: { type: integer }
+                        reason: { type: string }
+                        payload: { type: object }
+        '403':
+          description: 缺少 `import.execute`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/imports/{batch_no}:
+    get:
+      tags: [admin, customer]
+      summary: 导入批次详情（含失败行原因）
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_no: { type: string }
+                  kind: { type: string }
+                  status: { type: string, enum: [pending, succeeded, failed] }
+                  total_rows: { type: integer }
+                  success_rows: { type: integer }
+                  failed_rows: { type: integer }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        row_no: { type: integer }
+                        reason: { type: string, nullable: true }
+                        payload: { type: object }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/imports/{batch_no}/failed-rows.csv:
+    get:
+      tags: [admin, customer]
+      summary: 下载失败行（CSV：row_no,reason,payload）
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: CSV 文件
+          content:
+            text/csv:
+              schema: { type: string }
+        '403':
+          description: 缺少 `import.execute`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sales/invites:
+    post:
+      tags: [sales]
+      summary: 生成业务员邀请太阳码（不落数字/字母邀请码）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                share_target: { type: string, enum: [home, product, page], default: home }
+                share_ref: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite_id: { type: integer, format: int64 }
+                  token: { type: string }
+                  sun_code_payload: { type: string }
+                  share_target: { type: string }
+                  share_ref: { type: string, nullable: true }
+                  expires_at: { type: string, format: date-time, nullable: true }
+        '403':
+          description: 缺少 `sales.edit` 或当前身份不是业务员（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sales/invites/{token}/resolve:
+    post:
+      tags: [sales]
+      summary: 业务员侧扫码解析（与客户侧 /invites/{token}/resolve 同语义：不改归属）
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  salesperson_id: { type: integer, format: int64 }
+                  ownership_changed: { type: boolean }
+                  current_owner_id: { type: integer, format: int64, nullable: true }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sales/visits:
+    post:
+      tags: [sales]
+      summary: 拜访打卡（只接受现场拍照；定位与照片缺一不可，U18）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_id, latitude, longitude, photo_file_id]
+              properties:
+                customer_id: { type: integer, format: int64 }
+                latitude: { type: number, minimum: -90, maximum: 90 }
+                longitude: { type: number, minimum: -180, maximum: 180 }
+                address_text: { type: string }
+                photo_file_id:
+                  type: integer
+                  format: int64
+                  description: 必须是已上传的私密文件
+                source:
+                  type: string
+                  enum: [camera]
+                  default: camera
+                  description: 相册选图与文件导入不可作为打卡来源
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  visit_id: { type: integer, format: int64 }
+                  customer_id: { type: integer, format: int64 }
+                  checked_in_at: { type: string, format: date-time }
+                  photo_file_id: { type: integer, format: int64 }
+        '403':
+          description: 非归属业务员/缺少 `sales.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    get:
+      tags: [sales]
+      summary: 拜访记录（本人客户范围强制只看自己）
+      parameters:
+        - name: customer_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: salesperson_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        visit_id: { type: integer, format: int64 }
+                        customer_id: { type: integer, format: int64 }
+                        salesperson_id: { type: integer, format: int64 }
+                        latitude: { type: number }
+                        longitude: { type: number }
+                        address_text: { type: string }
+                        photo_file_id: { type: integer, format: int64 }
+                        checked_in_at: { type: string, format: date-time }
+
+  /sales/follow-ups:
+    post:
+      tags: [sales]
+      summary: 文字跟进（1–500 字；不依赖相机与定位，U18）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_id, content]
+              properties:
+                customer_id: { type: integer, format: int64 }
+                content: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  follow_up_id: { type: integer, format: int64 }
+                  customer_id: { type: integer, format: int64 }
+                  content: { type: string }
+                  created_at: { type: string, format: date-time }
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    get:
+      tags: [sales]
+      summary: 跟进记录
+      parameters:
+        - name: customer_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: salesperson_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        follow_up_id: { type: integer, format: int64 }
+                        customer_id: { type: integer, format: int64 }
+                        salesperson_id: { type: integer, format: int64 }
+                        content: { type: string }
+                        created_at: { type: string, format: date-time }
+
 components:
   securitySchemes:
     pcSession:
@@ -2138,3 +3392,135 @@ components:
           type: array
           items: { type: string }
           description: 缺联清单；客户联不计应交（§8.3.3）
+
+    # ---- M1：客户与定价 ----
+    CustomerProfile:
+      type: object
+      properties:
+        customer_id: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, approved, rejected, disabled] }
+        company_name: { type: string }
+        store_short_name: { type: string }
+        group_name: { type: string }
+        contact_name: { type: string }
+        phone: { type: string }
+        level_id: { type: integer, format: int64, nullable: true }
+        level_name: { type: string, nullable: true }
+        discount_bps:
+          type: integer
+          nullable: true
+          description: 1000 = 10 折；审核通过前为空
+        payment_methods:
+          type: array
+          items: { type: string, enum: [cod, online] }
+          description: 客户获准的支付方式（自购/代客展示时再与店铺启用取交集）
+        reject_reason: { type: string, nullable: true }
+
+    CustomerSummary:
+      type: object
+      properties:
+        customer_id: { type: integer, format: int64 }
+        company_name: { type: string }
+        store_short_name: { type: string }
+        group_name: { type: string }
+        contact_name: { type: string }
+        phone: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, disabled] }
+        level_id: { type: integer, format: int64, nullable: true }
+        level_name: { type: string, nullable: true }
+        salesperson_id: { type: integer, format: int64, nullable: true }
+        payment_methods:
+          type: array
+          items: { type: string, enum: [cod, online] }
+        reject_reason: { type: string, nullable: true }
+
+    CustomerLevel:
+      type: object
+      properties:
+        level_id: { type: integer, format: int64 }
+        name: { type: string }
+        discount_bps: { type: integer, minimum: 1, maximum: 1000 }
+        sort_no: { type: integer }
+        active: { type: boolean }
+
+    CustomerAddress:
+      type: object
+      properties:
+        address_id: { type: integer, format: int64 }
+        receiver: { type: string }
+        phone: { type: string }
+        province: { type: string }
+        city: { type: string }
+        district: { type: string }
+        detail: { type: string }
+        area_id: { type: integer, format: int64, nullable: true }
+        is_default: { type: boolean }
+
+    CustomerAddressInput:
+      type: object
+      required: [receiver, phone, province, city, district, detail]
+      properties:
+        receiver: { type: string }
+        phone: { type: string }
+        province: { type: string }
+        city: { type: string }
+        district: { type: string }
+        detail: { type: string }
+        area_id: { type: integer, format: int64, nullable: true }
+        is_default: { type: boolean, default: false }
+
+    EffectivePrice:
+      type: object
+      properties:
+        sku_unit_id: { type: integer, format: int64 }
+        sku_code: { type: string }
+        unit_name: { type: string }
+        amount_cent: { type: integer, format: int64 }
+        price_source:
+          type: string
+          enum: [customer, level_fixed, level_discount, base]
+        coupon_allowed: { type: boolean }
+        has_customer_price: { type: boolean }
+
+    BulkPriceRequest:
+      type: object
+      required: [mode, value]
+      properties:
+        mode:
+          type: string
+          enum: [discount, decrease, fixed]
+          description: discount 的 value 为折数 bps（900 = 9 折）；decrease/fixed 为分
+        value: { type: integer, format: int64 }
+        include_existing:
+          type: boolean
+          default: false
+          description: false 时已有专属价的行默认跳过（U32）
+
+    BulkPricePreview:
+      type: object
+      properties:
+        customer_id: { type: integer, format: int64 }
+        mode: { type: string }
+        include_existing: { type: boolean }
+        changed_count: { type: integer }
+        skipped_count: { type: integer }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              sku_unit_id: { type: integer, format: int64 }
+              sku_code: { type: string }
+              unit_name: { type: string }
+              original_amount_cent: { type: integer, format: int64 }
+              original_source:
+                type: string
+                enum: [customer, level_fixed, level_discount, base]
+              new_amount_cent: { type: integer, format: int64, nullable: true }
+              new_source:
+                type: string
+                nullable: true
+                enum: [customer, level_fixed, level_discount, base]
+              has_customer_price: { type: boolean }
+              skipped: { type: boolean }
+              skip_reason: { type: string, nullable: true }

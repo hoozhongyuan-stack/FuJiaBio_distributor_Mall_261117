@@ -9,9 +9,7 @@ use b2b_core::ports::BoxFuture;
 use b2b_core::{AppError, SkuId, TransactionHandle, WarehouseId};
 use sqlx::Row;
 
-use b2b_modules::{
-    OpeningStockLine, OpeningStockRepository, StockBalanceView, StockMovementView,
-};
+use b2b_modules::{OpeningStockLine, OpeningStockRepository, StockBalanceView, StockMovementView};
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
@@ -89,7 +87,7 @@ impl OpeningStockRepository for PgOpeningStock {
         })
     }
 
-    fn stock_balances<'a>(
+    fn balances_for_sku<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
@@ -123,16 +121,14 @@ impl OpeningStockRepository for PgOpeningStock {
                         sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
                         on_hand: row.try_get("on_hand").map_err(map_sqlx_error)?,
                         reserved: row.try_get("reserved").map_err(map_sqlx_error)?,
-                        cost_value_cent: row
-                            .try_get("cost_value_cent")
-                            .map_err(map_sqlx_error)?,
+                        cost_value_cent: row.try_get("cost_value_cent").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()
         })
     }
 
-    fn stock_movements<'a>(
+    fn movements_for_sku<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
@@ -173,7 +169,7 @@ impl OpeningStockRepository for PgOpeningStock {
         })
     }
 
-    fn available_stock<'a>(
+    fn available_for_skus<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_ids: &'a [SkuId],

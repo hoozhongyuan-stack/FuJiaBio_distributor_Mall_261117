@@ -541,11 +541,7 @@ impl SessionRepository for PgSessions {
                 .await
                 .map_err(map_sqlx_error)?;
 
-            Ok((
-                UserId::new(user_id),
-                IdentityId::new(identity_id),
-                true,
-            ))
+            Ok((UserId::new(user_id), IdentityId::new(identity_id), true))
         })
     }
 }

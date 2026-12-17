@@ -4,8 +4,8 @@
 
 use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
 use b2b_core::{
-    AppError, CustomerId, CustomerLevelId, DocumentNo, FileId, IdentityId, OrderId, OutboxEventId,
-    ProductId, SessionId, SkuUnitId, UserId, WarehouseId,
+    AppError, CustomerId, CustomerLevelId, DocumentNo, IdentityId, OrderId, OutboxEventId,
+    SessionId, SkuUnitId, UserId, WarehouseId,
 };
 use chrono::NaiveDate;
 use serde_json::Value;
@@ -16,10 +16,10 @@ use b2b_modules::{
     CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
     DocumentSequenceRepository, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
     IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind, ImportRepository,
-    ImportRowView, InviteResolution, NewOutboxEvent, NewSession,
-    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderRepository, OutboxEvent,
-    OutboxRepository, OwnershipChange, PaymentMethodSet, PermissionGroupView, PricingRepository,
-    ProductFilter, ProductInput, ProductStatus, ProductView, RateLimitOutcome, RateLimitRepository,
+    ImportRowView, InviteResolution, NewOutboxEvent, NewSession, OpeningBalanceInput,
+    OpeningStockLine, OpeningStockRepository, OrderRepository, OutboxEvent, OutboxRepository,
+    OwnershipChange, PaymentMethodSet, PermissionGroupView, PricingRepository, ProductFilter,
+    ProductInput, ProductStatus, ProductView, RateLimitOutcome, RateLimitRepository,
     ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
     SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
     VisitInput, VisitRecord,
@@ -140,6 +140,23 @@ impl RateLimitRepository for StubRepositories {
         _limit: i32,
     ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::hit_rate_limit")) })
+    }
+
+    fn peek_fixed_window<'a>(
+        &'a self,
+        _subject: &'a str,
+        _action: &'a str,
+        _window_seconds: u64,
+    ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::peek_rate_limit")) })
+    }
+
+    fn clear_window<'a>(
+        &'a self,
+        _subject: &'a str,
+        _action: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::clear_rate_limit")) })
     }
 }
 
@@ -307,7 +324,11 @@ impl SessionRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _phone: &'a str,
     ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("identity::ensure_customer_identity")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::ensure_customer_identity",
+            ))
+        })
     }
 }
 
@@ -328,7 +349,7 @@ impl OpeningStockRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("inventory::post_opening_stock")) })
     }
 
-    fn stock_balances<'a>(
+    fn balances_for_sku<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _sku_code: &'a str,
@@ -336,7 +357,7 @@ impl OpeningStockRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("inventory::stock_balances")) })
     }
 
-    fn stock_movements<'a>(
+    fn movements_for_sku<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _sku_code: &'a str,
@@ -345,7 +366,7 @@ impl OpeningStockRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("inventory::stock_movements")) })
     }
 
-    fn available_stock<'a>(
+    fn available_for_skus<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _sku_ids: &'a [b2b_core::SkuId],
@@ -427,7 +448,11 @@ impl CustomerRepository for StubRepositories {
         _customer_ids: &'a [CustomerId],
         _payment: PaymentMethodSet,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("customer::replace_payment_methods")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::replace_payment_methods",
+            ))
+        })
     }
 
     fn transfer<'a>(
@@ -564,7 +589,11 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _group_name: &'a str,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("customer::count_customers_by_group")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::count_customers_by_group",
+            ))
+        })
     }
 
     fn upsert_opening_balance<'a>(
@@ -595,7 +624,11 @@ impl CustomerRepository for StubRepositories {
         _level_id: Option<CustomerLevelId>,
         _payment: PaymentMethodSet,
     ) -> BoxFuture<'a, Result<CustomerId, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("customer::upsert_imported_customer")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::upsert_imported_customer",
+            ))
+        })
     }
 }
 

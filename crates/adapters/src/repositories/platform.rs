@@ -368,6 +368,15 @@ impl RateLimitRepository for PgRateLimits {
             let window = window_seconds.max(1) as i64;
             let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
+            // 先清理过期窗口（保底清理，避免计数表无限增长；索引在 window_start 上）。
+            sqlx::query(
+                "DELETE FROM rate_limit_counters WHERE window_start < now() - make_interval(secs => $1)",
+            )
+            .bind((window * 4) as f64)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
             let (hits, retry_after): (i32, i64) = sqlx::query_as(
                 r#"
                 WITH w AS (
@@ -398,6 +407,57 @@ impl RateLimitRepository for PgRateLimits {
                 hits,
                 retry_after_seconds: retry_after.max(1) as u64,
             })
+        })
+    }
+
+    fn peek_fixed_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+        window_seconds: u64,
+    ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>> {
+        Box::pin(async move {
+            let window = window_seconds.max(1) as i64;
+            let row: Option<(i32, i64)> = sqlx::query_as(
+                r#"
+                SELECT hits,
+                       GREATEST(1, ceil(extract(epoch FROM (
+                         window_start + make_interval(secs => $3::double precision) - now()
+                       ))))::bigint
+                  FROM rate_limit_counters
+                 WHERE subject = $1
+                   AND action = $2
+                   AND window_start = to_timestamp(floor(extract(epoch FROM now()) / $3) * $3)
+                "#,
+            )
+            .bind(subject)
+            .bind(action)
+            .bind(window)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(row.map(|(hits, retry_after)| RateLimitOutcome {
+                allowed: true,
+                hits,
+                retry_after_seconds: retry_after.max(1) as u64,
+            }))
+        })
+    }
+
+    fn clear_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            sqlx::query("DELETE FROM rate_limit_counters WHERE subject = $1 AND action = $2")
+                .bind(subject)
+                .bind(action)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(())
         })
     }
 }

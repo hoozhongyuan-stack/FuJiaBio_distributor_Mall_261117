@@ -100,10 +100,12 @@ impl FromRequestParts<AppState> for ActingCustomer {
             Some(value) => value
                 .parse::<i64>()
                 .map(|id| Self(Some(CustomerId::new(id))))
-                .map_err(|_| ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
-                    ACTING_CUSTOMER_HEADER,
-                    "代客客户 id 不是合法整数",
-                )]))),
+                .map_err(|_| {
+                    ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                        ACTING_CUSTOMER_HEADER,
+                        "代客客户 id 不是合法整数",
+                    )]))
+                }),
         }
     }
 }

@@ -247,9 +247,8 @@ impl CustomerRepository for PgCustomers {
                     level_id,
                     payment,
                     salesperson_id,
-                } => {
-                    sqlx::query(
-                        r#"
+                } => sqlx::query(
+                    r#"
                         UPDATE customers
                            SET status = 'approved',
                                level_id = $2,
@@ -262,34 +261,31 @@ impl CustomerRepository for PgCustomers {
                                version = version + 1
                          WHERE id = $1 AND status = 'pending'
                         "#,
-                    )
-                    .bind(customer_id.get())
-                    .bind(level_id.get())
-                    .bind(payment.cod)
-                    .bind(payment.online)
-                    .bind(salesperson_id.map(IdentityId::get))
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?
-                    .rows_affected()
-                }
-                ReviewDecision::Reject { reason } => {
-                    sqlx::query(
-                        r#"
+                )
+                .bind(customer_id.get())
+                .bind(level_id.get())
+                .bind(payment.cod)
+                .bind(payment.online)
+                .bind(salesperson_id.map(IdentityId::get))
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected(),
+                ReviewDecision::Reject { reason } => sqlx::query(
+                    r#"
                         UPDATE customers
                            SET status = 'rejected',
                                reject_reason = $2,
                                version = version + 1
                          WHERE id = $1 AND status = 'pending'
                         "#,
-                    )
-                    .bind(customer_id.get())
-                    .bind(reason.trim())
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?
-                    .rows_affected()
-                }
+                )
+                .bind(customer_id.get())
+                .bind(reason.trim())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected(),
             };
 
             if updated == 0 {
@@ -358,7 +354,11 @@ impl CustomerRepository for PgCustomers {
             push_filters(&mut query, filter);
             query
                 .push(" ORDER BY c.created_at DESC, c.id DESC LIMIT ")
-                .push_bind(if filter.page_size <= 0 { 20 } else { filter.page_size })
+                .push_bind(if filter.page_size <= 0 {
+                    20
+                } else {
+                    filter.page_size
+                })
                 .push(" OFFSET ")
                 .push_bind((filter.page.max(1) - 1) * filter.page_size.max(1));
 
@@ -535,9 +535,7 @@ impl CustomerRepository for PgCustomers {
             rows.iter()
                 .map(|row| {
                     Ok(CustomerLevel {
-                        level_id: CustomerLevelId::new(
-                            row.try_get("id").map_err(map_sqlx_error)?,
-                        ),
+                        level_id: CustomerLevelId::new(row.try_get("id").map_err(map_sqlx_error)?),
                         name: row.try_get("name").map_err(map_sqlx_error)?,
                         discount_bps: row.try_get("discount_bps").map_err(map_sqlx_error)?,
                         sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
@@ -701,15 +699,14 @@ impl CustomerRepository for PgCustomers {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let affected = sqlx::query(
-                "DELETE FROM customer_addresses WHERE id = $2 AND customer_id = $1",
-            )
-            .bind(customer_id.get())
-            .bind(address_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?
-            .rows_affected();
+            let affected =
+                sqlx::query("DELETE FROM customer_addresses WHERE id = $2 AND customer_id = $1")
+                    .bind(customer_id.get())
+                    .bind(address_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .rows_affected();
             Ok(affected > 0)
         })
     }
@@ -847,7 +844,8 @@ impl CustomerRepository for PgCustomers {
                         .await
                         .map_err(map_sqlx_error)?;
                     match row {
-                        Some(row) => row.try_get::<Option<i64>, _>("salesperson_id")
+                        Some(row) => row
+                            .try_get::<Option<i64>, _>("salesperson_id")
                             .map_err(map_sqlx_error)?,
                         None => None,
                     }
@@ -1176,7 +1174,12 @@ fn push_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &CustomerFilte
     if filter.unassigned_only {
         builder.push(" AND c.salesperson_id IS NULL");
     }
-    if let Some(keyword) = filter.keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+    if let Some(keyword) = filter
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
         let pattern = format!("%{keyword}%");
         builder
             .push(" AND (c.company_name ILIKE ")
@@ -1221,9 +1224,7 @@ async fn ensure_owned_customer(
     let Some(row) = row else {
         return Err(AppError::Forbidden);
     };
-    let owner: Option<i64> = row
-        .try_get("salesperson_id")
-        .map_err(map_sqlx_error)?;
+    let owner: Option<i64> = row.try_get("salesperson_id").map_err(map_sqlx_error)?;
     match owner {
         Some(owner) if owner == salesperson_id.get() => Ok(()),
         _ => Err(AppError::Forbidden),
@@ -1237,10 +1238,7 @@ fn map_level_conflict(err: sqlx::Error) -> AppError {
         .and_then(|db| db.code())
         .is_some_and(|code| code == "23505")
     {
-        return AppError::Validation(vec![b2b_core::FieldError::new(
-            "name",
-            "等级名称不可重复",
-        )]);
+        return AppError::Validation(vec![b2b_core::FieldError::new("name", "等级名称不可重复")]);
     }
     map_sqlx_error(err)
 }

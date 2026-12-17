@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, CustomerId, TransactionHandle};
-use b2b_modules::{
-    CustomerFacade, PriceQueryLine, PriceQuote, PricingFacade, SessionView,
-};
+use b2b_modules::{CustomerFacade, PriceQueryLine, PriceQuote, PricingFacade, SessionView};
 
 use crate::viewer::ViewerResolver;
 
@@ -48,9 +46,7 @@ impl PriceQuoteWorkflow {
                 .viewer
                 .resolve(&mut *tx, Some(session), acting_customer_id)
                 .await?;
-            let customer_id = viewer
-                .customer_id()
-                .ok_or(AppError::CustomerDisabled)?;
+            let customer_id = viewer.customer_id().ok_or(AppError::CustomerDisabled)?;
             self.pricing.quote(&mut *tx, customer_id, lines).await
         }
         .await;

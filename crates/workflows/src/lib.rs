@@ -39,13 +39,14 @@ pub use issue_document_no::{
 pub use login::{LoginRequest, LoginResult, LoginWorkflow};
 pub use logout::LogoutWorkflow;
 pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
-pub use opening_import::{
-    ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent,
-};
+pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};
 pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
 pub use price_quote::PriceQuoteWorkflow;
 pub use session_check::SessionAuthenticator;
 pub use submit_order::SubmitOrderWorkflow;
-pub use update_permissions::{UpdatePermissionsOutcome, UpdatePermissionsWorkflow};
+pub use update_permissions::{
+    DelegationError, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome, UpdatePermissionsWorkflow,
+    ensure_delegatable,
+};
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};
 pub use visit_followup::{NewVisit, VisitWorkflow};

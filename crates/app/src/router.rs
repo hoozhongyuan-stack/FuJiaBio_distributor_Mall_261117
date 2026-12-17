@@ -61,20 +61,14 @@ pub fn build_router(state: AppState) -> Router {
             "/customers/me/addresses/{address_id}/default",
             post(customer::set_default_address),
         )
-        .route(
-            "/invites/{token}/resolve",
-            post(customer::resolve_invite),
-        )
+        .route("/invites/{token}/resolve", post(customer::resolve_invite))
         // 后台客户与定价
         .route(
             "/admin/customer-levels",
             get(admin_m1::list_levels).post(admin_m1::upsert_level),
         )
         .route("/admin/customers", get(admin_m1::list_customers))
-        .route(
-            "/admin/customers/stats",
-            get(admin_m1::customer_stats),
-        )
+        .route("/admin/customers/stats", get(admin_m1::customer_stats))
         .route(
             "/admin/customers/payment-methods",
             put(admin_m1::replace_payment_methods),
@@ -122,10 +116,7 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/sku-units/{sku_unit_id}/level-prices/{level_id}",
             put(admin_m1::set_level_price),
         )
-        .route(
-            "/admin/inventory/stock",
-            get(admin_m1::stock_report),
-        )
+        .route("/admin/inventory/stock", get(admin_m1::stock_report))
         // 期初导入
         .route("/admin/imports", post(admin_m1::run_import))
         .route("/admin/imports/{batch_no}", get(admin_m1::import_detail))
@@ -135,7 +126,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         // 业务员
         .route("/sales/invites", post(sales::create_invite))
-        .route("/sales/invites/{token}/resolve", post(sales::resolve_invite))
+        .route(
+            "/sales/invites/{token}/resolve",
+            post(sales::resolve_invite),
+        )
         .route(
             "/sales/visits",
             get(sales::list_visits).post(sales::create_visit),

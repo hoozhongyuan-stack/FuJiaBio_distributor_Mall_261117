@@ -45,9 +45,7 @@ impl CatalogRepository for PgCatalog {
             rows.iter()
                 .map(|row| {
                     Ok(CategoryNode {
-                        category_id: CategoryId::new(
-                            row.try_get("id").map_err(map_sqlx_error)?,
-                        ),
+                        category_id: CategoryId::new(row.try_get("id").map_err(map_sqlx_error)?),
                         name: row.try_get("name").map_err(map_sqlx_error)?,
                         parent_id: row
                             .try_get::<Option<i64>, _>("parent_id")
@@ -80,13 +78,16 @@ impl CatalogRepository for PgCatalog {
                 .await
                 .map_err(map_sqlx_error)?;
 
-            let mut query: QueryBuilder<Postgres> = QueryBuilder::new(
-                "SELECT p.id FROM products p WHERE 1 = 1",
-            );
+            let mut query: QueryBuilder<Postgres> =
+                QueryBuilder::new("SELECT p.id FROM products p WHERE 1 = 1");
             push_product_filters(&mut query, filter);
             query
                 .push(" ORDER BY p.updated_at DESC, p.id DESC LIMIT ")
-                .push_bind(if filter.page_size <= 0 { 20 } else { filter.page_size })
+                .push_bind(if filter.page_size <= 0 {
+                    20
+                } else {
+                    filter.page_size
+                })
                 .push(" OFFSET ")
                 .push_bind((filter.page.max(1) - 1) * filter.page_size.max(1));
 
@@ -260,12 +261,7 @@ impl CatalogRepository for PgCatalog {
                     .map_err(map_unit_conflict)?;
                     let sku_unit_id: i64 = unit_row.try_get("id").map_err(map_sqlx_error)?;
                     for level in &sku.level_prices {
-                        upsert_level_price(
-                            tx,
-                            SkuUnitId::new(sku_unit_id),
-                            level,
-                        )
-                        .await?;
+                        upsert_level_price(tx, SkuUnitId::new(sku_unit_id), level).await?;
                     }
                 }
             }
@@ -284,15 +280,14 @@ impl CatalogRepository for PgCatalog {
     ) -> BoxFuture<'a, Result<ProductView, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let affected = sqlx::query(
-                "UPDATE products SET status = $2, updated_at = now() WHERE id = $1",
-            )
-            .bind(product_id.get())
-            .bind(status.as_str())
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?
-            .rows_affected();
+            let affected =
+                sqlx::query("UPDATE products SET status = $2, updated_at = now() WHERE id = $1")
+                    .bind(product_id.get())
+                    .bind(status.as_str())
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .rows_affected();
             if affected == 0 {
                 return Err(AppError::NotFound);
             }
@@ -351,7 +346,8 @@ impl CatalogRepository for PgCatalog {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 r#"
-                SELECT su.id, s.id AS sku_id, s.code, su.unit_name, su.factor_to_base, su.base_price_cent
+                SELECT su.id, s.id AS sku_id, s.code, su.unit_name,
+                       su.factor_to_base::bigint AS factor_to_base, su.base_price_cent
                   FROM sku_units su
                   JOIN skus s ON s.id = su.sku_id
                  WHERE s.code = $1 AND su.unit_name = $2
@@ -365,16 +361,12 @@ impl CatalogRepository for PgCatalog {
             row.as_ref()
                 .map(|row| {
                     Ok(SkuUnitRef {
-                        sku_unit_id: SkuUnitId::new(
-                            row.try_get("id").map_err(map_sqlx_error)?,
-                        ),
+                        sku_unit_id: SkuUnitId::new(row.try_get("id").map_err(map_sqlx_error)?),
                         sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
                         sku_code: row.try_get("code").map_err(map_sqlx_error)?,
                         unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
                         factor_to_base: row.try_get("factor_to_base").map_err(map_sqlx_error)?,
-                        base_price_cent: row
-                            .try_get("base_price_cent")
-                            .map_err(map_sqlx_error)?,
+                        base_price_cent: row.try_get("base_price_cent").map_err(map_sqlx_error)?,
                     })
                 })
                 .transpose()
@@ -452,7 +444,12 @@ fn push_product_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &Produ
             .push_bind(category_id.get())
             .push("))");
     }
-    if let Some(keyword) = filter.keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+    if let Some(keyword) = filter
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
         let pattern = format!("%{keyword}%");
         builder
             .push(" AND (p.name ILIKE ")
@@ -508,7 +505,8 @@ async fn load_product(
 
     let unit_rows = sqlx::query(
         r#"
-        SELECT id, sku_id, unit_name, factor_to_base, base_price_cent, min_order_qty,
+        SELECT id, sku_id, unit_name, factor_to_base::bigint AS factor_to_base,
+               base_price_cent, min_order_qty::bigint AS min_order_qty,
                sellable, status
           FROM sku_units
          WHERE sku_id = ANY($1)

@@ -11,9 +11,7 @@
 
 use std::sync::Arc;
 
-use b2b_core::pricing::{
-    BulkPriceMode, PriceSource, ResolvedPrice, bulk_price, resolve_price,
-};
+use b2b_core::pricing::{BulkPriceMode, PriceSource, ResolvedPrice, bulk_price, resolve_price};
 use b2b_core::{
     AppError, BoxFuture, CustomerId, FieldError, Money, SkuUnitId, TransactionHandle, UserId,
 };
@@ -377,10 +375,7 @@ impl PricingFacade {
             written.push(row.clone());
         }
 
-        Ok(BulkChangeResult {
-            preview,
-            written,
-        })
+        Ok(BulkChangeResult { preview, written })
     }
 
     /// 单条设置专属价（客户详情按规格/单位维护）。
@@ -532,7 +527,10 @@ mod tests {
         assert_eq!(fact.resolve().unwrap().source, PriceSource::Customer);
 
         let no_customer = facts(1, 10_000, Some(8_500), 900, None);
-        assert_eq!(no_customer.resolve().unwrap().amount, Money::from_cent(8_500));
+        assert_eq!(
+            no_customer.resolve().unwrap().amount,
+            Money::from_cent(8_500)
+        );
         assert_eq!(
             no_customer.resolve().unwrap().source,
             PriceSource::LevelFixed
