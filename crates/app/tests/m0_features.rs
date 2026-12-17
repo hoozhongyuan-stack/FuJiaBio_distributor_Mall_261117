@@ -816,10 +816,13 @@ async fn m0_end_to_end() {
     println!("[④] 第 10000 笔：{}", body["document_no"]);
 
     // ---------- ⑥ 登录失败限频（§14.2） ----------
-    let mut last_status = StatusCode::OK;
-    let mut last_body = Value::Null;
-    let mut last_headers = HeaderMap::new();
-    for _ in 0..11 {
+    // 限频是 60s 固定窗口：循环若跨过窗口边界，计数会从 1 重新开始。
+    // 因此持续尝试直到出现 429（同一窗口内最多 10 次失败，30 次必然命中），
+    // 再确认锁定态只升不降且带 Retry-After。
+    let mut limited_headers = HeaderMap::new();
+    let mut limited_body = Value::Null;
+    let mut limited = false;
+    for _ in 0..30 {
         let (status, headers, body) = call(
             &router,
             Method::POST,
@@ -829,24 +832,27 @@ async fn m0_end_to_end() {
             Some(json!({"login_name": BRUTE_LOGIN, "password": "wrong"})),
         )
         .await;
-        last_status = status;
-        last_body = body;
-        last_headers = headers;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            limited = true;
+            limited_headers = headers;
+            limited_body = body;
+            break;
+        }
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "未触发限频时必须是凭据错误：{body}"
+        );
     }
-    assert_eq!(
-        last_status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "第 11 次尝试必须 429：{last_body}"
-    );
-    assert_eq!(last_body["code"], "RATE_LIMITED");
+    assert!(limited, "连续失败必须在同一窗口内触发 429：{limited_body}");
+    assert_eq!(limited_body["code"], "RATE_LIMITED");
     assert!(
-        last_headers.get("retry-after").is_some(),
+        limited_headers.get("retry-after").is_some(),
         "429 必须带 Retry-After（ADR-002 D6）"
     );
     println!(
-        "[⑥] 连续失败限频生效：status={}, retry-after={:?}",
-        last_status,
-        last_headers.get("retry-after")
+        "[⑥] 连续失败限频生效：status=429, retry-after={:?}",
+        limited_headers.get("retry-after")
     );
 
     // H2：锁定期内即使口令正确也不能登录（先判锁、再验口令）。
