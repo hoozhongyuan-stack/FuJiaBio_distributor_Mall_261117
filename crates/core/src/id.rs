@@ -86,6 +86,22 @@ id_type!(
     SkuUnitId
 );
 id_type!(
+    /// 商品分类 id（`categories.id`）。
+    CategoryId
+);
+id_type!(
+    /// 客户等级 id（`customer_levels.id`）。
+    CustomerLevelId
+);
+id_type!(
+    /// 文件 id（`files.id`）：拜访照片等统一走文件存储接口。
+    FileId
+);
+id_type!(
+    /// 导入批次 id（`import_batches.id`）。
+    ImportBatchId
+);
+id_type!(
     /// 仓库 id（`warehouses.id`）。
     WarehouseId
 );

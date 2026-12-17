@@ -32,6 +32,13 @@ type PermissionGroupRow = (
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
+/// 「最后管理员」判定用的 advisory lock 键（评审 M5 并发窗口）。
+///
+/// 两名管理员并发互停时，只有先拿到该锁的事务能完成「统计剩余管理员 → 停用」；
+/// 后到的事务等前者提交后重新统计，看到 0 就返回 409 `LAST_ADMIN`。
+/// 锁序：本锁在身份行写入之前获取，不与其他行锁交叉（AGENTS.md R3）。
+const ADMIN_GUARD_LOCK_KEY: i64 = 0x6232_6200_0000_0001;
+
 /// 会话仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgSessions;
@@ -318,6 +325,82 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn identity_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let raw: Option<String> =
+                sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+                    .bind(identity_id.get())
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+            let Some(raw) = raw else {
+                return Ok(None);
+            };
+            IdentityStatus::from_literal(&raw)
+                .map(Some)
+                .ok_or_else(|| bad_literal("identities.status", &raw))
+        })
+    }
+
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        permission: &'a str,
+        exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 先串行化「统计 + 停用」：事务级 advisory lock 到提交才释放（评审 M5）。
+            // `count(*)` 不能直接挂 `FOR UPDATE`，故用 advisory lock 关闭并发窗口。
+            sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                .bind(ADMIN_GUARD_LOCK_KEY)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let count: i64 = sqlx::query_scalar(
+                r#"
+                SELECT count(*)
+                  FROM identities i
+                  JOIN staff_credentials sc ON sc.identity_id = i.id
+                  JOIN permission_groups pg ON pg.id = sc.group_id
+                 WHERE i.status = 'active'
+                   AND $1 = ANY (pg.permissions)
+                   AND i.id <> $2
+                "#,
+            )
+            .bind(permission)
+            .bind(exclude.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(count)
+        })
+    }
+
+    fn touch_last_login<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "UPDATE staff_credentials SET last_login_at = now() WHERE identity_id = $1",
+            )
+            .bind(identity_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
     fn load_permission_group<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -470,6 +553,78 @@ impl SessionRepository for PgSessions {
             .await
             .map_err(map_sqlx_error)?;
             Ok(ids.into_iter().map(IdentityId::new).collect())
+        })
+    }
+
+    fn ensure_customer_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 手机号是账号维度唯一键（C01）：先按手机号复用账号，再按 (user, kind) 复用身份。
+            let user_row = sqlx::query(
+                r#"
+                SELECT id FROM users WHERE phone = $1
+                "#,
+            )
+            .bind(phone)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let user_id: i64 = match user_row {
+                Some(row) => sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?,
+                None => {
+                    let row = sqlx::query(
+                        r#"
+                        INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id
+                        "#,
+                    )
+                    .bind(format!("import:{phone}"))
+                    .bind(phone)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?
+                }
+            };
+
+            let identity_row = sqlx::query(
+                r#"
+                SELECT id FROM identities WHERE user_id = $1 AND kind = 'customer'
+                "#,
+            )
+            .bind(user_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            if let Some(row) = identity_row {
+                let identity_id: i64 = sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?;
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), false));
+            }
+
+            let row = sqlx::query(
+                r#"
+                INSERT INTO identities (user_id, kind) VALUES ($1, 'customer') RETURNING id
+                "#,
+            )
+            .bind(user_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let identity_id: i64 = sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?;
+            // 客户编号：KH + 6 位档案号（C22），落库后回填。
+            sqlx::query("UPDATE identities SET code = $2 WHERE id = $1")
+                .bind(identity_id)
+                .bind(format!("KH{identity_id:06}"))
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            Ok((UserId::new(user_id), IdentityId::new(identity_id), true))
         })
     }
 }

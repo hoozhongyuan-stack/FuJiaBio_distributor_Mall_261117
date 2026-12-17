@@ -291,6 +291,14 @@ mod tests {
         ) -> BoxFuture<'a, Result<(), AppError>> {
             Box::pin(async { Err(AppError::NotImplemented("trade::cancel_order")) })
         }
+
+        fn count_historical_orders<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _sku_code: &'a str,
+        ) -> BoxFuture<'a, Result<i64, AppError>> {
+            Box::pin(async { Ok(0) })
+        }
     }
 
     impl ReservationRepository for FakeRepos {
@@ -330,6 +338,49 @@ mod tests {
             _order_id: OrderId,
         ) -> BoxFuture<'a, Result<(), AppError>> {
             Box::pin(async { Err(AppError::NotImplemented("inventory::consume")) })
+        }
+    }
+
+    impl b2b_modules::OpeningStockRepository for FakeRepos {
+        fn post_opening_stock<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _line: &'a b2b_modules::OpeningStockLine,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Err(AppError::NotImplemented("inventory::post_opening_stock")) })
+        }
+
+        fn balances_for_sku<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _sku_code: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<b2b_modules::StockBalanceView>, AppError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn movements_for_sku<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _sku_code: &'a str,
+            _limit: i64,
+        ) -> BoxFuture<'a, Result<Vec<b2b_modules::StockMovementView>, AppError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn available_for_skus<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _sku_ids: &'a [SkuId],
+        ) -> BoxFuture<'a, Result<Vec<(SkuId, i64)>, AppError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn warehouse_by_code<'a>(
+            &'a self,
+            _tx: &'a mut dyn TransactionHandle,
+            _code: &'a str,
+        ) -> BoxFuture<'a, Result<Option<WarehouseId>, AppError>> {
+            Box::pin(async { Ok(None) })
         }
     }
 
@@ -441,6 +492,23 @@ mod tests {
                 })
             })
         }
+
+        fn peek_fixed_window<'a>(
+            &'a self,
+            _subject: &'a str,
+            _action: &'a str,
+            _window_seconds: u64,
+        ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn clear_window<'a>(
+            &'a self,
+            _subject: &'a str,
+            _action: &'a str,
+        ) -> BoxFuture<'a, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
     }
 
     fn build(recorder: Arc<Recorder>, now: DateTime<Utc>) -> SubmitOrderWorkflow {
@@ -460,7 +528,7 @@ mod tests {
                 repos.clone(),
                 repos.clone(),
             )),
-            Arc::new(InventoryFacade::new(repos.clone())),
+            Arc::new(InventoryFacade::new(repos.clone(), repos.clone())),
             Arc::new(TradeFacade::new(repos)),
         )
     }

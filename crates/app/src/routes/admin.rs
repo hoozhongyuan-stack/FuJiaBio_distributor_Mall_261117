@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use b2b_core::{AppError, IdentityId};
-use b2b_modules::{AccessEntry, AccessTarget};
+use b2b_modules::{AccessEntry, AccessTarget, CustomerScope, SalespersonScope};
 use b2b_workflows::AuditActor;
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +41,13 @@ pub async fn disable_identity(
     AuthedSession(view): AuthedSession,
     Path(identity_id): Path<i64>,
 ) -> Result<Json<DisableIdentityResponse>, ApiError> {
-    require_permission(&view, "admin.identity")?;
+    require_permission(
+        &state,
+        &view,
+        "admin.identity",
+        &AccessTarget::administrative(),
+    )
+    .await?;
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -49,6 +55,7 @@ pub async fn disable_identity(
         .disable_identity_workflow()
         .execute(
             IdentityId::new(identity_id),
+            view.session.identity_id,
             &actor,
             Some(request_id.as_str()),
         )
@@ -69,7 +76,13 @@ pub async fn update_permissions(
     Path(group_id): Path<i64>,
     Json(body): Json<UpdatePermissionsBody>,
 ) -> Result<Json<UpdatePermissionsResponse>, ApiError> {
-    require_permission(&view, "admin.permission")?;
+    require_permission(
+        &state,
+        &view,
+        "admin.permission",
+        &AccessTarget::administrative(),
+    )
+    .await?;
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -78,6 +91,8 @@ pub async fn update_permissions(
         .execute(
             group_id,
             body.permissions,
+            &view.group.permissions,
+            view.group.group_id,
             &actor,
             Some(request_id.as_str()),
         )
@@ -91,20 +106,62 @@ pub async fn update_permissions(
     }))
 }
 
-/// 授权判定：四类入口里后台管理固定在「详情」入口，数据范围取默认（无仓库/客户约束）。
-pub(crate) fn require_permission(
+/// 授权判定：四类入口里后台管理固定在「详情」入口。
+///
+/// `target` 必须由调用方显式给出（安全复核 M1）：读客户/库存等业务行的入口要传
+/// 具体范围（[`customer_target`] / [`salesperson_target`] / [`AccessTarget::scoped_rows`]），
+/// 只有身份停用、权限组维护这类不读业务行的入口才可用 [`AccessTarget::administrative`]。
+/// 业务路由里出现 `administrative()` 会被架构测试拦下。
+///
+/// 拒绝时落一条 `access.denied` 审计（复核 M4），再返回 403；审计失败不影响拒绝结果。
+pub(crate) async fn require_permission(
+    state: &AppState,
     view: &b2b_modules::SessionView,
     permission: &str,
+    target: &AccessTarget,
 ) -> Result<(), ApiError> {
-    view.group
+    let denied = view
+        .group
         .authorize(
             view.session.identity_id,
             AccessEntry::Detail,
             permission,
-            &AccessTarget::default(),
+            target,
         )
-        .map(|_grant| ())
-        .map_err(|_| ApiError(AppError::Forbidden))
+        .is_err();
+
+    if denied {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(view),
+                permission,
+                AccessEntry::Detail,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+    Ok(())
+}
+
+/// 客户类业务行入口：`own` 范围收敛为本人，`all` 交给用例层按范围过滤。
+pub(crate) fn customer_target(view: &b2b_modules::SessionView) -> AccessTarget {
+    match view.group.data.customer_scope {
+        CustomerScope::Own => AccessTarget::for_customer_owner(view.session.identity_id),
+        CustomerScope::All => AccessTarget::scoped_rows(),
+    }
+}
+
+/// 业务员类业务行入口：`self`/`assigned` 收敛为本人，`all` 交给用例层按范围过滤。
+pub(crate) fn salesperson_target(view: &b2b_modules::SessionView) -> AccessTarget {
+    match view.group.data.salesperson_scope {
+        SalespersonScope::All => AccessTarget::scoped_rows(),
+        SalespersonScope::SelfOnly | SalespersonScope::Assigned => {
+            AccessTarget::for_salesperson(view.session.identity_id)
+        }
+    }
 }
 
 fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {

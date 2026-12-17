@@ -32,7 +32,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.db_health_timeout,
         config.shop_tz,
         config.environment,
-    );
+    )
+    // L1：只有部署显式声明网关注入可信时才沿用入站 `X-Request-Id`。
+    .with_trusted_gateway_request_id(config.trust_gateway_request_id);
     // outbox 消费循环：认领与处理分离，事务内不发外部 IO。
     let _outbox = crate::worker::spawn(&state);
     let app = build_router(state);

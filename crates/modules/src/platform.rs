@@ -219,6 +219,24 @@ pub trait RateLimitRepository: Send + Sync + std::fmt::Debug {
         window_seconds: u64,
         limit: i32,
     ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>>;
+
+    /// 只读当前窗口计数（不增加）。无记录返回 `None`。
+    ///
+    /// 登录用它实现「先判锁、再验口令」：锁定期内即使口令正确也直接 429，
+    /// 且不会因为成功登录也计数。
+    fn peek_fixed_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+        window_seconds: u64,
+    ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>>;
+
+    /// 清零某主体/动作的计数（登录成功后调用）。
+    fn clear_window<'a>(
+        &'a self,
+        subject: &'a str,
+        action: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
 /// platform 门面。
@@ -353,6 +371,23 @@ impl PlatformFacade {
             .hit_fixed_window(subject, action, window_seconds, limit)
             .await
     }
+
+    /// 只读窗口计数：用于「先判锁、再验口令」，成功登录不计数。
+    pub async fn peek_rate_limit(
+        &self,
+        subject: &str,
+        action: &str,
+        window_seconds: u64,
+    ) -> Result<Option<RateLimitOutcome>, AppError> {
+        self.rate_limit
+            .peek_fixed_window(subject, action, window_seconds)
+            .await
+    }
+
+    /// 登录成功后清零失败计数。
+    pub async fn clear_rate_limit(&self, subject: &str, action: &str) -> Result<(), AppError> {
+        self.rate_limit.clear_window(subject, action).await
+    }
 }
 
 #[cfg(test)]
@@ -373,5 +408,187 @@ mod tests {
     fn idempotency_outcome_is_comparable() {
         assert_eq!(IdempotencyOutcome::Proceed, IdempotencyOutcome::Proceed);
         assert_ne!(IdempotencyOutcome::Conflict, IdempotencyOutcome::Proceed);
+    }
+}
+
+/// 期初导入类型（C29 / §13.1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportKind {
+    Customer,
+    Product,
+    OpeningStock,
+    Receivable,
+}
+
+impl ImportKind {
+    pub const ALL: [Self; 4] = [
+        Self::Customer,
+        Self::Product,
+        Self::OpeningStock,
+        Self::Receivable,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Customer => "customer",
+            Self::Product => "product",
+            Self::OpeningStock => "opening_stock",
+            Self::Receivable => "receivable",
+        }
+    }
+
+    #[must_use]
+    pub fn from_literal(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == raw)
+    }
+}
+
+impl std::fmt::Display for ImportKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// 导入批次视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportBatchView {
+    pub batch_id: i64,
+    pub batch_no: String,
+    pub kind: String,
+    pub status: String,
+    pub total_rows: i32,
+    pub success_rows: i32,
+    pub failed_rows: i32,
+}
+
+impl ImportBatchView {
+    #[must_use]
+    pub fn succeeded(&self) -> bool {
+        self.status == "succeeded"
+    }
+}
+
+/// 导入行视图（失败行下载用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportRowView {
+    pub row_no: i32,
+    pub payload: Value,
+    pub status: String,
+    pub error_reason: Option<String>,
+}
+
+/// 导入台账端口（`import_batches` / `import_rows` 的唯一写入口）。
+pub trait ImportRepository: Send + Sync + std::fmt::Debug {
+    /// 先落台账再执行业务：返回批次 id 与逐行 id（顺序与入参一致），便于按行过账与回填。
+    fn create_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+        kind: ImportKind,
+        rows: &'a [Value],
+        actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<(i64, Vec<i64>), AppError>>;
+
+    fn mark_row<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        row_id: i64,
+        ok: bool,
+        reason: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    fn complete_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_id: i64,
+        succeeded: bool,
+        success_rows: i32,
+        failed_rows: i32,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    fn find_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ImportBatchView>, AppError>>;
+
+    fn rows<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_id: i64,
+        only_failed: bool,
+    ) -> BoxFuture<'a, Result<Vec<ImportRowView>, AppError>>;
+}
+
+/// 导入台账门面。
+#[derive(Debug, Clone)]
+pub struct ImportFacade {
+    repo: Arc<dyn ImportRepository>,
+}
+
+impl ImportFacade {
+    #[must_use]
+    pub fn new(repo: Arc<dyn ImportRepository>) -> Self {
+        Self { repo }
+    }
+
+    pub async fn create_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_no: &str,
+        kind: ImportKind,
+        rows: &[Value],
+        actor_user_id: Option<UserId>,
+    ) -> Result<(i64, Vec<i64>), AppError> {
+        if rows.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "rows",
+                "导入文件没有数据行",
+            )]));
+        }
+        self.repo
+            .create_batch(tx, batch_no, kind, rows, actor_user_id)
+            .await
+    }
+
+    pub async fn mark_row(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        row_id: i64,
+        ok: bool,
+        reason: Option<&str>,
+    ) -> Result<(), AppError> {
+        self.repo.mark_row(tx, row_id, ok, reason).await
+    }
+
+    pub async fn complete_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_id: i64,
+        succeeded: bool,
+        success_rows: i32,
+        failed_rows: i32,
+    ) -> Result<(), AppError> {
+        self.repo
+            .complete_batch(tx, batch_id, succeeded, success_rows, failed_rows)
+            .await
+    }
+
+    pub async fn find_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_no: &str,
+    ) -> Result<Option<ImportBatchView>, AppError> {
+        self.repo.find_batch(tx, batch_no).await
+    }
+
+    pub async fn rows(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_id: i64,
+        only_failed: bool,
+    ) -> Result<Vec<ImportRowView>, AppError> {
+        self.repo.rows(tx, batch_id, only_failed).await
     }
 }

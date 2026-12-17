@@ -1,7 +1,11 @@
 //! HTTP 路由。
 
 pub mod admin;
+pub mod admin_m1;
 pub mod auth;
+pub mod catalog;
+pub mod customer;
 pub mod extract;
 pub mod health;
 pub mod platform;
+pub mod sales;

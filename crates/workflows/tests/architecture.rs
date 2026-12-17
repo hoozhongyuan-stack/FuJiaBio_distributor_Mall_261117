@@ -114,6 +114,39 @@ fn app_and_workflows_never_touch_stock_tables() {
 }
 
 #[test]
+fn login_runs_dummy_hash_for_unknown_accounts() {
+    // 安全复核 M2：登录名不存在时也要跑一次 Argon2，避免用耗时差枚举账号。
+    let root = workspace_root();
+    let source =
+        fs::read_to_string(root.join("crates/workflows/src/login.rs")).expect("读取登录用例源码");
+    assert!(
+        source.contains("dummy_verify(&request.password)"),
+        "未知账号分支必须调用 dummy_verify，保持与真实校验相同的哈希成本（M2）"
+    );
+}
+
+#[test]
+fn access_target_has_no_implicit_default() {
+    // 安全复核 M1：数据范围不得靠 `Default` 静默跳过校验。
+    // 全仓源码里不允许出现 `AccessTarget::default`，调用方必须显式选择
+    // `administrative()` 或具体维度（for_customer_owner / for_warehouse / with_months ...）。
+    let root = workspace_root();
+    for crate_src in [
+        "crates/app/src",
+        "crates/workflows/src",
+        "crates/modules/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            assert!(
+                !source.contains("AccessTarget::default"),
+                "{} 使用了 AccessTarget::default：数据范围必须显式声明（安全复核 M1）",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn modules_never_issue_sql_against_stock_tables() {
     // 模块层持有写主权，但写库存也只能经 repository 端口，不得出现针对库存表的 SQL。
     // 只认 SQL 里的表引用（FROM / JOIN / INTO / UPDATE），不误判 Rust 标识符
@@ -136,4 +169,44 @@ fn modules_never_issue_sql_against_stock_tables() {
             }
         }
     }
+}
+
+#[test]
+fn business_routes_never_use_administrative_access_target() {
+    // 安全复核：`require_permission` 的目标由调用方显式给出，`administrative()` 只允许
+    // 出现在身份停用 / 权限组维护所在的 `routes/admin.rs`。业务路由（客户、定价、目录、
+    // 库存、业务员、平台）必须声明具体范围，避免 M2 订单列表重演「默认全放行」。
+    let root = workspace_root();
+    for (path, source) in rust_sources(&root, "crates/app/src") {
+        if path.ends_with("routes/admin.rs") {
+            continue;
+        }
+        assert!(
+            !source.contains("AccessTarget::administrative()"),
+            "{} 使用了 AccessTarget::administrative()：业务入口必须显式声明数据范围\
+             （customer_target / salesperson_target / AccessTarget::scoped_rows）",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn scoped_reports_actually_filter_rows_by_data_scope() {
+    // 阻断项「库存报表 / 客户统计的范围没落地」：光传 AccessTarget 不够，必须在用例里过滤行。
+    let root = workspace_root();
+
+    let stock = fs::read_to_string(root.join("crates/workflows/src/inventory_report.rs"))
+        .expect("读取库存报表用例源码");
+    assert!(
+        stock.contains("visible_warehouses") && stock.contains("warehouse_ids"),
+        "库存报表必须按 DataScope.warehouse_ids 过滤余额与流水，空集合 fail-closed"
+    );
+
+    let routes = fs::read_to_string(root.join("crates/app/src/routes/admin_m1.rs"))
+        .expect("读取 M1 路由源码");
+    assert!(
+        routes.contains("customer_owner_filter")
+            && routes.contains("stock(&query.sku_code, &view.group.data)"),
+        "客户统计与库存报表必须把数据范围传进用例，不能只判授权项"
+    );
 }

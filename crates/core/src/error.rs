@@ -45,6 +45,10 @@ pub enum AppError {
     #[error("身份已停用")]
     IdentityDisabled,
 
+    /// 客户档案未审核通过/已停用：只拦新下单与报价，不拦在途履约（C31）。
+    #[error("客户账号不可用，请联系商家")]
+    CustomerDisabled,
+
     #[error("资源不存在")]
     NotFound,
 
@@ -62,6 +66,10 @@ pub enum AppError {
     #[error("幂等键已被不同参数使用")]
     IdempotencyKeyReused,
 
+    /// 不允许停用最后一个持有 `admin.identity` 的启用身份（安全复核 M5）：会把后台锁死。
+    #[error("不能停用最后一个管理员身份")]
+    LastAdmin,
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -77,10 +85,10 @@ impl AppError {
             Self::AuthRequired => 401,
             Self::InvalidCredentials => 401,
             Self::RateLimited { .. } => 429,
-            Self::Forbidden | Self::IdentityDisabled => 403,
+            Self::Forbidden | Self::IdentityDisabled | Self::CustomerDisabled => 403,
             Self::NotFound => 404,
             Self::Validation(_) => 422,
-            Self::StateConflict { .. } | Self::IdempotencyKeyReused => 409,
+            Self::StateConflict { .. } | Self::IdempotencyKeyReused | Self::LastAdmin => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -94,10 +102,12 @@ impl AppError {
             Self::RateLimited { .. } => "RATE_LIMITED",
             Self::Forbidden => "FORBIDDEN",
             Self::IdentityDisabled => "IDENTITY_DISABLED",
+            Self::CustomerDisabled => "CUSTOMER_DISABLED",
             Self::NotFound => "NOT_FOUND",
             Self::Validation(_) => "VALIDATION_FAILED",
             Self::StateConflict { .. } => "STATE_CONFLICT",
             Self::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
+            Self::LastAdmin => "LAST_ADMIN",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }

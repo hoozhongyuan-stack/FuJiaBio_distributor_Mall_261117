@@ -1,0 +1,598 @@
+//! pricing 模块：取价顺序、等级价、一客一价、批量改价（唯一写入主权）。
+//!
+//! 取价顺序只在 `b2b_core::pricing` 实现一次，自主与代客共用（PRD §14 维护性验收）：
+//! 客户专属价 → 指定金额的等级价 → 按默认折扣计算的等级价 → 基础价。
+//!
+//! 批量改价口径（C11）：
+//! - 折扣基数固定为「该客户当前生效的等级价」，不把活动价或专属价当原值；
+//! - 只作用于「未单独设置专属价」的规格与销售单位，已有专属价默认跳过，需显式勾选才覆盖；
+//! - 覆盖式写入（以本次结果替换原值），重复批量不叠加；
+//! - 预览逐项给出「原值 → 新值 → 来源」。
+
+use std::sync::Arc;
+
+use b2b_core::pricing::{BulkPriceMode, PriceSource, ResolvedPrice, bulk_price, resolve_price};
+use b2b_core::{
+    AppError, BoxFuture, CustomerId, FieldError, Money, SkuUnitId, TransactionHandle, UserId,
+};
+use serde_json::Value;
+
+/// 取价行入参。
+#[derive(Debug, Clone)]
+pub struct PriceQueryLine {
+    pub sku_unit_id: SkuUnitId,
+    pub qty: i64,
+}
+
+/// 单行取价结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PricedLine {
+    pub sku_unit_id: SkuUnitId,
+    pub sku_code: String,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub qty: i64,
+    pub unit_price: Money,
+    pub source: PriceSource,
+    pub coupon_allowed: bool,
+    pub min_order_qty: i64,
+    pub line_amount: Money,
+}
+
+/// 报价结果：逐行价格 + 商品合计（不含配送费与提成，C32）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriceQuote {
+    pub customer_id: CustomerId,
+    pub lines: Vec<PricedLine>,
+    pub goods_amount: Money,
+}
+
+/// 一条销售单位的取价事实（repository 提供，规则在 core）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitPriceFacts {
+    pub sku_unit_id: SkuUnitId,
+    pub sku_code: String,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub base_price_cent: i64,
+    pub min_order_qty: i64,
+    /// 指定金额的等级价；`None` 表示按等级折扣自动计算。
+    pub level_fixed_cent: Option<i64>,
+    pub level_coupon_allowed: bool,
+    /// 客户等级默认折扣（bps）；客户无等级时为 1000（原价）。
+    pub level_discount_bps: i32,
+    pub customer_amount_cent: Option<i64>,
+    pub customer_coupon_allowed: bool,
+}
+
+impl UnitPriceFacts {
+    /// 按取价顺序解析当前生效价格。
+    pub fn resolve(&self) -> Result<ResolvedPrice, AppError> {
+        resolve_price(
+            Money::from_cent(self.base_price_cent),
+            self.level_fixed_cent.map(Money::from_cent),
+            self.level_coupon_allowed,
+            self.level_discount_bps,
+            self.customer_amount_cent
+                .map(|cent| (Money::from_cent(cent), self.customer_coupon_allowed)),
+        )
+        .map_err(AppError::Validation)
+    }
+
+    /// 当前生效的等级价（批量改价的基数）。
+    pub fn level_price(&self) -> Result<Money, AppError> {
+        resolve_price(
+            Money::from_cent(self.base_price_cent),
+            self.level_fixed_cent.map(Money::from_cent),
+            self.level_coupon_allowed,
+            self.level_discount_bps,
+            None,
+        )
+        .map(|resolved| resolved.amount)
+        .map_err(AppError::Validation)
+    }
+
+    #[must_use]
+    pub fn has_customer_price(&self) -> bool {
+        self.customer_amount_cent.is_some()
+    }
+}
+
+/// 一条生效价格（客户详情「一客一价」列表）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectivePrice {
+    pub sku_unit_id: SkuUnitId,
+    pub sku_code: String,
+    pub unit_name: String,
+    pub amount: Money,
+    pub source: PriceSource,
+    pub coupon_allowed: bool,
+    pub has_customer_price: bool,
+}
+
+/// 批量改价预览行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkChangeRow {
+    pub sku_unit_id: SkuUnitId,
+    pub sku_code: String,
+    pub unit_name: String,
+    pub current_amount: Money,
+    pub current_source: PriceSource,
+    /// 已存在专属价，默认跳过（需显式覆盖）。
+    pub has_customer_price: bool,
+    pub new_amount: Option<Money>,
+    pub new_source: Option<PriceSource>,
+    pub skipped: bool,
+    pub skip_reason: Option<String>,
+    /// 该行当前生效价格的用券开关（写专属价时沿用，不因批量改价被悄悄改变）。
+    pub coupon_allowed: bool,
+}
+
+/// 批量改价预览。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkChangePreview {
+    pub customer_id: CustomerId,
+    pub mode: String,
+    pub include_existing: bool,
+    pub rows: Vec<BulkChangeRow>,
+    pub changed_count: usize,
+    pub skipped_count: usize,
+}
+
+/// 批量改价执行结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkChangeResult {
+    pub preview: BulkChangePreview,
+    /// 实际写入的行（`sku_unit_id` + 原值 + 新值），用于审计与响应。
+    pub written: Vec<BulkChangeRow>,
+}
+
+impl BulkChangeResult {
+    /// 审计用前后快照（操作人、前后金额与时间由审计表补齐）。
+    #[must_use]
+    pub fn audit_before(&self) -> Value {
+        Value::Array(
+            self.written
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "sku_unit_id": row.sku_unit_id.get(),
+                        "amount_cent": row.current_amount.cent(),
+                        "source": row.current_source.as_str(),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    #[must_use]
+    pub fn audit_after(&self) -> Value {
+        Value::Array(
+            self.written
+                .iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "sku_unit_id": row.sku_unit_id.get(),
+                        "amount_cent": row.new_amount.map(Money::cent),
+                        "source": row.new_source.map(PriceSource::as_str),
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+/// 专属价行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomerPrice {
+    pub sku_unit_id: SkuUnitId,
+    pub amount: Money,
+    pub coupon_allowed: bool,
+}
+
+/// pricing 数据入口。
+pub trait PricingRepository: Send + Sync + std::fmt::Debug {
+    /// 取指定销售单位的取价事实（客户无等级时 `level_discount_bps = 1000`）。
+    fn price_facts<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        sku_unit_ids: &'a [SkuUnitId],
+    ) -> BoxFuture<'a, Result<Vec<UnitPriceFacts>, AppError>>;
+
+    /// 该客户可见的全部可售单位（批量改价预览的候选集）。
+    fn all_price_facts<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<UnitPriceFacts>, AppError>>;
+
+    /// 写入/覆盖专属价（`customer_prices` 的唯一写入口）。
+    fn upsert_customer_price<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        sku_unit_id: SkuUnitId,
+        amount_cent: i64,
+        coupon_allowed: bool,
+        actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 清空专属价（回落到等级价）。
+    fn delete_customer_price<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        sku_unit_id: SkuUnitId,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    fn customer_prices<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<CustomerPrice>, AppError>>;
+}
+
+/// pricing 门面。
+#[derive(Debug, Clone)]
+pub struct PricingFacade {
+    repo: Arc<dyn PricingRepository>,
+}
+
+impl PricingFacade {
+    #[must_use]
+    pub fn new(repo: Arc<dyn PricingRepository>) -> Self {
+        Self { repo }
+    }
+
+    /// 报价：逐行取价 + 合计；`qty` 必须大于零。
+    pub async fn quote(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        lines: &[PriceQueryLine],
+    ) -> Result<PriceQuote, AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "items",
+                "至少选择一件商品",
+            )]));
+        }
+        for line in lines {
+            if line.qty <= 0 {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "qty",
+                    "数量必须大于零",
+                )]));
+            }
+        }
+
+        let ids: Vec<SkuUnitId> = lines.iter().map(|line| line.sku_unit_id).collect();
+        let facts = self.repo.price_facts(tx, customer_id, &ids).await?;
+
+        let mut priced = Vec::with_capacity(lines.len());
+        let mut total = Money::ZERO;
+        for line in lines {
+            let fact = facts
+                .iter()
+                .find(|fact| fact.sku_unit_id == line.sku_unit_id)
+                .ok_or(AppError::NotFound)?;
+            let resolved = fact.resolve()?;
+            let line_amount = Money::from_cent(
+                resolved
+                    .amount
+                    .cent()
+                    .checked_mul(line.qty)
+                    .ok_or_else(|| AppError::Internal("行金额溢出".to_owned()))?,
+            );
+            total = total
+                .checked_add(line_amount)
+                .ok_or_else(|| AppError::Internal("合计金额溢出".to_owned()))?;
+            priced.push(PricedLine {
+                sku_unit_id: fact.sku_unit_id,
+                sku_code: fact.sku_code.clone(),
+                unit_name: fact.unit_name.clone(),
+                factor_to_base: fact.factor_to_base,
+                qty: line.qty,
+                unit_price: resolved.amount,
+                source: resolved.source,
+                coupon_allowed: resolved.coupon_allowed,
+                min_order_qty: fact.min_order_qty,
+                line_amount,
+            });
+        }
+
+        Ok(PriceQuote {
+            customer_id,
+            lines: priced,
+            goods_amount: total,
+        })
+    }
+
+    /// 客户当前全部生效价格（详情页「生效值及来源」）。
+    pub async fn effective_prices(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+    ) -> Result<Vec<EffectivePrice>, AppError> {
+        let facts = self.repo.all_price_facts(tx, customer_id).await?;
+        let mut out = Vec::with_capacity(facts.len());
+        for fact in facts {
+            let resolved = fact.resolve()?;
+            out.push(EffectivePrice {
+                sku_unit_id: fact.sku_unit_id,
+                sku_code: fact.sku_code.clone(),
+                unit_name: fact.unit_name.clone(),
+                amount: resolved.amount,
+                source: resolved.source,
+                coupon_allowed: resolved.coupon_allowed,
+                has_customer_price: fact.has_customer_price(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// 批量改价预览（不写库）。
+    pub async fn bulk_preview(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        mode: BulkPriceMode,
+        include_existing: bool,
+    ) -> Result<BulkChangePreview, AppError> {
+        let facts = self.repo.all_price_facts(tx, customer_id).await?;
+        build_preview(customer_id, mode, include_existing, facts)
+    }
+
+    /// 批量改价执行：只写预览中未跳过的行，覆盖式，不叠加。
+    pub async fn apply_bulk(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        mode: BulkPriceMode,
+        include_existing: bool,
+        actor_user_id: Option<UserId>,
+    ) -> Result<BulkChangeResult, AppError> {
+        let facts = self.repo.all_price_facts(tx, customer_id).await?;
+        let preview = build_preview(customer_id, mode, include_existing, facts)?;
+
+        let mut written = Vec::new();
+        for row in &preview.rows {
+            let Some(new_amount) = row.new_amount else {
+                continue;
+            };
+            self.repo
+                .upsert_customer_price(
+                    tx,
+                    customer_id,
+                    row.sku_unit_id,
+                    new_amount.cent(),
+                    // 专属价用券开关沿用该单位当前生效价格的开关，不因批量改价被悄悄打开。
+                    row.coupon_allowed,
+                    actor_user_id,
+                )
+                .await?;
+            written.push(row.clone());
+        }
+
+        Ok(BulkChangeResult { preview, written })
+    }
+
+    /// 单条设置专属价（客户详情按规格/单位维护）。
+    pub async fn set_customer_price(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        sku_unit_id: SkuUnitId,
+        amount_cent: i64,
+        coupon_allowed: bool,
+        actor_user_id: Option<UserId>,
+    ) -> Result<(), AppError> {
+        if amount_cent <= 0 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "amount_cent",
+                "专属价金额必须大于零；清空请用 DELETE",
+            )]));
+        }
+        self.repo
+            .upsert_customer_price(
+                tx,
+                customer_id,
+                sku_unit_id,
+                amount_cent,
+                coupon_allowed,
+                actor_user_id,
+            )
+            .await
+    }
+
+    pub async fn clear_customer_price(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        sku_unit_id: SkuUnitId,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .delete_customer_price(tx, customer_id, sku_unit_id)
+            .await
+    }
+
+    pub async fn customer_prices(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+    ) -> Result<Vec<CustomerPrice>, AppError> {
+        self.repo.customer_prices(tx, customer_id).await
+    }
+}
+
+impl BulkChangeRow {
+    /// 该行是否会真正写入（预览已判定跳过的行不写）。
+    #[must_use]
+    pub fn will_write(&self) -> bool {
+        !self.skipped && self.new_amount.is_some()
+    }
+}
+
+fn build_preview(
+    customer_id: CustomerId,
+    mode: BulkPriceMode,
+    include_existing: bool,
+    facts: Vec<UnitPriceFacts>,
+) -> Result<BulkChangePreview, AppError> {
+    let mut rows = Vec::with_capacity(facts.len());
+    let mut changed = 0usize;
+    let mut skipped = 0usize;
+
+    for fact in facts {
+        let level_amount = fact.level_price()?;
+        let current = fact.resolve()?;
+        let has_customer = fact.has_customer_price();
+
+        let (new_amount, new_source, skip_reason) = if has_customer && !include_existing {
+            (
+                None,
+                None,
+                Some("已有专属价，默认跳过（需显式勾选覆盖）".to_owned()),
+            )
+        } else {
+            match bulk_price(level_amount, mode).map_err(AppError::Validation)? {
+                Some(amount) => (Some(amount), Some(PriceSource::Customer), None),
+                None => (None, None, Some("改价后金额非正，已跳过".to_owned())),
+            }
+        };
+
+        if skip_reason.is_some() {
+            skipped += 1;
+        } else {
+            changed += 1;
+        }
+
+        rows.push(BulkChangeRow {
+            sku_unit_id: fact.sku_unit_id,
+            sku_code: fact.sku_code.clone(),
+            unit_name: fact.unit_name.clone(),
+            current_amount: current.amount,
+            current_source: current.source,
+            has_customer_price: has_customer,
+            new_amount,
+            new_source,
+            skipped: skip_reason.is_some(),
+            skip_reason,
+            coupon_allowed: current.coupon_allowed,
+        });
+    }
+
+    Ok(BulkChangePreview {
+        customer_id,
+        mode: mode.as_str().to_owned(),
+        include_existing,
+        rows,
+        changed_count: changed,
+        skipped_count: skipped,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(
+        id: i64,
+        base: i64,
+        fixed: Option<i64>,
+        discount: i32,
+        customer: Option<i64>,
+    ) -> UnitPriceFacts {
+        UnitPriceFacts {
+            sku_unit_id: SkuUnitId::new(id),
+            sku_code: format!("S{id:06}"),
+            unit_name: "箱".to_owned(),
+            factor_to_base: 12,
+            base_price_cent: base,
+            min_order_qty: 1,
+            level_fixed_cent: fixed,
+            level_coupon_allowed: true,
+            level_discount_bps: discount,
+            customer_amount_cent: customer,
+            customer_coupon_allowed: true,
+        }
+    }
+
+    #[test]
+    fn resolve_follows_precedence_for_u20() {
+        // U20：基础 100、等级九折、指定 85、专属 82
+        let fact = facts(1, 10_000, Some(8_500), 900, Some(8_200));
+        assert_eq!(fact.resolve().unwrap().amount, Money::from_cent(8_200));
+        assert_eq!(fact.resolve().unwrap().source, PriceSource::Customer);
+
+        let no_customer = facts(1, 10_000, Some(8_500), 900, None);
+        assert_eq!(
+            no_customer.resolve().unwrap().amount,
+            Money::from_cent(8_500)
+        );
+        assert_eq!(
+            no_customer.resolve().unwrap().source,
+            PriceSource::LevelFixed
+        );
+
+        let auto = facts(1, 10_000, None, 900, None);
+        assert_eq!(auto.resolve().unwrap().amount, Money::from_cent(9_000));
+        assert_eq!(auto.resolve().unwrap().source, PriceSource::LevelDiscount);
+    }
+
+    #[test]
+    fn bulk_preview_skips_existing_customer_price_by_default() {
+        let mut existing = facts(2, 5_000, None, 1000, Some(4_000));
+        existing.unit_name = "瓶".to_owned();
+        let preview = build_preview(
+            CustomerId::new(9),
+            BulkPriceMode::Discount { discount_bps: 900 },
+            false,
+            vec![facts(1, 5_000, None, 1000, None), existing],
+        )
+        .unwrap();
+
+        assert_eq!(preview.changed_count, 1);
+        assert_eq!(preview.skipped_count, 1);
+        let skipped = preview.rows.iter().find(|row| row.skipped).unwrap();
+        assert_eq!(skipped.sku_unit_id, SkuUnitId::new(2));
+        assert!(skipped.has_customer_price);
+        assert_eq!(skipped.current_amount, Money::from_cent(4_000));
+        assert!(skipped.new_amount.is_none());
+
+        let changed = preview.rows.iter().find(|row| !row.skipped).unwrap();
+        assert_eq!(changed.current_amount, Money::from_cent(5_000));
+        assert_eq!(changed.current_source, PriceSource::LevelDiscount);
+        assert_eq!(changed.new_amount, Some(Money::from_cent(4_500)));
+        assert_eq!(changed.new_source, Some(PriceSource::Customer));
+    }
+
+    #[test]
+    fn bulk_preview_uses_level_price_not_customer_price_as_base() {
+        // 已有专属价 40 元、等级价 50 元：显式覆盖时 9 折按 50×0.9=45，而不是 40×0.9=36。
+        let preview = build_preview(
+            CustomerId::new(9),
+            BulkPriceMode::Discount { discount_bps: 900 },
+            true,
+            vec![facts(1, 5_000, None, 1000, Some(4_000))],
+        )
+        .unwrap();
+        assert_eq!(preview.rows[0].current_amount, Money::from_cent(4_000));
+        assert_eq!(preview.rows[0].new_amount, Some(Money::from_cent(4_500)));
+    }
+
+    #[test]
+    fn bulk_decrease_below_zero_is_skipped() {
+        let preview = build_preview(
+            CustomerId::new(9),
+            BulkPriceMode::Decrease { amount_cent: 600 },
+            false,
+            vec![facts(1, 500, None, 1000, None)],
+        )
+        .unwrap();
+        assert!(preview.rows[0].skipped);
+        assert!(preview.rows[0].new_amount.is_none());
+        assert_eq!(preview.changed_count, 0);
+    }
+}

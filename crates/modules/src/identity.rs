@@ -194,6 +194,25 @@ pub struct DataScope {
 }
 
 impl DataScope {
+    /// 仓库维度的可见集合：`None` = 全部仓库；`Some(vec)` = 受限集合（可能为空，调用方必须 fail-closed）。
+    #[must_use]
+    pub fn visible_warehouses(&self) -> Option<&[i64]> {
+        if self.all_warehouses {
+            None
+        } else {
+            Some(&self.warehouse_ids)
+        }
+    }
+
+    /// 客户类业务行的归属过滤：`own` 收敛为本人，`all` 不限。
+    #[must_use]
+    pub const fn customer_owner_filter(&self, viewer: IdentityId) -> Option<IdentityId> {
+        match self.customer_scope {
+            CustomerScope::Own => Some(viewer),
+            CustomerScope::All => None,
+        }
+    }
+
     /// 拒绝全权的空范围：无仓库、无客户、近 1 月——用于「新建权限组未配置」的默认值。
     #[must_use]
     pub fn deny_all() -> Self {
@@ -219,6 +238,15 @@ pub const PERMISSION_CODES: &[&str] = &[
     "cost.view",
     "admin.identity",
     "admin.permission",
+    // M1：客户、定价、目录与期初导入各自独立授权项（PRD §3.2 / §5.3 / §13.1）。
+    "customer.view",
+    "customer.approve",
+    "customer.edit",
+    "price.view",
+    "price.edit",
+    "catalog.edit",
+    "import.execute",
+    "sales.edit",
 ];
 
 /// 权限组（角色）。
@@ -279,7 +307,7 @@ impl PermissionGroupView {
             return Err(AccessDenied::ExportNotGranted);
         }
 
-        if let Some(warehouse_id) = target.warehouse_id {
+        if let WarehouseTarget::One(warehouse_id) = target.warehouse {
             let allowed =
                 self.data.all_warehouses || self.data.warehouse_ids.contains(&warehouse_id.get());
             if !allowed {
@@ -287,7 +315,7 @@ impl PermissionGroupView {
             }
         }
 
-        if let Some(salesperson_id) = target.salesperson_id {
+        if let SalespersonTarget::Specific(salesperson_id) = target.salesperson {
             let allowed = match self.data.salesperson_scope {
                 SalespersonScope::All => true,
                 // 指定关系在 M1 建模；M0 只有「指向本人」可放行。
@@ -298,7 +326,7 @@ impl PermissionGroupView {
             }
         }
 
-        if let Some(owner_id) = target.customer_owner_id {
+        if let CustomerOwnerTarget::Specific(owner_id) = target.customer_owner {
             let allowed = match self.data.customer_scope {
                 CustomerScope::All => true,
                 CustomerScope::Own => owner_id == viewer,
@@ -308,13 +336,21 @@ impl PermissionGroupView {
             }
         }
 
-        if let (Some(limit), Some(months_back)) = (self.data.months_limit, target.months_back) {
-            if months_back > limit {
+        match (self.data.months_limit, target.months_back) {
+            (Some(limit), MonthsBack::Months(months_back)) if months_back > limit => {
                 return Err(AccessDenied::TimeRangeOutOfScope {
                     limit_months: limit,
                     requested_months: months_back,
                 });
             }
+            // 「显式不限」不能绕过月份上限：有上限时必须给出具体月份。
+            (Some(limit), MonthsBack::Unbounded) => {
+                return Err(AccessDenied::TimeRangeOutOfScope {
+                    limit_months: limit,
+                    requested_months: i32::MAX,
+                });
+            }
+            _ => {}
         }
 
         Ok(AccessGrant {
@@ -347,14 +383,124 @@ impl AccessEntry {
     }
 }
 
-/// 被访问对象携带的范围属性。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 仓库维度：必须显式声明「全部」或「指定仓库」，没有隐式默认（安全复核 M1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarehouseTarget {
+    /// 显式声明不受仓库范围限制（仅限管理类操作或已按范围过滤的查询）。
+    All,
+    One(b2b_core::WarehouseId),
+}
+
+/// 业务员维度：必须显式声明「不限」或「指定业务员」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SalespersonTarget {
+    Any,
+    Specific(IdentityId),
+}
+
+/// 客户归属维度：必须显式声明「不限」或「指定归属业务员」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomerOwnerTarget {
+    Any,
+    Specific(IdentityId),
+}
+
+/// 时间范围：必须显式声明「不适用 / 不限 / 最近 N 个月」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonthsBack {
+    /// 该操作不读取业务行（如权限组维护），时间维度不适用。
+    NotApplicable,
+    /// 显式不限时间；若权限组配置了 `months_limit` 则拒绝（不能借「不限」绕过）。
+    Unbounded,
+    Months(i32),
+}
+
+/// 数据范围判定目标。
+///
+/// **没有 `Default`**：调用方必须显式选择维度，缺参数不能退化成「跳过校验」（安全复核 M1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccessTarget {
-    pub warehouse_id: Option<b2b_core::WarehouseId>,
-    pub salesperson_id: Option<IdentityId>,
-    pub customer_owner_id: Option<IdentityId>,
-    /// 查询/导出覆盖的月份数（用于时间范围维度）。
-    pub months_back: Option<i32>,
+    pub warehouse: WarehouseTarget,
+    pub salesperson: SalespersonTarget,
+    pub customer_owner: CustomerOwnerTarget,
+    pub months_back: MonthsBack,
+}
+
+impl AccessTarget {
+    /// 管理类操作（不读取订单/客户业务行）：三个数据维度都显式声明不受限，时间维度不适用。
+    ///
+    /// 该构造函数是唯一「全放行」组合，只允许用于权限组、字典维护这类不触碰业务数据的入口；
+    /// 需要按客户/仓库读取数据时必须用下面的专用构造函数。
+    #[must_use]
+    pub const fn administrative() -> Self {
+        Self {
+            warehouse: WarehouseTarget::All,
+            salesperson: SalespersonTarget::Any,
+            customer_owner: CustomerOwnerTarget::Any,
+            months_back: MonthsBack::NotApplicable,
+        }
+    }
+
+    /// 业务行入口：只判定授权项，具体范围由用例层按 `DataScope` 逐行过滤。
+    ///
+    /// 与 [`Self::administrative`] 的区别是**义务**：使用本构造的入口必须在同一请求内
+    /// 按 `DataScope` 过滤返回行，范围为空时 fail-closed（架构测试与「受限范围组」
+    /// 用例共同守住）。管理类入口（身份停用、权限组维护）才用 `administrative()`；
+    /// 业务路由文件里不允许出现后者（安全复核：M2 订单列表重演）。
+    #[must_use]
+    pub const fn scoped_rows() -> Self {
+        Self {
+            warehouse: WarehouseTarget::All,
+            salesperson: SalespersonTarget::Any,
+            customer_owner: CustomerOwnerTarget::Any,
+            months_back: MonthsBack::NotApplicable,
+        }
+    }
+
+    /// 指定仓库。
+    #[must_use]
+    pub const fn for_warehouse(warehouse_id: b2b_core::WarehouseId) -> Self {
+        Self {
+            warehouse: WarehouseTarget::One(warehouse_id),
+            ..Self::administrative()
+        }
+    }
+
+    /// 指定业务员。
+    #[must_use]
+    pub const fn for_salesperson(salesperson_id: IdentityId) -> Self {
+        Self {
+            salesperson: SalespersonTarget::Specific(salesperson_id),
+            ..Self::administrative()
+        }
+    }
+
+    /// 指定客户归属。
+    #[must_use]
+    pub const fn for_customer_owner(owner_id: IdentityId) -> Self {
+        Self {
+            customer_owner: CustomerOwnerTarget::Specific(owner_id),
+            ..Self::administrative()
+        }
+    }
+
+    /// 指定时间范围（最近 N 个月）。
+    #[must_use]
+    pub const fn with_months(months: i32) -> Self {
+        Self {
+            months_back: MonthsBack::Months(months),
+            ..Self::administrative()
+        }
+    }
+
+    /// 显式不限时间（有 `months_limit` 的组会被拒绝）。
+    #[must_use]
+    pub const fn unbounded_months() -> Self {
+        Self {
+            months_back: MonthsBack::Unbounded,
+            ..Self::administrative()
+        }
+    }
 }
 
 /// 授权判定结果：放行时只额外告诉调用方「成本字段是否可见」。
@@ -510,6 +656,28 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         status: IdentityStatus,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 读取身份当前状态；身份不存在返回 `None`（区分 404 与「已是目标态」）。
+    fn identity_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>>;
+
+    /// 统计持有某授权项且状态启用的身份数（`exclude` 用于排除即将停用的目标）。
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        permission: &'a str,
+        exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 登录成功后回填 `staff_credentials.last_login_at`。
+    fn touch_last_login<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
     /// 读取身份所属权限组；无组返回 `None`。
     fn load_permission_group<'a>(
         &'a self,
@@ -538,6 +706,15 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>>;
+
+    /// 期初导入客户时按手机号确保「账号 + 客户身份」存在（C29）。
+    ///
+    /// 返回 `(user_id, identity_id, created)`；已存在则复用，不覆盖手机号以外的资料。
+    fn ensure_customer_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
 }
 
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
@@ -621,6 +798,36 @@ impl IdentityFacade {
             .await
     }
 
+    /// 读取身份当前状态；不存在返回 `None`。
+    pub async fn identity_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<IdentityStatus>, AppError> {
+        self.sessions.identity_status(tx, identity_id).await
+    }
+
+    /// 统计持有某授权项的启用身份数（排除 `exclude`）。
+    pub async fn active_permission_holder_count(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        permission: &str,
+        exclude: IdentityId,
+    ) -> Result<i64, AppError> {
+        self.sessions
+            .active_permission_holder_count(tx, permission, exclude)
+            .await
+    }
+
+    /// 登录成功后回填 `last_login_at`。
+    pub async fn touch_last_login(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<(), AppError> {
+        self.sessions.touch_last_login(tx, identity_id).await
+    }
+
     /// 读取权限组。
     pub async fn load_permission_group(
         &self,
@@ -658,6 +865,15 @@ impl IdentityFacade {
         group_id: i64,
     ) -> Result<Vec<IdentityId>, AppError> {
         self.sessions.identities_in_group(tx, group_id).await
+    }
+
+    /// 期初导入客户：按手机号确保账号与客户身份存在。
+    pub async fn ensure_customer_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<(UserId, IdentityId, bool), AppError> {
+        self.sessions.ensure_customer_identity(tx, phone).await
     }
 }
 
@@ -705,14 +921,8 @@ mod tests {
     #[test]
     fn four_entries_allow_inside_scope_and_deny_outside() {
         let viewer = IdentityId::new(7);
-        let inside = AccessTarget {
-            warehouse_id: Some(WarehouseId::new(1)),
-            ..AccessTarget::default()
-        };
-        let outside = AccessTarget {
-            warehouse_id: Some(WarehouseId::new(2)),
-            ..AccessTarget::default()
-        };
+        let inside = AccessTarget::for_warehouse(WarehouseId::new(1));
+        let outside = AccessTarget::for_warehouse(WarehouseId::new(2));
         let permitted = group(
             &["order.view", "export.execute"],
             scoped(&[1], Some(12)),
@@ -738,7 +948,7 @@ mod tests {
     #[test]
     fn export_requires_its_own_grant() {
         let viewer = IdentityId::new(7);
-        let target = AccessTarget::default();
+        let target = AccessTarget::administrative();
         let permitted = group(
             &["order.view", "export.execute"],
             scoped(&[1], Some(12)),
@@ -768,7 +978,7 @@ mod tests {
         for entry in AccessEntry::ALL {
             assert_eq!(
                 permitted
-                    .authorize(viewer, entry, "order.view", &AccessTarget::default())
+                    .authorize(viewer, entry, "order.view", &AccessTarget::administrative())
                     .unwrap_err(),
                 AccessDenied::MissingPermission("order.view".to_owned())
             );
@@ -778,7 +988,7 @@ mod tests {
     #[test]
     fn cost_field_visibility_follows_the_independent_grant() {
         let viewer = IdentityId::new(7);
-        let target = AccessTarget::default();
+        let target = AccessTarget::administrative();
 
         let no_cost = group(&["order.view"], scoped(&[], None), false);
         assert!(
@@ -820,9 +1030,9 @@ mod tests {
                 AccessEntry::List,
                 "order.view",
                 &AccessTarget {
-                    salesperson_id: Some(viewer),
-                    customer_owner_id: Some(viewer),
-                    ..AccessTarget::default()
+                    salesperson: SalespersonTarget::Specific(viewer),
+                    customer_owner: CustomerOwnerTarget::Specific(viewer),
+                    ..AccessTarget::administrative()
                 }
             )
             .is_ok()
@@ -833,8 +1043,8 @@ mod tests {
                 AccessEntry::List,
                 "order.view",
                 &AccessTarget {
-                    salesperson_id: Some(someone_else),
-                    ..AccessTarget::default()
+                    salesperson: SalespersonTarget::Specific(someone_else),
+                    ..AccessTarget::administrative()
                 }
             )
             .unwrap_err(),
@@ -846,8 +1056,8 @@ mod tests {
                 AccessEntry::Detail,
                 "order.view",
                 &AccessTarget {
-                    customer_owner_id: Some(someone_else),
-                    ..AccessTarget::default()
+                    customer_owner: CustomerOwnerTarget::Specific(someone_else),
+                    ..AccessTarget::administrative()
                 }
             )
             .unwrap_err(),
@@ -864,8 +1074,8 @@ mod tests {
             false,
         );
         let target = AccessTarget {
-            months_back: Some(13),
-            ..AccessTarget::default()
+            months_back: MonthsBack::Months(13),
+            ..AccessTarget::administrative()
         };
 
         for entry in AccessEntry::ALL {
@@ -889,6 +1099,40 @@ mod tests {
                     .is_ok()
             );
         }
+    }
+
+    #[test]
+    fn unbounded_months_cannot_bypass_limit() {
+        let viewer = IdentityId::new(7);
+        let limited = group(&["order.view"], scoped(&[], Some(12)), false);
+
+        assert_eq!(
+            limited
+                .authorize(
+                    viewer,
+                    AccessEntry::List,
+                    "order.view",
+                    &AccessTarget::unbounded_months()
+                )
+                .unwrap_err(),
+            AccessDenied::TimeRangeOutOfScope {
+                limit_months: 12,
+                requested_months: i32::MAX,
+            },
+            "「显式不限时间」不能绕过月份的硬上限"
+        );
+
+        // 明确给出 12 个月内则放行。
+        assert!(
+            limited
+                .authorize(
+                    viewer,
+                    AccessEntry::List,
+                    "order.view",
+                    &AccessTarget::with_months(12)
+                )
+                .is_ok()
+        );
     }
 
     #[test]

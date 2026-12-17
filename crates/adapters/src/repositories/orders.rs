@@ -49,4 +49,28 @@ impl OrderRepository for PgOrders {
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move { Err(AppError::NotImplemented("trade::cancel_order")) })
     }
+
+    fn count_historical_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        sku_code: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let count: i64 = sqlx::query_scalar(
+                r#"
+                SELECT count(DISTINCT o.id)
+                  FROM orders o
+                  JOIN order_items oi ON oi.order_id = o.id
+                  JOIN skus s ON s.id = oi.sku_id
+                 WHERE s.code = $1
+                "#,
+            )
+            .bind(sku_code)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(count)
+        })
+    }
 }

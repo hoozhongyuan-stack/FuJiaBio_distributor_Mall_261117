@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 0002 行为断言（PG 18 / 17 均通过）
 --
--- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0002_assert.sql
+-- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0002_session_assert.sql
 -- 判定：看退出码。全部通过打印 ALL 0002 ASSERTIONS PASSED；失败退出码非 0。
 -- 口径：只比对 SQLSTATE 或布尔事实，不匹配错误文案（locale 不同会失效）。
 --

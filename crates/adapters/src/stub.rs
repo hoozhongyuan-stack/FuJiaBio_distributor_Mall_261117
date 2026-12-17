@@ -3,16 +3,26 @@
 //! 只返回 `NOT_IMPLEMENTED`，不伪造成功——避免出现「看起来能下单、实际没落库」的假象。
 
 use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
-use b2b_core::{AppError, DocumentNo, IdentityId, OrderId, OutboxEventId, SessionId, WarehouseId};
+use b2b_core::{
+    AppError, CustomerId, CustomerLevelId, DocumentNo, IdentityId, OrderId, OutboxEventId,
+    SessionId, SkuUnitId, UserId, WarehouseId,
+};
 use chrono::NaiveDate;
 use serde_json::Value;
 
 use b2b_modules::{
-    AuditEntry, AuditRepository, DocumentSequenceRepository, IdempotencyOutcome,
-    IdempotencyRepository, IdentityStatus, NewOutboxEvent, NewSession, OrderRepository,
-    OutboxEvent, OutboxRepository, PermissionGroupView, RateLimitOutcome, RateLimitRepository,
-    ReservationLine, ReservationRepository, SessionRepository, SessionView, StaffLogin,
-    SubmitOrderInput,
+    AddressInput, AuditEntry, AuditRepository, CartRepository, CartSnapshot, CatalogRepository,
+    CategoryNode, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
+    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
+    DocumentSequenceRepository, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
+    IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind, ImportRepository,
+    ImportRowView, InviteResolution, NewOutboxEvent, NewSession, OpeningBalanceInput,
+    OpeningStockLine, OpeningStockRepository, OrderRepository, OutboxEvent, OutboxRepository,
+    OwnershipChange, PaymentMethodSet, PermissionGroupView, PricingRepository, ProductFilter,
+    ProductInput, ProductStatus, ProductView, RateLimitOutcome, RateLimitRepository,
+    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
+    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
+    VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -131,6 +141,23 @@ impl RateLimitRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<RateLimitOutcome, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::hit_rate_limit")) })
     }
+
+    fn peek_fixed_window<'a>(
+        &'a self,
+        _subject: &'a str,
+        _action: &'a str,
+        _window_seconds: u64,
+    ) -> BoxFuture<'a, Result<Option<RateLimitOutcome>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::peek_rate_limit")) })
+    }
+
+    fn clear_window<'a>(
+        &'a self,
+        _subject: &'a str,
+        _action: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::clear_rate_limit")) })
+    }
 }
 
 impl OrderRepository for StubRepositories {
@@ -158,6 +185,14 @@ impl OrderRepository for StubRepositories {
         _reason: &'a str,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::cancel_order")) })
+    }
+
+    fn count_historical_orders<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_code: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
     }
 }
 
@@ -247,6 +282,35 @@ impl SessionRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("identity::set_identity_status")) })
     }
 
+    fn identity_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::identity_status")) })
+    }
+
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _permission: &'a str,
+        _exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::active_permission_holder_count",
+            ))
+        })
+    }
+
+    fn touch_last_login<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::touch_last_login")) })
+    }
+
     fn load_permission_group<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -283,6 +347,18 @@ impl SessionRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("identity::identities_in_group")) })
     }
+
+    fn ensure_customer_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::ensure_customer_identity",
+            ))
+        })
+    }
 }
 
 impl StubRepositories {
@@ -290,5 +366,499 @@ impl StubRepositories {
     #[must_use]
     pub fn shared() -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self)
+    }
+}
+
+impl OpeningStockRepository for StubRepositories {
+    fn post_opening_stock<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _line: &'a OpeningStockLine,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::post_opening_stock")) })
+    }
+
+    fn balances_for_sku<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_code: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<StockBalanceView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::stock_balances")) })
+    }
+
+    fn movements_for_sku<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_code: &'a str,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<StockMovementView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::stock_movements")) })
+    }
+
+    fn available_for_skus<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_ids: &'a [b2b_core::SkuId],
+    ) -> BoxFuture<'a, Result<Vec<(b2b_core::SkuId, i64)>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::available_stock")) })
+    }
+
+    fn warehouse_by_code<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<WarehouseId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::warehouse_by_code")) })
+    }
+}
+
+impl CustomerRepository for StubRepositories {
+    fn shop_payment_methods<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<PaymentMethodSet, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::shop_payment_methods")) })
+    }
+
+    fn find_by_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<CustomerProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_by_identity")) })
+    }
+
+    fn find_by_id<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Option<CustomerProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_by_id")) })
+    }
+
+    fn find_by_phone<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CustomerProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_by_phone")) })
+    }
+
+    fn submit_application<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+        _input: &'a CustomerApplicationInput,
+    ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::submit_application")) })
+    }
+
+    fn review<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _decision: &'a ReviewDecision,
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::review")) })
+    }
+
+    fn list<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a CustomerFilter,
+    ) -> BoxFuture<'a, Result<(Vec<CustomerProfile>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::list")) })
+    }
+
+    fn replace_payment_methods<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_ids: &'a [CustomerId],
+        _payment: PaymentMethodSet,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::replace_payment_methods",
+            ))
+        })
+    }
+
+    fn transfer<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _expected_owner: Option<IdentityId>,
+        _to_salesperson_id: IdentityId,
+        _reason: &'a str,
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::transfer")) })
+    }
+
+    fn ownership_changes<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<OwnershipChange>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::ownership_changes")) })
+    }
+
+    fn levels<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _active_only: bool,
+    ) -> BoxFuture<'a, Result<Vec<CustomerLevel>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::levels")) })
+    }
+
+    fn upsert_level<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _level_id: Option<CustomerLevelId>,
+        _input: &'a CustomerLevelInput,
+    ) -> BoxFuture<'a, Result<CustomerLevel, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::upsert_level")) })
+    }
+
+    fn addresses<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<CustomerAddress>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::addresses")) })
+    }
+
+    fn save_address<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _address_id: Option<i64>,
+        _input: &'a AddressInput,
+    ) -> BoxFuture<'a, Result<CustomerAddress, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::save_address")) })
+    }
+
+    fn delete_address<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _address_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::delete_address")) })
+    }
+
+    fn set_default_address<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _address_id: i64,
+    ) -> BoxFuture<'a, Result<CustomerAddress, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::set_default_address")) })
+    }
+
+    fn create_invite<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: IdentityId,
+        _share_target: &'a str,
+        _share_ref: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SalespersonInvite, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::create_invite")) })
+    }
+
+    fn resolve_invite<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _token: &'a str,
+        _user_id: Option<UserId>,
+        _customer_id: Option<CustomerId>,
+    ) -> BoxFuture<'a, Result<InviteResolution, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::resolve_invite")) })
+    }
+
+    fn add_visit<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a VisitInput,
+    ) -> BoxFuture<'a, Result<VisitRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::add_visit")) })
+    }
+
+    fn visits<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: Option<CustomerId>,
+        _salesperson_id: Option<IdentityId>,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<VisitRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::visits")) })
+    }
+
+    fn add_follow_up<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a FollowUpInput,
+    ) -> BoxFuture<'a, Result<FollowUpRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::add_follow_up")) })
+    }
+
+    fn follow_ups<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: Option<CustomerId>,
+        _salesperson_id: Option<IdentityId>,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<FollowUpRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::follow_ups")) })
+    }
+
+    fn count_customers_by_group<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_name: &'a str,
+        _owner: Option<b2b_core::IdentityId>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::count_customers_by_group",
+            ))
+        })
+    }
+
+    fn upsert_opening_balance<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a OpeningBalanceInput,
+        _import_batch_id: Option<i64>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::upsert_opening_balance")) })
+    }
+
+    fn find_level_by_name<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CustomerLevelId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_level_by_name")) })
+    }
+
+    fn upsert_imported_customer<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+        _company_name: &'a str,
+        _contact_name: &'a str,
+        _phone: &'a str,
+        _group_name: &'a str,
+        _level_id: Option<CustomerLevelId>,
+        _payment: PaymentMethodSet,
+    ) -> BoxFuture<'a, Result<CustomerId, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::upsert_imported_customer",
+            ))
+        })
+    }
+}
+
+impl CatalogRepository for StubRepositories {
+    fn categories<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _include_hidden: bool,
+    ) -> BoxFuture<'a, Result<Vec<CategoryNode>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::categories")) })
+    }
+
+    fn products<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a ProductFilter,
+    ) -> BoxFuture<'a, Result<(Vec<ProductView>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::products")) })
+    }
+
+    fn product<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _product_id: b2b_core::ProductId,
+    ) -> BoxFuture<'a, Result<Option<ProductView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::product")) })
+    }
+
+    fn create_category<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+        _parent_id: Option<b2b_core::CategoryId>,
+        _icon_key: Option<&'a str>,
+        _sort_no: i32,
+    ) -> BoxFuture<'a, Result<CategoryNode, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::create_category")) })
+    }
+
+    fn create_product<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a ProductInput,
+    ) -> BoxFuture<'a, Result<ProductView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::create_product")) })
+    }
+
+    fn set_product_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _product_id: b2b_core::ProductId,
+        _status: ProductStatus,
+    ) -> BoxFuture<'a, Result<ProductView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::set_product_status")) })
+    }
+
+    fn set_level_price<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_unit_id: SkuUnitId,
+        _level_id: CustomerLevelId,
+        _amount_cent: Option<i64>,
+        _coupon_allowed: bool,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::set_level_price")) })
+    }
+
+    fn find_sku_unit<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_code: &'a str,
+        _unit_name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::SkuUnitRef>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::find_sku_unit")) })
+    }
+
+    fn find_category_by_name<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _parent_id: Option<b2b_core::CategoryId>,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_core::CategoryId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::find_category_by_name")) })
+    }
+
+    fn find_product_by_code<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_core::ProductId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::find_product_by_code")) })
+    }
+}
+
+impl PricingRepository for StubRepositories {
+    fn price_facts<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _sku_unit_ids: &'a [SkuUnitId],
+    ) -> BoxFuture<'a, Result<Vec<UnitPriceFacts>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("pricing::price_facts")) })
+    }
+
+    fn all_price_facts<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<UnitPriceFacts>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("pricing::all_price_facts")) })
+    }
+
+    fn upsert_customer_price<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _sku_unit_id: SkuUnitId,
+        _amount_cent: i64,
+        _coupon_allowed: bool,
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("pricing::upsert_customer_price")) })
+    }
+
+    fn delete_customer_price<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _sku_unit_id: SkuUnitId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("pricing::delete_customer_price")) })
+    }
+
+    fn customer_prices<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::CustomerPrice>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("pricing::customer_prices")) })
+    }
+}
+
+impl CartRepository for StubRepositories {
+    fn load<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _owner_user_id: UserId,
+        _acting_customer_id: Option<CustomerId>,
+    ) -> BoxFuture<'a, Result<CartSnapshot, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("cart::load")) })
+    }
+}
+
+impl ImportRepository for StubRepositories {
+    fn create_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_no: &'a str,
+        _kind: ImportKind,
+        _rows: &'a [Value],
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<(i64, Vec<i64>), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("import::create_batch")) })
+    }
+
+    fn mark_row<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _row_id: i64,
+        _ok: bool,
+        _reason: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("import::mark_row")) })
+    }
+
+    fn complete_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_id: i64,
+        _succeeded: bool,
+        _success_rows: i32,
+        _failed_rows: i32,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("import::complete_batch")) })
+    }
+
+    fn find_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ImportBatchView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("import::find_batch")) })
+    }
+
+    fn rows<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_id: i64,
+        _only_failed: bool,
+    ) -> BoxFuture<'a, Result<Vec<ImportRowView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("import::rows")) })
     }
 }

@@ -9,12 +9,54 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, FieldError};
 use b2b_modules::{
-    AuditEntry, IdentityFacade, NewOutboxEvent, PERMISSION_CODES, PermissionGroupView,
+    AuditEntry, AuditResult, IdentityFacade, NewOutboxEvent, PERMISSION_CODES, PermissionGroupView,
     PlatformFacade,
 };
 use serde_json::json;
 
 use crate::actor::AuditActor;
+
+/// 敏感授权项：即使满足「子集」也必须额外留痕，且禁止通过改自己所在组获得（H1）。
+pub const SENSITIVE_PERMISSIONS: &[&str] = &[
+    "admin.identity",
+    "admin.permission",
+    "cost.view",
+    "export.execute",
+];
+
+/// 委派校验失败原因（对外的统一错误码仍是 403）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegationError {
+    /// 不允许修改自己所在的权限组（避免自我提权/自我降权）。
+    OwnGroup,
+    /// 请求授予的授权项超出操作者当前有效授权。
+    Missing(Vec<String>),
+}
+
+/// 子集校验：授予集合必须 ⊆ 操作者当前有效授权，且不得修改自己所在组（H1）。
+///
+/// 单独抽成纯函数，便于在没有数据库的单测里覆盖提权路径。
+pub fn ensure_delegatable(
+    actor_group_id: Option<i64>,
+    target_group_id: i64,
+    requested: &[String],
+    actor_permissions: &[String],
+) -> Result<(), DelegationError> {
+    if actor_group_id == Some(target_group_id) {
+        return Err(DelegationError::OwnGroup);
+    }
+
+    let missing: Vec<String> = requested
+        .iter()
+        .filter(|code| !actor_permissions.contains(code))
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(DelegationError::Missing(missing))
+    }
+}
 
 /// 授权变更用例。
 #[derive(Clone)]
@@ -48,14 +90,32 @@ impl UpdatePermissionsWorkflow {
     }
 
     /// 执行授权变更。
+    #[allow(clippy::too_many_arguments)]
     pub async fn execute(
         &self,
         group_id: i64,
         permissions: Vec<String>,
+        actor_permissions: &[String],
+        actor_group_id: Option<i64>,
         actor: &AuditActor,
         request_id: Option<&str>,
     ) -> Result<UpdatePermissionsOutcome, AppError> {
         let permissions = normalize_permissions(permissions)?;
+
+        // H1：先做委派校验；拒绝也要留审计（提权尝试必须可追溯）。
+        if let Err(denied) =
+            ensure_delegatable(actor_group_id, group_id, &permissions, actor_permissions)
+        {
+            self.audit_denied(group_id, &permissions, &denied, actor, request_id)
+                .await?;
+            tracing::warn!(
+                target_group = group_id,
+                actor_group = ?actor_group_id,
+                reason = ?denied,
+                "拒绝授权变更：超出操作者可委派范围"
+            );
+            return Err(AppError::Forbidden);
+        }
 
         let mut tx = self.uow.begin().await?;
         let result = self
@@ -70,6 +130,53 @@ impl UpdatePermissionsWorkflow {
             Err(err) => {
                 if let Err(rollback_err) = tx.rollback().await {
                     tracing::warn!(error = %rollback_err, "授权变更失败后回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 拒绝提权的审计：独立事务提交，保证「拒绝」也一定留痕。
+    async fn audit_denied(
+        &self,
+        group_id: i64,
+        requested: &[String],
+        denied: &DelegationError,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let mut tx = self.uow.begin().await?;
+        let mut audit = AuditEntry::ok(
+            "permission.change.denied",
+            "permission_group",
+            Some(group_id),
+        );
+        audit.result = AuditResult::Failed;
+        audit.actor_user_id = actor.user_id;
+        audit.actor_identity = actor.identity.clone();
+        audit.after_data = Some(json!({
+            "requested_permissions": requested,
+            "sensitive_permissions": requested
+                .iter()
+                .filter(|code| SENSITIVE_PERMISSIONS.contains(&code.as_str()))
+                .collect::<Vec<_>>(),
+            "reason": match denied {
+                DelegationError::OwnGroup => "不允许修改自己所在的权限组".to_owned(),
+                DelegationError::Missing(missing) => {
+                    format!("超出操作者当前有效授权：{}", missing.join(", "))
+                }
+            },
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        let result = self.platform.append_audit(&mut *tx, &audit).await;
+        match result {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(())
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "提权拒绝审计回滚也失败");
                 }
                 Err(err)
             }
@@ -211,5 +318,72 @@ mod tests {
         .unwrap();
 
         assert_eq!(normalized, vec!["export.execute", "order.view"]);
+    }
+
+    #[test]
+    fn cannot_modify_own_group() {
+        let actor = vec!["admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(7), 7, &["order.view".to_owned()], &actor),
+            Err(DelegationError::OwnGroup)
+        );
+    }
+
+    #[test]
+    fn cannot_grant_permissions_outside_actor_scope() {
+        let actor = vec!["admin.permission".to_owned(), "order.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(
+                Some(1),
+                2,
+                &["order.view".to_owned(), "cost.view".to_owned()],
+                &actor
+            ),
+            Err(DelegationError::Missing(vec!["cost.view".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn sensitive_permissions_are_known_and_blocked_when_not_held() {
+        for code in SENSITIVE_PERMISSIONS {
+            assert!(
+                PERMISSION_CODES.contains(code),
+                "敏感授权项必须在已知授权项集合内：{code}"
+            );
+        }
+        for sensitive in SENSITIVE_PERMISSIONS {
+            if *sensitive == "admin.permission" {
+                // 授予方本身持有 admin.permission 才可能走到委派；持有即可转授（仍需留痕）。
+                assert!(
+                    ensure_delegatable(
+                        Some(1),
+                        2,
+                        &["admin.permission".to_owned()],
+                        &["admin.permission".to_owned()]
+                    )
+                    .is_ok()
+                );
+                continue;
+            }
+            assert!(
+                ensure_delegatable(
+                    Some(1),
+                    2,
+                    &[(*sensitive).to_owned()],
+                    &["admin.permission".to_owned()]
+                )
+                .is_err(),
+                "未持有的敏感授权项不得授予：{sensitive}"
+            );
+        }
+    }
+
+    #[test]
+    fn subset_delegation_is_allowed() {
+        let actor = vec!["admin.permission".to_owned(), "order.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["order.view".to_owned()], &actor),
+            Ok(())
+        );
     }
 }
