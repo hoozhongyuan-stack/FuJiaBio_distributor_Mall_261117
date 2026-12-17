@@ -172,7 +172,10 @@ paths:
           schema: { type: integer, format: int64 }
       responses:
         '200':
-          description: 已停用；`changed=false` 表示此前已是停用状态（幂等，不重复审计）
+          description: |
+            已停用；`changed=false` 表示此前已是停用状态（幂等，不重复审计）。
+            不允许停用自己（403 `FORBIDDEN`）；停用最后一个持有 `admin.identity` 的启用身份
+            返回 409 `LAST_ADMIN`。停用成功会写 `identity.disable` 审计（含真实前后状态）。
           content:
             application/json:
               schema:
@@ -184,7 +187,19 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: 缺少 `admin.identity` 授权项（`FORBIDDEN`）
+          description: 缺少 `admin.identity` 授权项，或试图停用自己（`FORBIDDEN`，拒绝会落 `access.denied` / `identity.disable.denied` 审计）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 目标身份不存在（`NOT_FOUND`）；与「已是停用态」的 200 幂等结果区分
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 目标是最后一个启用中的 `admin.identity` 持有人（`LAST_ADMIN`）
           content:
             application/json:
               schema:
@@ -2670,8 +2685,10 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      schema: { type: string, minLength: 8, maxLength: 64 }
-      description: 同键同参返回首次响应；同键不同参返回 409 `IDEMPOTENCY_KEY_REUSED`
+      schema: { type: string, minLength: 8, maxLength: 64, pattern: '^[A-Za-z0-9._:-]+$' }
+      description: |
+        同键同参返回首次响应；同键不同参返回 409 `IDEMPOTENCY_KEY_REUSED`。
+        只允许字母、数字与 `- _ . :`；长度或字符集不合规直接 422 `VALIDATION_FAILED`（`field=Idempotency-Key`）。
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -2754,6 +2771,7 @@ components:
             - VALIDATION_FAILED
             - STATE_CONFLICT
             - IDEMPOTENCY_KEY_REUSED
+            - LAST_ADMIN
             - QUOTE_CHANGED
             - QUOTE_EXPIRED
             - STOCK_INSUFFICIENT
@@ -2774,7 +2792,9 @@ components:
           description: 面向用户的中文提示；不得包含凭据或内部堆栈
         request_id:
           type: string
-          description: 可回查的请求编号（§14 可追溯）
+          description: |
+            可回查的请求编号（§14 可追溯）。只有部署显式声明网关注入可信 `X-Request-Id`
+            时才沿用入站值（8–64 位，`[A-Za-z0-9._:-]`）；否则由服务端生成并回填响应头。
         current_status:
           type: [string, 'null']
           description: 仅 STATE_CONFLICT 返回

@@ -282,6 +282,35 @@ impl SessionRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("identity::set_identity_status")) })
     }
 
+    fn identity_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::identity_status")) })
+    }
+
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _permission: &'a str,
+        _exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::active_permission_holder_count",
+            ))
+        })
+    }
+
+    fn touch_last_login<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::touch_last_login")) })
+    }
+
     fn load_permission_group<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

@@ -3,6 +3,7 @@
 //! 一个 workflow 对应一个跨模块用例，只做三件事：固定调用顺序、划定事务边界、把模块错误
 //! 转成对外错误。禁止在此层出现 SQL、表名与库存字段的直接读写（见 `AGENTS.md`）。
 
+pub mod access_denied;
 pub mod actor;
 pub mod catalog_admin;
 pub mod catalog_view;
@@ -23,6 +24,7 @@ pub mod update_permissions;
 pub mod viewer;
 pub mod visit_followup;
 
+pub use access_denied::AccessDeniedWorkflow;
 pub use actor::AuditActor;
 pub use catalog_admin::CatalogAdminWorkflow;
 pub use catalog_view::{
@@ -31,7 +33,9 @@ pub use catalog_view::{
 };
 pub use customer_admin::{ApplicationOutcome, CustomerAdminWorkflow};
 pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
-pub use disable_identity::{DisableIdentityOutcome, DisableIdentityWorkflow};
+pub use disable_identity::{
+    DisableIdentityOutcome, DisableIdentityWorkflow, DisableRejection, ensure_disable_allowed,
+};
 pub use inventory_report::{InventoryReportWorkflow, StockReport};
 pub use issue_document_no::{
     DOCUMENT_ISSUE_SCOPE, DocumentNoIssued, IssueDocumentNoRequest, IssueDocumentNoWorkflow,

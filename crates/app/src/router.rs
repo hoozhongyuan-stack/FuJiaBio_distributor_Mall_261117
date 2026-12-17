@@ -13,7 +13,6 @@ use axum::http::HeaderName;
 use axum::middleware::Next;
 use axum::routing::{delete, get, post, put};
 use b2b_core::AppError;
-use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
@@ -26,8 +25,9 @@ pub const API_PREFIX: &str = "/api/v1";
 
 /// 构造完整路由。
 pub fn build_router(state: AppState) -> Router {
-    let request_id_header = HeaderName::from_static(request_id::HEADER);
-    let correlate = request_id_header.clone();
+    let correlate = HeaderName::from_static(request_id::HEADER);
+    // L1：默认不采信客户端编号；只有显式声明「网关注入可信」时才沿用入站值。
+    let trust_inbound = state.trust_gateway_request_id;
 
     let api = Router::new()
         .route("/auth/staff/login", post(auth::staff_login))
@@ -160,11 +160,9 @@ pub fn build_router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(
             move |request: Request, next: Next| {
                 let header = correlate.clone();
-                async move { request_id::attach_with(header, request, next).await }
+                async move { request_id::attach_with(header, trust_inbound, request, next).await }
             },
         ))
-        .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
-        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
         .with_state(state)
 }
 

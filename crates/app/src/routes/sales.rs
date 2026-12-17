@@ -71,7 +71,7 @@ pub async fn create_invite(
     AuthedSession(view): AuthedSession,
     Json(body): Json<InviteBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&view, "sales.edit")?;
+    require_permission(&state, &view, "sales.edit").await?;
     let salesperson_id = require_salesperson(&view)?;
     let invite = state
         .customer_admin_workflow()
@@ -123,7 +123,7 @@ pub async fn create_visit(
     AuthedSession(view): AuthedSession,
     Json(body): Json<VisitBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&view, "sales.edit")?;
+    require_permission(&state, &view, "sales.edit").await?;
     let salesperson_id = require_salesperson(&view)?;
 
     if body.source != "camera" {
@@ -167,7 +167,7 @@ pub async fn list_visits(
     AuthedSession(view): AuthedSession,
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&view, "sales.edit")?;
+    require_permission(&state, &view, "sales.edit").await?;
     let salesperson_id = scope_salesperson(&view, query.salesperson_id);
     let visits = state
         .visit_workflow()
@@ -198,7 +198,7 @@ pub async fn create_follow_up(
     AuthedSession(view): AuthedSession,
     Json(body): Json<FollowUpBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&view, "sales.edit")?;
+    require_permission(&state, &view, "sales.edit").await?;
     let salesperson_id = require_salesperson(&view)?;
     let record = state
         .visit_workflow()
@@ -223,7 +223,7 @@ pub async fn list_follow_ups(
     AuthedSession(view): AuthedSession,
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&view, "sales.edit")?;
+    require_permission(&state, &view, "sales.edit").await?;
     let salesperson_id = scope_salesperson(&view, query.salesperson_id);
     let records = state
         .visit_workflow()

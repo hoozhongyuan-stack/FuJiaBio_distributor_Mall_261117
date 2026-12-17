@@ -40,6 +40,8 @@ pub struct AppState {
     pub db_health_timeout: Duration,
     /// 运行环境：决定探针是否回显细节、是否强制必需配置。
     pub environment: Environment,
+    /// 是否采信网关注入的 `X-Request-Id`（L1）；默认 false，客户端值一律丢弃后重新生成。
+    pub trust_gateway_request_id: bool,
     /// 事务入口：只由用例层使用，处理函数不得自行开启事务。
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
@@ -113,6 +115,7 @@ impl AppState {
             pg,
             db_health_timeout,
             environment,
+            trust_gateway_request_id: false,
             uow,
             clock: Arc::new(SystemClock),
             shop_tz,
@@ -126,6 +129,13 @@ impl AppState {
             cart,
             imports,
         }
+    }
+
+    /// 声明「网关注入可信 `X-Request-Id`」（L1）。生产默认关闭，由 `Config` 决定。
+    #[must_use]
+    pub fn with_trusted_gateway_request_id(mut self, trusted: bool) -> Self {
+        self.trust_gateway_request_id = trusted;
+        self
     }
 
     /// 无数据库形态，用于本地起壳与单元测试。
@@ -193,7 +203,17 @@ impl AppState {
     /// 组装退出登录用例。
     #[must_use]
     pub fn logout_workflow(&self) -> LogoutWorkflow {
-        LogoutWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.identity))
+        LogoutWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装越权拒绝审计用例（M4）。
+    #[must_use]
+    pub fn access_denied_workflow(&self) -> b2b_workflows::AccessDeniedWorkflow {
+        b2b_workflows::AccessDeniedWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.platform))
     }
 
     /// 组装停用身份用例。

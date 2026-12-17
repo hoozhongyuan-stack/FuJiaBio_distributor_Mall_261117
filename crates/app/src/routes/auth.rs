@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use b2b_modules::SessionView;
-use b2b_workflows::LoginRequest;
+use b2b_workflows::{AuditActor, LoginRequest};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -39,12 +39,16 @@ pub async fn staff_login(
     State(state): State<AppState>,
     Json(body): Json<StaffLoginBody>,
 ) -> Result<Json<StaffLoginResponse>, ApiError> {
+    let request_id = request_id::current();
     let result = state
         .login_workflow()
-        .execute(LoginRequest {
-            login_name: body.login_name,
-            password: body.password,
-        })
+        .execute(
+            LoginRequest {
+                login_name: body.login_name,
+                password: body.password,
+            },
+            request_id.as_deref(),
+        )
         .await
         .map_err(ApiError)?;
 
@@ -108,10 +112,18 @@ pub async fn logout(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
 ) -> Result<StatusCode, ApiError> {
-    let request_id = request_id::current_or_unknown();
+    let request_id = request_id::current();
+    let actor = AuditActor {
+        user_id: Some(view.session.user_id),
+        identity: Some(format!(
+            "{}:{}",
+            view.session.identity_kind.as_str(),
+            view.session.identity_code
+        )),
+    };
     state
         .logout_workflow()
-        .execute(view.session.session_id, &request_id)
+        .execute(view.session.session_id, &actor, request_id.as_deref())
         .await
         .map_err(ApiError)?;
     Ok(StatusCode::NO_CONTENT)

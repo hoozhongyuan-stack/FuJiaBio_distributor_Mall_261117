@@ -46,6 +46,11 @@ pub struct Config {
     /// 店铺时区：业务日期按它折算（不看 UTC 日期）。
     pub shop_tz: ShopTimeZone,
     pub log_format: LogFormat,
+    /// 是否采信网关注入的 `X-Request-Id`（安全复核 L1）。
+    ///
+    /// 默认 false：入站编号直接丢弃、由服务端生成；只有部署在可信网关之后
+    /// 并显式设置 `B2B_TRUST_GATEWAY_REQUEST_ID=1` 时才沿用。
+    pub trust_gateway_request_id: bool,
 }
 
 impl Config {
@@ -105,6 +110,18 @@ impl Config {
             }
         };
 
+        let trust_gateway_request_id =
+            match std::env::var("B2B_TRUST_GATEWAY_REQUEST_ID").as_deref() {
+                Ok("1") | Ok("true") => true,
+                Ok("0") | Ok("false") | Err(_) => false,
+                Ok(other) => {
+                    return Err(ConfigError::Invalid(
+                        "B2B_TRUST_GATEWAY_REQUEST_ID",
+                        format!("只接受 1/0/true/false，收到 {other}"),
+                    ));
+                }
+            };
+
         Ok(Self {
             bind,
             environment,
@@ -113,6 +130,7 @@ impl Config {
             db_health_timeout: Duration::from_millis(500),
             shop_tz,
             log_format,
+            trust_gateway_request_id,
         })
     }
 }
@@ -181,10 +199,12 @@ mod tests {
             db_health_timeout: Duration::from_millis(500),
             shop_tz: ShopTimeZone::default_cn(),
             log_format: LogFormat::Pretty,
+            trust_gateway_request_id: false,
         };
 
         assert_eq!(config.bind.port(), 8080);
         assert_eq!(config.log_format, LogFormat::Pretty);
+        assert!(!config.trust_gateway_request_id);
     }
 
     fn sample_config(database_url: &str) -> Config {
@@ -196,6 +216,7 @@ mod tests {
             db_health_timeout: Duration::from_millis(500),
             shop_tz: ShopTimeZone::default_cn(),
             log_format: LogFormat::Json,
+            trust_gateway_request_id: false,
         }
     }
 

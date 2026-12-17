@@ -7,15 +7,17 @@
 //! - 达到阈值后先判锁再验口令，锁定期内口令正确也返回 429，并按失败次数渐进退避（H2）；
 //! - 登录名/口令长度上限，避免超长输入放大哈希成本（H2）；
 //! - 停用身份不得签发会话（403 `IDENTITY_DISABLED`）；
-//! - 会话只保存令牌摘要与登录时的 `auth_version` 快照，明文令牌只在本次响应里出现。
+//! - 会话只保存令牌摘要与登录时的 `auth_version` 快照，明文令牌只在本次响应里出现；
+//! - 成功/失败/限频命中都落审计并带 `request_id`，成功登录回填 `last_login_at`（M4）。
 
 use std::sync::{Arc, OnceLock};
 
 use b2b_core::auth::{generate_session_token, hash_password, session_token_hash, verify_password};
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, FieldError, IdentityId, SessionId, UserId};
-use b2b_modules::{IdentityFacade, PlatformFacade, SessionChannel};
+use b2b_modules::{AuditEntry, AuditResult, IdentityFacade, PlatformFacade, SessionChannel};
 use chrono::{DateTime, Duration, Utc};
+use serde_json::json;
 
 /// 登录请求。
 #[derive(Debug, Clone)]
@@ -76,8 +78,12 @@ impl LoginWorkflow {
         }
     }
 
-    /// 执行登录。
-    pub async fn execute(&self, request: LoginRequest) -> Result<LoginResult, AppError> {
+    /// 执行登录。`request_id` 用于把审计与网关日志对上（L1 由 HTTP 层解析）。
+    pub async fn execute(
+        &self,
+        request: LoginRequest,
+        request_id: Option<&str>,
+    ) -> Result<LoginResult, AppError> {
         let login_name = request.login_name.trim();
         validate_credentials_input(login_name, &request.password)?;
         let subject = format!("login:{}", login_name.to_lowercase());
@@ -89,8 +95,16 @@ impl LoginWorkflow {
             .await?
         {
             if state.hits >= LOGIN_FAILURE_LIMIT {
+                let retry_after_seconds = lock_seconds(state.hits, state.retry_after_seconds);
+                self.audit_failure(
+                    login_name,
+                    "RATE_LIMITED",
+                    Some(json!({ "retry_after_seconds": retry_after_seconds })),
+                    request_id,
+                )
+                .await;
                 return Err(AppError::RateLimited {
-                    retry_after_seconds: lock_seconds(state.hits, state.retry_after_seconds),
+                    retry_after_seconds,
                 });
             }
         }
@@ -106,6 +120,7 @@ impl LoginWorkflow {
                 if let Err(err) = self.platform.clear_rate_limit(&subject, "auth.login").await {
                     tracing::warn!(error = %err, "登录成功后清零失败计数失败");
                 }
+                self.audit_success(&result, request_id).await;
                 Ok(result)
             }
             Err(err) => {
@@ -125,16 +140,84 @@ impl LoginWorkflow {
                         )
                         .await?;
                     if outcome.hits >= LOGIN_FAILURE_LIMIT {
+                        let retry_after_seconds =
+                            lock_seconds(outcome.hits, outcome.retry_after_seconds);
+                        self.audit_failure(
+                            login_name,
+                            "RATE_LIMITED",
+                            Some(json!({ "retry_after_seconds": retry_after_seconds })),
+                            request_id,
+                        )
+                        .await;
                         return Err(AppError::RateLimited {
-                            retry_after_seconds: lock_seconds(
-                                outcome.hits,
-                                outcome.retry_after_seconds,
-                            ),
+                            retry_after_seconds,
                         });
                     }
                 }
+                self.audit_failure(login_name, err.code(), None, request_id)
+                    .await;
                 Err(err)
             }
+        }
+    }
+
+    /// 登录成功审计：`auth.login`，对象是本次会话（M4）。
+    async fn audit_success(&self, result: &LoginResult, request_id: Option<&str>) {
+        let mut audit = AuditEntry::ok("auth.login", "session", Some(result.session_id.get()));
+        audit.actor_user_id = Some(result.user_id);
+        audit.actor_identity = Some(format!("staff:{}", result.identity_code));
+        audit.after_data = Some(json!({
+            "channel": "pc",
+            "identity_id": result.identity_id.get(),
+            "expires_at": result.expires_at,
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        self.append_best_effort(&audit).await;
+    }
+
+    /// 登录失败/限频命中审计：`auth.login` 或 `auth.login.rate_limited`，不记录口令（M4）。
+    async fn audit_failure(
+        &self,
+        login_name: &str,
+        reason: &str,
+        extra: Option<serde_json::Value>,
+        request_id: Option<&str>,
+    ) {
+        let action = if reason == "RATE_LIMITED" {
+            "auth.login.rate_limited"
+        } else {
+            "auth.login"
+        };
+        let mut audit = AuditEntry::ok(action, "staff_login", None);
+        audit.result = AuditResult::Failed;
+        audit.after_data = Some(json!({
+            "login_name": login_name,
+            "reason": reason,
+            "extra": extra,
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        self.append_best_effort(&audit).await;
+    }
+
+    /// 审计写入用独立事务；失败只记日志，不改变登录结果。
+    async fn append_best_effort(&self, audit: &AuditEntry) {
+        let written = async {
+            let mut tx = self.uow.begin().await?;
+            let result = self.platform.append_audit(&mut *tx, audit).await;
+            match result {
+                Ok(()) => tx.commit().await,
+                Err(err) => {
+                    if let Err(rollback_err) = tx.rollback().await {
+                        tracing::warn!(error = %rollback_err, "登录审计失败后回滚也失败");
+                    }
+                    Err(err)
+                }
+            }
+        }
+        .await;
+
+        if let Err(err) = written {
+            tracing::warn!(error = %err, action = %audit.action, "登录审计写入失败");
         }
     }
 
@@ -176,6 +259,11 @@ impl LoginWorkflow {
                     expires_at,
                 },
             )
+            .await?;
+
+        // M4：登录成功回填最近登录时间（与签发会话同一事务）。
+        self.identity
+            .touch_last_login(tx, login.identity_id)
             .await?;
 
         Ok(LoginResult {

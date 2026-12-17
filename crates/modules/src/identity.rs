@@ -621,6 +621,28 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         status: IdentityStatus,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 读取身份当前状态；身份不存在返回 `None`（区分 404 与「已是目标态」）。
+    fn identity_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>>;
+
+    /// 统计持有某授权项且状态启用的身份数（`exclude` 用于排除即将停用的目标）。
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        permission: &'a str,
+        exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 登录成功后回填 `staff_credentials.last_login_at`。
+    fn touch_last_login<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
     /// 读取身份所属权限组；无组返回 `None`。
     fn load_permission_group<'a>(
         &'a self,
@@ -739,6 +761,36 @@ impl IdentityFacade {
         self.sessions
             .set_identity_status(tx, identity_id, status)
             .await
+    }
+
+    /// 读取身份当前状态；不存在返回 `None`。
+    pub async fn identity_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<IdentityStatus>, AppError> {
+        self.sessions.identity_status(tx, identity_id).await
+    }
+
+    /// 统计持有某授权项的启用身份数（排除 `exclude`）。
+    pub async fn active_permission_holder_count(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        permission: &str,
+        exclude: IdentityId,
+    ) -> Result<i64, AppError> {
+        self.sessions
+            .active_permission_holder_count(tx, permission, exclude)
+            .await
+    }
+
+    /// 登录成功后回填 `last_login_at`。
+    pub async fn touch_last_login(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<(), AppError> {
+        self.sessions.touch_last_login(tx, identity_id).await
     }
 
     /// 读取权限组。

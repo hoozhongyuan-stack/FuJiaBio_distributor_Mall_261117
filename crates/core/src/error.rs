@@ -66,6 +66,10 @@ pub enum AppError {
     #[error("幂等键已被不同参数使用")]
     IdempotencyKeyReused,
 
+    /// 不允许停用最后一个持有 `admin.identity` 的启用身份（安全复核 M5）：会把后台锁死。
+    #[error("不能停用最后一个管理员身份")]
+    LastAdmin,
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -84,7 +88,7 @@ impl AppError {
             Self::Forbidden | Self::IdentityDisabled | Self::CustomerDisabled => 403,
             Self::NotFound => 404,
             Self::Validation(_) => 422,
-            Self::StateConflict { .. } | Self::IdempotencyKeyReused => 409,
+            Self::StateConflict { .. } | Self::IdempotencyKeyReused | Self::LastAdmin => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -103,6 +107,7 @@ impl AppError {
             Self::Validation(_) => "VALIDATION_FAILED",
             Self::StateConflict { .. } => "STATE_CONFLICT",
             Self::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
+            Self::LastAdmin => "LAST_ADMIN",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }

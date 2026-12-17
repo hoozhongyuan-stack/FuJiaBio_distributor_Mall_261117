@@ -41,7 +41,7 @@ pub async fn disable_identity(
     AuthedSession(view): AuthedSession,
     Path(identity_id): Path<i64>,
 ) -> Result<Json<DisableIdentityResponse>, ApiError> {
-    require_permission(&view, "admin.identity")?;
+    require_permission(&state, &view, "admin.identity").await?;
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -49,6 +49,7 @@ pub async fn disable_identity(
         .disable_identity_workflow()
         .execute(
             IdentityId::new(identity_id),
+            view.session.identity_id,
             &actor,
             Some(request_id.as_str()),
         )
@@ -69,7 +70,7 @@ pub async fn update_permissions(
     Path(group_id): Path<i64>,
     Json(body): Json<UpdatePermissionsBody>,
 ) -> Result<Json<UpdatePermissionsResponse>, ApiError> {
-    require_permission(&view, "admin.permission")?;
+    require_permission(&state, &view, "admin.permission").await?;
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -97,19 +98,37 @@ pub async fn update_permissions(
 ///
 /// 数据范围显式声明为「管理类操作」：不读取订单/客户业务行；
 /// 需要按客户/仓库读取的入口必须改用带具体范围的 `AccessTarget`（安全复核 M1）。
-pub(crate) fn require_permission(
+///
+/// 拒绝时落一条 `access.denied` 审计（复核 M4），再返回 403；审计失败不影响拒绝结果。
+pub(crate) async fn require_permission(
+    state: &AppState,
     view: &b2b_modules::SessionView,
     permission: &str,
 ) -> Result<(), ApiError> {
-    view.group
+    let denied = view
+        .group
         .authorize(
             view.session.identity_id,
             AccessEntry::Detail,
             permission,
             &AccessTarget::administrative(),
         )
-        .map(|_grant| ())
-        .map_err(|_| ApiError(AppError::Forbidden))
+        .is_err();
+
+    if denied {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(view),
+                permission,
+                AccessEntry::Detail,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+    Ok(())
 }
 
 fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {

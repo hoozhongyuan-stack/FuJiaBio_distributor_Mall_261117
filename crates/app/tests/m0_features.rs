@@ -920,9 +920,15 @@ async fn m0_end_to_end() {
         processed += count;
     }
     assert!(processed >= 1, "至少要消费到一条事件");
+    // 只统计本用例产生的聚合：其他测试二进制并发运行时会写自己的 outbox 事件。
     let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox_events WHERE status IN ('pending','processing')",
+        "SELECT count(*) FROM outbox_events
+          WHERE status IN ('pending','processing')
+            AND ((aggregate_type = 'permission_group' AND aggregate_id = $1)
+              OR (aggregate_type = 'identity' AND aggregate_id = $2))",
     )
+    .bind(target_group)
+    .bind(target_identity.get())
     .fetch_one(&pool)
     .await
     .expect("查 outbox");

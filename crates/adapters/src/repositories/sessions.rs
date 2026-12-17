@@ -318,6 +318,75 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn identity_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let raw: Option<String> =
+                sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+                    .bind(identity_id.get())
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+            let Some(raw) = raw else {
+                return Ok(None);
+            };
+            IdentityStatus::from_literal(&raw)
+                .map(Some)
+                .ok_or_else(|| bad_literal("identities.status", &raw))
+        })
+    }
+
+    fn active_permission_holder_count<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        permission: &'a str,
+        exclude: IdentityId,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let count: i64 = sqlx::query_scalar(
+                r#"
+                SELECT count(*)
+                  FROM identities i
+                  JOIN staff_credentials sc ON sc.identity_id = i.id
+                  JOIN permission_groups pg ON pg.id = sc.group_id
+                 WHERE i.status = 'active'
+                   AND $1 = ANY (pg.permissions)
+                   AND i.id <> $2
+                "#,
+            )
+            .bind(permission)
+            .bind(exclude.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(count)
+        })
+    }
+
+    fn touch_last_login<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "UPDATE staff_credentials SET last_login_at = now() WHERE identity_id = $1",
+            )
+            .bind(identity_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
     fn load_permission_group<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
