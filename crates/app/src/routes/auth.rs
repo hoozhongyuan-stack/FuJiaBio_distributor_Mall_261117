@@ -99,7 +99,7 @@ fn me_response(view: &SessionView) -> MeResponse {
             customer_scope: view.group.data.customer_scope.as_str(),
             months_limit: view.group.data.months_limit,
         },
-        can_view_cost: view.group.can_view_cost,
+        can_view_cost: view.group.cost_visible(),
     }
 }
 

@@ -162,6 +162,22 @@ docker compose up -d --build
   CI 的「.sqlx 漂移检查」会拒绝未同步的元数据。M0 新增的仓库使用运行时绑定，不需要新增元数据。
 - Compose 未在本机跑起来（当前环境无 Docker）；本机只做了 YAML/结构断言，镜像构建与 `docker compose config` 由 CI 执行。
 
+## 验证记录（M0）
+
+本机实测（2026-12-17），命令一律直接看退出码，不接管道过滤输出：
+
+| 项目 | PostgreSQL 17.12（5432，`b2b_dev`） | PostgreSQL 18.7（5433，`b2b_pg18`） |
+|---|---|---|
+| `migrations/verify/0001_assert.sql` | exit 0，`ALL ASSERTIONS PASSED` | exit 0，`ALL ASSERTIONS PASSED` |
+| `migrations/verify/0002_assert.sql` | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） | exit 0，`ALL 0002 ASSERTIONS PASSED`（16 条） |
+| 迁移执行 | 空库 `执行 [1,2]`，复跑全跳过 | 空库 `执行 [1,2]`，复跑全跳过 |
+| `m0_features` | 通过（含 200 并发零重号、第 10000 笔扩位、429） | 通过 |
+| `outbox_pg` / `ports_pg` | 通过 | 通过 |
+
+门禁：`cargo fmt --all -- --check` exit 0；`cargo clippy --workspace --all-targets -- -D warnings`
+exit 0；`cargo test --workspace --all-targets`（真实库）exit 0；`cargo sqlx prepare --check` exit 0；
+`node contracts/check.mjs` exit 0。未验证：Docker/compose 未在本机运行，CI 结果未在本机观察到。
+
 ## 设计依据
 
 `state-machines.md`（状态机）、`openapi.yaml`（契约）、`0001_init.sql`（结构）、`delivery-plan.md`（M0–M5 验收）、

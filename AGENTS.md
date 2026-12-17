@@ -48,6 +48,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
+**检查命令不接管道**（不要 `| grep`、`| tail` 后只看片段）：彩色输出会让过滤条件漏掉
+`error[...]` 行，管道还会吞掉真实退出码，必须直接看命令自身的 exit code。
+
 改动前端或小程序时追加：
 
 ```bash

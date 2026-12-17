@@ -305,6 +305,23 @@ async fn m0_end_to_end() {
     let (status, viewer_body) = login(&router, VIEWER_LOGIN, VIEWER_PASSWORD).await;
     assert_eq!(status, StatusCode::OK);
     let viewer_token = viewer_body["token"].as_str().unwrap().to_owned();
+
+    // N3 收尾：权限组列 can_view_cost=true，但没有 cost.view 授权项 → /auth/me 必须返回 false。
+    let (status, _, viewer_me) = call(
+        &router,
+        Method::GET,
+        "/api/v1/auth/me",
+        Some(&viewer_token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "/auth/me 失败：{viewer_me}");
+    assert_eq!(
+        viewer_me["can_view_cost"], false,
+        "列 true 但缺 cost.view 时 /auth/me 必须报不可见（N3）：{viewer_me}"
+    );
+
     let (status, _, body) = call(
         &router,
         Method::POST,
