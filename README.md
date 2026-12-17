@@ -34,6 +34,7 @@ AGENTS.md                工程纪律（分层、锁序、流水、资金事务�
 
 ```bash
 # 方式 A：本机已装 PG18。迁移需要建表/建角色权限，本地用管理员角色执行
+# 口令均为本地占位示例，不是任何环境的真实凭据
 createdb b2b_dev
 cargo build --bin b2b-migrate
 DATABASE_URL='postgres://postgres@127.0.0.1:5432/b2b_dev' ./target/debug/b2b-migrate
