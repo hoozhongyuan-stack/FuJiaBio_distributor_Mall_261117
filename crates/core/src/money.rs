@@ -39,7 +39,12 @@ impl Money {
 
 impl std::fmt::Display for Money {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{:02}", self.0 / 100, (self.0 % 100).abs())
+        // 负数不能丢符号：-5 分是「-0.05」而不是「0.05」。
+        // 用 unsigned_abs 避免 i64::MIN 取绝对值溢出。
+        let cent = self.0;
+        let sign = if cent.is_negative() { "-" } else { "" };
+        let abs = cent.unsigned_abs();
+        write!(f, "{sign}{}.{:02}", abs / 100, abs % 100)
     }
 }
 
@@ -73,6 +78,26 @@ mod tests {
     fn money_formats_as_yuan_with_two_decimals() {
         assert_eq!(Money::from_cent(325).to_string(), "3.25");
         assert_eq!(Money::from_cent(780000).to_string(), "7800.00");
+        assert_eq!(Money::from_cent(0).to_string(), "0.00");
+    }
+
+    #[test]
+    fn negative_money_keeps_sign() {
+        // 退款、调账、差额都会出现负数；符号丢了就是账实不符。
+        assert_eq!(Money::from_cent(-5).to_string(), "-0.05");
+        assert_eq!(Money::from_cent(-99).to_string(), "-0.99");
+        assert_eq!(Money::from_cent(-100).to_string(), "-1.00");
+        assert_eq!(Money::from_cent(-105).to_string(), "-1.05");
+        assert_eq!(Money::from_cent(-780000).to_string(), "-7800.00");
+    }
+
+    #[test]
+    fn extreme_money_does_not_panic() {
+        assert!(Money::from_cent(i64::MIN).to_string().starts_with('-'));
+        assert_eq!(
+            Money::from_cent(i64::MAX).to_string(),
+            "92233720368547758.07"
+        );
     }
 
     #[test]
