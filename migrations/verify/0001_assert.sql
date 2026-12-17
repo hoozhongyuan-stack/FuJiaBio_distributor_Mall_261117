@@ -1,13 +1,44 @@
--- 0001 行为断言（PG 18.7 / 17.12 均通过，19 项）
--- 用法：psql -v ON_ERROR_STOP=off -f 0001_assert.sql；看 Txx_=SQLSTATE 输出
--- 期望：T1/T6=23505，T2=23503，T4/T5/T7/T8=23514，T9/T10/T12b/T12c=42501，其余 00000
-\set ON_ERROR_STOP off
+-- =============================================================================
+-- 0001 行为断言（PG 18 / 17 均通过）
+--
+-- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0001_assert.sql
+-- 判定：**看退出码**。全部通过时退出码 0 并打印 ALL ASSERTIONS PASSED；
+--       任何一条与预期 SQLSTATE 不符，立即 RAISE EXCEPTION，psql 退出码非 0（通常为 3）。
+-- 口径：只比对 SQLSTATE，不匹配错误文案（locale / 语言环境不同会失效）。
+--
+-- 注意：断言在事务内执行，结束时整体 ROLLBACK，不留任何测试数据。
+-- =============================================================================
+\set ON_ERROR_STOP on
+\set QUIET on
 \pset tuples_only on
 \pset format unaligned
 
 BEGIN;
 
--- ---------- 种子 ----------
+-- 断言助手：执行 p_sql，比对 SQLSTATE；不符即失败。
+-- 每个 EXECUTE 处于自己的子事务中，失败只回滚该语句，不影响后续断言。
+CREATE OR REPLACE FUNCTION pg_temp.expect_sqlstate(
+  p_expected text,
+  p_sql      text,
+  p_label    text
+) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  v_state text;
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE;
+  END;
+
+  v_state := COALESCE(v_state, '00000');
+  IF v_state <> p_expected THEN
+    RAISE EXCEPTION 'FAIL %: 期望 %, 实际 %', p_label, p_expected, v_state;
+  END IF;
+  RAISE NOTICE 'PASS % (%)', p_label, v_state;
+END $$;
+
+-- ---------- 种子数据 ----------
 INSERT INTO users (openid, phone) VALUES ('o_t1', '13000000001');
 INSERT INTO identities (user_id, kind, code) SELECT id, 'customer', 'KH000001' FROM users WHERE openid = 'o_t1';
 INSERT INTO customer_levels (name, discount_bps) VALUES ('测试等级', 1000);
@@ -42,68 +73,76 @@ FROM orders o CROSS JOIN skus s CROSS JOIN sku_units su
 WHERE o.order_no = 'XS202612150001' AND s.code = 'S0001' AND su.unit_name = '箱';
 
 -- ---------- T1 部分唯一索引：同一订单同一 SKU 只能一条 active 预留 ----------
-SAVEPOINT s1;
-INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
-SELECT o.id, w.id, s.id, 1, 'active' FROM orders o, warehouses w, skus s
-WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001';
-INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
-SELECT o.id, w.id, s.id, 2, 'active' FROM orders o, warehouses w, skus s
-WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001';
-\echo T1_reservation_active_unique=:SQLSTATE
-ROLLBACK TO s1;
+-- 第一条 active 必须成功（否则后面的唯一性断言无从谈起）
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+  SELECT o.id, w.id, s.id, 1, 'active' FROM orders o, warehouses w, skus s
+  WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001'
+$sql$, 'T1a_reservation_first_active');
 
--- ---------- T1b 允许同一订单同一 SKU 另有一条 released ----------
-INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
-SELECT o.id, w.id, s.id, 3, 'released' FROM orders o, warehouses w, skus s
-WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001';
-\echo T1b_released_allowed=:SQLSTATE
+-- 第二条 active 必须撞部分唯一索引
+SELECT pg_temp.expect_sqlstate('23505', $sql$
+  INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+  SELECT o.id, w.id, s.id, 2, 'active' FROM orders o, warehouses w, skus s
+  WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001'
+$sql$, 'T1b_reservation_active_unique');
+
+-- ---------- T1c 允许同一订单同一 SKU 另有一条 released ----------
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+  SELECT o.id, w.id, s.id, 3, 'released' FROM orders o, warehouses w, skus s
+  WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001'
+$sql$, 'T1c_released_allowed');
 
 -- ---------- T2 复合外键：仓库+SKU 组合必须存在于 stock_balances ----------
-SAVEPOINT s2;
-INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
-SELECT o.id, w.id, s.id, 1, 'active' FROM orders o, warehouses w, skus s
-WHERE o.order_no = 'XS202612150001' AND w.code = 'CK01' AND s.code = 'S0001';
-UPDATE reservations SET sku_id = 999999 WHERE status = 'active' AND sku_id <> 999999;
-\echo T2_composite_fk=:SQLSTATE
-ROLLBACK TO s2;
+SELECT pg_temp.expect_sqlstate('23503', $sql$
+  UPDATE reservations SET sku_id = 999999 WHERE status = 'active' AND sku_id <> 999999
+$sql$, 'T2_composite_fk');
 
 -- ---------- T3 编号：9999 内 4 位，第 10000 笔扩为 5 位 ----------
-CREATE TEMP TABLE seq_probe (i int, no text);
 DO $$
-DECLARE v text;
+DECLARE
+  v_no   text;
+  i      int;
 BEGIN
   FOR i IN 1..10000 LOOP
-    v := next_document_no('TS', DATE '2026-12-16');
-    IF i IN (1, 9999, 10000) THEN INSERT INTO seq_probe VALUES (i, v); END IF;
+    v_no := next_document_no('TS', DATE '2026-12-16');
+    IF i = 1 AND v_no <> 'TS202612160001' THEN
+      RAISE EXCEPTION 'FAIL T3_serial_1: %', v_no;
+    END IF;
+    IF i = 9999 AND v_no <> 'TS202612169999' THEN
+      RAISE EXCEPTION 'FAIL T3_serial_9999: %', v_no;
+    END IF;
+    IF i = 10000 AND v_no <> 'TS2026121610000' THEN
+      RAISE EXCEPTION 'FAIL T3_serial_10000: %', v_no;
+    END IF;
   END LOOP;
+  RAISE NOTICE 'PASS T3_serial_width (%)', v_no;
 END $$;
-SELECT 'T3_' || i || '_' || no FROM seq_probe ORDER BY i;
 
 -- ---------- T4 CHECK：reserved 不得超过 on_hand ----------
-SAVEPOINT s4;
-UPDATE stock_balances SET reserved = on_hand + 1 WHERE sku_id = (SELECT id FROM skus WHERE code = 'S0001');
-\echo T4_reserved_le_onhand=:SQLSTATE
-ROLLBACK TO s4;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE stock_balances SET reserved = on_hand + 1
+  WHERE sku_id = (SELECT id FROM skus WHERE code = 'S0001')
+$sql$, 'T4_reserved_le_onhand');
 
 -- ---------- T4b CHECK：零库存必须零金额 ----------
-SAVEPOINT s4b;
-UPDATE stock_balances SET on_hand = 0 WHERE sku_id = (SELECT id FROM skus WHERE code = 'S0001');
-\echo T4b_zero_qty_zero_value=:SQLSTATE
-ROLLBACK TO s4b;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE stock_balances SET on_hand = 0
+  WHERE sku_id = (SELECT id FROM skus WHERE code = 'S0001')
+$sql$, 'T4b_zero_qty_zero_value');
 
 -- ---------- T5 CHECK：订单状态值域 ----------
-SAVEPOINT s5;
-UPDATE orders SET status = 'shipped' WHERE order_no = 'XS202612150001';
-\echo T5_order_status_domain=:SQLSTATE
-ROLLBACK TO s5;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE orders SET status = 'shipped' WHERE order_no = 'XS202612150001'
+$sql$, 'T5_order_status_domain');
 
 -- ---------- T5b CHECK：金额恒等式 ----------
-SAVEPOINT s5b;
-UPDATE orders SET payable_cent = payable_cent + 1 WHERE order_no = 'XS202612150001';
-\echo T5b_amount_identity=:SQLSTATE
-ROLLBACK TO s5b;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE orders SET payable_cent = payable_cent + 1 WHERE order_no = 'XS202612150001'
+$sql$, 'T5b_amount_identity');
 
--- ---------- T6 取消单 + 退货入库单（含来源一致性） ----------
+-- ---------- T6 取消单 + 退货入库单（含来源一致性、只回补一次） ----------
 INSERT INTO cancellations (cancel_no, order_id, status, reason, collected_handling)
 SELECT 'QX202612150001', id, 'awaiting_return', '客户要求取消', 'none' FROM orders WHERE order_no = 'XS202612150001';
 INSERT INTO return_inbounds (inbound_no, source, cancellation_id, order_id, warehouse_id)
@@ -113,113 +152,126 @@ INSERT INTO return_inbound_items (inbound_id, order_item_id, qty_expected)
 SELECT ri.id, oi.id, 1 FROM return_inbounds ri CROSS JOIN order_items oi
 WHERE ri.inbound_no = 'RT202612150001' AND oi.order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');
 
--- 同一入库单只能回补一次
-SAVEPOINT s6;
-INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
-SELECT ri.warehouse_id, oi.sku_id, 'cancel_return_in', 1, 'return_inbound', ri.id
-FROM return_inbounds ri
-JOIN return_inbound_items rii ON rii.inbound_id = ri.id
-JOIN order_items oi ON oi.id = rii.order_item_id
-WHERE ri.inbound_no = 'RT202612150001';
-INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
-SELECT ri.warehouse_id, oi.sku_id, 'cancel_return_in', 1, 'return_inbound', ri.id
-FROM return_inbounds ri
-JOIN return_inbound_items rii ON rii.inbound_id = ri.id
-JOIN order_items oi ON oi.id = rii.order_item_id
-WHERE ri.inbound_no = 'RT202612150001';
-\echo T6_restock_once=:SQLSTATE
-ROLLBACK TO s6;
+-- 同一入库单只能回补一次：第一次成功，第二次撞唯一约束
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
+  SELECT ri.warehouse_id, oi.sku_id, 'cancel_return_in', 1, 'return_inbound', ri.id
+  FROM return_inbounds ri
+  JOIN return_inbound_items rii ON rii.inbound_id = ri.id
+  JOIN order_items oi ON oi.id = rii.order_item_id
+  WHERE ri.inbound_no = 'RT202612150001'
+$sql$, 'T6a_restock_first_in');
+
+SELECT pg_temp.expect_sqlstate('23505', $sql$
+  INSERT INTO stock_movements (warehouse_id, sku_id, kind, qty_delta, ref_type, ref_id)
+  SELECT ri.warehouse_id, oi.sku_id, 'cancel_return_in', 1, 'return_inbound', ri.id
+  FROM return_inbounds ri
+  JOIN return_inbound_items rii ON rii.inbound_id = ri.id
+  JOIN order_items oi ON oi.id = rii.order_item_id
+  WHERE ri.inbound_no = 'RT202612150001'
+$sql$, 'T6b_restock_once');
 
 -- ---------- T7 来源与关联字段必须成对 ----------
-SAVEPOINT s7;
-INSERT INTO return_inbounds (inbound_no, source, cancellation_id, order_id, warehouse_id)
-SELECT 'RT202612150002', 'delivery_shortage', c.id, o.id, o.warehouse_id
-FROM cancellations c CROSS JOIN orders o WHERE c.cancel_no = 'QX202612150001' AND o.order_no = 'XS202612150001';
-\echo T7_source_pairing=:SQLSTATE
-ROLLBACK TO s7;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO return_inbounds (inbound_no, source, cancellation_id, order_id, warehouse_id)
+  SELECT 'RT202612150002', 'delivery_shortage', c.id, o.id, o.warehouse_id
+  FROM cancellations c CROSS JOIN orders o
+  WHERE c.cancel_no = 'QX202612150001' AND o.order_no = 'XS202612150001'
+$sql$, 'T7_source_pairing');
 
 -- ---------- T8 回退数量 CHECK：可回库+破损 不得超过 实收 ----------
-SAVEPOINT s8;
-UPDATE return_inbound_items SET qty_received = 1, qty_restock = 1, qty_damaged = 1
-WHERE inbound_id = (SELECT id FROM return_inbounds WHERE inbound_no = 'RT202612150001');
-\echo T8_return_qty_check=:SQLSTATE
-ROLLBACK TO s8;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE return_inbound_items SET qty_received = 1, qty_restock = 1, qty_damaged = 1
+  WHERE inbound_id = (SELECT id FROM return_inbounds WHERE inbound_no = 'RT202612150001')
+$sql$, 'T8_return_qty_check');
 
 -- ---------- T9 角色权限：运行账号不能 DDL ----------
 SET ROLE b2b_app;
-SAVEPOINT s9;
-CREATE TABLE should_not_exist (id int);
-\echo T9_app_no_ddl=:SQLSTATE
-ROLLBACK TO s9;
+SELECT pg_temp.expect_sqlstate('42501', 'CREATE TABLE should_not_exist (id int)', 'T9_app_no_ddl');
 RESET ROLE;
 
 -- ---------- T10 只读账号不能写 ----------
 SET ROLE b2b_ro;
-SAVEPOINT s10;
-INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
-                    payment_method, status, goods_amount_cent, payable_cent,
-                    receiver, receiver_phone, receiver_address)
-SELECT 'XS202612150002', q.id, c.id, u.id, 'self', w.id, 'cod', 'pending_print', 6000, 6000,
-       '李四', '13000000002', '测试地址2号'
-FROM quotes q CROSS JOIN customers c CROSS JOIN users u CROSS JOIN warehouses w LIMIT 1;
-\echo T10_ro_no_write=:SQLSTATE
-ROLLBACK TO s10;
+SELECT pg_temp.expect_sqlstate('42501', $sql$
+  INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                      payment_method, status, goods_amount_cent, payable_cent,
+                      receiver, receiver_phone, receiver_address)
+  SELECT 'XS202612150002', q.id, c.id, u.id, 'self', w.id, 'cod', 'pending_print', 6000, 6000,
+         '李四', '13000000002', '测试地址2号'
+  FROM quotes q CROSS JOIN customers c CROSS JOIN users u CROSS JOIN warehouses w LIMIT 1
+$sql$, 'T10_ro_no_write');
 RESET ROLE;
 
 -- ---------- T12 只追加表：运行账号可写新增但不得改/删历史 ----------
 SET ROLE b2b_app;
-INSERT INTO audit_logs (action, object_type, result) VALUES ('test.append', 'probe', 'ok');
-\echo T12a_append_log_insert=:SQLSTATE
-SAVEPOINT s12;
-UPDATE audit_logs SET action = 'tampered';
-\echo T12b_append_log_no_update=:SQLSTATE
-ROLLBACK TO s12;
-SAVEPOINT s13;
-DELETE FROM stock_movements;
-\echo T12c_append_log_no_delete=:SQLSTATE
-ROLLBACK TO s13;
+SELECT pg_temp.expect_sqlstate('00000',
+  $sql$INSERT INTO audit_logs (action, object_type, result) VALUES ('test.append', 'probe', 'ok')$sql$,
+  'T12a_append_log_insert');
+SELECT pg_temp.expect_sqlstate('42501', $sql$UPDATE audit_logs SET action = 'tampered'$sql$,
+  'T12b_append_log_no_update');
+SELECT pg_temp.expect_sqlstate('42501', 'DELETE FROM stock_movements', 'T12c_append_log_no_delete');
 RESET ROLE;
 
 -- ---------- T13 授权版本：bump 后旧会话失效（ADR-003 D7） ----------
 INSERT INTO principal_auth_version (identity_id, auth_version)
 SELECT id, 1 FROM identities WHERE code = 'KH000001';
 
--- 模拟会话缓存里读到的版本（旧值 1），后续用来判断是否被判失效
+-- 模拟会话缓存里读到的版本（旧值 1）
 CREATE TEMP TABLE stale_session AS
 SELECT identity_id, auth_version AS cached_version
 FROM principal_auth_version
 WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
 
 -- 权限变更：与业务变更同事务 bump
-UPDATE principal_auth_version
-SET auth_version = auth_version + 1, updated_at = now()
-WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
-\echo T13a_auth_version_bump=:SQLSTATE
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  UPDATE principal_auth_version
+  SET auth_version = auth_version + 1, updated_at = now()
+  WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001')
+$sql$, 'T13a_auth_version_bump');
 
--- 会话校验口径：缓存版本 <> 当前版本即失效；命中行数必须为 0
-SELECT 'T13b_old_session_invalid=' ||
-       CASE WHEN count(*) = 0 THEN 'ok' ELSE 'STALE_SESSION_ACCEPTED' END
-FROM principal_auth_version p
-JOIN stale_session s ON s.identity_id = p.identity_id
-WHERE p.auth_version = s.cached_version;
+-- 会话校验口径：缓存版本 = 当前版本即视为旧会话仍有效 → 必须为 0 行
+DO $$
+DECLARE
+  v_stale_rows int;
+BEGIN
+  SELECT count(*) INTO v_stale_rows
+  FROM principal_auth_version p
+  JOIN stale_session s ON s.identity_id = p.identity_id
+  WHERE p.auth_version = s.cached_version;
+
+  IF v_stale_rows <> 0 THEN
+    RAISE EXCEPTION 'FAIL T13b_old_session_invalid: 旧会话仍被判定有效（% 行命中）', v_stale_rows;
+  END IF;
+  RAISE NOTICE 'PASS T13b_old_session_invalid (0 行命中)';
+END $$;
 
 -- 版本不得回退到 0（CHECK auth_version > 0）
-SAVEPOINT s13v;
-UPDATE principal_auth_version SET auth_version = 0
-WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001');
-\echo T13c_auth_version_positive=:SQLSTATE
-ROLLBACK TO s13v;
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE principal_auth_version SET auth_version = 0
+  WHERE identity_id = (SELECT id FROM identities WHERE code = 'KH000001')
+$sql$, 'T13c_auth_version_positive');
 
 -- ---------- T14 应用登录角色 b2b_login：继承 b2b_app，仍不能 DDL ----------
 SET ROLE b2b_login;
-SAVEPOINT s14;
-CREATE TABLE should_not_exist_login (id int);
-\echo T14_login_no_ddl=:SQLSTATE
-ROLLBACK TO s14;
+SELECT pg_temp.expect_sqlstate('42501', 'CREATE TABLE should_not_exist_login (id int)',
+  'T14_login_no_ddl');
 RESET ROLE;
 
 -- ---------- T11 客户侧派生状态（正向） ----------
-SELECT 'T11_pending_assign_to=' || customer_status FROM v_order_customer_status
-WHERE order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');
+DO $$
+DECLARE
+  v_status text;
+BEGIN
+  SELECT customer_status INTO v_status
+  FROM v_order_customer_status
+  WHERE order_id = (SELECT id FROM orders WHERE order_no = 'XS202612150001');
+
+  IF v_status IS DISTINCT FROM 'shipping' THEN
+    RAISE EXCEPTION 'FAIL T11_customer_status: 期望 shipping，实际 %', v_status;
+  END IF;
+  RAISE NOTICE 'PASS T11_customer_status (%)', v_status;
+END $$;
 
 ROLLBACK;
+
+\echo 'ALL ASSERTIONS PASSED'
