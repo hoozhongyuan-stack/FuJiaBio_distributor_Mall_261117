@@ -1,0 +1,263 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+import { cancelOrder, fetchAdminOrders } from '@/api/endpoints'
+import { ApiError, newIdempotencyKey } from '@/api/http'
+import type { OrderSummary } from '@/api/types'
+import AmountCell from '@/components/orders/AmountCell.vue'
+import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
+import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
+import { hasPermission } from '@/stores/session'
+import { formatCent } from '@/utils/money'
+import { channelLabel, paymentMethodLabel } from '@/utils/status'
+import type { OrderFilters } from '@/views/orders/filters'
+import { emptyFilters, fromQuery, toQuery, toRouteQuery } from '@/views/orders/filters'
+
+const route = useRoute()
+const router = useRouter()
+
+const PAGE_SIZE = 20
+
+const filters = ref<OrderFilters>(emptyFilters())
+const page = ref(1)
+const total = ref(0)
+const items = ref<OrderSummary[]>([])
+const loading = ref(false)
+const error = ref<ApiError | null>(null)
+const forbidden = ref(false)
+
+const canCancel = hasPermission('order.edit')
+
+/** 拉当前页；失败时保留旧数据并把错误交给页面渲染（不静默）。 */
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = null
+  forbidden.value = false
+  try {
+    const data = await fetchAdminOrders(toQuery(filters.value, page.value, PAGE_SIZE))
+    items.value = data.items
+    total.value = data.page.total
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      error.value = caught
+      forbidden.value = caught.status === 403
+      items.value = []
+      total.value = 0
+    } else {
+      throw caught
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+async function search(): Promise<void> {
+  page.value = 1
+  await router.replace({ query: toRouteQuery(filters.value, page.value) })
+  await load()
+}
+
+async function changePage(next: number): Promise<void> {
+  page.value = next
+  await router.replace({ query: toRouteQuery(filters.value, page.value) })
+  await load()
+}
+
+async function resetFilters(): Promise<void> {
+  await router.replace({ query: {} })
+  page.value = 1
+  await load()
+}
+
+async function copyRequestId(requestId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(requestId)
+    ElMessage.success('request_id 已复制')
+  } catch {
+    ElMessage.warning(`复制失败，请手工记录：${requestId}`)
+  }
+}
+
+/** 取消订单：必须带幂等键；409 只刷新当前页，不整页报错。 */
+async function onCancel(row: OrderSummary): Promise<void> {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('请填写取消原因（客户可见）', '取消订单', {
+      inputPlaceholder: '例如：客户改单',
+      inputValidator: (value: string) => (value.trim() ? true : '取消原因不能为空'),
+    })
+    reason = result.value.trim()
+  } catch {
+    return
+  }
+  try {
+    await cancelOrder(row.order_no, reason, newIdempotencyKey('admin-cancel'))
+    ElMessage.success('订单已取消')
+    await load()
+  } catch (caught) {
+    if (caught instanceof ApiError && caught.status === 409) {
+      ElMessage.warning(`状态已变为「${caught.currentStatus ?? '未知'}」，已刷新列表`)
+      await load()
+      return
+    }
+    if (caught instanceof ApiError) {
+      ElMessage.error(`${caught.message}（${caught.code}）`)
+      return
+    }
+    throw caught
+  }
+}
+
+function openDetail(row: OrderSummary): void {
+  void router.push({ name: 'order-detail', params: { orderNo: row.order_no } })
+}
+
+function formatTime(value: string | null): string {
+  if (!value) return '—'
+  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
+
+onMounted(async () => {
+  const restored = fromQuery(route.query as Record<string, string | string[] | undefined>)
+  filters.value = restored.filters
+  page.value = restored.page
+  await load()
+})
+</script>
+
+<template>
+  <div class="order-list">
+    <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
+
+    <el-card shadow="never" class="card">
+      <template #header>
+        <div class="card-header">
+          <span>订单管理</span>
+          <span class="hint">共 {{ total }} 条 · 数据范围由后端注入</span>
+        </div>
+      </template>
+
+      <el-skeleton v-if="loading" :rows="8" animated />
+
+      <el-alert
+        v-else-if="error"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="error.message"
+      >
+        <div class="error-body">
+          <span>{{ error.code }}</span>
+          <span v-if="error.requestId" class="request-id">
+            request_id：{{ error.requestId }}
+            <el-button link type="primary" size="small" @click="copyRequestId(error.requestId)">
+              复制
+            </el-button>
+          </span>
+        </div>
+      </el-alert>
+
+      <el-empty
+        v-else-if="items.length === 0"
+        :description="forbidden ? '当前身份无权查看订单' : '当前条件下没有订单'"
+      >
+        <el-button v-if="!forbidden" @click="resetFilters">清空筛选</el-button>
+      </el-empty>
+
+      <template v-else>
+        <el-table :data="items" border stripe row-key="order_no" @row-click="openDetail">
+          <el-table-column prop="order_no" label="订单号" width="170" />
+          <el-table-column label="下单时间" width="170">
+            <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>
+          </el-table-column>
+          <el-table-column prop="company_name" label="客户公司" min-width="160" show-overflow-tooltip />
+          <el-table-column label="渠道" width="110">
+            <template #default="{ row }">{{ channelLabel(row.channel) }}</template>
+          </el-table-column>
+          <el-table-column label="业务员" width="90">
+            <template #default="{ row }">{{ row.salesperson_id ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="warehouse_name" label="仓库" width="120" show-overflow-tooltip />
+          <el-table-column label="商品合计" width="110" align="right">
+            <template #default="{ row }"><AmountCell :cent="row.goods_amount_cent" /></template>
+          </el-table-column>
+          <el-table-column label="优惠" width="100" align="right">
+            <template #default="{ row }"><AmountCell :cent="row.discount_cent" /></template>
+          </el-table-column>
+          <el-table-column label="应付" width="110" align="right">
+            <template #default="{ row }"><strong>{{ formatCent(row.payable_cent) }}</strong></template>
+          </el-table-column>
+          <el-table-column label="支付方式" width="110">
+            <template #default="{ row }">{{ paymentMethodLabel(row.payment_method) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="150">
+            <template #default="{ row }">
+              <OrderStatusTag :status="row.status" :cod-overdue="row.cod_overdue" />
+            </template>
+          </el-table-column>
+          <el-table-column label="客户侧状态" width="110">
+            <template #default="{ row }">
+              <OrderStatusTag :status="row.customer_status" kind="customer" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="140" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
+              <el-button
+                v-if="canCancel && row.status === 'pending_payment'"
+                link
+                type="danger"
+                size="small"
+                @click.stop="onCancel(row)"
+              >
+                取消
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="pager">
+          <el-pagination
+            :current-page="page"
+            :page-size="PAGE_SIZE"
+            :total="total"
+            layout="total, prev, pager, next, jumper"
+            @current-change="changePage"
+          />
+        </div>
+      </template>
+    </el-card>
+  </div>
+</template>
+
+<style scoped>
+.card-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.hint {
+  color: #8a919f;
+  font-size: 12px;
+}
+
+.error-body {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.request-id {
+  color: #6b7280;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+</style>

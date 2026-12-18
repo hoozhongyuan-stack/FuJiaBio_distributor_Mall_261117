@@ -1,0 +1,32 @@
+.search {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.search-input {
+  flex: 1;
+}
+
+.list-count {
+  margin: 0 4rpx 12rpx;
+}
+
+.customer-cell {
+  display: block;
+}
+
+.customer-name {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.customer-meta {
+  margin-top: 8rpx;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 24rpx 0;
+}

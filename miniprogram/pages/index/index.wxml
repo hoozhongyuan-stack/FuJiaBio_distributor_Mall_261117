@@ -1,4 +1,69 @@
-<view class="page">
-  <view class="title">订货小程序</view>
-  <view class="hint">{{placeholder}}</view>
+<view class="page-plain">
+  <view class="brand">
+    <view class="brand-title">订货</view>
+    <view class="brand-sub">客户自助下单与业务员代客下单</view>
+  </view>
+
+  <view class="card" wx:if="{{checking}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <!-- 未登录：手机号直登（开发期） -->
+  <block wx:elif="{{!loggedIn}}">
+    <view class="card">
+      <view class="card-title">手机号登录</view>
+      <input
+        class="input"
+        type="number"
+        maxlength="20"
+        placeholder="请输入手机号"
+        value="{{phone}}"
+        bindinput="onPhoneInput"
+      />
+      <view class="muted login-tip">开发期用手机号直接建立客户会话，生产环境由微信授权登录。</view>
+      <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
+        {{loggingIn ? '登录中…' : '登录'}}
+      </view>
+    </view>
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+
+  <!-- 已登录：身份 + 入口 -->
+  <block wx:else>
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="strong">{{identityCode}}</view>
+          <view class="muted">{{identityText}} · {{groupName}}</view>
+        </view>
+        <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
+      </view>
+      <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
+    </view>
+
+    <view class="entries">
+      <view class="entry" bindtap="goCart">
+        <view class="entry-icon">车</view>
+        <view class="entry-name">购物车</view>
+      </view>
+      <view class="entry" bindtap="goOrders">
+        <view class="entry-icon">单</view>
+        <view class="entry-name">我的订单</view>
+      </view>
+      <view class="entry" bindtap="goCoupons">
+        <view class="entry-icon">券</view>
+        <view class="entry-name">我的券</view>
+      </view>
+      <view class="entry" wx:if="{{canAssist}}" bindtap="goSalesman">
+        <view class="entry-icon">客</view>
+        <view class="entry-name">代客下单</view>
+      </view>
+    </view>
+
+    <view class="logout" bindtap="onLogout">退出登录</view>
+  </block>
 </view>

@@ -1,0 +1,45 @@
+<view class="page-plain">
+  <view class="search">
+    <input
+      class="input search-input"
+      confirm-type="search"
+      placeholder="搜索客户名称/联系人/电话"
+      value="{{keyword}}"
+      bindinput="onKeywordInput"
+      bindconfirm="onSearch"
+    />
+    <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+  </view>
+
+  <view class="muted list-count" wx:if="{{loaded}}">共 {{total}} 个客户</view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="cell" wx:if="{{loading && items.length === 0}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <view class="empty" wx:if="{{loaded && !loading && items.length === 0}}">
+    <view class="empty-icon">客</view>
+    <view>名下还没有客户，先拓客再来代下单</view>
+  </view>
+
+  <view class="cell customer-cell" wx:for="{{items}}" wx:key="customer_id" data-id="{{item.customer_id}}" bindtap="onSelect">
+    <view class="row">
+      <view class="customer-name">{{item.company_name}}</view>
+      <view class="tag" wx:if="{{item.customer_id === actingCustomerId}}">当前代客</view>
+    </view>
+    <view class="muted customer-meta">{{item.contact_name}} · {{item.phone}}</view>
+    <view class="muted customer-meta">{{item.status_text}}<text wx:if="{{item.level_name}}"> · {{item.level_name}}</text></view>
+    <view class="muted customer-meta" wx:if="{{item.payment_text}}">可支付：{{item.payment_text}}</view>
+  </view>
+
+  <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+</view>

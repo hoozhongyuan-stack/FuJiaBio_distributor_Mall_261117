@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod customer;
 pub mod extract;
 pub mod health;
+pub mod marketing;
 pub mod orders;
 pub mod payments;
 pub mod platform;

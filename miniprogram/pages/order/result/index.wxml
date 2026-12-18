@@ -1,0 +1,57 @@
+<view class="page">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{loading && !order}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+    <view class="skeleton-line" style="width: 70%;"></view>
+  </view>
+
+  <block wx:if="{{order}}">
+    <view class="card result-head">
+      <view class="result-status">{{statusText}}</view>
+      <view class="result-amount">¥{{payableText}}</view>
+      <view class="muted">应付金额</view>
+    </view>
+
+    <view class="card">
+      <view class="row-line">
+        <view class="muted">订单号</view>
+        <view class="order-no" bindtap="copyOrderNo">{{orderNo}}（复制）</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">支付方式</view>
+        <view>{{paymentMethodText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">已付金额</view>
+        <view>¥{{paidText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">下单时间</view>
+        <view>{{placedText}}</view>
+      </view>
+    </view>
+
+    <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+
+    <view class="actions">
+      <view class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}" wx:if="{{canPay}}" bindtap="onPay">
+        {{paying ? '支付中…' : '去支付'}}
+      </view>
+      <view class="btn btn-plain" bindtap="goDetail">查看订单</view>
+      <view class="btn btn-plain" bindtap="goIndex">返回首页</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+</view>

@@ -1,0 +1,86 @@
+.status {
+  font-size: 34rpx;
+  font-weight: 700;
+}
+
+.order-no {
+  margin-top: 12rpx;
+}
+
+.action-hint {
+  margin-top: 12rpx;
+}
+
+.goods-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid #f2f4f8;
+}
+
+.goods-row:last-child {
+  border-bottom: none;
+}
+
+.goods-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.goods-name {
+  font-size: 28rpx;
+  margin-bottom: 6rpx;
+}
+
+.goods-amount {
+  text-align: right;
+  font-size: 26rpx;
+}
+
+.discount {
+  color: #d4380d;
+}
+
+.receiver-address {
+  margin-top: 8rpx;
+  line-height: 1.5;
+}
+
+.timeline-row {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+}
+
+.timeline-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  background: #1677ff;
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.timeline-main {
+  flex: 1;
+}
+
+.timeline-event {
+  font-size: 27rpx;
+  margin-bottom: 4rpx;
+}
+
+.pay-hint {
+  background: #fff7e6;
+  color: #d46b08;
+  border-radius: 12rpx;
+  padding: 20rpx 24rpx;
+  font-size: 26rpx;
+  margin-bottom: 20rpx;
+}
+
+.total {
+  font-size: 32rpx;
+}

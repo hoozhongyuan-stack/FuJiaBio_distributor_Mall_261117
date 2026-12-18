@@ -24,9 +24,9 @@ use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
     CustomerAdminWorkflow, CustomerPricingWorkflow, DisableIdentityWorkflow, ImportWorkflow,
     InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
-    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
-    PaymentWorkflow, PriceQuoteWorkflow, QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
+    PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, QuoteWorkflow,
+    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -486,6 +486,17 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.notifications),
             Arc::clone(&self.identity),
+        )
+    }
+
+    /// 组装营销用例（M2-12/13：我的券、自领、后台券配置）。
+    #[must_use]
+    pub fn marketing_workflow(&self) -> MarketingWorkflow {
+        MarketingWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.clock),
         )
     }
 }

@@ -18,8 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, health, orders, payments,
-    platform, quotes, sales,
+    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, health, marketing, orders,
+    payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -41,6 +41,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/categories", get(catalog::categories))
         .route("/products", get(catalog::products))
         .route("/products/{product_id}", get(catalog::product))
+        .route("/warehouses", get(catalog::warehouses))
         .route("/pricing/quote", post(catalog::quote))
         .route("/cart", get(cart::cart))
         .route("/cart/items", post(cart::add_item))
@@ -66,6 +67,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         // 后台订单列表与 COD 超期提醒（M2-07/M2-10）
         .route("/admin/orders", get(admin_m2::list_orders))
+        // 营销：我的券、自领、后台券配置（M2-12/13）
+        .route("/customers/me/coupons", get(marketing::my_coupons))
+        .route("/coupons/{coupon_id}/claim", post(marketing::claim))
+        .route(
+            "/admin/coupons",
+            get(marketing::admin_list).post(marketing::admin_create),
+        )
+        .route(
+            "/admin/coupons/{coupon_id}/status",
+            put(marketing::admin_change_status),
+        )
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

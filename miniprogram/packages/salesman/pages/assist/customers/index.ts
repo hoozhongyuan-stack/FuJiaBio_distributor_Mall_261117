@@ -1,0 +1,144 @@
+/**
+ * 代客下单第一步：选客户。
+ *
+ * 数据来源 `GET /admin/customers`（`customer.view` + 本人范围，由后端判定）。
+ * 选中客户后写入代客范围（`X-Acting-Customer-Id`）并清理上一个客户的价格/地址/券缓存。
+ */
+
+import { CustomerSummary, fetchCustomers } from '../../../../../utils/api'
+import { DatasetEvent, InputEvent } from '../../../../../utils/events'
+import { customerProfileStatusText, paymentMethodText } from '../../../../../utils/format'
+import { describeError } from '../../../../../utils/request'
+import {
+  clearActingScope,
+  getActingCustomerId,
+  setActingCustomerId,
+  setActingCustomerProfile,
+} from '../../../../../utils/session'
+
+const PAGE_SIZE = 20
+
+interface CustomerView {
+  customer_id: number
+  company_name: string
+  contact_name: string
+  phone: string
+  status_text: string
+  level_name: string
+  payment_text: string
+}
+
+type CustomersData = {
+  keyword: string
+  items: CustomerView[]
+  page: number
+  total: number
+  loading: boolean
+  loaded: boolean
+  finished: boolean
+  errorMessage: string
+  requestId: string
+  actingCustomerId: number
+}
+
+function toView(customer: CustomerSummary): CustomerView {
+  return {
+    customer_id: customer.customer_id,
+    company_name: customer.company_name,
+    contact_name: customer.contact_name,
+    phone: customer.phone,
+    status_text: customerProfileStatusText(customer.status),
+    level_name: customer.level_name === null ? '' : customer.level_name,
+    payment_text: customer.payment_methods.map(paymentMethodText).join(' / '),
+  }
+}
+
+Page({
+  data: {
+    keyword: '',
+    items: [],
+    page: 0,
+    total: 0,
+    loading: false,
+    loaded: false,
+    finished: false,
+    errorMessage: '',
+    requestId: '',
+    actingCustomerId: 0,
+  } as CustomersData,
+
+  onLoad() {
+    const acting = getActingCustomerId()
+    this.setData({ actingCustomerId: acting === null ? 0 : acting })
+    void this.load(true)
+  },
+
+  onReachBottom() {
+    void this.load(false)
+  },
+
+  onPullDownRefresh() {
+    void this.load(true).then(() => wx.stopPullDownRefresh())
+  },
+
+  onKeywordInput(event: InputEvent) {
+    this.setData({ keyword: event.detail.value })
+  },
+
+  onSearch() {
+    void this.load(true)
+  },
+
+  async load(reset: boolean) {
+    if (this.data.loading) return
+    if (!reset && this.data.finished) return
+    const page = reset ? 1 : this.data.page + 1
+    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    try {
+      const response = await fetchCustomers({
+        keyword: this.data.keyword.trim(),
+        page,
+        page_size: PAGE_SIZE,
+      })
+      const rows = response.items.map(toView)
+      const items = reset ? rows : this.data.items.concat(rows)
+      this.setData({
+        items,
+        page,
+        total: response.page.total,
+        loaded: true,
+        loading: false,
+        finished: rows.length === 0 || items.length >= response.page.total,
+      })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({ loading: false, loaded: true, errorMessage: view.message, requestId: view.request_id })
+    }
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  retry() {
+    void this.load(true)
+  },
+
+  onSelect(event: DatasetEvent<{ id: number }>) {
+    const customerId = event.currentTarget.dataset.id
+    const customer = this.data.items.find((item) => item.customer_id === customerId)
+    if (customer === undefined) return
+
+    // 切客户必须先清掉上一个客户的代客范围与所有按客户缓存的报价/地址/券。
+    clearActingScope()
+    setActingCustomerId(customer.customer_id)
+    setActingCustomerProfile({
+      customer_id: customer.customer_id,
+      company_name: customer.company_name,
+      contact_name: customer.contact_name,
+      phone: customer.phone,
+    })
+    wx.navigateTo({ url: '/packages/salesman/pages/assist/cart/index' })
+  },
+})

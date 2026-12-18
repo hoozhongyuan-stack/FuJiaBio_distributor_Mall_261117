@@ -1,0 +1,73 @@
+.acting {
+  background: #fff7e6;
+  color: #d46b08;
+  border-radius: 12rpx;
+  padding: 16rpx 24rpx;
+  font-size: 26rpx;
+  margin-bottom: 20rpx;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.item-name {
+  font-size: 29rpx;
+  font-weight: 600;
+  margin-bottom: 8rpx;
+}
+
+.item-invalid {
+  color: #a8aebb;
+}
+
+.item-reason {
+  margin-top: 10rpx;
+}
+
+.item-price {
+  text-align: right;
+  font-size: 26rpx;
+}
+
+.item-foot {
+  margin-top: 20rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #eef1f6;
+}
+
+.stepper-btn {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #f5f6f8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  color: #1f2329;
+}
+
+.stepper-qty {
+  min-width: 72rpx;
+  text-align: center;
+  font-size: 28rpx;
+}
+
+.remove {
+  margin-left: 20rpx;
+  color: #8a919f;
+  font-size: 26rpx;
+  padding: 8rpx 0 8rpx 20rpx;
+  border-left: 1rpx solid #eef1f6;
+}
+
+.blocked-tip {
+  margin: 8rpx 4rpx 0;
+}
+
+.total {
+  font-size: 34rpx;
+}

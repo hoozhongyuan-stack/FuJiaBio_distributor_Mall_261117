@@ -1,10 +1,22 @@
 {
-  "pages": ["pages/index/index"],
+  "pages": [
+    "pages/index/index",
+    "pages/cart/index",
+    "pages/checkout/index",
+    "pages/order/result/index",
+    "pages/order/list/index",
+    "pages/order/detail/index",
+    "pages/coupon/list/index"
+  ],
   "subPackages": [
     {
       "root": "packages/salesman",
       "name": "salesman",
-      "pages": ["pages/home/index"]
+      "pages": [
+        "pages/home/index",
+        "pages/assist/customers/index",
+        "pages/assist/cart/index"
+      ]
     },
     {
       "root": "packages/delivery",

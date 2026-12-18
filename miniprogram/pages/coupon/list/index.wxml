@@ -1,0 +1,42 @@
+<view class="page-plain">
+  <view class="tabs">
+    <view
+      class="tab {{index === activeIndex ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-index="{{index}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="cell" wx:if="{{loading && items.length === 0}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && items.length === 0}}">
+    <view class="empty-icon">券</view>
+    <view>{{emptyText}}</view>
+  </view>
+
+  <view class="coupon-card" wx:for="{{items}}" wx:key="coupon_instance_id">
+    <view class="coupon-face">
+      <view class="face-value">¥{{item.face_text}}</view>
+      <view class="face-threshold">{{item.threshold_text}}</view>
+    </view>
+    <view class="col coupon-body">
+      <view class="coupon-name">{{item.name}}</view>
+      <view class="muted">有效期至 {{item.expires_text}}</view>
+      <view class="muted">{{item.source_text}} · {{item.status_text}}</view>
+      <view class="reason" wx:if="{{item.unavailable_reason}}">{{item.unavailable_reason}}</view>
+    </view>
+  </view>
+</view>

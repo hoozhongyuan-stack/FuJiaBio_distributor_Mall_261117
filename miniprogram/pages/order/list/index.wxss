@@ -1,0 +1,39 @@
+.list-page {
+  padding-bottom: 40rpx;
+}
+
+.order-cell {
+  display: block;
+}
+
+.order-no {
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.order-status {
+  font-size: 26rpx;
+  color: #1677ff;
+}
+
+.order-meta {
+  margin: 10rpx 0 16rpx;
+}
+
+.order-foot {
+  padding-top: 12rpx;
+  border-top: 1rpx solid #f2f4f8;
+}
+
+.order-amount {
+  text-align: right;
+}
+
+.overdue {
+  margin-top: 12rpx;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 24rpx 0;
+}

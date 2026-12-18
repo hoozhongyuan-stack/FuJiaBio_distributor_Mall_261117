@@ -26,6 +26,7 @@ pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
 pub use catalog::{
     CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput,
     ProductStatus, ProductView, SkuInput, SkuUnitInput, SkuUnitRef, SkuUnitView, SkuView,
+    WarehouseView,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
@@ -45,8 +46,9 @@ pub use inventory::{
     ReservationRepository, StockBalanceView, StockMovementView,
 };
 pub use marketing::{
-    ClaimedCoupon, CouponFacade, CouponFacts, CouponQuoteContext, CouponRepository, CouponableLine,
-    MyCouponView, OccupiedCoupon, OrderCouponDraft, order_coupon_drafts, validate_coupon_config,
+    ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,
+    CouponRepository, CouponableLine, MyCouponView, NewCouponConfig, OccupiedCoupon,
+    OrderCouponDraft, coupon_status_actions, order_coupon_drafts, validate_coupon_config,
 };
 pub use notify::{
     NODES as NOTIFICATION_NODES, NotificationDraft, NotificationFacade, NotificationRepository,

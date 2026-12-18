@@ -60,6 +60,15 @@ pub struct ProductSummaryBody {
     pub price_range_cent: Option<PriceRangeBody>,
 }
 
+/// 仓库响应（契约 `GET /warehouses`）。
+#[derive(Debug, Serialize)]
+pub struct WarehouseBody {
+    pub warehouse_id: i64,
+    pub code: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
 /// 分类响应。
 #[derive(Debug, Serialize)]
 pub struct CategoryBody {
@@ -158,6 +167,27 @@ pub async fn categories(
         .map_err(ApiError)?;
 
     Ok(Json(nodes.into_iter().map(category_body).collect()))
+}
+
+/// `GET /api/v1/warehouses`（报价/下单取默认仓，客户端不再写死仓库 id）
+pub async fn warehouses(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<WarehouseBody>>, ApiError> {
+    let rows = state
+        .catalog_query_workflow()
+        .warehouses()
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| WarehouseBody {
+                warehouse_id: row.warehouse_id,
+                code: row.code,
+                name: row.name,
+                is_default: row.is_default,
+            })
+            .collect(),
+    ))
 }
 
 /// `GET /api/v1/products`（搜索即 keyword）
