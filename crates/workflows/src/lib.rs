@@ -8,6 +8,7 @@ pub mod actor;
 pub mod cart;
 pub mod catalog_admin;
 pub mod catalog_view;
+pub mod close_orders;
 pub mod customer_admin;
 pub mod customer_pricing;
 pub mod disable_identity;
@@ -16,8 +17,11 @@ pub mod issue_document_no;
 pub mod login;
 pub mod logout;
 pub mod mini_login;
+pub mod notify;
 pub mod opening_import;
+pub mod order;
 pub mod outbox;
+pub mod payment;
 pub mod price_quote;
 pub mod quote;
 pub mod session_check;
@@ -34,6 +38,7 @@ pub use catalog_view::{
     CartLineView, CartView, CatalogQueryWorkflow, CategoryView, ProductDetailView, ProductSkuView,
     ProductSummaryView, ProductUnitView,
 };
+pub use close_orders::{CLOSE_REASON_TIMEOUT, CloseOrdersWorkflow, CloseReport};
 pub use customer_admin::{ApplicationOutcome, CustomerAdminWorkflow};
 pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
 pub use disable_identity::{
@@ -46,8 +51,16 @@ pub use issue_document_no::{
 pub use login::{LoginRequest, LoginResult, LoginWorkflow};
 pub use logout::LogoutWorkflow;
 pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
+pub use notify::{NotificationWorkflow, UNTOUCHED_REASON};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};
+pub use order::{
+    AdminOrderListRequest, CANCEL_ORDER_SCOPE, CancelOrderRequest, CancelOrderResult,
+    OrderListRequest, OrderWorkflow, order_detail_json,
+};
 pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
+pub use payment::{
+    CREATE_PAYMENT_SCOPE, PaymentNotifyWorkflow, PaymentPrepayResult, PaymentWorkflow,
+};
 pub use price_quote::PriceQuoteWorkflow;
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use session_check::SessionAuthenticator;

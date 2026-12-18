@@ -11,18 +11,21 @@ use chrono::NaiveDate;
 use serde_json::Value;
 
 use b2b_modules::{
-    AddressInput, AuditEntry, AuditRepository, CartRepository, CartSnapshot, CatalogRepository,
-    CategoryNode, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
-    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
+    AddressInput, AdminOrderFilter, AuditEntry, AuditRepository, CartRepository, CartSnapshot,
+    CatalogRepository, CategoryNode, CustomerAddress, CustomerApplicationInput, CustomerFilter,
+    CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
     DocumentSequenceRepository, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
     IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind, ImportRepository,
-    ImportRowView, InviteResolution, NewOutboxEvent, NewSession, OpeningBalanceInput,
-    OpeningStockLine, OpeningStockRepository, OrderRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaymentMethodSet, PermissionGroupView, PricingRepository, ProductFilter,
-    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
-    RateLimitRepository, ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite,
-    SessionRepository, SessionView, StaffLogin, StockBalanceView, StockMovementView,
-    SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
+    ImportRowView, InviteResolution, NewNotification, NewOutboxEvent, NewPayment, NewSession,
+    NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboxEvent,
+    OutboxRepository, OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, ProductFilter, ProductInput, ProductStatus,
+    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
+    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
+    VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -178,13 +181,86 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::submit_order")) })
     }
 
+    fn list_customer_orders<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _filter: &'a OrderListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::list_customer_orders")) })
+    }
+
+    fn list_admin_orders<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a AdminOrderFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::list_admin_orders")) })
+    }
+
+    fn find_order_detail<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderDetailView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::find_order_detail")) })
+    }
+
+    fn lock_order_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::lock_order_by_no")) })
+    }
+
+    fn lock_order_by_id<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::lock_order_by_id")) })
+    }
+
     fn cancel_order<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
-        _order_no: &'a DocumentNo,
+        _order_id: OrderId,
         _reason: &'a str,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+        _operator_user_id: UserId,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::cancel_order")) })
+    }
+
+    fn close_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _reason: &'a str,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::close_order")) })
+    }
+
+    fn mark_paid<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _paid_cent: i64,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::mark_paid")) })
+    }
+
+    fn due_payment_order_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _now: chrono::DateTime<chrono::Utc>,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<OrderId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::due_payment_order_ids")) })
     }
 
     fn count_historical_orders<'a>(
@@ -288,6 +364,14 @@ impl SessionRepository for StubRepositories {
         _identity_id: IdentityId,
     ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("identity::identity_status")) })
+    }
+
+    fn user_id_of_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<UserId>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::user_id_of_identity")) })
     }
 
     fn active_permission_holder_count<'a>(
@@ -1023,5 +1107,115 @@ impl ImportRepository for StubRepositories {
         _only_failed: bool,
     ) -> BoxFuture<'a, Result<Vec<ImportRowView>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("import::rows")) })
+    }
+}
+
+impl PaymentRepository for StubRepositories {
+    fn find_inflight<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::find_inflight")) })
+    }
+
+    fn create<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewPayment,
+    ) -> BoxFuture<'a, Result<PaymentRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::create")) })
+    }
+
+    fn find_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _payment_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::find_by_no")) })
+    }
+
+    fn lock_by_out_trade_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _out_trade_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::lock_by_out_trade_no")) })
+    }
+
+    fn transition<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _payment_id: b2b_core::PaymentId,
+        _from: &'a [&'a str],
+        _to: &'a str,
+        _transaction_id: Option<&'a str>,
+        _paid_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::transition")) })
+    }
+
+    fn insert_notification<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewNotification,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::insert_notification")) })
+    }
+
+    fn finish_notification<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _notification_key: &'a str,
+        _payment_id: Option<b2b_core::PaymentId>,
+        _result: NotificationResult,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::finish_notification")) })
+    }
+
+    fn list_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<PaymentRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::list_by_order")) })
+    }
+
+    fn has_succeeded<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::has_succeeded")) })
+    }
+}
+
+impl NotificationRepository for StubRepositories {
+    fn append<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _draft: &'a NotificationDraft,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("notify::append")) })
+    }
+
+    fn record_untouched<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _node: &'a str,
+        _order_id: Option<OrderId>,
+        _reason: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("notify::record_untouched")) })
+    }
+
+    fn list_for_customer<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<NotificationView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("notify::list_for_customer")) })
     }
 }

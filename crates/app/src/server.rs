@@ -6,9 +6,26 @@ use b2b_adapters::pg::PgAdapter;
 use tokio::net::TcpListener;
 use tracing::info;
 
-use crate::config::Config;
+use crate::config::{Config, PaymentConfig, PaymentGatewayKind};
 use crate::router::build_router;
 use crate::state::AppState;
+
+/// 按配置构造支付网关：本地网关只用于非生产环境。
+fn payment_gateway(config: &PaymentConfig) -> Arc<dyn b2b_core::PaymentGateway> {
+    match config.gateway {
+        // 生产 + 本地网关在 `Config::from_env` 已拒绝，能走到这里的一定是非生产。
+        PaymentGatewayKind::Local => {
+            let local = b2b_adapters::payment::LocalGatewayConfig::new(
+                config.local_secret.clone(),
+                config.mchid.clone(),
+                config.appid.clone(),
+            )
+            .unwrap_or_else(|_| b2b_adapters::payment::LocalGatewayConfig::development_default());
+            Arc::new(b2b_adapters::payment::LocalGateway::new(local))
+        }
+        PaymentGatewayKind::Disabled => Arc::new(b2b_adapters::payment::DisabledGateway),
+    }
+}
 
 /// 启动 HTTP 服务，直到收到 Ctrl-C / SIGTERM。
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
@@ -34,9 +51,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.environment,
     )
     // L1：只有部署显式声明网关注入可信时才沿用入站 `X-Request-Id`。
-    .with_trusted_gateway_request_id(config.trust_gateway_request_id);
+    .with_trusted_gateway_request_id(config.trust_gateway_request_id)
+    // M2-08：开发用本地网关；生产只允许「未接入渠道」（装配本地网关在配置阶段已报错）。
+    .with_payment_gateway(payment_gateway(&config.payment));
     // outbox 消费循环：认领与处理分离，事务内不发外部 IO。
     let _outbox = crate::worker::spawn(&state);
+    // M2-10：超时关单循环（每 30 秒一批）。
+    let _closer = crate::worker::spawn_close_orders(&state, std::time::Duration::from_secs(30));
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;

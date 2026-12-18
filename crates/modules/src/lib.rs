@@ -16,6 +16,8 @@ pub mod customer;
 pub mod identity;
 pub mod inventory;
 pub mod marketing;
+pub mod notify;
+pub mod payment;
 pub mod platform;
 pub mod pricing;
 pub mod trade;
@@ -46,6 +48,14 @@ pub use marketing::{
     ClaimedCoupon, CouponFacade, CouponFacts, CouponQuoteContext, CouponRepository, CouponableLine,
     MyCouponView, OccupiedCoupon, OrderCouponDraft, order_coupon_drafts, validate_coupon_config,
 };
+pub use notify::{
+    NODES as NOTIFICATION_NODES, NotificationDraft, NotificationFacade, NotificationRepository,
+    NotificationView,
+};
+pub use payment::{
+    NewNotification, NewPayment, NotificationResult, PaymentFacade, PaymentRecord,
+    PaymentRepository,
+};
 pub use platform::{
     AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
     IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind, ImportRepository,
@@ -59,6 +69,8 @@ pub use pricing::{
     QuoteView, UnitPriceFacts,
 };
 pub use trade::{
-    OrderReceiver, OrderRepository, SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine,
-    TradeFacade,
+    AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
+    OrderReceiver, OrderReceiverView, OrderRepository, OrderScope, OrderSnapshot, OrderSummaryView,
+    OrderTimelineEntry, SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine, TradeFacade,
+    allowed_actions_for, customer_status_of,
 };

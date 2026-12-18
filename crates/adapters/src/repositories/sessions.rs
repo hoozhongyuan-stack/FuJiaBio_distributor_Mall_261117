@@ -348,6 +348,23 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn user_id_of_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<UserId>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let user_id: Option<i64> =
+                sqlx::query_scalar("SELECT user_id FROM identities WHERE id = $1")
+                    .bind(identity_id.get())
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(user_id.map(UserId::new))
+        })
+    }
+
     fn active_permission_holder_count<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

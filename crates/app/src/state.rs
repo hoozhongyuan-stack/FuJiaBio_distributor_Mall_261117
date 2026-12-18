@@ -9,20 +9,23 @@ use std::time::Duration;
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCoupons, PgCustomers, PgDocumentSequence, PgIdempotency,
-    PgImports, PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgQuotes, PgReservations, PgSessions,
+    PgImports, PgNotifications, PgOpeningStock, PgOrders, PgOutbox, PgPayments, PgPricing,
+    PgQuotes, PgReservations, PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
-use b2b_core::ports::UnitOfWork;
+use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, IdentityFacade, ImportFacade,
-    InventoryFacade, PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
+    InventoryFacade, NotificationFacade, PaymentFacade, PaymentRepository, PlatformFacade,
+    PricingFacade, QuoteFacade, TradeFacade,
 };
 use b2b_workflows::{
-    CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CustomerAdminWorkflow,
-    CustomerPricingWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
-    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, OutboxDispatcher, OutboxWorker,
-    PriceQuoteWorkflow, QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow,
+    CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
+    CustomerAdminWorkflow, CustomerPricingWorkflow, DisableIdentityWorkflow, ImportWorkflow,
+    InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
+    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
+    PaymentWorkflow, PriceQuoteWorkflow, QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow,
     UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
@@ -58,6 +61,11 @@ pub struct AppState {
     pub quotes: Arc<QuoteFacade>,
     pub coupons: Arc<CouponFacade>,
     pub imports: Arc<ImportFacade>,
+    pub notifications: Arc<NotificationFacade>,
+    /// 支付仓库端口（门面按需组装，便于测试替换网关）。
+    payment_repo: Arc<dyn PaymentRepository>,
+    /// 支付渠道：开发/测试用本地网关，生产装配会失败或被显式禁用。
+    payment_gateway: Arc<dyn PaymentGateway>,
 }
 
 impl AppState {
@@ -81,6 +89,8 @@ impl AppState {
             quotes,
             coupons,
             imports,
+            payment_repo,
+            notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -104,6 +114,8 @@ impl AppState {
                 Arc::new(QuoteFacade::new(Arc::new(PgQuotes))),
                 Arc::new(CouponFacade::new(Arc::new(PgCoupons))),
                 Arc::new(ImportFacade::new(Arc::new(PgImports))),
+                Arc::new(PgPayments) as Arc<dyn PaymentRepository>,
+                Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -125,7 +137,9 @@ impl AppState {
                     Arc::new(CartFacade::new(stub.clone())),
                     Arc::new(QuoteFacade::new(stub.clone())),
                     Arc::new(CouponFacade::new(stub.clone())),
-                    Arc::new(ImportFacade::new(stub)),
+                    Arc::new(ImportFacade::new(stub.clone())),
+                    stub.clone() as Arc<dyn PaymentRepository>,
+                    Arc::new(NotificationFacade::new(stub)),
                 )
             }
         };
@@ -149,7 +163,29 @@ impl AppState {
             quotes,
             coupons,
             imports,
+            notifications,
+            payment_repo,
+            // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
+            // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
+            // （M2-08 生产禁用、V4-B 前真实渠道未接）。
+            payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
         }
+    }
+
+    /// 显式装配支付网关（`Config` 决定本地网关还是「未接入渠道」）。
+    #[must_use]
+    pub fn with_payment_gateway(mut self, gateway: Arc<dyn PaymentGateway>) -> Self {
+        self.payment_gateway = gateway;
+        self
+    }
+
+    /// 支付门面（仓库端口 + 渠道网关）。
+    #[must_use]
+    pub fn payment_facade(&self) -> Arc<PaymentFacade> {
+        Arc::new(PaymentFacade::new(
+            Arc::clone(&self.payment_repo),
+            Arc::clone(&self.payment_gateway),
+        ))
     }
 
     /// 声明「网关注入可信 `X-Request-Id`」（L1）。生产默认关闭，由 `Config` 决定。
@@ -384,6 +420,72 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),
+        )
+    }
+
+    /// 组装订单查询与取消用例（M2-07）。
+    #[must_use]
+    pub fn order_workflow(&self) -> OrderWorkflow {
+        OrderWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.inventory),
+            self.payment_facade(),
+            Arc::clone(&self.customer),
+        )
+    }
+
+    /// 组装支付发起/查单用例（M2-09）。
+    #[must_use]
+    pub fn payment_workflow(&self) -> PaymentWorkflow {
+        PaymentWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            self.payment_facade(),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.customer),
+        )
+    }
+
+    /// 组装支付回调入账用例（M2-09）。
+    #[must_use]
+    pub fn payment_notify_workflow(&self) -> PaymentNotifyWorkflow {
+        PaymentNotifyWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.platform),
+            self.payment_facade(),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.coupons),
+        )
+    }
+
+    /// 组装超时关单用例（M2-10）。
+    #[must_use]
+    pub fn close_orders_workflow(&self) -> CloseOrdersWorkflow {
+        CloseOrdersWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.inventory),
+            self.payment_facade(),
+        )
+    }
+
+    /// 组装通知消费用例（M2-11）。
+    #[must_use]
+    pub fn notification_workflow(&self) -> NotificationWorkflow {
+        NotificationWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.notifications),
+            Arc::clone(&self.identity),
         )
     }
 }

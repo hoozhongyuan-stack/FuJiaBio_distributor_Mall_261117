@@ -18,7 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, auth, cart, catalog, customer, health, orders, platform, quotes, sales,
+    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, health, orders, payments,
+    platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -50,8 +51,21 @@ pub fn build_router(state: AppState) -> Router {
         // 报价（只算不占）：生成与查询
         .route("/quotes", post(quotes::create))
         .route("/quotes/{quote_id}", get(quotes::get))
-        // 订单：提交（幂等键必填）
-        .route("/orders", post(orders::create))
+        // 订单：提交（幂等键必填）、列表、详情、未支付取消（M2-07）
+        .route("/orders", post(orders::create).get(orders::list))
+        .route("/orders/{order_no}", get(orders::detail))
+        .route("/orders/{order_no}/cancel", post(orders::cancel))
+        // 支付：发起（幂等键必填）、查询、查单（M2-09）
+        .route("/orders/{order_no}/payments", post(payments::create))
+        .route("/payments/{payment_no}", get(payments::get))
+        .route("/payments/{payment_no}/sync", post(payments::sync))
+        // 渠道回调：无会话，安全边界是验签
+        .route(
+            "/callbacks/wechatpay/order",
+            post(callbacks::wechatpay_order),
+        )
+        // 后台订单列表与 COD 超期提醒（M2-07/M2-10）
+        .route("/admin/orders", get(admin_m2::list_orders))
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

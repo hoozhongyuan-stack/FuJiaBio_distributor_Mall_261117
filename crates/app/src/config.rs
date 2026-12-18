@@ -28,6 +28,36 @@ impl Environment {
     }
 }
 
+/// 支付渠道装配方式（M2-08）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaymentGatewayKind {
+    /// 本地网关：只用于开发/测试，生产装配直接报错。
+    Local,
+    /// 未接入真实渠道：发起支付返回 422 `PAYMENT_CHANNEL_DISABLED`，不谎称成功。
+    Disabled,
+}
+
+/// 支付配置（密钥只从环境注入，`Debug` 不出密钥，AGENTS.md R9）。
+#[derive(Clone, PartialEq, Eq)]
+pub struct PaymentConfig {
+    pub gateway: PaymentGatewayKind,
+    /// 本地网关验签密钥；生产禁用本地网关时为空。
+    pub local_secret: String,
+    pub mchid: String,
+    pub appid: String,
+}
+
+impl std::fmt::Debug for PaymentConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PaymentConfig")
+            .field("gateway", &self.gateway)
+            .field("local_secret", &"***")
+            .field("mchid", &self.mchid)
+            .field("appid", &self.appid)
+            .finish()
+    }
+}
+
 /// 运行期配置。
 ///
 /// `Debug` 手写实现：`DATABASE_URL` 含口令，打印配置时必须脱敏（AGENTS.md R9）。
@@ -51,6 +81,8 @@ pub struct Config {
     /// 默认 false：入站编号直接丢弃、由服务端生成；只有部署在可信网关之后
     /// 并显式设置 `B2B_TRUST_GATEWAY_REQUEST_ID=1` 时才沿用。
     pub trust_gateway_request_id: bool,
+    /// 支付渠道配置（M2-08）。
+    pub payment: PaymentConfig,
 }
 
 impl Config {
@@ -131,7 +163,63 @@ impl Config {
             shop_tz,
             log_format,
             trust_gateway_request_id,
+            payment: resolve_payment_config(environment, |key| std::env::var(key).ok())?,
         })
+    }
+}
+
+/// 支付网关来源规则：
+/// - 开发默认 `local`（本地网关，假密钥）；
+/// - 生产默认 `disabled`，显式配置 `local` 直接启动失败（M2-08，真实渠道属 V4-B）。
+fn resolve_payment_config(
+    environment: Environment,
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<PaymentConfig, ConfigError> {
+    let raw = read("PAYMENT_GATEWAY").filter(|value| !value.trim().is_empty());
+    let gateway = match raw.as_deref() {
+        Some("local") => PaymentGatewayKind::Local,
+        Some("disabled") => PaymentGatewayKind::Disabled,
+        Some(other) => {
+            return Err(ConfigError::Invalid(
+                "PAYMENT_GATEWAY",
+                format!("只接受 local / disabled，收到 {other}"),
+            ));
+        }
+        None => {
+            if environment.is_production() {
+                PaymentGatewayKind::Disabled
+            } else {
+                PaymentGatewayKind::Local
+            }
+        }
+    };
+
+    match (gateway, environment.is_production()) {
+        (PaymentGatewayKind::Local, true) => Err(ConfigError::Invalid(
+            "PAYMENT_GATEWAY",
+            "生产环境不允许装配本地支付网关（真实渠道属 V4-B）".to_owned(),
+        )),
+        (PaymentGatewayKind::Local, false) => {
+            let secret = read("PAYMENT_LOCAL_SECRET")
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "local-dev-payment-secret".to_owned());
+            Ok(PaymentConfig {
+                gateway,
+                local_secret: secret,
+                mchid: read("PAYMENT_MCH_ID")
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "LOCALMCHID".to_owned()),
+                appid: read("PAYMENT_APP_ID")
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "LOCALAPPID".to_owned()),
+            })
+        }
+        (PaymentGatewayKind::Disabled, _) => Ok(PaymentConfig {
+            gateway,
+            local_secret: String::new(),
+            mchid: read("PAYMENT_MCH_ID").unwrap_or_default(),
+            appid: read("PAYMENT_APP_ID").unwrap_or_default(),
+        }),
     }
 }
 
@@ -180,6 +268,7 @@ impl std::fmt::Debug for Config {
             .field("db_health_timeout", &self.db_health_timeout)
             .field("shop_tz", &self.shop_tz)
             .field("log_format", &self.log_format)
+            .field("payment", &self.payment)
             .finish()
     }
 }
@@ -187,6 +276,15 @@ impl std::fmt::Debug for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn local_payment() -> PaymentConfig {
+        PaymentConfig {
+            gateway: PaymentGatewayKind::Local,
+            local_secret: "local-dev-payment-secret".to_owned(),
+            mchid: "LOCALMCHID".to_owned(),
+            appid: "LOCALAPPID".to_owned(),
+        }
+    }
 
     #[test]
     fn defaults_are_local_friendly() {
@@ -200,11 +298,13 @@ mod tests {
             shop_tz: ShopTimeZone::default_cn(),
             log_format: LogFormat::Pretty,
             trust_gateway_request_id: false,
+            payment: local_payment(),
         };
 
         assert_eq!(config.bind.port(), 8080);
         assert_eq!(config.log_format, LogFormat::Pretty);
         assert!(!config.trust_gateway_request_id);
+        assert_eq!(config.payment.gateway, PaymentGatewayKind::Local);
     }
 
     fn sample_config(database_url: &str) -> Config {
@@ -217,6 +317,7 @@ mod tests {
             shop_tz: ShopTimeZone::default_cn(),
             log_format: LogFormat::Json,
             trust_gateway_request_id: false,
+            payment: local_payment(),
         }
     }
 
@@ -235,6 +336,44 @@ mod tests {
             rendered.contains("b2b_login:***@postgres:5432/b2b"),
             "应保留账号与主机、仅替换口令：{rendered}"
         );
+    }
+
+    #[test]
+    fn debug_output_redacts_payment_secret() {
+        let rendered = format!("{:?}", local_payment());
+        assert!(
+            !rendered.contains("local-dev-payment-secret"),
+            "Debug 输出泄露了支付密钥：{rendered}"
+        );
+        assert!(
+            rendered.contains("\"***\""),
+            "密钥字段应替换为 ***：{rendered}"
+        );
+    }
+
+    #[test]
+    fn local_gateway_is_rejected_in_production() {
+        let error = resolve_payment_config(Environment::Production, |key| match key {
+            "PAYMENT_GATEWAY" => Some("local".to_owned()),
+            _ => None,
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            ConfigError::Invalid(
+                "PAYMENT_GATEWAY",
+                "生产环境不允许装配本地支付网关（真实渠道属 V4-B）".to_owned()
+            )
+        );
+
+        // 生产未显式配置 → 未接入真实渠道（不谎称成功），启动不失败。
+        let config = resolve_payment_config(Environment::Production, |_| None).expect("生产可启动");
+        assert_eq!(config.gateway, PaymentGatewayKind::Disabled);
+
+        // 开发未显式配置 → 本地网关。
+        let config = resolve_payment_config(Environment::Development, |_| None).expect("开发默认");
+        assert_eq!(config.gateway, PaymentGatewayKind::Local);
+        assert!(!config.local_secret.is_empty());
     }
 
     #[test]

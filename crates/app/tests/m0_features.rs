@@ -916,7 +916,7 @@ async fn m0_end_to_end() {
     println!("[H2] 失败计数/成功清零/锁定先判/长度上限均符合预期");
 
     // ---------- outbox：消费循环把事件置 done，且事务内无外部 IO ----------
-    let worker = state.outbox_worker(Arc::new(b2b_app::worker::dispatcher()));
+    let worker = state.outbox_worker(Arc::new(b2b_app::worker::dispatcher(&state)));
     let mut processed = 0usize;
     for _ in 0..40 {
         let count = worker.run_once().await.expect("outbox 消费");

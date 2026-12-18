@@ -380,6 +380,7 @@ impl CouponRepository for PgCoupons {
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 锁序与 occupy 一致：按券实例 id 升序一次性 FOR UPDATE，再逐张条件更新。
             let ids: Vec<i64> = sqlx::query_scalar(
                 r#"
                 SELECT id FROM coupon_instances

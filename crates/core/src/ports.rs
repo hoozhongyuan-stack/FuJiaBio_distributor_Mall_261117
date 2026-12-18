@@ -11,6 +11,8 @@ use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
 
+use chrono::{DateTime, Utc};
+
 use crate::error::AppError;
 
 /// 便于在对象安全（object-safe）的端口方法里返回 `async` 结果。
@@ -41,4 +43,107 @@ pub trait UnitOfWork: Send + Sync + Debug {
     /// 实现必须在**第一条写语句之前**执行 `SET LOCAL synchronous_commit = on`，
     /// 且与业务 SQL 处于同一事务（AGENTS.md R5）。
     fn begin_funds(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
+}
+
+/// 渠道下单请求（发起支付）。
+#[derive(Debug, Clone)]
+pub struct PrepayRequest {
+    /// 本地支付单号（`payments.payment_no`），只用于日志与本地幂等。
+    pub payment_no: String,
+    /// 渠道商户单号（`payments.out_trade_no`），带 `B2B` 业务前缀。
+    pub out_trade_no: String,
+    pub amount_cent: i64,
+    /// 商品描述（渠道账单展示用），不得包含客户隐私。
+    pub description: String,
+}
+
+/// 渠道返回的小程序调起参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrepayParams {
+    pub time_stamp: String,
+    pub nonce_str: String,
+    pub package: String,
+    /// 签名算法；契约固定 `RSA`（微信支付公钥模式）。
+    pub sign_type: String,
+    pub pay_sign: String,
+}
+
+/// 渠道侧支付状态（主动查单的结果）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelPaymentState {
+    /// 已支付成功。
+    Success,
+    /// 仍未支付（含用户未完成支付）。
+    Pending,
+    /// 渠道侧已关闭/撤销。
+    Closed,
+}
+
+/// 主动查单结果。
+#[derive(Debug, Clone)]
+pub struct ChannelQueryResult {
+    pub state: ChannelPaymentState,
+    pub transaction_id: Option<String>,
+    pub amount_cent: Option<i64>,
+    pub paid_at: Option<DateTime<Utc>>,
+}
+
+/// 渠道回调的验签头（微信支付公钥模式四项，缺任一项即验签失败）。
+#[derive(Debug, Clone, Default)]
+pub struct ChannelNotificationHeaders {
+    pub serial: Option<String>,
+    pub signature: Option<String>,
+    pub timestamp: Option<String>,
+    pub nonce: Option<String>,
+}
+
+/// 验签并解密后的渠道通知事实。
+///
+/// 只承载「渠道说了什么」，不代表业务已认可：金额/商户号/AppID 的一致性由用例层判定。
+#[derive(Debug, Clone)]
+pub struct ChannelNotification {
+    /// 渠道通知唯一标识（幂等第一道，落 `payment_notifications.notification_key`）。
+    pub notification_key: String,
+    pub out_trade_no: String,
+    pub transaction_id: Option<String>,
+    pub amount_cent: i64,
+    pub mchid: String,
+    pub appid: String,
+    /// 渠道侧是否判定支付成功（非成功事件不入账）。
+    pub success: bool,
+    pub paid_at: Option<DateTime<Utc>>,
+}
+
+/// 支付渠道端口（M2-08）。
+///
+/// 实现由 `b2b-adapters` 提供：M2 只有本地网关（开发/测试，生产拒绝装配），
+/// 真实微信支付公钥模式属 V4-B，密钥与回调域名未闭环前不接线。
+///
+/// 约束：本端口**不发业务事务**，也不得在调用方事务内做外部 IO——
+/// 用例层必须先完成 IO（下单/查单/验签），再开资金事务写库。
+pub trait PaymentGateway: Send + Sync + Debug {
+    /// 渠道标识（落 `payments.channel`）：`wechat` / `local`。
+    fn channel(&self) -> &'static str;
+
+    /// 期望的商户号与 AppID（回调一致性校验的比对基准）；未配置时返回空串。
+    fn merchant(&self) -> (&str, &str);
+
+    /// 渠道下单，返回小程序调起参数。
+    fn prepay<'a>(
+        &'a self,
+        request: &'a PrepayRequest,
+    ) -> BoxFuture<'a, Result<PrepayParams, AppError>>;
+
+    /// 主动查单（`unknown` 收敛用；查单天然幂等）。
+    fn query<'a>(
+        &'a self,
+        out_trade_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelQueryResult, AppError>>;
+
+    /// 验签并解密渠道回调；验签失败返回 401 `AUTH_REQUIRED`，不落任何业务结论。
+    fn verify_and_decrypt<'a>(
+        &'a self,
+        headers: &'a ChannelNotificationHeaders,
+        raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelNotification, AppError>>;
 }

@@ -118,6 +118,10 @@ id_type!(
     OrderItemId
 );
 id_type!(
+    /// 支付单 id（`payments.id`）。
+    PaymentId
+);
+id_type!(
     /// 配送任务 id（`delivery_tasks.id`）。
     DeliveryTaskId
 );

@@ -315,6 +315,11 @@ impl CouponFacade {
             .await
     }
 
+    /// 释放某订单占用的券（占用置 `available`，已过期置 `expired`）。
+    ///
+    /// 锁序与 `occupy` 一致：先按**券实例 id 升序** `ORDER BY id ... FOR UPDATE` 一次性锁全量，
+    /// 再逐张条件更新。多券订单的取消/关单/下单失败回滚都走这里，
+    /// 与提交订单的加锁顺序相同（AGENTS.md R3），避免两条路径互相等待。
     pub async fn release(
         &self,
         tx: &mut dyn TransactionHandle,

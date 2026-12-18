@@ -666,6 +666,16 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         identity_id: IdentityId,
     ) -> BoxFuture<'a, Result<Option<IdentityStatus>, AppError>>;
 
+    /// 读取身份所属账号（通知业务员时按身份找账号）；身份不存在返回 `None`。
+    ///
+    /// 通知模块只拿得到账号 id，不得自己去读 `identities` 表（AGENTS.md R2），
+    /// 因此这条反查由 identity 模块提供。
+    fn user_id_of_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<UserId>, AppError>>;
+
     /// 统计持有某授权项且状态启用的身份数（`exclude` 用于排除即将停用的目标）。
     fn active_permission_holder_count<'a>(
         &'a self,
@@ -808,6 +818,15 @@ impl IdentityFacade {
         identity_id: IdentityId,
     ) -> Result<Option<IdentityStatus>, AppError> {
         self.sessions.identity_status(tx, identity_id).await
+    }
+
+    /// 身份所属账号 id；不存在返回 `None`。
+    pub async fn user_id_of_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<UserId>, AppError> {
+        self.sessions.user_id_of_identity(tx, identity_id).await
     }
 
     /// 统计持有某授权项的启用身份数（排除 `exclude`）。

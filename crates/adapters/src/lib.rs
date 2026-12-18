@@ -5,6 +5,7 @@
 //! 依赖方向：`adapters → core/modules`，由 `app` 装配，反向依赖一律禁止。
 
 pub mod migrate;
+pub mod payment;
 pub mod pg;
 pub mod repositories;
 pub mod stub;
