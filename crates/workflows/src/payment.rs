@@ -1,8 +1,9 @@
-//! 支付发起 / 查单 / 回调入账用例（M2-09）。
+//! 支付发起 / 查单 / 回调用例（M2-09）。
 //!
 //! 三条硬约束：
-//! 1. 入账只走 `UnitOfWork::begin_funds()`（`SET LOCAL synchronous_commit=on` 在第一条写语句前，
-//!    AGENTS.md R5）；发起支付与查单不改资金，走普通事务。
+//! 1. **资金入账在 `funds` 用例里**：这里只做发起支付、查单与验签，资金事务由
+//!    [`crate::funds`] 用 `begin_funds()` 开出（`SET LOCAL synchronous_commit=on`
+//!    在第一条写语句前，AGENTS.md R5；资金门面只接受 `FundsTx`，L10）。
 //! 2. 外部 IO（渠道下单 / 查单 / 验签）一律在事务之外完成：事务内不发外部请求。
 //! 3. 锁序（AGENTS.md R3）：支付单（`FOR UPDATE`）→ 订单（`FOR UPDATE`）→ 券实例。
 //!
@@ -16,15 +17,14 @@ use b2b_core::auth::request_digest;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{
-    AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState, Clock,
-    CustomerId, PaymentId, PrepayRequest, ShopTimeZone, TransactionHandle,
+    AppError, ChannelNotificationHeaders, ChannelPaymentState, Clock, CustomerId, PrepayRequest,
+    ShopTimeZone, TransactionHandle,
 };
-use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
+use b2b_modules::payment::{NotificationResult, PaymentRecord};
 use b2b_modules::{
-    CouponFacade, CustomerFacade, IdempotencyOutcome, NewOutboxEvent, PaymentFacade,
-    PlatformFacade, SessionView, TradeFacade,
+    CouponFacade, CustomerFacade, IdempotencyOutcome, PaymentFacade, PlatformFacade, SessionView,
+    TradeFacade,
 };
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -80,6 +80,16 @@ impl PaymentWorkflow {
 
     fn viewer(&self) -> ViewerResolver {
         ViewerResolver::new(Arc::clone(&self.customer))
+    }
+
+    /// 资金用例依赖的门面（入账逻辑在 `crate::funds`）。
+    fn funds_deps(&self) -> crate::funds::FundsDeps<'_> {
+        crate::funds::FundsDeps {
+            payment: self.payment.as_ref(),
+            trade: self.trade.as_ref(),
+            coupons: self.coupons.as_ref(),
+            platform: self.platform.as_ref(),
+        }
     }
 
     /// 发起支付（P1/P2/P5）。
@@ -241,14 +251,7 @@ impl PaymentWorkflow {
                 }
             };
             self.payment
-                .transition(
-                    &mut *tx,
-                    payment.payment_id,
-                    &["created"],
-                    status,
-                    None,
-                    None,
-                )
+                .mark_channel_inflight(&mut *tx, payment.payment_id, status)
                 .await?;
 
             let updated = PaymentRecord {
@@ -352,70 +355,28 @@ impl PaymentWorkflow {
         let channel = self.payment.query(&payment.out_trade_no).await?;
 
         if channel.state == ChannelPaymentState::Success {
-            let mut tx = self.uow.begin_funds().await?;
-            let result = async {
-                let locked = self
-                    .payment
-                    .lock_by_out_trade_no(&mut *tx, &payment.out_trade_no)
-                    .await?
-                    .ok_or(AppError::NotFound)?;
-                if let Some(amount) = channel.amount_cent {
-                    if amount != locked.amount_cent {
-                        return Err(AppError::PaymentAmountMismatch {
-                            expected_cent: locked.amount_cent,
-                            actual_cent: amount,
-                        });
-                    }
-                }
-                if locked.status != "succeeded" {
-                    settle(
-                        &mut *tx,
-                        self.payment.as_ref(),
-                        self.trade.as_ref(),
-                        self.coupons.as_ref(),
-                        self.platform.as_ref(),
-                        &locked,
-                        channel.transaction_id.as_deref(),
-                        channel.paid_at,
-                        now,
-                        None,
-                        request_id,
-                    )
-                    .await?;
-                }
-                let fresh = self
-                    .payment
-                    .find_by_no(&mut *tx, payment_no)
-                    .await?
-                    .ok_or(AppError::NotFound)?;
-                Ok(payment_json(&fresh))
-            }
-            .await;
-            return match result {
-                Ok(value) => {
-                    tx.commit().await?;
-                    Ok(value)
-                }
-                Err(err) => {
-                    if let Err(rollback_err) = tx.rollback().await {
-                        warn!(error = %rollback_err, "查单入账失败后回滚也失败");
-                    }
-                    Err(err)
-                }
-            };
+            let fresh = crate::funds::apply_channel_success(
+                self.uow.as_ref(),
+                self.funds_deps(),
+                &payment.out_trade_no,
+                channel.amount_cent,
+                channel.transaction_id.as_deref(),
+                channel.paid_at,
+                now,
+                request_id,
+            )
+            .await?;
+            return Ok(payment_json(&fresh));
         }
 
         let mut tx = self.uow.begin().await?;
         let result = async {
             if channel.state == ChannelPaymentState::Closed {
                 self.payment
-                    .transition(
+                    .mark_closed(
                         &mut *tx,
                         payment.payment_id,
                         &["created", "pending", "unknown"],
-                        "closed",
-                        None,
-                        None,
                     )
                     .await?;
             }
@@ -472,183 +433,25 @@ impl PaymentNotifyWorkflow {
         let now = self.clock.now();
         let payload_sha256 = request_digest(&[&String::from_utf8_lossy(raw_body)]);
 
-        let mut tx = self.uow.begin_funds().await?;
-        let mut payment_id: Option<PaymentId> = None;
-        let result = async {
-            let inserted = self
-                .payment
-                .insert_notification(
-                    &mut *tx,
-                    &NewNotification {
-                        notification_key: notification.notification_key.clone(),
-                        out_trade_no: notification.out_trade_no.clone(),
-                        payment_id: None,
-                        verified: true,
-                        payload_sha256,
-                    },
-                )
-                .await?;
-            if !inserted {
-                // 重复通知：只留一行，不再入账（U64）。
-                self.payment
-                    .finish_notification(
-                        &mut *tx,
-                        &notification.notification_key,
-                        None,
-                        NotificationResult::Duplicate,
-                    )
-                    .await?;
-                return Ok(NotificationResult::Duplicate);
-            }
+        // 入账（资金事务）在 funds 用例里，本文件不开资金事务（L10）。
+        crate::funds::apply_notification(
+            self.uow.as_ref(),
+            self.funds_deps(),
+            &notification,
+            payload_sha256,
+            now,
+        )
+        .await
+    }
 
-            let Some(locked) = self
-                .payment
-                .lock_by_out_trade_no(&mut *tx, &notification.out_trade_no)
-                .await?
-            else {
-                return Ok(NotificationResult::Anomaly);
-            };
-            payment_id = Some(locked.payment_id);
-
-            if !notification.success || !self.matches_channel(&locked, &notification) {
-                return Ok(NotificationResult::Anomaly);
-            }
-            if locked.status == "succeeded" {
-                return Ok(NotificationResult::Duplicate);
-            }
-
-            let settled = settle(
-                &mut *tx,
-                self.payment.as_ref(),
-                self.trade.as_ref(),
-                self.coupons.as_ref(),
-                self.platform.as_ref(),
-                &locked,
-                notification.transaction_id.as_deref(),
-                notification.paid_at,
-                now,
-                None,
-                None,
-            )
-            .await?;
-            Ok(if settled {
-                NotificationResult::Applied
-            } else {
-                // 迟到到账：订单已关闭/取消，只进异常清单，不重开订单（U56）。
-                NotificationResult::Anomaly
-            })
-        }
-        .await;
-
-        match result {
-            Ok(outcome) => {
-                self.payment
-                    .finish_notification(
-                        &mut *tx,
-                        &notification.notification_key,
-                        payment_id,
-                        outcome,
-                    )
-                    .await?;
-                tx.commit().await?;
-                Ok(outcome)
-            }
-            Err(err) => {
-                if let Err(rollback_err) = tx.rollback().await {
-                    warn!(error = %rollback_err, "回调入账失败后回滚也失败");
-                }
-                Err(err)
-            }
+    fn funds_deps(&self) -> crate::funds::FundsDeps<'_> {
+        crate::funds::FundsDeps {
+            payment: self.payment.as_ref(),
+            trade: self.trade.as_ref(),
+            coupons: self.coupons.as_ref(),
+            platform: self.platform.as_ref(),
         }
     }
-
-    /// 商户号 / AppID / 金额 / 渠道单号一致性（P3 前置）。
-    fn matches_channel(&self, payment: &PaymentRecord, notification: &ChannelNotification) -> bool {
-        let (mchid, appid) = self.payment.merchant();
-        let merchant_ok = (mchid.is_empty() && appid.is_empty())
-            || (notification.mchid == mchid && notification.appid == appid);
-        merchant_ok && notification.amount_cent == payment.amount_cent
-    }
-}
-
-/// 入账（支付单 → 订单 → 券），必须在资金事务内调用。
-///
-/// 返回 `false` 表示订单已不是待付款（迟到到账），此时**不写任何订单/券事实**。
-#[allow(clippy::too_many_arguments)]
-async fn settle(
-    tx: &mut dyn TransactionHandle,
-    payment: &PaymentFacade,
-    trade: &TradeFacade,
-    coupons: &CouponFacade,
-    platform: &PlatformFacade,
-    record: &PaymentRecord,
-    transaction_id: Option<&str>,
-    paid_at: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-    operator_user_id: Option<b2b_core::UserId>,
-    request_id: Option<&str>,
-) -> Result<bool, AppError> {
-    // 先锁订单再改支付单：关单只锁订单、不锁支付单，顺序一致即无死锁（AGENTS.md R3）。
-    let order = trade
-        .lock_order_by_id(tx, record.order_id)
-        .await?
-        .ok_or_else(|| AppError::Internal("支付单关联的订单不存在".to_owned()))?;
-    if order.status != "pending_payment" {
-        return Ok(false);
-    }
-
-    let affected = payment
-        .transition(
-            tx,
-            record.payment_id,
-            &["created", "pending", "unknown"],
-            "succeeded",
-            transaction_id,
-            paid_at,
-        )
-        .await?;
-    if affected != 1 {
-        return Err(AppError::Internal(
-            "支付单状态已变化（重复入账或并发回调）".to_owned(),
-        ));
-    }
-
-    let paid = trade
-        .mark_paid(
-            tx,
-            order.order_id,
-            record.amount_cent,
-            operator_user_id,
-            request_id,
-        )
-        .await?;
-    if paid != 1 {
-        return Err(AppError::Internal("订单入账条件更新失败".to_owned()));
-    }
-
-    // K3：在线支付成功即核销该单全部券（COD 保持 occupied，等 M3 签收收款）。
-    coupons.consume(tx, order.order_id, now).await?;
-
-    let dedupe_key = format!("payment:{}:succeeded", record.payment_id.get());
-    platform
-        .enqueue_event(
-            tx,
-            NewOutboxEvent {
-                event_type: "payment.succeeded",
-                aggregate_type: "payment",
-                aggregate_id: record.payment_id.get(),
-                payload: json!({
-                    "payment_no": record.payment_no,
-                    "order_no": record.order_no,
-                    "order_id": order.order_id.get(),
-                    "customer_id": record.customer_id.get(),
-                    "amount_cent": record.amount_cent,
-                }),
-                dedupe_key: Some(&dedupe_key),
-            },
-        )
-        .await?;
-    Ok(true)
 }
 
 enum Opened {

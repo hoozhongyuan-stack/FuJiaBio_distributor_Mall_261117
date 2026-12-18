@@ -160,6 +160,10 @@ docker compose up -d --build
   来源 IP 维度未接线：`X-Forwarded-For` 目前没有可信注入点（`routes/auth.rs` 不再伪造
   `source_ip=None`，`LOGIN_IP_LIMIT` 与 IP 分支已删除），网关加可信 XFF 后再按 ADR-002 补
   `ip:<addr>` 维度，届时需要新的开关与测试。
+- **R5 白名单例外（安全复核 L10 二次结论）**：提交订单时券已全额抵扣（`payable == 0`）的核销
+  走提交订单的普通事务（`CouponFacade::consume`），不单独开资金事务；理由是券核销必须与订单落库
+  同一事务提交，否则会出现「单已建、券未核销」的可见中间态。支付入账（`succeeded`）仍只走
+  `crates/workflows/src/funds.rs` 的 `begin_funds()`，架构测试按方法名守住。
 - **幂等键按操作者隔离（评审 N2）**：`idempotency_keys` 唯一键为
   `(scope, key, actor_identity_id)`，A 的 key 被 B 复用不会拿到 A 的响应；过期行按 actor 就地清理。
 - **成本可见性双源（评审 N3）**：`can_view_cost` 列与 `cost.view` 授权项**同时满足**才返回成本字段。

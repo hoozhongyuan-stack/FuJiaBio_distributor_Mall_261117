@@ -35,11 +35,11 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - 资产入账（余额/预留/订单实付）在同一资金事务内完成，`payments` 与 `orders` 的写入顺序固定为「先核对订单状态、再改支付单」，保证「关单」与「入账」互斥（U09）。
 
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
-| R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
+| R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |
 | R7 | **幂等三原则**。请求级 `Idempotency-Key`＋参数摘要，且唯一键是 `(scope, key, actor_identity_id)`——**按操作者隔离**，跨用户复用同 key 不得重放他人响应；单据级唯一约束（如 `orders.quote_id`、`reservations(order_id, sku_id) WHERE active`）；异步级 `outbox_events.dedupe_key`。 | 重复提交产生重复单据或重复扣减；跨用户拿到别人的单号/响应 |
 | R8 | **金额与数量口径**。金额一律 `bigint` 分（`*_cent`），成本 `numeric(28,8)` 元，数量一律基础单位；前后端均不得引入浮点参与金额运算。 | 对账差额、四舍五入争议 |
-| R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。 | 凭据泄露 |
+| R9 | **密钥不入库**。数据库口令、支付证书、AppSecret 只从环境变量注入；`deploy/.env` 已被忽略，仓库只保留 `.env.example` 占位。日志与错误响应不得回显凭据与连接串。**结构体级（L9 二次复核，2026-12-18）**：新增结构只要含 `token` / `password` / `secret` 字段（含 `token_hash`、`password_hash`、`local_secret` 等变体）就**不得 `derive(Debug)`**，必须手写 `Debug` 并把该字段输出为 `<redacted>`（`crates/workflows/tests/architecture.rs::credential_structures_never_derive_debug` 扫 `app`/`modules`/`workflows`/`adapters` 的 `src`：出现 `derive(Debug)` 或手写实现里直接 `self.<凭据字段>` 都会让 CI 失败）；纯粹不需要 `Debug` 的结构也应保持不 derive，排查用的临时打印同样适用。 | 凭据泄露 |
 | R10 | **契约先行**。新增或变更端点先改 `contracts/openapi.yaml`，再改实现；两端类型以契约为来源，不得各写一套。 | 前后端字段漂移，联调返工 |
 | R11 | **会话与授权失效同源**。会话校验必须每请求比对 `principal_auth_version`；停用身份、撤销会话、改权限都必须**同事务 bump**（或等价撤销），漏 bump 视为缺陷。401 只表示「未登录/旧会话失效」，停用身份返回 403 `IDENTITY_DISABLED`。 | 停用/改权后旧会话仍可操作，越权窗口不可控 |
 | R12 | **四类入口分别校验**。列表、详情、导出、附件必须各自做身份 + 数据范围判定；导出是独立授权项（`export.execute`），未授权时后端返回 403，不得只靠前端隐藏按钮；成本字段要 **`can_view_cost` 列与 `cost.view` 授权项同时满足**才返回（缺一不可）。 | 越权导出、成本泄露，前端隐藏不能算权限 |
@@ -86,6 +86,7 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql 
 人工确认项：
 
 - [ ] 没有把调试用的 `dbg!` / `console.log` / 临时路由留在代码里
+- [ ] 新增/修改的结构含 `token` / `password` / `secret` 字段时未 `derive(Debug)`，手写 `Debug` 输出 `<redacted>`（R9）
 - [ ] 没有提交 `.env`、证书、真实口令或生产连接串
 - [ ] 新增/变更接口已同步 `contracts/openapi.yaml`
 - [ ] 新增多行锁已登记到 R3 的锁序表

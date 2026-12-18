@@ -32,6 +32,25 @@ use b2b_workflows::{
 
 use crate::config::Environment;
 
+/// 本实例的 outbox 租约 owner。
+///
+/// 容器里 PID 恒为 1，用 `b2b-app:{pid}` 会让多副本共用同一个 owner，
+/// 彼此的租约互相冒认（A 的回写被 B 覆盖）。改成「启动时生成的 uuid + 主机名」：
+/// 同一进程稳定、不同进程/副本必不相同。
+fn worker_owner_id() -> String {
+    format!("b2b-app:{}:{}", hostname(), uuid::Uuid::new_v4())
+}
+
+/// 尽力取主机名：优先 `HOSTNAME`，其次 `/proc`；取不到就退化成 `unknown`（uuid 仍保证唯一）。
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
 /// 全局共享状态。
 ///
 /// 连接池与事务入口都不对外暴露：处理函数只能经门面（`platform` / `inventory` / `trade` /
@@ -68,6 +87,8 @@ pub struct AppState {
     payment_repo: Arc<dyn PaymentRepository>,
     /// 支付渠道：开发/测试用本地网关，生产装配会失败或被显式禁用。
     payment_gateway: Arc<dyn PaymentGateway>,
+    /// outbox 租约 owner：启动时生成的实例唯一 id（uuid + 主机名），不随 PID 复用。
+    outbox_owner: String,
 }
 
 impl AppState {
@@ -175,6 +196,7 @@ impl AppState {
             // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
             // （M2-08 生产禁用、V4-B 前真实渠道未接）。
             payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
+            outbox_owner: worker_owner_id(),
         }
     }
 
@@ -321,8 +343,14 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.platform),
             dispatcher,
-            format!("b2b-app:{}", std::process::id()),
+            self.outbox_owner.clone(),
         )
+    }
+
+    /// 本实例的 outbox 租约 owner（运维自检与测试读取）。
+    #[must_use]
+    pub fn outbox_owner(&self) -> &str {
+        &self.outbox_owner
     }
 
     /// 组装商品浏览用例（列表/搜索/详情/分享共用）。
@@ -518,5 +546,34 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.clock),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outbox_owner_is_unique_per_instance_and_not_pid_based() {
+        let first = AppState::without_database();
+        let second = AppState::without_database();
+
+        assert_ne!(
+            first.outbox_owner(),
+            second.outbox_owner(),
+            "同一台机器上的两个实例（容器里 PID 都是 1）必须拿到不同 owner"
+        );
+        assert!(
+            first.outbox_owner().starts_with("b2b-app:"),
+            "owner 前缀应可读"
+        );
+        // 容器里 PID 恒 1，owner 不能再以 PID 结尾（否则多副本会冒认租约）。
+        assert!(
+            !first
+                .outbox_owner()
+                .ends_with(&format!(":{}", std::process::id())),
+            "owner 不得由 PID 决定：{}",
+            first.outbox_owner()
+        );
     }
 }

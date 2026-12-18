@@ -12,7 +12,7 @@ use b2b_core::coupon::{
     AppliedCoupon, CouponCandidate, CouponLine, DiscountPlan, OrderCouponRow, RejectedCoupon,
     plan_coupon_refund, plan_discount,
 };
-use b2b_core::{AppError, BoxFuture, CustomerId, FieldError, OrderId, TransactionHandle};
+use b2b_core::{AppError, BoxFuture, CustomerId, FieldError, FundsTx, OrderId, TransactionHandle};
 use chrono::{DateTime, Utc};
 
 /// 我的一张券（含不可用原因）。
@@ -425,6 +425,16 @@ impl CouponFacade {
         now: DateTime<Utc>,
     ) -> Result<u64, AppError> {
         self.repo.consume(tx, order_id, now).await
+    }
+
+    /// 入账时核销券：只接受资金事务（安全复核 L10），普通事务请用 [`Self::consume`]。
+    pub async fn consume_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> Result<u64, AppError> {
+        self.repo.consume(tx.handle(), order_id, now).await
     }
 
     /// 后台券配置列表（`status` 为空表示全部）。

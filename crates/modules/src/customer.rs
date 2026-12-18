@@ -236,7 +236,9 @@ pub struct AddressInput {
 }
 
 /// 业务员邀请（太阳码）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// L9：`token` 是邀请凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**。
+#[derive(Clone, PartialEq, Eq)]
 pub struct SalespersonInvite {
     pub invite_id: i64,
     pub token: String,
@@ -244,6 +246,19 @@ pub struct SalespersonInvite {
     pub share_target: String,
     pub share_ref: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for SalespersonInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SalespersonInvite")
+            .field("invite_id", &self.invite_id)
+            .field("token", &"<redacted>")
+            .field("salesperson_id", &self.salesperson_id)
+            .field("share_target", &self.share_target)
+            .field("share_ref", &self.share_ref)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl SalespersonInvite {
@@ -1096,6 +1111,28 @@ mod tests {
                 .sun_code_payload()
                 .chars()
                 .all(|c| c.is_ascii_digit())
+        );
+    }
+
+    #[test]
+    fn salesperson_invite_debug_never_prints_the_token() {
+        let invite = SalespersonInvite {
+            invite_id: 1,
+            token: "opaque-invite-token-value".to_owned(),
+            salesperson_id: IdentityId::new(2),
+            share_target: "home".to_owned(),
+            share_ref: None,
+            expires_at: None,
+        };
+
+        let rendered = format!("{invite:?}");
+        assert!(
+            !rendered.contains("opaque-invite-token-value"),
+            "邀请令牌不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
         );
     }
 

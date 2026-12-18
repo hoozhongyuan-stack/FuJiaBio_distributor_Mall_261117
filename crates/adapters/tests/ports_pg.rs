@@ -74,7 +74,7 @@ async fn funds_transaction_sets_synchronous_commit_on() {
         .expect("开启资金事务");
 
     {
-        let tx = downcast_tx(&mut *handle).expect("还原事务");
+        let tx = downcast_tx(handle.handle()).expect("还原事务");
         let level: String = sqlx::query_scalar("SHOW synchronous_commit")
             .fetch_one(&mut **tx)
             .await

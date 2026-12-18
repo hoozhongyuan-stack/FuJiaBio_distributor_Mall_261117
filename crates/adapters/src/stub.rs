@@ -2,7 +2,7 @@
 //!
 //! 只返回 `NOT_IMPLEMENTED`，不伪造成功——避免出现「看起来能下单、实际没落库」的假象。
 
-use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
+use b2b_core::ports::{BoxFuture, FundsTx, TransactionHandle, UnitOfWork};
 use b2b_core::{
     AppError, CustomerId, CustomerLevelId, DocumentNo, IdentityId, OrderId, OutboxEventId,
     SessionId, SkuUnitId, UserId, WarehouseId,
@@ -37,7 +37,7 @@ impl UnitOfWork for NoopUnitOfWork {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }
 
-    fn begin_funds(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+    fn begin_funds(&self) -> BoxFuture<'_, Result<FundsTx, AppError>> {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }
 }
@@ -120,6 +120,7 @@ impl OutboxRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _owner: &'a str,
         _id: OutboxEventId,
+        _lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::mark_event_done")) })
     }
@@ -129,6 +130,7 @@ impl OutboxRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _owner: &'a str,
         _id: OutboxEventId,
+        _lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("platform::mark_event_failed")) })
     }

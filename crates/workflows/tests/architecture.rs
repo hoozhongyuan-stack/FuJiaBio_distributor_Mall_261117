@@ -210,3 +210,321 @@ fn scoped_reports_actually_filter_rows_by_data_scope() {
         "客户统计与库存报表必须把数据范围传进用例，不能只判授权项"
     );
 }
+
+#[test]
+fn funds_use_cases_never_open_plain_transactions() {
+    // 安全复核 L10 / AGENTS.md R5：资金用例只能拿 `FundsTx` 走 `begin_funds()`。
+    // 一旦这里出现普通 `begin()`，`SET LOCAL synchronous_commit=on` 就可能是 off，
+    // 资金写入没有持久性保证。
+    let root = workspace_root();
+    let path = root.join("crates/workflows/src/funds.rs");
+    let source = fs::read_to_string(&path).expect("读取资金用例源码");
+
+    assert!(
+        source.contains("begin_funds()"),
+        "资金用例必须用 begin_funds() 开启事务"
+    );
+    for forbidden in ["begin()", ".begin("] {
+        assert!(
+            !source.contains(forbidden),
+            "{} 出现 {forbidden}：资金用例不得开启普通事务（AGENTS.md R5 / L10）",
+            path.display()
+        );
+    }
+    // 资金写入只能经「只接受 FundsTx」的门面方法。
+    for required in ["mark_succeeded_in_funds", "mark_paid", "consume_in_funds"] {
+        assert!(
+            source.contains(required),
+            "{} 必须经 {required} 写资金：普通事务句柄在类型上就写不了钱",
+            path.display()
+        );
+    }
+
+    // 支付发起/查单用例不得自己开资金事务：入账一律下沉到 funds 用例。
+    let payment =
+        fs::read_to_string(root.join("crates/workflows/src/payment.rs")).expect("读取支付用例源码");
+    assert!(
+        !payment.contains("uow.begin_funds"),
+        "payment.rs 不得自己开资金事务：入账统一走 funds 用例（L10）"
+    );
+}
+
+#[test]
+fn funds_tx_can_only_be_minted_by_the_adapter() {
+    // `FundsTx::from_handle` 是唯一构造入口：只允许适配器的 `begin_funds` 调用。
+    // 否则任意普通事务都能被包装成资金事务，类型约束就形同虚设。
+    let root = workspace_root();
+
+    for crate_src in [
+        "crates/workflows/src",
+        "crates/modules/src",
+        "crates/app/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            assert!(
+                !source.contains("FundsTx::from_handle"),
+                "{} 自行构造资金事务：只能经 UnitOfWork::begin_funds() 拿到（AGENTS.md R5）",
+                path.display()
+            );
+        }
+    }
+
+    // 适配器层同样要扫：`from_handle` 只允许出现在 `pg.rs` 的 `begin_funds` 里，
+    // 否则别的适配器（或测试辅助）就能再开一个铸造点（复核要求扩大扫描范围）。
+    let mut found_in_adapter = false;
+    for (path, source) in rust_sources(&root, "crates/adapters/src") {
+        if source.contains("FundsTx::from_handle") {
+            assert!(
+                path.ends_with("adapters/src/pg.rs"),
+                "{} 自行构造资金事务：适配器里只允许 pg.rs 的 begin_funds（AGENTS.md R5）",
+                path.display()
+            );
+            found_in_adapter = true;
+        }
+    }
+    assert!(
+        found_in_adapter,
+        "适配器的 begin_funds 必须是 FundsTx 的唯一来源"
+    );
+}
+
+#[test]
+fn funds_writes_only_appear_in_funds_use_case() {
+    // 安全复核 L10：三个只接受 `&mut FundsTx` 的资金写入方法只允许在 funds.rs 里调用。
+    // 其他用例出现同名调用，说明资金写入跑进了普通事务（持久性档位不受控）。
+    let root = workspace_root();
+    let funds = root.join("crates/workflows/src/funds.rs");
+
+    for (path, source) in rust_sources(&root, "crates/workflows/src") {
+        if path == funds {
+            continue;
+        }
+        for forbidden in ["mark_paid", "mark_succeeded_in_funds", "consume_in_funds"] {
+            assert!(
+                !source.contains(forbidden),
+                "{} 出现 {forbidden}：资金写入只允许在 funds.rs（AGENTS.md R5 / L10）",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn payment_facade_has_no_generic_transition_entry() {
+    // 安全复核 L10：普通事务入口不得接受任意目标状态——`succeeded` 只能经
+    // `mark_succeeded_in_funds` 写。门面只暴露 `mark_channel_inflight`
+    // （白名单 `pending`/`unknown`）与 `mark_closed`。
+    let root = workspace_root();
+    let path = root.join("crates/modules/src/payment.rs");
+    let source = fs::read_to_string(&path).expect("读取 payment 门面源码");
+
+    assert!(
+        !source.contains("pub async fn transition("),
+        "{} 暴露了任意目标状态的迁移入口：succeeded 只能走资金事务（L10）",
+        path.display()
+    );
+    for required in [
+        "pub async fn mark_channel_inflight(",
+        "pub async fn mark_closed(",
+    ] {
+        assert!(
+            source.contains(required),
+            "{} 缺少 {required}",
+            path.display()
+        );
+    }
+    assert!(
+        source.contains(r#"["pending", "unknown"]"#),
+        "普通事务的目标状态必须有白名单，且不得包含 succeeded"
+    );
+}
+
+/// 凭据字段名关键词（AGENTS.md R9 结构体级规则）。
+const CREDENTIAL_FIELD_MARKERS: [&str; 3] = ["token", "password", "secret"];
+
+/// 一个结构体的最小形状：名字、凭据相关字段、是否 `derive(Debug)`、声明行号。
+struct StructShape {
+    name: String,
+    fields: Vec<String>,
+    derives_debug: bool,
+    line: usize,
+}
+
+/// 逐个结构体读出「字段名 + 是否 derive(Debug)」，够用来守 R9 的结构体级规则。
+fn struct_shapes(source: &str) -> Vec<StructShape> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut shapes = Vec::new();
+
+    for (index, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim_start();
+        let Some(rest) = trimmed
+            .strip_prefix("pub struct ")
+            .or_else(|| trimmed.strip_prefix("struct "))
+        else {
+            continue;
+        };
+        let name = rest.split(['{', '<', '(', ' ']).next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+
+        // 属性块：声明上方连续的 `#[...]`（中间允许夹文档注释）。
+        let mut derives_debug = false;
+        let mut above = index;
+        while above > 0 {
+            above -= 1;
+            let attr = lines[above].trim();
+            if attr.starts_with("#[") {
+                if attr.contains("derive") && attr.contains("Debug") {
+                    derives_debug = true;
+                }
+            } else if attr.starts_with("//") {
+                continue;
+            } else {
+                break;
+            }
+        }
+
+        // 字段：从声明行的 `{` 之后开始，到同缩进的 `}` 为止。
+        let mut fields = Vec::new();
+        let mut cursor = index;
+        let mut opened = false;
+        while cursor < lines.len() {
+            let line = lines[cursor];
+            if !opened {
+                if line.contains('{') {
+                    opened = true;
+                } else if line.trim_end().ends_with(';') {
+                    // 元组结构体/别名：没有字段块。
+                    break;
+                } else {
+                    cursor += 1;
+                    continue;
+                }
+            }
+            if cursor > index || line.contains('{') {
+                if let Some(field) = credential_field_name(line) {
+                    fields.push(field);
+                }
+            }
+            if cursor > index && line.trim() == "}" {
+                break;
+            }
+            cursor += 1;
+        }
+
+        shapes.push(StructShape {
+            name: name.to_owned(),
+            fields,
+            derives_debug,
+            line: index + 1,
+        });
+    }
+
+    shapes
+}
+
+/// 取字段名（`pub token: String` → `token`）；不是字段声明的行返回 `None`。
+fn credential_field_name(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("//") || trimmed.starts_with('#') {
+        return None;
+    }
+    let rest = trimmed
+        .strip_prefix("pub(crate) ")
+        .or_else(|| trimmed.strip_prefix("pub(super) "))
+        .or_else(|| trimmed.strip_prefix("pub "))
+        .unwrap_or(trimmed);
+    let (name, _) = rest.split_once(':')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '#')
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// 找出 `impl ... Debug for <name>` 的起点。
+fn debug_impl_offset(source: &str, name: &str) -> Option<usize> {
+    for prefix in ["impl std::fmt::Debug for ", "impl fmt::Debug for "] {
+        let needle = format!("{prefix}{name}");
+        if let Some(offset) = source.find(&needle) {
+            let after = &source[offset + needle.len()..];
+            let continues = after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !continues {
+                return Some(offset);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn credential_structures_never_derive_debug() {
+    // 安全复核 L9 二次结论（AGENTS.md R9 结构体级规则）：含 `token|password|secret`
+    // 字段的结构不得 `derive(Debug)`；手写 `Debug` 也不得直接打印该字段。
+    let root = workspace_root();
+    let mut scanned = 0;
+
+    for crate_src in [
+        "crates/app/src",
+        "crates/modules/src",
+        "crates/workflows/src",
+        "crates/adapters/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            for shape in struct_shapes(&source) {
+                let sensitive: Vec<&String> = shape
+                    .fields
+                    .iter()
+                    .filter(|field| {
+                        let lowered = field.to_lowercase();
+                        CREDENTIAL_FIELD_MARKERS
+                            .iter()
+                            .any(|marker| lowered.contains(marker))
+                    })
+                    .collect();
+                if sensitive.is_empty() {
+                    continue;
+                }
+                scanned += 1;
+
+                assert!(
+                    !shape.derives_debug,
+                    "{}:{} 结构 {} 含凭据字段 {:?} 却 derive(Debug)：改为手写 Debug \
+                     并输出 <redacted>（AGENTS.md R9）",
+                    path.display(),
+                    shape.line,
+                    shape.name,
+                    sensitive
+                );
+
+                if let Some(offset) = debug_impl_offset(&source, &shape.name) {
+                    let rest = &source[offset..];
+                    let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+                    for field in &sensitive {
+                        assert!(
+                            !body.contains(&format!("self.{field}")),
+                            "{} 结构 {} 的手写 Debug 直接打印了 {field}：必须输出 <redacted>\
+                             （AGENTS.md R9）",
+                            path.display(),
+                            shape.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 扫描逻辑自检：仓内至少有这些已知的凭据结构，数量骤降说明解析失效。
+    assert!(
+        scanned >= 8,
+        "含凭据字段的结构只扫到 {scanned} 个，扫描逻辑可能失效"
+    );
+}

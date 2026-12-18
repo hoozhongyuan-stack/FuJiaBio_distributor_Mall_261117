@@ -42,7 +42,56 @@ pub trait UnitOfWork: Send + Sync + Debug {
     ///
     /// 实现必须在**第一条写语句之前**执行 `SET LOCAL synchronous_commit = on`，
     /// 且与业务 SQL 处于同一事务（AGENTS.md R5）。
-    fn begin_funds(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
+    ///
+    /// 返回值是独立的 [`FundsTx`] 类型：资金门面的写方法只接受它，
+    /// 普通事务句柄在类型上就写不了资金（安全复核 L10）。
+    fn begin_funds(&self) -> BoxFuture<'_, Result<FundsTx, AppError>>;
+}
+
+/// 资金事务句柄：**只能由 [`UnitOfWork::begin_funds`] 产生**。
+///
+/// 安全复核 L10：把「资金事务」与普通事务在类型上分开。
+/// 资金写入门面（`TradeFacade::mark_paid` / `PaymentFacade::mark_succeeded_in_funds` /
+/// `CouponFacade::consume_in_funds`）只接受 `&mut FundsTx`，
+/// 因此「拿普通 `begin()` 写钱」编译不过，也不需要靠评审盯。
+#[derive(Debug)]
+pub struct FundsTx(Box<dyn TransactionHandle>);
+
+impl FundsTx {
+    /// 由工作单元实现调用（其余层不得自行拼装：见 `crates/workflows/tests/architecture.rs`）。
+    #[must_use]
+    pub fn from_handle(handle: Box<dyn TransactionHandle>) -> Self {
+        Self(handle)
+    }
+
+    /// 底层事务句柄：仅用于把 `FundsTx` 传给只读或非资金端口（门面按 `&mut dyn` 收）。
+    pub fn handle(&mut self) -> &mut dyn TransactionHandle {
+        &mut *self.0
+    }
+
+    /// 提交。消费句柄，防止提交后继续写。
+    pub async fn commit(self) -> Result<(), AppError> {
+        self.0.commit().await
+    }
+
+    /// 回滚。
+    pub async fn rollback(self) -> Result<(), AppError> {
+        self.0.rollback().await
+    }
+}
+
+impl std::ops::Deref for FundsTx {
+    type Target = dyn TransactionHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}
+
+impl std::ops::DerefMut for FundsTx {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.0
+    }
 }
 
 /// 渠道下单请求（发起支付）。
