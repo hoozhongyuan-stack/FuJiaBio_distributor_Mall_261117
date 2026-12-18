@@ -173,6 +173,7 @@ pub trait OutboxRepository: Send + Sync + std::fmt::Debug {
     /// 租约认领：只取到期的 `pending` 与租约超时的 `processing`，并置为 `processing`。
     ///
     /// 认领必须单独提交，之后的处理在事务外进行（事务内不发任何外部 IO）。
+    /// 认领时 `attempts` 自增，返回值里的 `attempts` 即本次租约的**令牌**。
     fn claim_batch<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -181,20 +182,26 @@ pub trait OutboxRepository: Send + Sync + std::fmt::Debug {
         lease_seconds: i64,
     ) -> BoxFuture<'a, Result<Vec<OutboxEvent>, AppError>>;
 
-    /// 标记完成。只有仍持有租约的消费者能改（`lease_owner` 不符即失败）。
+    /// 标记完成。
+    ///
+    /// 回写必须同时满足 `lease_owner = owner`、`status = 'processing'`、
+    /// `attempts = lease_attempts`：`attempts` 是认领时拿到的令牌，租约过期被他人
+    /// 重认领后令牌已变，原持有者即使 owner 相同也写不进去（防越期回写）。
     fn mark_done<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         owner: &'a str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 标记失败：退避后再试，超过上限置 `failed`。同样校验 `lease_owner`。
+    /// 标记失败：退避后再试，超过上限置 `failed`。同样校验 owner + 令牌。
     fn mark_failed<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         owner: &'a str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
@@ -339,24 +346,26 @@ impl PlatformFacade {
             .await
     }
 
-    /// 标记事件完成（校验租约归属）。
+    /// 标记事件完成（校验租约归属 + 认领令牌）。
     pub async fn mark_event_done(
         &self,
         tx: &mut dyn TransactionHandle,
         owner: &str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> Result<(), AppError> {
-        self.outbox.mark_done(tx, owner, id).await
+        self.outbox.mark_done(tx, owner, id, lease_attempts).await
     }
 
-    /// 标记事件失败（含退避与上限，校验租约归属）。
+    /// 标记事件失败（含退避与上限，校验租约归属 + 认领令牌）。
     pub async fn mark_event_failed(
         &self,
         tx: &mut dyn TransactionHandle,
         owner: &str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> Result<(), AppError> {
-        self.outbox.mark_failed(tx, owner, id).await
+        self.outbox.mark_failed(tx, owner, id, lease_attempts).await
     }
 
     /// 限频计数（ADR-002 D2：低频写动作固定窗口 60s）。

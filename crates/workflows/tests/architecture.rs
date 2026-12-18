@@ -210,3 +210,69 @@ fn scoped_reports_actually_filter_rows_by_data_scope() {
         "客户统计与库存报表必须把数据范围传进用例，不能只判授权项"
     );
 }
+
+#[test]
+fn funds_use_cases_never_open_plain_transactions() {
+    // 安全复核 L10 / AGENTS.md R5：资金用例只能拿 `FundsTx` 走 `begin_funds()`。
+    // 一旦这里出现普通 `begin()`，`SET LOCAL synchronous_commit=on` 就可能是 off，
+    // 资金写入没有持久性保证。
+    let root = workspace_root();
+    let path = root.join("crates/workflows/src/funds.rs");
+    let source = fs::read_to_string(&path).expect("读取资金用例源码");
+
+    assert!(
+        source.contains("begin_funds()"),
+        "资金用例必须用 begin_funds() 开启事务"
+    );
+    for forbidden in ["begin()", ".begin("] {
+        assert!(
+            !source.contains(forbidden),
+            "{} 出现 {forbidden}：资金用例不得开启普通事务（AGENTS.md R5 / L10）",
+            path.display()
+        );
+    }
+    // 资金写入只能经「只接受 FundsTx」的门面方法。
+    for required in ["mark_succeeded_in_funds", "mark_paid", "consume_in_funds"] {
+        assert!(
+            source.contains(required),
+            "{} 必须经 {required} 写资金：普通事务句柄在类型上就写不了钱",
+            path.display()
+        );
+    }
+
+    // 支付发起/查单用例不得自己开资金事务：入账一律下沉到 funds 用例。
+    let payment =
+        fs::read_to_string(root.join("crates/workflows/src/payment.rs")).expect("读取支付用例源码");
+    assert!(
+        !payment.contains("uow.begin_funds"),
+        "payment.rs 不得自己开资金事务：入账统一走 funds 用例（L10）"
+    );
+}
+
+#[test]
+fn funds_tx_can_only_be_minted_by_the_adapter() {
+    // `FundsTx::from_handle` 是唯一构造入口：只允许适配器的 `begin_funds` 调用。
+    // 否则任意普通事务都能被包装成资金事务，类型约束就形同虚设。
+    let root = workspace_root();
+
+    for crate_src in [
+        "crates/workflows/src",
+        "crates/modules/src",
+        "crates/app/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            assert!(
+                !source.contains("FundsTx::from_handle"),
+                "{} 自行构造资金事务：只能经 UnitOfWork::begin_funds() 拿到（AGENTS.md R5）",
+                path.display()
+            );
+        }
+    }
+
+    let adapter =
+        fs::read_to_string(root.join("crates/adapters/src/pg.rs")).expect("读取 PostgreSQL 适配器");
+    assert!(
+        adapter.contains("FundsTx::from_handle"),
+        "适配器的 begin_funds 必须是 FundsTx 的唯一来源"
+    );
+}

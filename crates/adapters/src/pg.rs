@@ -10,15 +10,65 @@
 use std::any::Any;
 use std::time::Duration;
 
-use b2b_core::ports::{BoxFuture, TransactionHandle, UnitOfWork};
+use b2b_core::ports::{BoxFuture, FundsTx, TransactionHandle, UnitOfWork};
 use b2b_core::{AppError, Check};
 use sqlx::postgres::{PgPool, PgPoolOptions, Postgres};
 use sqlx::{Executor, Transaction};
 use tracing::warn;
 
 /// 把 `sqlx` 错误收敛成对内错误；细节只进日志，不回显给客户端。
+///
+/// L6：**不把 sqlx 原文整串带进 `AppError::Internal`**。数据库的错误原文里带着
+/// 业务字段值（唯一约束的 `detail` 形如 `Key (login_name)=(alice) already exists`，
+/// 检查约束会回显整行），一旦进日志就是凭据/客户信息泄露。
+/// 这里只保留可安全落盘的摘要：错误类别、SQLSTATE、表名、约束名。
 pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
-    AppError::Internal(format!("数据库错误：{err}"))
+    AppError::Internal(summarize_sqlx_error(&err))
+}
+
+/// 生成可安全落日志的 sqlx 错误摘要（不含 `message` / `detail` / `hint`）。
+fn summarize_sqlx_error(err: &sqlx::Error) -> String {
+    match err {
+        sqlx::Error::Database(db) => {
+            let mut summary = format!(
+                "数据库错误 kind={:?} sqlstate={}",
+                db.kind(),
+                db.code().as_deref().unwrap_or("unknown")
+            );
+            if let Some(table) = db.table() {
+                summary.push_str(&format!(" table={table}"));
+            }
+            if let Some(constraint) = db.constraint() {
+                summary.push_str(&format!(" constraint={constraint}"));
+            }
+            // 故意丢弃 db.message()：Postgres 的 message/detail 会回显业务字段值。
+            summary
+        }
+        other => format!("数据库错误 kind={}", error_kind(other)),
+    }
+}
+
+/// 非数据库返回类错误的类别名（同样不带原文：连接串可能出现在配置错误里）。
+fn error_kind(err: &sqlx::Error) -> &'static str {
+    match err {
+        sqlx::Error::Configuration(_) => "configuration",
+        sqlx::Error::InvalidArgument(_) => "invalid_argument",
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::Io(_) => "io",
+        sqlx::Error::Tls(_) => "tls",
+        sqlx::Error::Protocol(_) => "protocol",
+        sqlx::Error::RowNotFound => "row_not_found",
+        sqlx::Error::TypeNotFound { .. } => "type_not_found",
+        sqlx::Error::ColumnIndexOutOfBounds { .. } => "column_index_out_of_bounds",
+        sqlx::Error::ColumnNotFound(_) => "column_not_found",
+        sqlx::Error::ColumnDecode { .. } => "column_decode",
+        sqlx::Error::Encode(_) => "encode",
+        sqlx::Error::Decode(_) => "decode",
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::WorkerCrashed => "worker_crashed",
+        _ => "other",
+    }
 }
 
 /// 探针细节的对外口径：生产环境只给「不可用」，避免回显连接串/主机名/账号。
@@ -87,7 +137,11 @@ impl PgAdapter {
         match tokio::time::timeout(timeout, sqlx::query("SELECT 1").execute(&self.pool)).await {
             Ok(Ok(_)) => Check::up("database"),
             Ok(Err(err)) => {
-                warn!(error = %err, "数据库连通性检查失败");
+                // L6：日志同样只留脱敏摘要；响应侧按 `expose_detail` 决定是否回显。
+                warn!(
+                    error = %summarize_sqlx_error(&err),
+                    "数据库连通性检查失败"
+                );
                 Check::down("database", detail(expose_detail, &err.to_string()))
             }
             Err(_) => {
@@ -123,7 +177,7 @@ impl PgAdapter {
                 ),
             ),
             Err(err) => {
-                warn!(error = %err, "schema 检查失败");
+                warn!(error = %summarize_sqlx_error(&err), "schema 检查失败");
                 Check::down("schema", detail(expose_detail, &err.to_string()))
             }
         }
@@ -183,7 +237,7 @@ impl UnitOfWork for PgUnitOfWork {
         })
     }
 
-    fn begin_funds(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+    fn begin_funds(&self) -> BoxFuture<'_, Result<FundsTx, AppError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
             // SET LOCAL 随事务结束失效，不影响同一连接上的后续请求；
@@ -191,7 +245,9 @@ impl UnitOfWork for PgUnitOfWork {
             tx.execute("SET LOCAL synchronous_commit = on")
                 .await
                 .map_err(map_sqlx_error)?;
-            Ok(Box::new(PgTransaction { tx: Some(tx) }) as Box<dyn TransactionHandle>)
+            Ok(FundsTx::from_handle(Box::new(PgTransaction {
+                tx: Some(tx),
+            })))
         })
     }
 }
@@ -258,6 +314,94 @@ impl TransactionHandle for PgTransaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 伪造一条 Postgres 唯一约束冲突：`detail` 里带业务字段值（登录名）。
+    #[derive(Debug)]
+    struct FakeUniqueViolation;
+
+    impl std::fmt::Display for FakeUniqueViolation {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            // 真实驱动把 detail 拼进 Display，这里模拟同样的泄露面。
+            write!(
+                f,
+                "duplicate key value violates unique constraint \"uq_users_login_name\": \
+                 Key (login_name)=(alice@example.com) already exists."
+            )
+        }
+    }
+
+    impl std::error::Error for FakeUniqueViolation {}
+
+    impl sqlx::error::DatabaseError for FakeUniqueViolation {
+        fn message(&self) -> &str {
+            "duplicate key value violates unique constraint \"uq_users_login_name\""
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some("23505".into())
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn constraint(&self) -> Option<&str> {
+            Some("uq_users_login_name")
+        }
+
+        fn table(&self) -> Option<&str> {
+            Some("users")
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::UniqueViolation
+        }
+    }
+
+    #[test]
+    fn sqlx_error_summary_keeps_sqlstate_but_drops_business_values() {
+        let err = sqlx::Error::Database(Box::new(FakeUniqueViolation));
+        let AppError::Internal(detail) = map_sqlx_error(err) else {
+            panic!("数据库错误必须收敛成 Internal");
+        };
+
+        assert!(
+            detail.contains("sqlstate=23505"),
+            "必须保留 SQLSTATE：{detail}"
+        );
+        assert!(detail.contains("users"), "必须保留表名：{detail}");
+        assert!(
+            detail.contains("uq_users_login_name"),
+            "必须保留约束名：{detail}"
+        );
+        assert!(
+            !detail.contains("alice@example.com"),
+            "唯一约束 detail 的业务字段值不得进日志：{detail}"
+        );
+        assert!(
+            !detail.contains("already exists"),
+            "数据库原文不得整串带进日志：{detail}"
+        );
+    }
+
+    #[test]
+    fn sqlx_error_summary_for_connection_errors_has_no_connection_string() {
+        let err = sqlx::Error::Configuration("postgres://b2b_app:secret@db/b2b".into());
+        let AppError::Internal(detail) = map_sqlx_error(err) else {
+            panic!("配置错误必须收敛成 Internal");
+        };
+
+        assert_eq!(detail, "数据库错误 kind=configuration");
+        assert!(!detail.contains("secret"), "连接串不得进日志：{detail}");
+    }
 
     #[tokio::test]
     async fn unreachable_database_reports_down_check() {

@@ -13,6 +13,7 @@ pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
 pub mod disable_identity;
+pub mod funds;
 pub mod inventory_report;
 pub mod issue_document_no;
 pub mod login;

@@ -601,7 +601,9 @@ pub struct NewSession<'a> {
 }
 
 /// 后台登录凭据（仅登录用例读取；口令摘要不出本结构）。
-#[derive(Debug, Clone)]
+///
+/// L9：口令摘要不得经 `Debug` 外泄，因此**不 derive `Debug`**，手写实现只打印业务字段。
+#[derive(Clone)]
 pub struct StaffLogin {
     pub identity_id: IdentityId,
     pub user_id: UserId,
@@ -609,6 +611,19 @@ pub struct StaffLogin {
     pub password_hash: String,
     pub identity_status: IdentityStatus,
     pub group_id: Option<i64>,
+}
+
+impl std::fmt::Debug for StaffLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StaffLogin")
+            .field("identity_id", &self.identity_id)
+            .field("user_id", &self.user_id)
+            .field("identity_code", &self.identity_code)
+            .field("password_hash", &"<redacted>")
+            .field("identity_status", &self.identity_status)
+            .field("group_id", &self.group_id)
+            .finish()
+    }
 }
 
 /// identity 数据入口（会话、授权版本、权限组、身份状态的唯一读写出入口）。
@@ -929,6 +944,29 @@ mod tests {
             customer_scope: CustomerScope::Own,
             months_limit,
         }
+    }
+
+    #[test]
+    fn staff_login_debug_never_prints_the_password_hash() {
+        let login = StaffLogin {
+            identity_id: IdentityId::new(3),
+            user_id: UserId::new(7),
+            identity_code: "ST-0001".to_owned(),
+            password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$hash".to_owned(),
+            identity_status: IdentityStatus::Active,
+            group_id: Some(10),
+        };
+
+        let rendered = format!("{login:?}");
+        assert!(rendered.contains("ST-0001"), "身份编码可留：{rendered}");
+        assert!(
+            !rendered.contains("argon2"),
+            "口令摘要不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
     }
 
     #[test]

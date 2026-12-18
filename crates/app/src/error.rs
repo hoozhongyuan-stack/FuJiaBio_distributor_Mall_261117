@@ -53,6 +53,9 @@ impl IntoResponse for ApiError {
             StatusCode::from_u16(self.0.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
         // 内部细节只进日志，不回给客户端；占位实现也要留痕，便于定位未接线的门面。
+        // L6：这里落日志的 `internal_detail` 必须是**已脱敏**的摘要——适配器用
+        // `map_sqlx_error` 把 sqlx 原文收敛成 SQLSTATE/表名/约束名，唯一约束 detail 的
+        // 业务字段值不会进 `AppError::Internal`，因此也不会进日志。
         let message = match &self.0 {
             AppError::Internal(_) => {
                 error!(

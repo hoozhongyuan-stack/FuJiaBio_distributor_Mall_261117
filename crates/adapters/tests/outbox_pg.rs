@@ -106,9 +106,14 @@ async fn outbox_dedupe_backoff_lease_and_attempt_cap() {
     assert_eq!(backoff_event.attempts, 1, "认领时 attempts 自增");
 
     let mut tx = uow.begin().await.expect("开启事务");
-    repo.mark_failed(&mut *tx, "owner-a", backoff_event.id)
-        .await
-        .expect("标记失败");
+    repo.mark_failed(
+        &mut *tx,
+        "owner-a",
+        backoff_event.id,
+        backoff_event.attempts,
+    )
+    .await
+    .expect("标记失败");
     tx.commit().await.expect("提交");
     let (status, attempts, delay_secs): (String, i32, f64) = sqlx::query_as(
         "SELECT status, attempts,
@@ -155,14 +160,18 @@ async fn outbox_dedupe_backoff_lease_and_attempt_cap() {
 
     // 旧 owner 已失去租约：mark_done / mark_failed 都必须失败。
     let mut tx = uow.begin().await.expect("开启事务");
-    let stale_done = repo.mark_done(&mut *tx, "owner-a", stolen.id).await;
+    let stale_done = repo
+        .mark_done(&mut *tx, "owner-a", stolen.id, stolen.attempts - 1)
+        .await;
     assert!(stale_done.is_err(), "旧租约不得标记完成");
-    let stale_failed = repo.mark_failed(&mut *tx, "owner-a", stolen.id).await;
+    let stale_failed = repo
+        .mark_failed(&mut *tx, "owner-a", stolen.id, stolen.attempts - 1)
+        .await;
     assert!(stale_failed.is_err(), "旧租约不得标记失败");
     tx.rollback().await.expect("回滚");
 
     let mut tx = uow.begin().await.expect("开启事务");
-    repo.mark_done(&mut *tx, "owner-b", stolen.id)
+    repo.mark_done(&mut *tx, "owner-b", stolen.id, stolen.attempts)
         .await
         .expect("现租约标记完成");
     tx.commit().await.expect("提交");
@@ -175,7 +184,63 @@ async fn outbox_dedupe_backoff_lease_and_attempt_cap() {
     assert_eq!(done.0, "done");
     assert!(done.1.is_none(), "完成后必须清空租约");
 
-    // ---------- 4) attempts 到 5 置 failed，不再重试 ----------
+    // ---------- 4) 同一 owner 跨租约回写被令牌拦下（防原持有者越期回写） ----------
+    let token_id = insert_pending(&pool, "test.outbox.token", 0).await;
+    let mut tx = uow.begin().await.expect("开启事务");
+    let first_claim = repo
+        .claim_batch(&mut *tx, "owner-same", 100, -5)
+        .await
+        .expect("负租约认领");
+    tx.commit().await.expect("提交");
+    let first_claim_event = first_claim
+        .iter()
+        .find(|event| event.id.get() == token_id)
+        .expect("必须认领到令牌事件");
+    let token_event = first_claim_event.id;
+    let first_token = first_claim_event.attempts;
+
+    // 租约过期后**同一个 owner** 重认领：attempts 自增，旧令牌作废。
+    let mut tx = uow.begin().await.expect("开启事务");
+    let second_claim = repo
+        .claim_batch(&mut *tx, "owner-same", 100, 30)
+        .await
+        .expect("重认领");
+    tx.commit().await.expect("提交");
+    let second_token = second_claim
+        .iter()
+        .find(|event| event.id.get() == token_id)
+        .expect("同一 owner 也必须能重认领过期租约")
+        .attempts;
+    assert!(
+        second_token > first_token,
+        "重认领必须换新令牌：{first_token} -> {second_token}"
+    );
+
+    let mut tx = uow.begin().await.expect("开启事务");
+    assert!(
+        repo.mark_done(&mut *tx, "owner-same", token_event, first_token)
+            .await
+            .is_err(),
+        "旧令牌不得回写完成（owner 相同也不行）"
+    );
+    assert!(
+        repo.mark_failed(&mut *tx, "owner-same", token_event, first_token)
+            .await
+            .is_err(),
+        "旧令牌不得回写失败（owner 相同也不行）"
+    );
+    repo.mark_done(&mut *tx, "owner-same", token_event, second_token)
+        .await
+        .expect("新令牌可正常回写");
+    tx.commit().await.expect("提交");
+    let token_done: String = sqlx::query_scalar("SELECT status FROM outbox_events WHERE id = $1")
+        .bind(token_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读令牌事件状态");
+    assert_eq!(token_done, "done");
+
+    // ---------- 5) attempts 到 5 置 failed，不再重试 ----------
     let failed_id = insert_pending(&pool, "test.outbox.failed", 4).await;
     let mut tx = uow.begin().await.expect("开启事务");
     let claimed = repo
@@ -190,7 +255,7 @@ async fn outbox_dedupe_backoff_lease_and_attempt_cap() {
     assert_eq!(fifth.attempts, 5);
 
     let mut tx = uow.begin().await.expect("开启事务");
-    repo.mark_failed(&mut *tx, "owner-c", fifth.id)
+    repo.mark_failed(&mut *tx, "owner-c", fifth.id, fifth.attempts)
         .await
         .expect("标记失败");
     tx.commit().await.expect("提交");

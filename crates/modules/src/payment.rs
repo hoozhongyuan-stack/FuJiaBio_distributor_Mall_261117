@@ -16,7 +16,7 @@ use b2b_core::ports::{
     ChannelNotification, ChannelNotificationHeaders, ChannelQueryResult, PaymentGateway,
     PrepayParams, PrepayRequest,
 };
-use b2b_core::{AppError, BoxFuture, CustomerId, OrderId, PaymentId, TransactionHandle};
+use b2b_core::{AppError, BoxFuture, CustomerId, FundsTx, OrderId, PaymentId, TransactionHandle};
 use chrono::{DateTime, Utc};
 
 /// 一笔支付单（`payments` 的一行）。
@@ -251,6 +251,29 @@ impl PaymentFacade {
     ) -> Result<u64, AppError> {
         self.repo
             .transition(tx, payment_id, from, to, transaction_id, paid_at)
+            .await
+    }
+
+    /// 入账：在途支付单 → `succeeded`。
+    ///
+    /// 只接受 [`FundsTx`]：改支付单为成功属于资金事实，普通事务在类型上就调不到
+    /// （安全复核 L10）。非资金的 `closed` 等迁移仍走 [`Self::transition`]。
+    pub async fn mark_succeeded_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        payment_id: PaymentId,
+        transaction_id: Option<&str>,
+        paid_at: Option<DateTime<Utc>>,
+    ) -> Result<u64, AppError> {
+        self.repo
+            .transition(
+                tx.handle(),
+                payment_id,
+                &["created", "pending", "unknown"],
+                "succeeded",
+                transaction_id,
+                paid_at,
+            )
             .await
     }
 

@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use b2b_core::{
-    AppError, BoxFuture, CustomerId, DocumentNo, IdentityId, Money, OrderId, QuoteId, SkuId,
-    SkuUnitId, TransactionHandle, UserId, WarehouseId,
+    AppError, BoxFuture, CustomerId, DocumentNo, FundsTx, IdentityId, Money, OrderId, QuoteId,
+    SkuId, SkuUnitId, TransactionHandle, UserId, WarehouseId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 
@@ -474,16 +474,25 @@ impl TradeFacade {
     }
 
     /// 支付入账：订单置待打印并累加实付。
+    ///
+    /// 只接受 [`FundsTx`]：入账属于四类资金事务之一，普通事务句柄在类型上就调不到
+    /// （安全复核 L10）。
     pub async fn mark_paid(
         &self,
-        tx: &mut dyn TransactionHandle,
+        tx: &mut FundsTx,
         order_id: OrderId,
         paid_cent: i64,
         operator_user_id: Option<UserId>,
         request_id: Option<&str>,
     ) -> Result<u64, AppError> {
         self.orders
-            .mark_paid(tx, order_id, paid_cent, operator_user_id, request_id)
+            .mark_paid(
+                tx.handle(),
+                order_id,
+                paid_cent,
+                operator_user_id,
+                request_id,
+            )
             .await
     }
 

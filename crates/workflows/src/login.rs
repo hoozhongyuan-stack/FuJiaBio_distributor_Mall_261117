@@ -20,10 +20,22 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 
 /// 登录请求。
-#[derive(Debug, Clone)]
+///
+/// L9：`password` 是明文口令，不得经 `Debug` 外泄，因此**不 derive `Debug`**，
+/// 手写实现只打印登录名。
+#[derive(Clone)]
 pub struct LoginRequest {
     pub login_name: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("login_name", &self.login_name)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 登录结果。`token` 只在这里出现一次。
@@ -364,5 +376,24 @@ mod tests {
         assert_eq!(lock_seconds(100, 12), LOGIN_MAX_LOCK_SECONDS);
         // 不低于当前窗口剩余时间
         assert_eq!(lock_seconds(11, 300), 300);
+    }
+
+    #[test]
+    fn login_request_debug_never_prints_the_password() {
+        let request = LoginRequest {
+            login_name: "admin".to_owned(),
+            password: "S3cret-Passw0rd!".to_owned(),
+        };
+
+        let rendered = format!("{request:?}");
+        assert!(rendered.contains("admin"), "登录名可留：{rendered}");
+        assert!(
+            !rendered.contains("S3cret-Passw0rd!"),
+            "明文口令不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
     }
 }

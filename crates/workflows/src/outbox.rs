@@ -120,7 +120,9 @@ impl OutboxWorker {
 
         let count = events.len();
         for event in events {
-            // 2) 事务外处理。
+            // 2) 事务外处理。`event.attempts` 是本次租约的令牌，回写时必须原样带回：
+            //    租约过期被别人重认领后 attempts 已自增，旧令牌写不进去（防越期回写）。
+            let lease_token = event.attempts;
             let outcome = self.dispatcher.dispatch(&event).await;
 
             // 3) 回写结果（独立事务）。
@@ -128,7 +130,7 @@ impl OutboxWorker {
             let marked = match outcome {
                 Ok(()) => {
                     self.platform
-                        .mark_event_done(&mut *tx, &self.owner, event.id)
+                        .mark_event_done(&mut *tx, &self.owner, event.id, lease_token)
                         .await
                 }
                 Err(err) => {
@@ -139,7 +141,7 @@ impl OutboxWorker {
                         "outbox 事件处理失败，按退避重试"
                     );
                     self.platform
-                        .mark_event_failed(&mut *tx, &self.owner, event.id)
+                        .mark_event_failed(&mut *tx, &self.owner, event.id, lease_token)
                         .await
                 }
             };

@@ -278,19 +278,23 @@ impl OutboxRepository for PgOutbox {
         tx: &'a mut dyn TransactionHandle,
         owner: &'a str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 三个条件缺一不可：owner 相同、仍在处理中、认领令牌（attempts）未被刷新。
             let affected = sqlx::query(
                 r#"
                 UPDATE outbox_events
                    SET status = 'done', processed_at = now(),
                        lease_owner = NULL, lease_until = NULL
                  WHERE id = $1 AND lease_owner = $2 AND status = 'processing'
+                   AND attempts = $3
                 "#,
             )
             .bind(id.get())
             .bind(owner)
+            .bind(lease_attempts)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -298,7 +302,8 @@ impl OutboxRepository for PgOutbox {
 
             if affected == 0 {
                 return Err(AppError::Internal(
-                    "outbox 标记完成失败：租约不属于本消费者或事件不在处理中".to_owned(),
+                    "outbox 标记完成失败：租约不属于本消费者、事件不在处理中或认领令牌已过期"
+                        .to_owned(),
                 ));
             }
             Ok(())
@@ -310,6 +315,7 @@ impl OutboxRepository for PgOutbox {
         tx: &'a mut dyn TransactionHandle,
         owner: &'a str,
         id: OutboxEventId,
+        lease_attempts: i32,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -324,10 +330,12 @@ impl OutboxRepository for PgOutbox {
                        lease_owner = NULL,
                        lease_until = NULL
                  WHERE id = $1 AND lease_owner = $2 AND status = 'processing'
+                   AND attempts = $3
                 "#,
             )
             .bind(id.get())
             .bind(owner)
+            .bind(lease_attempts)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -335,7 +343,8 @@ impl OutboxRepository for PgOutbox {
 
             if affected == 0 {
                 return Err(AppError::Internal(
-                    "outbox 标记失败时租约不属于本消费者或事件不在处理中".to_owned(),
+                    "outbox 标记失败时租约不属于本消费者、事件不在处理中或认领令牌已过期"
+                        .to_owned(),
                 ));
             }
             Ok(())
