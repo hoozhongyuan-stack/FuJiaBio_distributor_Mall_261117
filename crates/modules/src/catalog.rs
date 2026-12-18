@@ -265,6 +265,21 @@ pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         code: &'a str,
     ) -> BoxFuture<'a, Result<Option<ProductId>, AppError>>;
+
+    /// 启用中的仓库（默认仓在前），供报价/下单选择 `warehouse_id`。
+    fn warehouses<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<WarehouseView>, AppError>>;
+}
+
+/// 仓库视图（契约 `GET /warehouses`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarehouseView {
+    pub warehouse_id: i64,
+    pub code: String,
+    pub name: String,
+    pub is_default: bool,
 }
 
 /// catalog 门面。
@@ -301,6 +316,13 @@ impl CatalogFacade {
         product_id: ProductId,
     ) -> Result<Option<ProductView>, AppError> {
         self.repo.product(tx, product_id).await
+    }
+
+    pub async fn warehouses(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Vec<WarehouseView>, AppError> {
+        self.repo.warehouses(tx).await
     }
 
     pub async fn create_category(

@@ -1,0 +1,88 @@
+.assist-page {
+  padding-bottom: 180rpx;
+}
+
+.customer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border-radius: 16rpx;
+  padding: 20rpx 24rpx;
+  margin-bottom: 20rpx;
+}
+
+.customer-info {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.customer-company {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 6rpx;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.item-name {
+  font-size: 29rpx;
+  font-weight: 600;
+  margin-bottom: 8rpx;
+}
+
+.item-invalid {
+  color: #a8aebb;
+}
+
+.item-reason {
+  margin-top: 10rpx;
+}
+
+.item-price {
+  text-align: right;
+  font-size: 26rpx;
+}
+
+.item-foot {
+  margin-top: 20rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #eef1f6;
+}
+
+.stepper-btn {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #f5f6f8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+}
+
+.stepper-qty {
+  min-width: 72rpx;
+  text-align: center;
+}
+
+.remove {
+  margin-left: 20rpx;
+  padding-left: 20rpx;
+  border-left: 1rpx solid #eef1f6;
+  color: #8a919f;
+  font-size: 26rpx;
+}
+
+.blocked-tip {
+  margin: 8rpx 4rpx 0;
+}
+
+.total {
+  font-size: 34rpx;
+}

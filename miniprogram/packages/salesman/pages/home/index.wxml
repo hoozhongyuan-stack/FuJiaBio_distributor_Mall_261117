@@ -1,4 +1,27 @@
-<view class="page">
-  <view class="title">业务员</view>
-  <view class="hint">{{placeholder}}</view>
+<view class="page-plain">
+  <view class="card">
+    <view class="row">
+      <view class="col">
+        <view class="strong">{{identityCode}}</view>
+        <view class="muted">业务员 · {{groupName}}</view>
+      </view>
+      <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
+    </view>
+    <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
+  </view>
+
+  <view class="entry" bindtap="goAssistCustomers">
+    <view class="entry-title">代客下单</view>
+    <view class="muted">选择客户后以其身份下单，价格、券、地址按客户口径计算</view>
+  </view>
+
+  <view class="entry" bindtap="goOrders">
+    <view class="entry-title">我的订单</view>
+    <view class="muted">查看当前身份（或代客客户）的订单</view>
+  </view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
 </view>

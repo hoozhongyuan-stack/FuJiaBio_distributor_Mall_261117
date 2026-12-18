@@ -1,0 +1,56 @@
+<view class="page-plain list-page">
+  <view class="tabs">
+    <view
+      class="tab {{index === activeIndex ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-index="{{index}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="cell" wx:if="{{loading && items.length === 0}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && items.length === 0}}">
+    <view class="empty-icon">单</view>
+    <view>{{emptyText}}</view>
+    <view class="empty-action">
+      <view class="btn btn-plain btn-small" bindtap="goIndex">去下单</view>
+    </view>
+  </view>
+
+  <view
+    class="cell order-cell"
+    wx:for="{{items}}"
+    wx:key="order_no"
+    data-no="{{item.order_no}}"
+    bindtap="goDetail"
+  >
+    <view class="row">
+      <view class="order-no">{{item.order_no}}</view>
+      <view class="order-status">{{item.status_text}}</view>
+    </view>
+    <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
+    <view class="row order-foot">
+      <view class="muted">{{item.placed_text}}</view>
+      <view class="col order-amount">
+        <view class="price">¥{{item.payable_text}}</view>
+        <view class="muted">{{item.payment_text}} · 已付 ¥{{item.paid_text}}</view>
+      </view>
+    </view>
+    <view class="tag tag-warn overdue" wx:if="{{item.cod_overdue}}">货到付款已逾期</view>
+  </view>
+
+  <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+</view>

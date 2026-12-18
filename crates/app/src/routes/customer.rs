@@ -319,7 +319,7 @@ fn require_customer(view: &b2b_modules::SessionView) -> Result<(), ApiError> {
     }
 }
 
-async fn require_customer_profile(
+pub(crate) async fn require_customer_profile(
     state: &AppState,
     view: &b2b_modules::SessionView,
 ) -> Result<CustomerId, ApiError> {

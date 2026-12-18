@@ -853,6 +853,13 @@ impl CatalogRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<Option<b2b_core::ProductId>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("catalog::find_product_by_code")) })
     }
+
+    fn warehouses<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::WarehouseView>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 impl PricingRepository for StubRepositories {
@@ -1054,6 +1061,43 @@ impl b2b_modules::CouponRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _order_id: OrderId,
         _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn list_configs<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _status: Option<&'a str>,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::CouponConfigView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_config<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _coupon_id: i64,
+        _for_update: bool,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::CouponConfigView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn create_config<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _config: &'a b2b_modules::NewCouponConfig,
+    ) -> BoxFuture<'a, Result<b2b_modules::CouponConfigView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::create_config")) })
+    }
+
+    fn set_config_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _coupon_id: i64,
+        _expected: &'a str,
+        _next: &'a str,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Ok(0) })
     }

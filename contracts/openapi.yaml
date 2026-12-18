@@ -381,6 +381,30 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /warehouses:
+    get:
+      tags: [catalog]
+      summary: 可下单仓库列表（报价与提交订单需要 warehouse_id）
+      description: |
+        只返回启用中的仓库，默认仓排在最前。小程序确认订单页用它取默认仓，
+        不需要客户端写死仓库 id。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    warehouse_id: { type: integer, format: int64 }
+                    code: { type: string }
+                    name: { type: string }
+                    is_default: { type: boolean }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /pricing/quote:
     post:
       tags: [catalog]

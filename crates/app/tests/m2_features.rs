@@ -1873,6 +1873,365 @@ async fn m2_submit_order() {
         .expect("读订单数");
     assert_eq!(expired_orders, 0, "过期报价不得生成订单（U52）");
 
+    // ---------- 券端点（M2-12/13 前端依赖）：授权、创建、领券幂等、状态机 ----------
+    // `GET /warehouses` 契约声明了 401：仓库属经营数据，匿名一律拒绝。
+    let (status, _, body) =
+        call(&router, Method::GET, "/api/v1/warehouses", None, None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "匿名访问仓库必须 401（与契约一致）：{body}"
+    );
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/warehouses",
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "登录后应能取仓库列表：{body}");
+    assert!(
+        body.as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row["warehouse_id"].as_i64() == Some(warehouse_id))),
+        "仓库列表必须包含本用例造的仓库：{body}"
+    );
+    // 「M2-admin-group」被同文件的其它用例并行改写，这里用独立权限组与账号验证 marketing.*，
+    // 避免用例之间互相覆盖权限而出现假 403。
+    let marketing_group = seed_group(
+        &pool,
+        "M2-marketing-group",
+        &["order.view", "marketing.view", "marketing.edit"],
+        "all",
+    )
+    .await;
+    seed_login(
+        &pool,
+        "m3_mkt",
+        "M3SP0003",
+        "staff",
+        "m3_mkt",
+        ORDER_PASSWORD,
+        marketing_group,
+    )
+    .await;
+    // 从此处起 `admin` 指向具备 marketing.* 的账号（后面只剩券端点断言）。
+    let admin = staff_login(&router, "m3_mkt", ORDER_PASSWORD).await;
+
+    let plain_group = seed_group(&pool, "M2-no-marketing", &["order.view"], "all").await;
+    seed_login(
+        &pool,
+        "m3_plain",
+        "M3SP0002",
+        "staff",
+        "m3_plain",
+        ORDER_PASSWORD,
+        plain_group,
+    )
+    .await;
+    let plain = staff_login(&router, "m3_plain", ORDER_PASSWORD).await;
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/coupons",
+        Some(&plain),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "缺 marketing.view 必须 403，不能只靠前端隐藏：{body}"
+    );
+
+    let (status, _, created) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/coupons",
+        Some(&admin),
+        None,
+        Some(json!({
+            "name": format!("M3后台券{run}"),
+            "kind": "threshold",
+            "face_cent": 800,
+            "threshold_cent": 3000,
+            "total_qty": 5,
+            "per_user_limit": 1,
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_to": "2099-01-01T00:00:00Z",
+            "level_ids": [level_id],
+            "category_ids": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "新建券配置失败：{created}");
+    assert_eq!(
+        created["status"].as_str(),
+        Some("draft"),
+        "新建必须落 draft"
+    );
+    assert_eq!(created["remaining_qty"].as_i64(), Some(5), "可发余量=总量");
+    let created_id = created["coupon_id"].as_i64().expect("coupon_id");
+
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/coupons",
+        Some(&admin),
+        None,
+        Some(json!({
+            "name": format!("M3坏券{run}"),
+            "kind": "threshold",
+            "face_cent": 0,
+            "total_qty": 5,
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_to": "2099-01-01T00:00:00Z",
+            "level_ids": [level_id]
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "面额 0 必须 422：{body}"
+    );
+    assert!(
+        body["details"]
+            .as_array()
+            .expect("details 数组")
+            .iter()
+            .any(|item| item["field"].as_str() == Some("face_cent")),
+        "422 必须指明字段：{body}"
+    );
+
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/coupons?status=draft",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "后台券列表失败：{body}");
+    assert!(
+        body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["coupon_id"].as_i64() == Some(created_id)),
+        "草稿列表必须包含刚建的券：{body}"
+    );
+
+    // 客户自领：同键重放同一张，不重复扣减余量（R7）。
+    let claim_key = format!("m3-claim-{run}");
+    let (status, _, first) = call_with_idem(
+        &router,
+        &format!("/api/v1/coupons/{coupon_id}/claim"),
+        &token,
+        None,
+        &claim_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "自领券失败：{first}");
+    let claimed_instance = first["coupon_instance_id"].as_i64().expect("券实例 id");
+    assert_eq!(first["status"].as_str(), Some("available"));
+    let (status, _, replay) = call_with_idem(
+        &router,
+        &format!("/api/v1/coupons/{coupon_id}/claim"),
+        &token,
+        None,
+        &claim_key,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键重放应 200：{replay}");
+    assert_eq!(
+        replay["coupon_instance_id"].as_i64(),
+        Some(claimed_instance),
+        "同键必须重放同一张券，不得重复领取"
+    );
+    let remaining: i32 = sqlx::query_scalar("SELECT remaining_qty FROM coupons WHERE id = $1")
+        .bind(coupon_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读券余量");
+    assert_eq!(remaining, 8, "同键重放不得重复扣减余量");
+
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        &format!("/api/v1/coupons/{coupon_id}/claim"),
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "领券缺 Idempotency-Key 必须 422：{body}"
+    );
+
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/customers/me/coupons?status=available",
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "我的券失败：{body}");
+    assert!(
+        body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["coupon_instance_id"].as_i64() == Some(claimed_instance)),
+        "可用券列表必须含刚领的券：{body}"
+    );
+
+    // 状态机：启用 → 暂停 → 启用 → 结束；结束是终态，再启用 409 且平铺顶层字段。
+    for (next, expected) in [("paused", "paused"), ("active", "active")] {
+        let (status, _, body) = call(
+            &router,
+            Method::PUT,
+            &format!("/api/v1/admin/coupons/{coupon_id}/status"),
+            Some(&admin),
+            None,
+            Some(json!({ "status": next })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "改状态到 {next} 失败：{body}");
+        assert_eq!(body["status"].as_str(), Some(expected));
+    }
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/coupons/{coupon_id}/status"),
+        Some(&admin),
+        None,
+        Some(json!({ "status": "ended" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "结束券配置失败：{body}");
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/coupons/{coupon_id}/status"),
+        Some(&admin),
+        None,
+        Some(json!({ "status": "active" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "结束态再启用必须 409：{body}");
+    assert_eq!(body["code"].as_str(), Some("STATE_CONFLICT"));
+    assert_eq!(body["current_status"].as_str(), Some("ended"));
+    assert!(
+        body["allowed_actions"]
+            .as_array()
+            .expect("allowed_actions")
+            .is_empty(),
+        "终态不得给出后继动作：{body}"
+    );
+
+    // ---------- M2-14 压测：并发抢最后一批库存，成功数不得越过可用量 ----------
+    let stock_sku: i64 = sqlx::query_scalar("SELECT sku_id FROM sku_units WHERE id = $1")
+        .bind(bottle_unit)
+        .fetch_one(&pool)
+        .await
+        .expect("读销售单位对应 SKU");
+    let (on_hand_before, reserved_before): (i64, i64) = sqlx::query_as(
+        "SELECT on_hand, reserved FROM stock_balances WHERE sku_id = $1 AND warehouse_id = $2",
+    )
+    .bind(stock_sku)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读库存行");
+    let available = on_hand_before - reserved_before;
+    assert!(available > 0, "压测前必须还有可用库存，实际 {available}");
+
+    let burst = (available + 4) as usize;
+    let mut tasks = Vec::with_capacity(burst);
+    for index in 0..burst {
+        let router = router.clone();
+        let token = token.clone();
+        let key = format!("m3-burst-{run}-{index}");
+        tasks.push(tokio::spawn(async move {
+            let (status, _, quote) = call(
+                &router,
+                Method::POST,
+                "/api/v1/quotes",
+                Some(&token),
+                None,
+                Some(json!({
+                    "warehouse_id": warehouse_id,
+                    "address_id": address_id,
+                    "items": [{"sku_unit_id": bottle_unit, "qty": 1}]
+                })),
+            )
+            .await;
+            if status != StatusCode::OK {
+                return (status, false);
+            }
+            let quote_id = quote["quote_id"].as_i64().unwrap_or_default();
+            let (status, _, body) = call_with_idem(
+                &router,
+                "/api/v1/orders",
+                &token,
+                None,
+                &key,
+                Some(json!({"quote_id": quote_id, "payment_method": "cod"})),
+            )
+            .await;
+            if status != StatusCode::CREATED {
+                eprintln!("并发下单失败：{status} {body}");
+            }
+            (status, status == StatusCode::CREATED)
+        }));
+    }
+
+    let mut created = 0_i64;
+    for task in tasks {
+        let (status, ok) = task.await.expect("并发任务不得 panic");
+        if ok {
+            created += 1;
+        } else {
+            assert!(
+                status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::CONFLICT,
+                "并发下单失败只允许 422/409，实际 {status}"
+            );
+        }
+    }
+    assert_eq!(
+        created, available,
+        "并发抢库存必须恰好成交可用量（不超卖也不漏卖）：可用 {available}，成交 {created}"
+    );
+    let (on_hand, reserved): (i64, i64) = sqlx::query_as(
+        "SELECT on_hand, reserved FROM stock_balances WHERE sku_id = $1 AND warehouse_id = $2",
+    )
+    .bind(stock_sku)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读库存行");
+    assert!(
+        on_hand - reserved >= 0,
+        "压测后不得出现负可用（on_hand={on_hand}, reserved={reserved}）"
+    );
+    assert_eq!(on_hand, on_hand_before, "领单只锁库存，不得改动 on_hand");
+    assert_eq!(
+        reserved - reserved_before,
+        created,
+        "预留增量必须等于成交数量（每单 1 件）"
+    );
+
     // 还原店铺开关，避免影响其它用例（默认 online 关闭）。
     sqlx::query("UPDATE shop_settings SET online_pay_enabled = false WHERE id = 1")
         .execute(&pool)

@@ -11,7 +11,7 @@ use sqlx::{Postgres, QueryBuilder, Row};
 
 use b2b_modules::{
     CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput, ProductStatus,
-    ProductView, SkuUnitRef, SkuUnitView, SkuView,
+    ProductView, SkuUnitRef, SkuUnitView, SkuView, WarehouseView,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -406,6 +406,36 @@ impl CatalogRepository for PgCatalog {
                 .await
                 .map_err(map_sqlx_error)?;
             Ok(id.map(ProductId::new))
+        })
+    }
+
+    fn warehouses<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<WarehouseView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT id, code, name, is_default
+                  FROM warehouses
+                 WHERE status = 'active'
+                 ORDER BY is_default DESC, id
+                "#,
+            )
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut views = Vec::with_capacity(rows.len());
+            for row in &rows {
+                views.push(WarehouseView {
+                    warehouse_id: row.try_get("id").map_err(map_sqlx_error)?,
+                    code: row.try_get("code").map_err(map_sqlx_error)?,
+                    name: row.try_get("name").map_err(map_sqlx_error)?,
+                    is_default: row.try_get("is_default").map_err(map_sqlx_error)?,
+                });
+            }
+            Ok(views)
         })
     }
 }

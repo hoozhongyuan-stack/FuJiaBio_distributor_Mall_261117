@@ -1,0 +1,154 @@
+<view class="page">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retryLoad">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <block wx:if="{{!loadError}}">
+    <view class="acting" wx:if="{{actingCompany}}">代客下单：{{actingCompany}}</view>
+
+    <view class="card">
+      <picker mode="selector" range="{{warehouseNames}}" value="{{warehouseIndex}}" bindchange="onWarehouseChange">
+        <view class="row-line">
+          <view class="label">发货仓</view>
+          <view class="value">{{warehouseNames[warehouseIndex]}} ›</view>
+        </view>
+      </picker>
+      <view class="divider"></view>
+
+      <block wx:if="{{addressMode === 'customer'}}">
+        <picker mode="selector" range="{{addressLabels}}" value="{{addressIndex}}" bindchange="onAddressChange">
+          <view class="row-line">
+            <view class="label">收货地址</view>
+            <view class="value">{{addressLabels[addressIndex]}} ›</view>
+          </view>
+        </picker>
+        <view class="muted addr-detail">{{addressDetailText}}</view>
+      </block>
+      <view class="row-line" wx:else>
+        <view class="label">收货地址</view>
+        <view class="muted addr-hint">{{addressHint}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">商品明细</view>
+      <view class="goods-row" wx:for="{{items}}" wx:key="item_id">
+        <view class="col goods-main">
+          <view class="goods-name">{{item.product_name}}</view>
+          <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+        </view>
+        <view class="goods-amount">¥{{item.line_amount_text}}</view>
+      </view>
+    </view>
+
+    <view class="error-box" wx:if="{{fieldErrors.length > 0}}">
+      <view wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="card-title">优惠券</view>
+        <view class="muted">已选 {{selectedCouponCount}} 张</view>
+      </view>
+      <view class="muted" wx:if="{{coupons.length === 0}}">暂无可用券</view>
+      <view
+        class="coupon {{item.selected ? 'coupon-selected' : ''}} {{item.disabled && !item.selected ? 'coupon-disabled' : ''}}"
+        wx:for="{{coupons}}"
+        wx:key="coupon_instance_id"
+        data-id="{{item.coupon_instance_id}}"
+        bindtap="onCouponTap"
+      >
+        <view class="coupon-face">¥{{item.face_text}}</view>
+        <view class="col coupon-main">
+          <view class="coupon-name">{{item.name}}</view>
+          <view class="muted">{{item.threshold_text}} · 有效期至 {{item.expires_text}}</view>
+          <view class="coupon-reason" wx:if="{{item.unavailable_reason}}">{{item.unavailable_reason}}</view>
+        </view>
+        <view class="tag" wx:if="{{item.selected}}">已选</view>
+      </view>
+
+      <block wx:if="{{quoteCoupons.length > 0}}">
+        <view class="divider"></view>
+        <view class="row-line" wx:for="{{quoteCoupons}}" wx:key="sort_no">
+          <view>{{item.name}}（第 {{item.sort_no}} 顺位）</view>
+          <view class="discount">-¥{{item.discount_text}}</view>
+        </view>
+      </block>
+    </view>
+
+    <view class="card">
+      <view class="card-title">支付方式</view>
+      <view class="pay-options">
+        <view
+          class="pay-option {{item.selected ? 'pay-option-active' : ''}}"
+          wx:for="{{paymentOptions}}"
+          wx:key="value"
+          data-method="{{item.value}}"
+          bindtap="onPaymentMethodTap"
+        >{{item.label}}</view>
+      </view>
+      <view class="muted" wx:if="{{paymentOptions.length === 0}}">店铺与客户没有共同的可用支付方式</view>
+    </view>
+
+    <view class="card">
+      <picker mode="selector" range="{{slotLabels}}" value="{{slotIndex}}" bindchange="onSlotChange">
+        <view class="row-line">
+          <view class="label">期望送达</view>
+          <view class="value">{{slotLabels[slotIndex]}} ›</view>
+        </view>
+      </picker>
+      <view class="divider"></view>
+      <view class="label">备注</view>
+      <textarea
+        class="textarea remark"
+        maxlength="500"
+        placeholder="选填，例如送货时间要求"
+        value="{{remark}}"
+        bindinput="onRemarkInput"
+      />
+    </view>
+
+    <view class="card">
+      <view class="row-line">
+        <view>商品合计</view>
+        <view>¥{{goodsAmountText}}</view>
+      </view>
+      <view class="row-line">
+        <view>优惠</view>
+        <view class="discount">-¥{{discountAmountText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="strong">应付</view>
+        <view class="price">¥{{payableText}}</view>
+      </view>
+      <view class="row-line" wx:if="{{minOrderGapText}}">
+        <view class="gap">{{minOrderGapText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">报价有效期至 {{quoteExpiresText}}</view>
+      </view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions">
+        <view bindtap="retryQuote">重新试算</view>
+        <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+      </view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{!loadError}}">
+    <view class="bar-total">
+      <view class="muted">应付</view>
+      <view class="price total">¥{{payableText}}</view>
+    </view>
+    <view class="btn btn-primary {{submitting || quoting ? 'btn-disabled' : ''}}" bindtap="onSubmit">
+      {{submitting ? '提交中…' : (quoting ? '试算中…' : '提交订单')}}
+    </view>
+  </view>
+</view>

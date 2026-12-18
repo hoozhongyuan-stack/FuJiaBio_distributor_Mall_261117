@@ -12,7 +12,8 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use b2b_modules::marketing::{
-    ClaimedCoupon, CouponFacts, CouponRepository, MyCouponView, OccupiedCoupon,
+    ClaimedCoupon, CouponConfigView, CouponFacts, CouponRepository, MyCouponView, NewCouponConfig,
+    OccupiedCoupon,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -33,7 +34,7 @@ impl CouponRepository for PgCoupons {
             let rows = sqlx::query(
                 r#"
                 SELECT ci.id, ci.coupon_id, c.name, c.kind, c.face_cent, c.threshold_cent,
-                       ci.status, ci.source, ci.expires_at, c.status AS coupon_status
+                       ci.status, ci.source, ci.claimed_at, ci.expires_at, c.status AS coupon_status
                   FROM coupon_instances ci
                   JOIN coupons c ON c.id = ci.coupon_id
                  WHERE ci.customer_id = $1
@@ -76,6 +77,7 @@ impl CouponRepository for PgCoupons {
                     threshold_cent: row.try_get("threshold_cent").map_err(map_sqlx_error)?,
                     status,
                     source: row.try_get("source").map_err(map_sqlx_error)?,
+                    claimed_at: row.try_get("claimed_at").map_err(map_sqlx_error)?,
                     expires_at,
                     unavailable_reason,
                 });
@@ -455,4 +457,192 @@ impl CouponRepository for PgCoupons {
             Ok(used)
         })
     }
+
+    fn list_configs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<CouponConfigView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let total: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM coupons WHERE ($1::text IS NULL OR status = $1)",
+            )
+            .bind(status)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let rows = sqlx::query(&format!(
+                "{} WHERE ($1::text IS NULL OR c.status = $1)
+                 ORDER BY c.id DESC
+                 LIMIT $2 OFFSET $3",
+                CONFIG_SELECT
+            ))
+            .bind(status)
+            .bind(page_size)
+            .bind((page - 1).max(0) * page_size)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let mut views = Vec::with_capacity(rows.len());
+            for row in &rows {
+                views.push(config_view(row)?);
+            }
+            Ok((views, total))
+        })
+    }
+
+    fn find_config<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: i64,
+        for_update: bool,
+    ) -> BoxFuture<'a, Result<Option<CouponConfigView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let sql = if for_update {
+                format!("{CONFIG_SELECT} WHERE c.id = $1 FOR UPDATE OF c")
+            } else {
+                format!("{CONFIG_SELECT} WHERE c.id = $1")
+            };
+            let row = sqlx::query(&sql)
+                .bind(coupon_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            match row {
+                None => Ok(None),
+                Some(row) => Ok(Some(config_view(&row)?)),
+            }
+        })
+    }
+
+    fn create_config<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        config: &'a NewCouponConfig,
+    ) -> BoxFuture<'a, Result<CouponConfigView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 新建一律 draft；可发余量等于总量（C13：发放即扣减）。
+            let coupon_id: i64 = sqlx::query_scalar(
+                r#"
+                INSERT INTO coupons
+                  (name, kind, face_cent, threshold_cent, total_qty, remaining_qty, issued_qty,
+                   per_user_limit, claim_start_at, claim_end_at, valid_from, valid_to, status)
+                VALUES ($1, $2, $3, $4, $5, $5, 0, $6, $7, $8, $9, $10, 'draft')
+                RETURNING id
+                "#,
+            )
+            .bind(&config.name)
+            .bind(&config.kind)
+            .bind(config.face_cent)
+            .bind(config.threshold_cent)
+            .bind(config.total_qty)
+            .bind(config.per_user_limit)
+            .bind(config.claim_start_at)
+            .bind(config.claim_end_at)
+            .bind(config.valid_from)
+            .bind(config.valid_to)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            for level_id in &config.level_ids {
+                sqlx::query("INSERT INTO coupon_levels (coupon_id, level_id) VALUES ($1, $2)")
+                    .bind(coupon_id)
+                    .bind(level_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            }
+            for category_id in &config.category_ids {
+                sqlx::query("INSERT INTO coupon_scopes (coupon_id, category_id) VALUES ($1, $2)")
+                    .bind(coupon_id)
+                    .bind(category_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            }
+            for sku_id in &config.sku_ids {
+                sqlx::query("INSERT INTO coupon_scopes (coupon_id, sku_id) VALUES ($1, $2)")
+                    .bind(coupon_id)
+                    .bind(sku_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            }
+
+            let row = sqlx::query(&format!("{CONFIG_SELECT} WHERE c.id = $1"))
+                .bind(coupon_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            config_view(&row)
+        })
+    }
+
+    fn set_config_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: i64,
+        expected: &'a str,
+        next: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let result =
+                sqlx::query("UPDATE coupons SET status = $3 WHERE id = $1 AND status = $2")
+                    .bind(coupon_id)
+                    .bind(expected)
+                    .bind(next)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(result.rows_affected())
+        })
+    }
+}
+
+/// 券配置查询的公共列（列表与单条复用；`c` 为 `coupons` 别名）。
+const CONFIG_SELECT: &str = r#"
+    SELECT c.id, c.name, c.kind, c.face_cent, c.threshold_cent, c.total_qty, c.issued_qty,
+           c.remaining_qty, c.per_user_limit, c.claim_start_at, c.claim_end_at,
+           c.valid_from, c.valid_to, c.status,
+           COALESCE((SELECT array_agg(cl.level_id ORDER BY cl.level_id)
+                       FROM coupon_levels cl WHERE cl.coupon_id = c.id), '{}') AS level_ids,
+           COALESCE((SELECT array_agg(cs.category_id ORDER BY cs.category_id)
+                       FROM coupon_scopes cs
+                      WHERE cs.coupon_id = c.id AND cs.category_id IS NOT NULL), '{}') AS category_ids,
+           COALESCE((SELECT array_agg(cs.sku_id ORDER BY cs.sku_id)
+                       FROM coupon_scopes cs
+                      WHERE cs.coupon_id = c.id AND cs.sku_id IS NOT NULL), '{}') AS sku_ids
+      FROM coupons c
+"#;
+
+/// 行 → 券配置视图。
+fn config_view(row: &sqlx::postgres::PgRow) -> Result<CouponConfigView, AppError> {
+    Ok(CouponConfigView {
+        coupon_id: row.try_get("id").map_err(map_sqlx_error)?,
+        name: row.try_get("name").map_err(map_sqlx_error)?,
+        kind: row.try_get("kind").map_err(map_sqlx_error)?,
+        face_cent: row.try_get("face_cent").map_err(map_sqlx_error)?,
+        threshold_cent: row.try_get("threshold_cent").map_err(map_sqlx_error)?,
+        total_qty: row.try_get("total_qty").map_err(map_sqlx_error)?,
+        issued_qty: row.try_get("issued_qty").map_err(map_sqlx_error)?,
+        remaining_qty: row.try_get("remaining_qty").map_err(map_sqlx_error)?,
+        per_user_limit: row.try_get("per_user_limit").map_err(map_sqlx_error)?,
+        claim_start_at: row.try_get("claim_start_at").map_err(map_sqlx_error)?,
+        claim_end_at: row.try_get("claim_end_at").map_err(map_sqlx_error)?,
+        valid_from: row.try_get("valid_from").map_err(map_sqlx_error)?,
+        valid_to: row.try_get("valid_to").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        level_ids: row.try_get("level_ids").map_err(map_sqlx_error)?,
+        category_ids: row.try_get("category_ids").map_err(map_sqlx_error)?,
+        sku_ids: row.try_get("sku_ids").map_err(map_sqlx_error)?,
+    })
 }

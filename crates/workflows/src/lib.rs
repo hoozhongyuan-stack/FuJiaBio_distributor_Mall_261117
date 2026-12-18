@@ -16,6 +16,7 @@ pub mod inventory_report;
 pub mod issue_document_no;
 pub mod login;
 pub mod logout;
+pub mod marketing;
 pub mod mini_login;
 pub mod notify;
 pub mod opening_import;
@@ -50,6 +51,7 @@ pub use issue_document_no::{
 };
 pub use login::{LoginRequest, LoginResult, LoginWorkflow};
 pub use logout::LogoutWorkflow;
+pub use marketing::{CLAIM_COUPON_SCOPE, MarketingWorkflow};
 pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
 pub use notify::{NotificationWorkflow, UNTOUCHED_REASON};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};

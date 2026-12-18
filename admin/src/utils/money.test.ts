@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatCent } from './money'
+import { formatCent, yuanToFen } from './money'
 
 describe('formatCent', () => {
   it('按分格式化并补齐两位小数', () => {
@@ -24,5 +24,26 @@ describe('formatCent', () => {
 
   it('非法输入直接抛错，不静默产出 NaN', () => {
     expect(() => formatCent('abc')).toThrowError(/非法的金额分值/)
+  })
+})
+
+describe('yuanToFen', () => {
+  it('元转分只做字符串拆分，两位小数内精确', () => {
+    expect(yuanToFen('10')).toBe(1000)
+    expect(yuanToFen('9.9')).toBe(990)
+    expect(yuanToFen('9.99')).toBe(999)
+    expect(yuanToFen('0.05')).toBe(5)
+    expect(yuanToFen('1234.5')).toBe(123450)
+  })
+
+  it('非法输入抛错，避免把空串当 0 提交', () => {
+    expect(() => yuanToFen('')).toThrowError(/非法的金额输入/)
+    expect(() => yuanToFen('1.234')).toThrowError(/非法的金额输入/)
+    expect(() => yuanToFen('-1')).toThrowError(/非法的金额输入/)
+    expect(() => yuanToFen('abc')).toThrowError(/非法的金额输入/)
+  })
+
+  it('与 formatCent 互逆', () => {
+    expect(formatCent(yuanToFen('7800'))).toBe('7,800.00')
   })
 })

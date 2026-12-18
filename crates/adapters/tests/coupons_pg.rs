@@ -13,7 +13,7 @@ use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::PgCoupons;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, CustomerId, OrderId};
-use b2b_modules::CouponRepository;
+use b2b_modules::{CouponRepository, NewCouponConfig, coupon_status_actions};
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
@@ -409,6 +409,122 @@ async fn claim_rejects_empty_stock_closed_window_and_limit() {
         .execute(&pool)
         .await
         .expect("清理券活动");
+
+    pool.close().await;
+}
+
+/// 6) 后台券配置：新建落 draft → 列表可读 → 状态机只走合法迁移（条件更新 0 行即冲突）。
+#[tokio::test]
+async fn admin_config_create_list_and_status_transitions() {
+    let Some(url) = common::database_url() else {
+        return;
+    };
+    let adapter = PgAdapter::connect(&url, 4).await.expect("连接测试库");
+    let pool = PgPool::connect(&url).await.expect("测试用连接池");
+    let uow = adapter.unit_of_work();
+    let repo = PgCoupons;
+
+    let seeds = common::seed_base(&pool).await;
+    let level_id: i64 =
+        sqlx::query_scalar("INSERT INTO customer_levels (name) VALUES ($1) RETURNING id")
+            .bind(format!("ADP等级{}", seeds.tag))
+            .fetch_one(&pool)
+            .await
+            .expect("造客户等级");
+
+    let now = Utc::now();
+    let config = NewCouponConfig {
+        name: format!("ADP后台满减{}", seeds.tag),
+        kind: "threshold".to_owned(),
+        face_cent: 1_000,
+        threshold_cent: 5_000,
+        total_qty: 10,
+        per_user_limit: 2,
+        claim_start_at: None,
+        claim_end_at: None,
+        valid_from: now - chrono::Duration::days(1),
+        valid_to: now + chrono::Duration::days(7),
+        level_ids: vec![level_id],
+        category_ids: vec![seeds.category_id],
+        sku_ids: Vec::new(),
+    };
+
+    let mut tx = uow.begin().await.expect("开启事务");
+    let created = repo
+        .create_config(&mut *tx, &config)
+        .await
+        .expect("新建券配置");
+    tx.commit().await.expect("提交新建");
+
+    assert_eq!(created.status, "draft", "新建必须落 draft");
+    assert_eq!(created.remaining_qty, 10, "可发余量等于总量");
+    assert_eq!(created.issued_qty, 0, "新建时已发放为 0");
+    assert_eq!(created.level_ids, vec![level_id], "适用等级要写入并读回");
+    assert_eq!(
+        created.category_ids,
+        vec![seeds.category_id],
+        "范围分类要写入"
+    );
+    assert!(created.sku_ids.is_empty(), "未指定 SKU 时为空");
+
+    let mut tx = uow.begin().await.expect("开启事务");
+    let (items, total) = repo
+        .list_configs(&mut *tx, Some("draft"), 1, 20)
+        .await
+        .expect("按状态查券配置");
+    tx.commit().await.expect("提交查询");
+    assert!(total >= 1, "至少能查到刚建的草稿");
+    assert!(
+        items.iter().any(|item| item.coupon_id == created.coupon_id),
+        "列表必须包含刚建的券配置"
+    );
+
+    // 合法性：draft → active。
+    assert_eq!(
+        coupon_status_actions("draft"),
+        vec!["active".to_owned(), "ended".to_owned()],
+        "草稿只允许启用或结束"
+    );
+    let mut tx = uow.begin().await.expect("开启事务");
+    let updated = repo
+        .set_config_status(&mut *tx, created.coupon_id, "draft", "active")
+        .await
+        .expect("条件更新状态");
+    tx.commit().await.expect("提交状态更新");
+    assert_eq!(updated, 1, "状态条件更新必须命中一行");
+
+    // 并发/重复：用旧状态再更新必须 0 行（不是先查后写）。
+    let mut tx = uow.begin().await.expect("开启事务");
+    let stale = repo
+        .set_config_status(&mut *tx, created.coupon_id, "draft", "active")
+        .await
+        .expect("旧状态条件更新不报错，只返回 0 行");
+    tx.rollback().await.expect("回滚");
+    assert_eq!(stale, 0, "条件不匹配时不得更新任何行");
+
+    let mut tx = uow.begin().await.expect("开启事务");
+    let current = repo
+        .find_config(&mut *tx, created.coupon_id, false)
+        .await
+        .expect("读券配置")
+        .expect("券配置存在");
+    tx.commit().await.expect("提交查询");
+    assert_eq!(current.status, "active", "状态必须是启用");
+    assert_eq!(
+        coupon_status_actions("active"),
+        vec!["paused".to_owned(), "ended".to_owned()],
+        "启用后允许暂停或结束"
+    );
+    assert!(
+        !coupon_status_actions("ended").contains(&"active".to_owned()),
+        "结束是终态，不给出任何后继动作"
+    );
+
+    sqlx::query("DELETE FROM coupons WHERE id = $1")
+        .bind(created.coupon_id)
+        .execute(&pool)
+        .await
+        .expect("清理券配置");
 
     pool.close().await;
 }

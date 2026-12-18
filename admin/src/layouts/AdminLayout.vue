@@ -1,19 +1,68 @@
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 
-// 空布局：只有侧边占位与头部，业务导航随模块里程碑补入。
+import { hasPermission, signOut, useSession } from '@/stores/session'
+
+const route = useRoute()
+const router = useRouter()
+const { state, groupName } = useSession()
+
+interface NavItem {
+  path: string
+  label: string
+  permission: string
+}
+
+/** 导航按 `GET /auth/me` 的 permissions 渲染；未授权页面直接 403，不做「隐藏但可直达」。 */
+const allNav: NavItem[] = [
+  { path: '/orders', label: '订单管理', permission: 'order.view' },
+  { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
+]
+
+const navItems = computed(() => allNav.filter((item) => hasPermission(item.permission)))
+
+const activePath = computed(() => (route.path.startsWith('/orders') ? '/orders' : route.path))
+
+async function onSignOut(): Promise<void> {
+  try {
+    await signOut()
+  } catch {
+    ElMessage.warning('会话撤销请求失败，本地已清理')
+  }
+  await router.replace('/login')
+}
+
+onMounted(() => {
+  // 守卫已拉过一次；这里只兜底深链接刷新（守卫失败会跳登录）。
+})
 </script>
 
 <template>
   <el-container class="layout">
     <el-aside width="200px" class="aside">
       <div class="brand">订货后台</div>
-      <div class="nav-placeholder">导航待接入</div>
+      <el-menu
+        :default-active="activePath"
+        router
+        background-color="#1f2937"
+        text-color="#cbd5e1"
+        active-text-color="#ffffff"
+        class="menu"
+      >
+        <el-menu-item v-for="item in navItems" :key="item.path" :index="item.path">
+          {{ item.label }}
+        </el-menu-item>
+      </el-menu>
     </el-aside>
 
     <el-container>
       <el-header class="header">
-        <span>M0 骨架</span>
+        <span class="identity">{{ state.me?.identity_code ?? '' }}</span>
+        <span class="group">{{ groupName }}</span>
+        <span class="spacer" />
+        <el-button link type="primary" @click="onSignOut">退出登录</el-button>
       </el-header>
       <el-main>
         <RouterView />
@@ -30,26 +79,38 @@ import { RouterView } from 'vue-router'
 .aside {
   background: #1f2937;
   color: #fff;
-  padding: 16px;
+  padding: 16px 0;
 }
 
 .brand {
   font-size: 16px;
   font-weight: 600;
-  margin-bottom: 24px;
+  margin: 0 16px 20px;
 }
 
-.nav-placeholder {
-  color: #9aa4b2;
-  font-size: 12px;
+.menu {
+  border-right: none;
 }
 
 .header {
   display: flex;
   align-items: center;
+  gap: 12px;
   background: #fff;
   border-bottom: 1px solid #e5e7eb;
   font-size: 13px;
-  color: #6b7280;
+  color: #4b5563;
+}
+
+.identity {
+  font-weight: 600;
+}
+
+.group {
+  color: #8a919f;
+}
+
+.spacer {
+  flex: 1;
 }
 </style>

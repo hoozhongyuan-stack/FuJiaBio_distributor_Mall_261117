@@ -1,0 +1,78 @@
+<view class="page">
+  <view class="acting" wx:if="{{actingCustomerId > 0}}">代客购物车（客户 {{actingCustomerId}}）</view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- 加载骨架：3 行占位 -->
+  <block wx:if="{{loading && !loaded}}">
+    <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="skeleton-line"></view>
+      <view class="skeleton-line short"></view>
+      <view class="skeleton-line" style="width: 60%;"></view>
+    </view>
+  </block>
+
+  <block wx:elif="{{!loading && itemCount === 0}}">
+    <view class="empty">
+      <view class="empty-icon">车</view>
+      <view>购物车还是空的</view>
+      <view class="empty-action">
+        <view class="btn btn-plain btn-small" bindtap="goBrowse">去逛逛</view>
+      </view>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="cell" wx:for="{{rows}}" wx:key="item_id">
+      <view class="row">
+        <view class="col item-main">
+          <view class="item-name {{item.settleable ? '' : 'item-invalid'}}">{{item.product_name}}</view>
+          <view class="muted">{{item.spec_text}} · {{item.unit_name}}</view>
+          <view class="tag tag-warn item-reason" wx:if="{{item.invalid_reason}}">{{item.invalid_reason}}</view>
+        </view>
+        <view class="item-price">
+          <view class="price" wx:if="{{priceVisible}}">¥{{item.line_amount_text}}</view>
+          <view class="muted" wx:else>价格未开放</view>
+          <view class="muted">单价 ¥{{item.unit_price_text}}</view>
+        </view>
+      </view>
+
+      <view class="row item-foot">
+        <view class="muted" wx:if="{{item.price_source_text}}">{{item.price_source_text}}</view>
+        <view class="row-gap">
+          <view
+            class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
+            data-id="{{item.item_id}}"
+            data-delta="{{-1}}"
+            bindtap="onStep"
+          >−</view>
+          <view class="stepper-qty">{{item.qty}}</view>
+          <view
+            class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
+            data-id="{{item.item_id}}"
+            data-delta="{{1}}"
+            bindtap="onStep"
+          >+</view>
+          <view class="remove" data-id="{{item.item_id}}" bindtap="onRemove">删除</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="muted blocked-tip" wx:if="{{blocked}}">{{blockReason}}</view>
+  </block>
+
+  <view class="bar" wx:if="{{itemCount > 0}}">
+    <view class="bar-total">
+      <view class="muted">合计（不含运费）</view>
+      <view class="price total" wx:if="{{priceVisible}}">¥{{goodsAmountText}}</view>
+      <view class="muted total" wx:else>价格未开放</view>
+    </view>
+    <view class="btn btn-primary {{canCheckout ? '' : 'btn-disabled'}}" bindtap="goCheckout">去结算</view>
+  </view>
+</view>

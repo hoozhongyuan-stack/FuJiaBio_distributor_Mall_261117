@@ -1,5 +1,156 @@
+/**
+ * 入口页：登录态展示 + 功能入口。
+ *
+ * 未登录给手机号直登（开发期后端 `/auth/mini/login`）；已登录按身份给出
+ * 购物车 / 我的订单 / 我的券，非客户身份额外给「代客下单」。
+ */
+
+import { fetchMe, miniLogin } from '../../utils/api'
+import { InputEvent } from '../../utils/events'
+import { identityKindText } from '../../utils/format'
+import { describeError } from '../../utils/request'
+import {
+  clearActingScope,
+  clearToken,
+  getActingCustomerProfile,
+  hasToken,
+  setToken,
+} from '../../utils/session'
+
 Page({
   data: {
-    placeholder: 'M0 骨架：首页展示待 M1 接入',
+    checking: true,
+    loggedIn: false,
+    phone: '',
+    loggingIn: false,
+    identityCode: '',
+    identityText: '',
+    groupName: '',
+    canAssist: false,
+    actingCompany: '',
+    errorMessage: '',
+    requestId: '',
+  },
+
+  onShow() {
+    void this.refresh()
+  },
+
+  /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */
+  async refresh() {
+    const profile = getActingCustomerProfile()
+    if (!hasToken()) {
+      this.setData({
+        checking: false,
+        loggedIn: false,
+        identityCode: '',
+        identityText: '',
+        groupName: '',
+        canAssist: false,
+        actingCompany: profile === null ? '' : profile.company_name,
+      })
+      return
+    }
+
+    this.setData({ checking: true, errorMessage: '', requestId: '' })
+    try {
+      const me = await fetchMe()
+      this.setData({
+        checking: false,
+        loggedIn: true,
+        identityCode: me.identity_code,
+        identityText: identityKindText(me.identity_kind),
+        groupName: me.group_name === undefined ? '' : me.group_name,
+        canAssist: me.identity_kind !== 'customer',
+        actingCompany: profile === null ? '' : profile.company_name,
+      })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({
+        checking: false,
+        loggedIn: false,
+        errorMessage: view.message,
+        requestId: view.request_id,
+      })
+    }
+  },
+
+  onPhoneInput(event: InputEvent) {
+    this.setData({ phone: event.detail.value })
+  },
+
+  async onLogin() {
+    if (this.data.loggingIn) return
+    const phone = this.data.phone.trim()
+    if (!/^\d{6,}$/.test(phone)) {
+      wx.showToast({ title: '请输入正确的手机号', icon: 'none' })
+      return
+    }
+
+    this.setData({ loggingIn: true, errorMessage: '', requestId: '' })
+    try {
+      const me = await fetchMeAfterLogin(phone)
+      this.setData({
+        checking: false,
+        loggingIn: false,
+        loggedIn: true,
+        phone: '',
+        identityCode: me.identity_code,
+        identityText: identityKindText(me.identity_kind),
+        groupName: me.group_name === undefined ? '' : me.group_name,
+        canAssist: me.identity_kind !== 'customer',
+        actingCompany: '',
+      })
+      wx.showToast({ title: '登录成功', icon: 'success' })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
+    }
+  },
+
+  onLogout() {
+    clearToken()
+    clearActingScope()
+    this.setData({
+      loggedIn: false,
+      identityCode: '',
+      identityText: '',
+      groupName: '',
+      canAssist: false,
+      actingCompany: '',
+      errorMessage: '',
+      requestId: '',
+    })
+    wx.showToast({ title: '已退出登录', icon: 'none' })
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  goCart() {
+    wx.navigateTo({ url: '/pages/cart/index' })
+  },
+
+  goOrders() {
+    wx.navigateTo({ url: '/pages/order/list/index' })
+  },
+
+  goCoupons() {
+    wx.navigateTo({ url: '/pages/coupon/list/index' })
+  },
+
+  goSalesman() {
+    wx.navigateTo({ url: '/packages/salesman/pages/home/index' })
   },
 })
+
+/** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
+async function fetchMeAfterLogin(phone: string) {
+  const result = await miniLogin(phone)
+  setToken(result.token)
+  // 换账号后不能沿用上一个客户的代客范围与缓存。
+  clearActingScope()
+  return fetchMe()
+}

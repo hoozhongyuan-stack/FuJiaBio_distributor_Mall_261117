@@ -1,0 +1,123 @@
+<view class="page">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{loading && !order}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <block wx:if="{{order}}">
+    <view class="card">
+      <view class="row">
+        <view class="status">{{statusText}}</view>
+        <view class="muted">{{channelText}} · {{paymentText}}</view>
+      </view>
+      <view class="row-line order-no" bindtap="copyOrderNo">
+        <view class="muted">订单号</view>
+        <view>{{orderNo}}（复制）</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">期望送达</view>
+        <view>{{slotText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">支付截止</view>
+        <view>{{payDeadlineText}}</view>
+      </view>
+      <view class="muted action-hint" wx:if="{{actionHint}}">{{actionHint}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">商品明细</view>
+      <view class="goods-row" wx:for="{{items}}" wx:key="product_name">
+        <view class="col goods-main">
+          <view class="goods-name">{{item.product_name}}</view>
+          <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+          <view class="muted">单价 ¥{{item.unit_price_text}} · {{item.price_source_text}}</view>
+        </view>
+        <view class="col goods-amount">
+          <view>¥{{item.line_amount_text}}</view>
+          <view class="muted">优惠 -¥{{item.discount_text}}</view>
+          <view class="muted">实付 ¥{{item.net_text}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card" wx:if="{{coupons.length > 0}}">
+      <view class="card-title">优惠明细</view>
+      <view class="row-line" wx:for="{{coupons}}" wx:key="sort_no">
+        <view>{{item.name}}（第 {{item.sort_no}} 顺位）</view>
+        <view class="discount">-¥{{item.discount_text}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row-line">
+        <view>商品合计</view>
+        <view>¥{{goodsText}}</view>
+      </view>
+      <view class="row-line">
+        <view>优惠</view>
+        <view class="discount">-¥{{discountText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="strong">应付</view>
+        <view class="price">¥{{payableText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">已付</view>
+        <view>¥{{paidText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">已退款</view>
+        <view>¥{{refundedText}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">收货信息</view>
+      <view class="row-line">
+        <view class="muted">收货人</view>
+        <view>{{receiverName}} {{receiverPhone}}</view>
+      </view>
+      <view class="muted receiver-address">{{receiverAddress}}</view>
+    </view>
+
+    <view class="card" wx:if="{{timeline.length > 0}}">
+      <view class="card-title">订单时间线</view>
+      <view class="timeline-row" wx:for="{{timeline}}" wx:key="at_text">
+        <view class="timeline-dot"></view>
+        <view class="col timeline-main">
+          <view class="timeline-event">{{item.event}} · {{item.result}}</view>
+          <view class="muted">{{item.at_text}}<text wx:if="{{item.operator}}"> · {{item.operator}}</text></view>
+        </view>
+      </view>
+    </view>
+
+    <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{order}}">
+    <view class="bar-total">
+      <view class="muted">应付</view>
+      <view class="price total">¥{{payableText}}</view>
+    </view>
+    <view class="row-gap">
+      <view class="btn btn-danger btn-small {{canCancel ? '' : 'btn-disabled'}}" bindtap="onCancel">取消订单</view>
+      <view class="btn btn-primary btn-small {{canPay && !paying ? '' : 'btn-disabled'}}" bindtap="onPay">
+        {{paying ? '支付中…' : '去支付'}}
+      </view>
+    </view>
+  </view>
+</view>

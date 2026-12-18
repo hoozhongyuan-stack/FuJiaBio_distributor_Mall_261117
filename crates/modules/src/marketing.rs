@@ -26,6 +26,7 @@ pub struct MyCouponView {
     pub threshold_cent: i64,
     pub status: String,
     pub source: String,
+    pub claimed_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub unavailable_reason: Option<String>,
 }
@@ -177,6 +178,94 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 后台券配置列表（`status` 为空表示全部），返回当页与总数。
+    fn list_configs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<CouponConfigView>, i64), AppError>>;
+
+    /// 读单张券配置；`for_update` 为真时锁行（改状态前先锁，避免与并发改状态交错）。
+    fn find_config<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: i64,
+        for_update: bool,
+    ) -> BoxFuture<'a, Result<Option<CouponConfigView>, AppError>>;
+
+    /// 新建券配置（`draft`），同时写入适用等级与商品范围。
+    fn create_config<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        config: &'a NewCouponConfig,
+    ) -> BoxFuture<'a, Result<CouponConfigView, AppError>>;
+
+    /// 条件更新券配置状态：`WHERE id = $1 AND status = $2`，返回受影响行数。
+    fn set_config_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: i64,
+        expected: &'a str,
+        next: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+}
+
+/// 后台券配置视图（与契约 `Coupon` 一一对应）。
+#[derive(Debug, Clone)]
+pub struct CouponConfigView {
+    pub coupon_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub face_cent: i64,
+    pub threshold_cent: i64,
+    pub total_qty: i32,
+    pub issued_qty: i32,
+    pub remaining_qty: i32,
+    pub per_user_limit: i32,
+    pub claim_start_at: Option<DateTime<Utc>>,
+    pub claim_end_at: Option<DateTime<Utc>>,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    pub status: String,
+    pub level_ids: Vec<i64>,
+    pub category_ids: Vec<i64>,
+    pub sku_ids: Vec<i64>,
+}
+
+/// 新建券配置入参（后台表单校验通过后传入）。
+#[derive(Debug, Clone)]
+pub struct NewCouponConfig {
+    pub name: String,
+    pub kind: String,
+    pub face_cent: i64,
+    pub threshold_cent: i64,
+    pub total_qty: i32,
+    pub per_user_limit: i32,
+    pub claim_start_at: Option<DateTime<Utc>>,
+    pub claim_end_at: Option<DateTime<Utc>>,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    pub level_ids: Vec<i64>,
+    pub category_ids: Vec<i64>,
+    pub sku_ids: Vec<i64>,
+}
+
+/// 券配置允许的状态迁移（`draft → active → paused → active|ended`）。
+///
+/// 只用于给出 409 的 `allowed_actions` 与拒绝非法目标值；真正的写入仍走
+/// `UPDATE ... WHERE id = $1 AND status = $2`（AGENTS.md R6）。
+#[must_use]
+pub fn coupon_status_actions(current: &str) -> Vec<String> {
+    let actions: &[&str] = match current {
+        "draft" => &["active", "ended"],
+        "active" => &["paused", "ended"],
+        "paused" => &["active", "ended"],
+        _ => &[],
+    };
+    actions.iter().map(|item| (*item).to_owned()).collect()
 }
 
 /// marketing 门面。
@@ -336,6 +425,88 @@ impl CouponFacade {
         now: DateTime<Utc>,
     ) -> Result<u64, AppError> {
         self.repo.consume(tx, order_id, now).await
+    }
+
+    /// 后台券配置列表（`status` 为空表示全部）。
+    pub async fn list_configs(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        status: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<CouponConfigView>, i64), AppError> {
+        self.repo.list_configs(tx, status, page, page_size).await
+    }
+
+    /// 新建券配置：字段校验 → 落库为 `draft`。
+    pub async fn create_config(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        config: &NewCouponConfig,
+    ) -> Result<CouponConfigView, AppError> {
+        validate_coupon_config(
+            config.face_cent,
+            config.threshold_cent,
+            config.per_user_limit,
+            config.total_qty,
+            config.valid_from,
+            config.valid_to,
+        )?;
+        let mut errors = Vec::new();
+        if !matches!(config.kind.as_str(), "threshold" | "no_threshold") {
+            errors.push(FieldError::new(
+                "kind",
+                "券类型只支持 threshold / no_threshold",
+            ));
+        }
+        if config.name.trim().is_empty() {
+            errors.push(FieldError::new("name", "券名称不能为空"));
+        }
+        if config.level_ids.is_empty() {
+            errors.push(FieldError::new(
+                "level_ids",
+                "至少选择一个适用等级，否则券无法参与抵扣",
+            ));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        self.repo.create_config(tx, config).await
+    }
+
+    /// 改券配置状态：先锁行确定当前状态，再条件更新；非法目标返回 409。
+    pub async fn change_config_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        coupon_id: i64,
+        next: &str,
+    ) -> Result<CouponConfigView, AppError> {
+        let current = self
+            .repo
+            .find_config(tx, coupon_id, true)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let allowed = coupon_status_actions(&current.status);
+        if !allowed.iter().any(|item| item == next) {
+            return Err(AppError::StateConflict {
+                current_status: current.status.clone(),
+                allowed_actions: allowed,
+            });
+        }
+        let updated = self
+            .repo
+            .set_config_status(tx, coupon_id, &current.status, next)
+            .await?;
+        if updated != 1 {
+            // 行在锁内被改走：说明条件更新与锁不一致，属实现缺陷而不是并发冲突。
+            return Err(AppError::Internal(
+                "券配置状态条件更新未命中目标行".to_owned(),
+            ));
+        }
+        self.repo
+            .find_config(tx, coupon_id, false)
+            .await?
+            .ok_or(AppError::NotFound)
     }
 
     /// 券回退计算（M2-05B，纯计算不写库；M4 退款复用）。

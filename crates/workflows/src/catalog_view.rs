@@ -11,7 +11,7 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, CustomerId, ProductId, SkuId, SkuUnitId, TransactionHandle};
 use b2b_modules::{
     CatalogFacade, CustomerFacade, InventoryFacade, PriceQueryLine, PricingFacade, ProductFilter,
-    ProductView, SessionView,
+    ProductView, SessionView, WarehouseView,
 };
 
 use crate::viewer::{PriceViewer, ViewerResolver};
@@ -134,6 +134,24 @@ impl CatalogQueryWorkflow {
             catalog,
             pricing,
             inventory,
+        }
+    }
+
+    /// 可下单仓库（默认仓在前），供报价/下单取 `warehouse_id`。
+    pub async fn warehouses(&self) -> Result<Vec<WarehouseView>, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = self.catalog.warehouses(&mut *tx).await;
+        match result {
+            Ok(rows) => {
+                tx.commit().await?;
+                Ok(rows)
+            }
+            Err(error) => {
+                if let Err(rollback) = tx.rollback().await {
+                    tracing::warn!(error = %rollback, "仓库列表用例回滚失败");
+                }
+                Err(error)
+            }
         }
     }
 
