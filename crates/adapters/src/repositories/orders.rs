@@ -1,14 +1,40 @@
 //! 订单仓库（PostgreSQL）。
 //!
-//! M0 只实现「预分配订单 id」：库存预留要先拿到 order_id 才能写预留行，
-//! 因此 id 必须在落单之前分配（序列值不回滚，允许跳号，不允许重复）。
+//! 职责：
+//! - 预分配订单 id（库存预留要先拿到 order_id）；
+//! - 落单（orders / order_items / order_coupons / order_status_logs）；
+//! - M2-07 读模型（客户侧 5 态列表、后台四维范围列表、详情）；
+//! - 状态迁移（取消 / 超时关单 / 支付入账），全部是**条件更新**（AGENTS.md R6），
+//!   受影响行数为 0 表示已被别的路径推进，由用例层决定 409 还是跳过。
+//!
+//! 锁序（AGENTS.md R3）：订单（`FOR UPDATE`）→ 券实例 → 预留行 → 库存行；
+//! 入账是支付单 → 订单。本文件只负责订单这一把锁。
+
+use chrono::{DateTime, Utc};
+use sqlx::postgres::Postgres;
+use sqlx::{QueryBuilder, Row};
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, DocumentNo, OrderId, TransactionHandle};
+use b2b_core::{
+    AppError, CustomerId, DocumentNo, IdentityId, OrderId, TransactionHandle, UserId, WarehouseId,
+};
 
-use b2b_modules::{OrderRepository, SubmitOrderInput};
+use b2b_modules::{
+    AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
+    OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryView, OrderTimelineEntry,
+    SubmitOrderInput, customer_status_of,
+};
 
 use crate::pg::{downcast_tx, map_sqlx_error};
+
+/// 订单一行的公共列（列表用）。
+const SUMMARY_COLUMNS: &str = "o.id, o.order_no, o.status, o.channel, o.customer_id, \
+     c.company_name, o.salesperson_id, o.warehouse_id, w.name AS warehouse_name, \
+     o.payment_method, o.goods_amount_cent, o.discount_cent, o.payable_cent, o.paid_cent, \
+     o.pay_deadline_at, o.placed_at, \
+     (o.payment_method = 'cod' \
+      AND o.status NOT IN ('pending_payment','completed','cancelled','closed') \
+      AND o.placed_at < now() - interval '7 days') AS cod_overdue";
 
 /// 订单仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -63,7 +89,7 @@ impl OrderRepository for PgOrders {
             .bind(input.customer_id.get())
             .bind(input.placed_by_user_id.get())
             .bind(&input.channel)
-            .bind(input.salesperson_id.map(b2b_core::IdentityId::get))
+            .bind(input.salesperson_id.map(IdentityId::get))
             .bind(input.warehouse_id.get())
             .bind(&input.payment_method)
             .bind(&input.status)
@@ -158,13 +184,399 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    fn list_customer_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        filter: &'a OrderListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let statuses = statuses_for_customer_status(filter.customer_status.as_deref())?;
+
+            let mut count: QueryBuilder<Postgres> =
+                QueryBuilder::new("SELECT count(*) FROM orders o WHERE o.customer_id = ");
+            count.push_bind(customer_id.get());
+            if let Some(statuses) = &statuses {
+                count
+                    .push(" AND o.status = ANY(")
+                    .push_bind(statuses.clone())
+                    .push(")");
+            }
+            let total: i64 = count
+                .build_query_scalar()
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let mut query: QueryBuilder<Postgres> = QueryBuilder::new(format!(
+                "SELECT {SUMMARY_COLUMNS}
+                   FROM orders o
+                   JOIN customers c ON c.id = o.customer_id
+                   JOIN warehouses w ON w.id = o.warehouse_id
+                  WHERE o.customer_id = "
+            ));
+            query.push_bind(customer_id.get());
+            if let Some(statuses) = &statuses {
+                query
+                    .push(" AND o.status = ANY(")
+                    .push_bind(statuses.clone())
+                    .push(")");
+            }
+            query
+                .push(" ORDER BY o.placed_at DESC, o.id DESC LIMIT ")
+                .push_bind(page_size(filter.page_size))
+                .push(" OFFSET ")
+                .push_bind(offset(filter.page, filter.page_size));
+
+            let rows = query
+                .build()
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(map_summary)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn list_admin_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AdminOrderFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>> {
+        Box::pin(async move {
+            // 受限但仓库集合为空：fail-closed，不返回任何行（不是「全部仓库」）。
+            if matches!(&filter.scope.warehouse_ids, Some(ids) if ids.is_empty()) {
+                return Err(AppError::Forbidden);
+            }
+            let tx = downcast_tx(tx)?;
+
+            let mut count: QueryBuilder<Postgres> = QueryBuilder::new(
+                "SELECT count(*) FROM orders o JOIN customers c ON c.id = o.customer_id \
+                  WHERE 1 = 1",
+            );
+            push_admin_filters(&mut count, filter);
+            let total: i64 = count
+                .build_query_scalar()
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let mut query: QueryBuilder<Postgres> = QueryBuilder::new(format!(
+                "SELECT {SUMMARY_COLUMNS}
+                   FROM orders o
+                   JOIN customers c ON c.id = o.customer_id
+                   JOIN warehouses w ON w.id = o.warehouse_id
+                  WHERE 1 = 1"
+            ));
+            push_admin_filters(&mut query, filter);
+            query
+                .push(" ORDER BY o.placed_at DESC, o.id DESC LIMIT ")
+                .push_bind(page_size(filter.page_size))
+                .push(" OFFSET ")
+                .push_bind(offset(filter.page, filter.page_size));
+
+            let rows = query
+                .build()
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(map_summary)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_order_detail<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderDetailView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let Some(row) = sqlx::query(
+                r#"
+                SELECT o.id, o.order_no, o.status, o.channel, o.customer_id, c.company_name,
+                       o.salesperson_id, c.salesperson_id AS customer_salesperson_id,
+                       o.warehouse_id, o.payment_method, o.goods_amount_cent, o.discount_cent,
+                       o.payable_cent, o.paid_cent, o.refunded_cent, o.recovery_cent,
+                       o.remark, o.expected_slot, o.pay_deadline_at, o.placed_at,
+                       o.closed_reason, o.version, o.receiver, o.receiver_phone,
+                       o.receiver_address, da.name AS delivery_area
+                  FROM orders o
+                  JOIN customers c ON c.id = o.customer_id
+                  LEFT JOIN delivery_areas da ON da.id = o.delivery_area_id
+                 WHERE o.order_no = $1
+                "#,
+            )
+            .bind(order_no)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            else {
+                return Ok(None);
+            };
+
+            let order_id: i64 = row.try_get("id").map_err(map_sqlx_error)?;
+            let items = load_items(tx, order_id).await?;
+            let coupons = load_coupons(tx, order_id).await?;
+            let timeline = load_timeline(tx, order_id).await?;
+
+            let status: String = row.try_get("status").map_err(map_sqlx_error)?;
+            Ok(Some(OrderDetailView {
+                order_id: OrderId::new(order_id),
+                order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                customer_status: customer_status_of(&status).to_owned(),
+                status,
+                channel: row.try_get("channel").map_err(map_sqlx_error)?,
+                customer_id: CustomerId::new(row.try_get("customer_id").map_err(map_sqlx_error)?),
+                company_name: row.try_get("company_name").map_err(map_sqlx_error)?,
+                salesperson_id: row
+                    .try_get::<Option<i64>, _>("salesperson_id")
+                    .map_err(map_sqlx_error)?
+                    .map(IdentityId::new),
+                customer_salesperson_id: row
+                    .try_get::<Option<i64>, _>("customer_salesperson_id")
+                    .map_err(map_sqlx_error)?
+                    .map(IdentityId::new),
+                warehouse_id: WarehouseId::new(
+                    row.try_get("warehouse_id").map_err(map_sqlx_error)?,
+                ),
+                payment_method: row.try_get("payment_method").map_err(map_sqlx_error)?,
+                goods_amount_cent: row.try_get("goods_amount_cent").map_err(map_sqlx_error)?,
+                discount_cent: row.try_get("discount_cent").map_err(map_sqlx_error)?,
+                payable_cent: row.try_get("payable_cent").map_err(map_sqlx_error)?,
+                paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+                refunded_cent: row.try_get("refunded_cent").map_err(map_sqlx_error)?,
+                recovery_cent: row.try_get("recovery_cent").map_err(map_sqlx_error)?,
+                remark: row.try_get("remark").map_err(map_sqlx_error)?,
+                expected_slot: row.try_get("expected_slot").map_err(map_sqlx_error)?,
+                pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
+                placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
+                closed_reason: row.try_get("closed_reason").map_err(map_sqlx_error)?,
+                version: row.try_get("version").map_err(map_sqlx_error)?,
+                receiver: OrderReceiverView {
+                    name: row.try_get("receiver").map_err(map_sqlx_error)?,
+                    phone: row.try_get("receiver_phone").map_err(map_sqlx_error)?,
+                    address: row.try_get("receiver_address").map_err(map_sqlx_error)?,
+                    delivery_area: row.try_get("delivery_area").map_err(map_sqlx_error)?,
+                },
+                items,
+                coupons,
+                timeline,
+            }))
+        })
+    }
+
+    fn lock_order_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                r#"
+                SELECT o.id, o.order_no, o.status, o.customer_id, o.salesperson_id,
+                       c.salesperson_id AS customer_salesperson_id, o.warehouse_id,
+                       o.payment_method, o.payable_cent, o.paid_cent, o.placed_at,
+                       o.pay_deadline_at
+                  FROM orders o
+                  JOIN customers c ON c.id = o.customer_id
+                 WHERE o.order_no = $1
+                   FOR UPDATE OF o
+                "#,
+            )
+            .bind(order_no)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_snapshot).transpose()
+        })
+    }
+
+    fn lock_order_by_id<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                r#"
+                SELECT o.id, o.order_no, o.status, o.customer_id, o.salesperson_id,
+                       c.salesperson_id AS customer_salesperson_id, o.warehouse_id,
+                       o.payment_method, o.payable_cent, o.paid_cent, o.placed_at,
+                       o.pay_deadline_at
+                  FROM orders o
+                  JOIN customers c ON c.id = o.customer_id
+                 WHERE o.id = $1
+                   FOR UPDATE OF o
+                "#,
+            )
+            .bind(order_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_snapshot).transpose()
+        })
+    }
+
     fn cancel_order<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _order_no: &'a DocumentNo,
-        _reason: &'a str,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("trade::cancel_order")) })
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        reason: &'a str,
+        operator_user_id: UserId,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'cancelled',
+                       closed_reason = $2,
+                       version = version + 1
+                 WHERE id = $1 AND status = 'pending_payment' AND paid_cent = 0
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some("pending_payment"),
+                    "cancelled",
+                    "cancelled",
+                    Some(operator_user_id.get()),
+                    Some(reason),
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
+    fn close_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        reason: &'a str,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'closed',
+                       closed_reason = $2,
+                       version = version + 1
+                 WHERE id = $1 AND status = 'pending_payment' AND paid_cent = 0
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some("pending_payment"),
+                    "closed",
+                    "closed",
+                    None,
+                    Some(reason),
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
+    fn mark_paid<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        paid_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'pending_print',
+                       paid_cent = $2,
+                       version = version + 1
+                 WHERE id = $1 AND status = 'pending_payment'
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(paid_cent)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some("pending_payment"),
+                    "pending_print",
+                    "paid",
+                    operator_user_id.map(UserId::get),
+                    None,
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
+    fn due_payment_order_ids<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<OrderId>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let ids: Vec<i64> = sqlx::query_scalar(
+                r#"
+                SELECT id FROM orders
+                 WHERE status = 'pending_payment'
+                   AND pay_deadline_at IS NOT NULL
+                   AND pay_deadline_at <= $1
+                 ORDER BY pay_deadline_at, id
+                 LIMIT $2
+                "#,
+            )
+            .bind(now)
+            .bind(limit.clamp(1, 500))
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(ids.into_iter().map(OrderId::new).collect())
+        })
     }
 
     fn count_historical_orders<'a>(
@@ -189,5 +601,334 @@ impl OrderRepository for PgOrders {
             .map_err(map_sqlx_error)?;
             Ok(count)
         })
+    }
+}
+
+fn page_size(value: i64) -> i64 {
+    if value <= 0 { 20 } else { value.min(50) }
+}
+
+fn offset(page: i64, requested_size: i64) -> i64 {
+    (page.max(1) - 1) * page_size(requested_size)
+}
+
+/// 客户侧 5 态 → 主状态集合；未知取值按 422 拒绝，不静默当日志。
+fn statuses_for_customer_status(raw: Option<&str>) -> Result<Option<Vec<String>>, AppError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let statuses: &[&str] = match raw {
+        "pending_payment" => &["pending_payment"],
+        "pending_shipment" => &["pending_print", "pending_outbound"],
+        "shipping" => &[
+            "pending_assign",
+            "pending_grab",
+            "pending_delivery",
+            "delivering",
+        ],
+        "completed" => &["completed"],
+        "cancelled" => &["cancelled", "closed"],
+        other => {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "customer_status",
+                format!("未知的客户侧状态：{other}"),
+            )]));
+        }
+    };
+    Ok(Some(
+        statuses.iter().map(|value| (*value).to_owned()).collect(),
+    ))
+}
+
+fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOrderFilter) {
+    if let Some(order_no) = filter.order_no.as_deref().filter(|v| !v.trim().is_empty()) {
+        builder
+            .push(" AND o.order_no = ")
+            .push_bind(order_no.trim().to_owned());
+    }
+    if let Some(from) = filter.placed_from {
+        builder.push(" AND o.placed_at >= ").push_bind(from);
+    }
+    if let Some(to) = filter.placed_to {
+        builder.push(" AND o.placed_at <= ").push_bind(to);
+    }
+    if let Some(company) = filter.company.as_deref().filter(|v| !v.trim().is_empty()) {
+        builder
+            .push(" AND c.company_name ILIKE ")
+            .push_bind(format!("%{}%", company.trim()));
+    }
+    if let Some(phone) = filter.phone.as_deref().filter(|v| !v.trim().is_empty()) {
+        builder
+            .push(" AND (c.phone ILIKE ")
+            .push_bind(format!("%{}%", phone.trim()))
+            .push(" OR o.receiver_phone ILIKE ")
+            .push_bind(format!("%{}%", phone.trim()))
+            .push(")");
+    }
+    if let Some(salesperson_id) = filter.salesperson_id {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(salesperson_id.get());
+    }
+    if let Some(warehouse_id) = filter.warehouse_id {
+        builder
+            .push(" AND o.warehouse_id = ")
+            .push_bind(warehouse_id.get());
+    }
+    if let Some(payment_method) = filter.payment_method.as_deref() {
+        builder
+            .push(" AND o.payment_method = ")
+            .push_bind(payment_method.to_owned());
+    }
+    if let Some(status) = filter.status.as_deref() {
+        builder
+            .push(" AND o.status = ")
+            .push_bind(status.to_owned());
+    }
+    if filter.cod_overdue {
+        builder.push(
+            " AND o.payment_method = 'cod' \
+              AND o.status NOT IN ('pending_payment','completed','cancelled','closed') \
+              AND o.placed_at < now() - interval '7 days'",
+        );
+    }
+    // 四维范围：仓库集合与客户归属由后端注入（AGENTS.md R12）。
+    if let Some(warehouse_ids) = &filter.scope.warehouse_ids {
+        builder
+            .push(" AND o.warehouse_id = ANY(")
+            .push_bind(warehouse_ids.clone())
+            .push(")");
+    }
+    if let Some(owner) = filter.scope.owner_salesperson {
+        builder
+            .push(" AND c.salesperson_id = ")
+            .push_bind(owner.get());
+    }
+    if let Some(months) = filter.scope.months_limit {
+        builder
+            .push(" AND o.placed_at >= now() - make_interval(months => ")
+            .push_bind(months)
+            .push(")");
+    }
+}
+
+fn map_summary(row: &sqlx::postgres::PgRow) -> Result<OrderSummaryView, AppError> {
+    let status: String = row.try_get("status").map_err(map_sqlx_error)?;
+    Ok(OrderSummaryView {
+        order_id: OrderId::new(row.try_get("id").map_err(map_sqlx_error)?),
+        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+        customer_status: customer_status_of(&status).to_owned(),
+        status,
+        channel: row.try_get("channel").map_err(map_sqlx_error)?,
+        customer_id: CustomerId::new(row.try_get("customer_id").map_err(map_sqlx_error)?),
+        company_name: row.try_get("company_name").map_err(map_sqlx_error)?,
+        salesperson_id: row
+            .try_get::<Option<i64>, _>("salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
+        warehouse_name: row.try_get("warehouse_name").map_err(map_sqlx_error)?,
+        payment_method: row.try_get("payment_method").map_err(map_sqlx_error)?,
+        goods_amount_cent: row.try_get("goods_amount_cent").map_err(map_sqlx_error)?,
+        discount_cent: row.try_get("discount_cent").map_err(map_sqlx_error)?,
+        payable_cent: row.try_get("payable_cent").map_err(map_sqlx_error)?,
+        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+        cod_overdue: row.try_get("cod_overdue").map_err(map_sqlx_error)?,
+        pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
+        placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
+    })
+}
+
+fn map_snapshot(row: &sqlx::postgres::PgRow) -> Result<OrderSnapshot, AppError> {
+    Ok(OrderSnapshot {
+        order_id: OrderId::new(row.try_get("id").map_err(map_sqlx_error)?),
+        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        customer_id: CustomerId::new(row.try_get("customer_id").map_err(map_sqlx_error)?),
+        customer_salesperson_id: row
+            .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        salesperson_id: row
+            .try_get::<Option<i64>, _>("salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
+        payment_method: row.try_get("payment_method").map_err(map_sqlx_error)?,
+        payable_cent: row.try_get("payable_cent").map_err(map_sqlx_error)?,
+        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+        placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
+        pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
+    })
+}
+
+async fn load_items(
+    tx: &mut sqlx::PgConnection,
+    order_id: i64,
+) -> Result<Vec<OrderLineView>, AppError> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, product_name, spec_text, unit_name, factor_to_base, qty, unit_price_cent,
+               price_source, line_amount_cent, discount_share_cent, net_amount_cent,
+               delivery_fee_cent, returned_qty
+          FROM order_items
+         WHERE order_id = $1
+         ORDER BY id
+        "#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(OrderLineView {
+                order_item_id: row.try_get("id").map_err(map_sqlx_error)?,
+                product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+                spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
+                unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                factor_to_base: i64::from(
+                    row.try_get::<i32, _>("factor_to_base")
+                        .map_err(map_sqlx_error)?,
+                ),
+                qty: row.try_get("qty").map_err(map_sqlx_error)?,
+                unit_price_cent: row.try_get("unit_price_cent").map_err(map_sqlx_error)?,
+                price_source: row.try_get("price_source").map_err(map_sqlx_error)?,
+                line_amount_cent: row.try_get("line_amount_cent").map_err(map_sqlx_error)?,
+                discount_share_cent: row.try_get("discount_share_cent").map_err(map_sqlx_error)?,
+                net_amount_cent: row.try_get("net_amount_cent").map_err(map_sqlx_error)?,
+                delivery_fee_cent: row.try_get("delivery_fee_cent").map_err(map_sqlx_error)?,
+                returned_qty: row.try_get("returned_qty").map_err(map_sqlx_error)?,
+            })
+        })
+        .collect()
+}
+
+async fn load_coupons(
+    tx: &mut sqlx::PgConnection,
+    order_id: i64,
+) -> Result<Vec<OrderCouponView>, AppError> {
+    let rows = sqlx::query(
+        r#"
+        SELECT oc.coupon_instance_id, oc.coupon_id, cp.name, oc.face_cent, oc.discount_cent,
+               oc.sort_no
+          FROM order_coupons oc
+          JOIN coupons cp ON cp.id = oc.coupon_id
+         WHERE oc.order_id = $1
+         ORDER BY oc.sort_no
+        "#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(OrderCouponView {
+                coupon_instance_id: row.try_get("coupon_instance_id").map_err(map_sqlx_error)?,
+                coupon_id: row.try_get("coupon_id").map_err(map_sqlx_error)?,
+                name: row.try_get("name").map_err(map_sqlx_error)?,
+                face_cent: row.try_get("face_cent").map_err(map_sqlx_error)?,
+                discount_cent: row.try_get("discount_cent").map_err(map_sqlx_error)?,
+                sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+            })
+        })
+        .collect()
+}
+
+async fn load_timeline(
+    tx: &mut sqlx::PgConnection,
+    order_id: i64,
+) -> Result<Vec<OrderTimelineEntry>, AppError> {
+    let rows = sqlx::query(
+        r#"
+        SELECT l.created_at, l.event, l.to_status, l.operator_id, i.code AS operator_code
+          FROM order_status_logs l
+          LEFT JOIN LATERAL (
+                SELECT code FROM identities WHERE user_id = l.operator_id ORDER BY id LIMIT 1
+          ) i ON true
+         WHERE l.order_id = $1
+         ORDER BY l.created_at DESC, l.id DESC
+        "#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(OrderTimelineEntry {
+                at: row.try_get("created_at").map_err(map_sqlx_error)?,
+                event: row.try_get("event").map_err(map_sqlx_error)?,
+                operator: row.try_get("operator_code").map_err(map_sqlx_error)?,
+                result: row.try_get("to_status").map_err(map_sqlx_error)?,
+            })
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn append_log(
+    tx: &mut sqlx::PgConnection,
+    order_id: OrderId,
+    from_status: Option<&str>,
+    to_status: &str,
+    event: &str,
+    operator_id: Option<i64>,
+    reason: Option<&str>,
+    request_id: Option<&str>,
+) -> Result<(), AppError> {
+    sqlx::query(
+        r#"
+        INSERT INTO order_status_logs
+          (order_id, from_status, to_status, event, operator_id, reason, request_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "#,
+    )
+    .bind(order_id.get())
+    .bind(from_status)
+    .bind(to_status)
+    .bind(event)
+    .bind(operator_id)
+    .bind(reason)
+    .bind(request_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn customer_status_filter_maps_to_primary_statuses() {
+        assert_eq!(
+            statuses_for_customer_status(Some("pending_shipment")).unwrap(),
+            Some(vec![
+                "pending_print".to_owned(),
+                "pending_outbound".to_owned()
+            ])
+        );
+        assert_eq!(
+            statuses_for_customer_status(Some("cancelled")).unwrap(),
+            Some(vec!["cancelled".to_owned(), "closed".to_owned()])
+        );
+        assert!(statuses_for_customer_status(None).unwrap().is_none());
+        assert_eq!(
+            statuses_for_customer_status(Some("bogus"))
+                .unwrap_err()
+                .code(),
+            "VALIDATION_FAILED"
+        );
+    }
+
+    #[test]
+    fn pagination_is_clamped() {
+        assert_eq!(page_size(0), 20);
+        assert_eq!(page_size(500), 50);
+        assert_eq!(offset(3, 20), 40);
+        assert_eq!(offset(0, 20), 0);
     }
 }

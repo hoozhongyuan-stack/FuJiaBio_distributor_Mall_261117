@@ -4,6 +4,10 @@
 //! 客户侧 5 态由视图派生，任何一轴（打印/回单/代收）不得回写主状态（C04）。
 //!
 //! 订单写入只能经 [`OrderRepository`]；门面不自己开事务，事务句柄由用例层传入。
+//!
+//! M2-07 起本模块同时承担订单读模型（列表/详情）与未出库取消、超时关单、
+//! 支付入账的订单侧迁移；所有状态迁移都是**条件更新**（AGENTS.md R6），
+//! 受影响行数为 0 由用例层翻译成 409 `STATE_CONFLICT` / 跳过（关单任务）。
 
 use std::sync::Arc;
 
@@ -89,6 +93,165 @@ pub struct SubmitOrderLine {
     pub delivery_fee_cent: i64,
 }
 
+/// 订单列表的一行（契约 `OrderSummary`）。
+#[derive(Debug, Clone)]
+pub struct OrderSummaryView {
+    pub order_id: OrderId,
+    pub order_no: String,
+    pub status: String,
+    pub customer_status: String,
+    pub channel: String,
+    pub customer_id: CustomerId,
+    pub company_name: String,
+    pub salesperson_id: Option<IdentityId>,
+    pub warehouse_id: WarehouseId,
+    pub warehouse_name: String,
+    pub payment_method: String,
+    pub goods_amount_cent: i64,
+    pub discount_cent: i64,
+    pub payable_cent: i64,
+    pub paid_cent: i64,
+    /// COD 且已过第 8 天提醒阈值（U27 提醒清单）。
+    pub cod_overdue: bool,
+    pub pay_deadline_at: Option<DateTime<Utc>>,
+    pub placed_at: DateTime<Utc>,
+}
+
+/// 订单详情里的一行商品（契约 `Order.items[]`）。
+#[derive(Debug, Clone)]
+pub struct OrderLineView {
+    pub order_item_id: i64,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub qty: i64,
+    pub unit_price_cent: i64,
+    pub price_source: String,
+    pub line_amount_cent: i64,
+    pub discount_share_cent: i64,
+    pub net_amount_cent: i64,
+    pub delivery_fee_cent: i64,
+    pub returned_qty: i64,
+}
+
+/// 订单详情里的一张券（与 `order_coupons` 一一对应）。
+#[derive(Debug, Clone)]
+pub struct OrderCouponView {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub name: String,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+}
+
+/// 时间线一条（`order_status_logs` 只追加）。
+#[derive(Debug, Clone)]
+pub struct OrderTimelineEntry {
+    pub at: DateTime<Utc>,
+    pub event: String,
+    pub operator: Option<String>,
+    pub result: String,
+}
+
+/// 订单详情的收货快照。
+#[derive(Debug, Clone)]
+pub struct OrderReceiverView {
+    pub name: String,
+    pub phone: String,
+    pub address: String,
+    pub delivery_area: Option<String>,
+}
+
+/// 订单详情（契约 `Order`）。
+#[derive(Debug, Clone)]
+pub struct OrderDetailView {
+    pub order_id: OrderId,
+    pub order_no: String,
+    pub status: String,
+    pub customer_status: String,
+    pub channel: String,
+    pub customer_id: CustomerId,
+    pub company_name: String,
+    /// 订单归属业务员快照（不是操作人）。
+    pub salesperson_id: Option<IdentityId>,
+    /// 客户档案当前归属业务员：后台「本人客户」范围的判定依据。
+    pub customer_salesperson_id: Option<IdentityId>,
+    pub warehouse_id: WarehouseId,
+    pub payment_method: String,
+    pub goods_amount_cent: i64,
+    pub discount_cent: i64,
+    pub payable_cent: i64,
+    pub paid_cent: i64,
+    pub refunded_cent: i64,
+    pub recovery_cent: i64,
+    pub remark: String,
+    pub expected_slot: Option<String>,
+    pub pay_deadline_at: Option<DateTime<Utc>>,
+    pub placed_at: DateTime<Utc>,
+    pub closed_reason: Option<String>,
+    pub version: i64,
+    pub receiver: OrderReceiverView,
+    pub items: Vec<OrderLineView>,
+    pub coupons: Vec<OrderCouponView>,
+    pub timeline: Vec<OrderTimelineEntry>,
+}
+
+/// 订单状态快照（取消/关单/入账前 `FOR UPDATE` 读出的事实）。
+#[derive(Debug, Clone)]
+pub struct OrderSnapshot {
+    pub order_id: OrderId,
+    pub order_no: String,
+    pub status: String,
+    pub customer_id: CustomerId,
+    pub customer_salesperson_id: Option<IdentityId>,
+    pub salesperson_id: Option<IdentityId>,
+    pub warehouse_id: WarehouseId,
+    pub payment_method: String,
+    pub payable_cent: i64,
+    pub paid_cent: i64,
+    pub placed_at: DateTime<Utc>,
+    pub pay_deadline_at: Option<DateTime<Utc>>,
+}
+
+/// 客户侧订单列表条件（5 态派生过滤）。
+#[derive(Debug, Clone)]
+pub struct OrderListFilter {
+    pub customer_status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 后台订单列表的数据范围（由 `DataScope` 注入，不得前端传入）。
+#[derive(Debug, Clone, Default)]
+pub struct OrderScope {
+    /// `None` = 全部仓库；`Some([])` = 受限但为空，调用方必须 fail-closed。
+    pub warehouse_ids: Option<Vec<i64>>,
+    /// 客户归属：`Some(id)` 只返回该业务员名下客户的订单。
+    pub owner_salesperson: Option<IdentityId>,
+    /// 近 N 个月；`None` = 不限。
+    pub months_limit: Option<i32>,
+}
+
+/// 后台订单列表条件（契约 `GET /admin/orders`）。
+#[derive(Debug, Clone)]
+pub struct AdminOrderFilter {
+    pub order_no: Option<String>,
+    pub placed_from: Option<DateTime<Utc>>,
+    pub placed_to: Option<DateTime<Utc>>,
+    pub company: Option<String>,
+    pub phone: Option<String>,
+    pub salesperson_id: Option<IdentityId>,
+    pub warehouse_id: Option<WarehouseId>,
+    pub payment_method: Option<String>,
+    pub status: Option<String>,
+    pub cod_overdue: bool,
+    pub scope: OrderScope,
+    pub page: i64,
+    pub page_size: i64,
+}
+
 /// 订单仓库端口（订单写入主权的唯一出口）。
 pub trait OrderRepository: Send + Sync + std::fmt::Debug {
     /// 预分配订单 id：预留与订单行都要先引用它，因此必须在落单前拿到（M2 用序列分配）。
@@ -106,13 +269,79 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         input: &'a SubmitOrderInput,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 取消订单：未出库走状态迁移，已出库必须拒绝（`CANCELLATION_NOT_ALLOWED`）。
+    /// 客户侧列表：按派生状态过滤，`customer_id` 由调用方从会话解析。
+    fn list_customer_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        filter: &'a OrderListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>>;
+
+    /// 后台列表：四维范围（仓库/业务员/客户归属/时间）在 SQL 内注入，不在前端过滤。
+    fn list_admin_orders<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AdminOrderFilter,
+    ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>>;
+
+    /// 详情（含商品、券、时间线）；不存在返回 `None`。
+    fn find_order_detail<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderDetailView>, AppError>>;
+
+    /// 按单号锁定订单行（`FOR UPDATE`），取消/发起支付前用。
+    fn lock_order_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>>;
+
+    /// 按 id 锁定订单行（`FOR UPDATE`），支付回调入账用。
+    fn lock_order_by_id<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>>;
+
+    /// 取消未支付订单：条件更新 `status='pending_payment' AND paid_cent=0` 并追加流水。
+    /// 返回受影响行数（0 = 已被别处改动，调用方按当下状态决定 409 还是跳过）。
     fn cancel_order<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        order_no: &'a DocumentNo,
+        order_id: OrderId,
         reason: &'a str,
-    ) -> BoxFuture<'a, Result<(), AppError>>;
+        operator_user_id: UserId,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 超时关单：条件更新 `status='pending_payment'` → `closed` + `closed_reason`。
+    fn close_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        reason: &'a str,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 支付入账：条件更新 `status='pending_payment'` → `pending_print` 并累加实付。
+    fn mark_paid<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        paid_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 已过支付截止的待付款订单（关单任务扫描用，只读）。
+    fn due_payment_order_ids<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<OrderId>, AppError>>;
 
     /// 该规格的历史销售订单数（只读）。
     ///
@@ -157,14 +386,103 @@ impl TradeFacade {
             .await
     }
 
-    /// 未出库取消；已出库订单必须走取消单入口，直接调用返回 409 `CANCELLATION_NOT_ALLOWED`。
+    /// 客户侧订单列表（5 态派生过滤）。
+    pub async fn list_customer_orders(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        filter: &OrderListFilter,
+    ) -> Result<(Vec<OrderSummaryView>, i64), AppError> {
+        self.orders
+            .list_customer_orders(tx, customer_id, filter)
+            .await
+    }
+
+    /// 后台订单列表（四维范围在 SQL 内注入）。
+    pub async fn list_admin_orders(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &AdminOrderFilter,
+    ) -> Result<(Vec<OrderSummaryView>, i64), AppError> {
+        self.orders.list_admin_orders(tx, filter).await
+    }
+
+    /// 订单详情（含商品、券与时间线）。
+    pub async fn find_order_detail(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<Option<OrderDetailView>, AppError> {
+        self.orders.find_order_detail(tx, order_no).await
+    }
+
+    /// 锁定订单行（取消/发起支付）。
+    pub async fn lock_order_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<Option<OrderSnapshot>, AppError> {
+        self.orders.lock_order_by_no(tx, order_no).await
+    }
+
+    /// 锁定订单行（支付入账）。
+    pub async fn lock_order_by_id(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<Option<OrderSnapshot>, AppError> {
+        self.orders.lock_order_by_id(tx, order_id).await
+    }
+
+    /// 取消未支付订单（条件更新 + 状态流水），返回受影响行数。
     pub async fn cancel_order(
         &self,
         tx: &mut dyn TransactionHandle,
-        order_no: &DocumentNo,
+        order_id: OrderId,
         reason: &str,
-    ) -> Result<(), AppError> {
-        self.orders.cancel_order(tx, order_no, reason).await
+        operator_user_id: UserId,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .cancel_order(tx, order_id, reason, operator_user_id, request_id)
+            .await
+    }
+
+    /// 超时关单，返回受影响行数（0 = 已被别处处理）。
+    pub async fn close_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        reason: &str,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .close_order(tx, order_id, reason, request_id)
+            .await
+    }
+
+    /// 支付入账：订单置待打印并累加实付。
+    pub async fn mark_paid(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        paid_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .mark_paid(tx, order_id, paid_cent, operator_user_id, request_id)
+            .await
+    }
+
+    /// 已过支付截止的待付款订单 id（关单任务扫描）。
+    pub async fn due_payment_order_ids(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        now: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<OrderId>, AppError> {
+        self.orders.due_payment_order_ids(tx, now, limit).await
     }
 
     /// 历史销售订单数（只读）。
@@ -174,5 +492,56 @@ impl TradeFacade {
         sku_code: &str,
     ) -> Result<i64, AppError> {
         self.orders.count_historical_orders(tx, sku_code).await
+    }
+}
+
+/// 客户侧 5 态派生（与 `v_order_customer_status` 同口径，客户端不得自行拼装）。
+#[must_use]
+pub fn customer_status_of(status: &str) -> &'static str {
+    match status {
+        "pending_payment" => "pending_payment",
+        "pending_print" | "pending_outbound" => "pending_shipment",
+        "pending_assign" | "pending_grab" | "pending_delivery" | "delivering" => "shipping",
+        "completed" => "completed",
+        "cancelled" | "closed" => "cancelled",
+        // 未知状态按「未完成」收敛，不向前端编造新枚举。
+        _ => "pending_shipment",
+    }
+}
+
+/// 当前主状态下允许的动作（契约 409 的顶层 `allowed_actions`，由后端给出）。
+#[must_use]
+pub fn allowed_actions_for(status: &str) -> Vec<String> {
+    match status {
+        "pending_payment" => vec!["pay".to_owned(), "cancel".to_owned()],
+        // 待打印及以后：M2 只读（打印/出库/派单/签收属 M3）。
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn customer_status_matches_view_definition() {
+        assert_eq!(customer_status_of("pending_payment"), "pending_payment");
+        assert_eq!(customer_status_of("pending_print"), "pending_shipment");
+        assert_eq!(customer_status_of("pending_outbound"), "pending_shipment");
+        assert_eq!(customer_status_of("pending_grab"), "shipping");
+        assert_eq!(customer_status_of("delivering"), "shipping");
+        assert_eq!(customer_status_of("completed"), "completed");
+        assert_eq!(customer_status_of("cancelled"), "cancelled");
+        assert_eq!(customer_status_of("closed"), "cancelled");
+    }
+
+    #[test]
+    fn only_pending_payment_offers_actions() {
+        assert_eq!(
+            allowed_actions_for("pending_payment"),
+            vec!["pay".to_owned(), "cancel".to_owned()]
+        );
+        assert!(allowed_actions_for("pending_print").is_empty());
+        assert!(allowed_actions_for("closed").is_empty());
     }
 }

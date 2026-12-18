@@ -885,12 +885,15 @@ paths:
       description: |
         只允许 `pending_payment` 且金额一致；结果未知时返回 `unknown` 状态，
         前端显示「支付确认中」并禁止重复扣款（PRD §7.2）。
+        同一订单重复发起返回**同一笔**在途支付单（库层部分唯一索引兜底），
+        换 `Idempotency-Key` 也不会产生第二笔。
+        COD 或券后应付为 0 的订单不建支付单，`payment` 与 `prepay` 均为 `null`。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
-          description: 调起参数与本地支付单
+          description: 调起参数与本地支付单；无需在线支付时两者均为 `null`
           content:
             application/json:
               schema:
@@ -3568,7 +3571,10 @@ components:
       type: object
       properties:
         payment:
-          $ref: '#/components/schemas/Payment'
+          description: 本地支付单；COD 或券后零元时为 null（不建支付单、不调渠道）
+          anyOf:
+            - $ref: '#/components/schemas/Payment'
+            - type: 'null'
         prepay:
           type: [object, 'null']
           description: 小程序 wx.requestPayment 所需参数；COD 或零元时为 null

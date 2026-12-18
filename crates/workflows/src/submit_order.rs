@@ -460,6 +460,8 @@ impl SubmitOrderWorkflow {
                         "customer_id": customer_id.get(),
                         "warehouse_id": quote.warehouse_id.get(),
                         "status": status,
+                        "channel": quote.channel,
+                        "salesperson_id": profile.salesperson_id.map(|id| id.get()),
                         "payment_method": request.payment_method,
                         "payable_cent": payable.cent(),
                     }),

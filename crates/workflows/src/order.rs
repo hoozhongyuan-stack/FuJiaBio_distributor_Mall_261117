@@ -1,0 +1,549 @@
+//! 订单查询与取消用例（M2-07）。
+//!
+//! 四类入口分别授权（AGENTS.md R12）：客户侧列表/详情只看本人；后台列表与详情在
+//! SQL 内注入四维范围（仓库/业务员/客户归属/时间），越权一律 403 且不返回订单摘要。
+//!
+//! 取消（O5）：锁订单行 → 校验未支付 → 释放券 → 释放预留 → 条件更新 + 状态流水，
+//! 全流程一个事务；任何一步失败都不留下「券已释放、库存没放」的半截状态。
+//! 锁序（AGENTS.md R3）：订单（`FOR UPDATE`）→ 券实例（id 升序）→ 预留行 → 库存行（sku 升序）。
+
+use std::sync::Arc;
+
+use b2b_core::ports::UnitOfWork;
+use b2b_core::quote::quote_version_hash;
+use b2b_core::{AppError, Clock, CustomerId, FieldError, TransactionHandle};
+use b2b_modules::trade::allowed_actions_for;
+use b2b_modules::{
+    AdminOrderFilter, CouponFacade, CustomerFacade, IdempotencyOutcome, IdentityKind,
+    InventoryFacade, OrderDetailView, OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade,
+    PlatformFacade, SessionView, TradeFacade,
+};
+use chrono::{Months, Utc};
+use serde_json::{Value, json};
+use tracing::warn;
+
+use crate::viewer::ViewerResolver;
+
+/// 幂等作用域（与契约 `order.cancel` 一致）。
+pub const CANCEL_ORDER_SCOPE: &str = "order.cancel";
+
+/// 客户侧订单列表请求。
+#[derive(Debug, Clone)]
+pub struct OrderListRequest {
+    pub customer_status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 后台订单列表请求（范围由会话注入，前端传入的 `salesperson_id` 只作筛选）。
+#[derive(Debug, Clone, Default)]
+pub struct AdminOrderListRequest {
+    pub order_no: Option<String>,
+    pub placed_from: Option<chrono::DateTime<Utc>>,
+    pub placed_to: Option<chrono::DateTime<Utc>>,
+    pub company: Option<String>,
+    pub phone: Option<String>,
+    pub salesperson_id: Option<i64>,
+    pub warehouse_id: Option<i64>,
+    pub payment_method: Option<String>,
+    pub status: Option<String>,
+    pub cod_overdue: bool,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 取消订单请求。
+#[derive(Debug, Clone)]
+pub struct CancelOrderRequest {
+    pub order_no: String,
+    pub reason: String,
+    pub idempotency_key: String,
+}
+
+/// 取消结果。
+#[derive(Debug, Clone)]
+pub struct CancelOrderResult {
+    pub replayed: bool,
+    pub response: Value,
+}
+
+/// 订单用例。
+#[derive(Clone)]
+pub struct OrderWorkflow {
+    uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
+    platform: Arc<PlatformFacade>,
+    trade: Arc<TradeFacade>,
+    coupons: Arc<CouponFacade>,
+    inventory: Arc<InventoryFacade>,
+    payment: Arc<PaymentFacade>,
+    customer: Arc<CustomerFacade>,
+}
+
+impl OrderWorkflow {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        uow: Arc<dyn UnitOfWork>,
+        clock: Arc<dyn Clock>,
+        platform: Arc<PlatformFacade>,
+        trade: Arc<TradeFacade>,
+        coupons: Arc<CouponFacade>,
+        inventory: Arc<InventoryFacade>,
+        payment: Arc<PaymentFacade>,
+        customer: Arc<CustomerFacade>,
+    ) -> Self {
+        Self {
+            uow,
+            clock,
+            platform,
+            trade,
+            coupons,
+            inventory,
+            payment,
+            customer,
+        }
+    }
+
+    fn viewer(&self) -> ViewerResolver {
+        ViewerResolver::new(Arc::clone(&self.customer))
+    }
+
+    /// 客户侧订单列表（5 态派生过滤）。
+    pub async fn list(
+        &self,
+        session: Option<&SessionView>,
+        acting_customer_id: Option<CustomerId>,
+        request: &OrderListRequest,
+    ) -> Result<Value, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let session = session.ok_or(AppError::AuthRequired)?;
+            let viewer = self
+                .viewer()
+                .resolve(&mut *tx, Some(session), acting_customer_id)
+                .await?;
+            let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
+            let filter = OrderListFilter {
+                customer_status: request.customer_status.clone(),
+                page: request.page.max(1),
+                page_size: clamp_page_size(request.page_size),
+            };
+            let (items, total) = self
+                .trade
+                .list_customer_orders(&mut *tx, customer_id, &filter)
+                .await?;
+            Ok(list_response(&items, total, filter.page, filter.page_size))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台订单列表（四维范围在 SQL 内注入）。
+    pub async fn admin_list(
+        &self,
+        session: Option<&SessionView>,
+        request: &AdminOrderListRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let scope = scope_of(session)?;
+        let filter = AdminOrderFilter {
+            order_no: request.order_no.clone(),
+            placed_from: request.placed_from,
+            placed_to: request.placed_to,
+            company: request.company.clone(),
+            phone: request.phone.clone(),
+            salesperson_id: request.salesperson_id.map(b2b_core::IdentityId::new),
+            warehouse_id: request.warehouse_id.map(b2b_core::WarehouseId::new),
+            payment_method: request.payment_method.clone(),
+            status: request.status.clone(),
+            cod_overdue: request.cod_overdue,
+            scope,
+            page: request.page.max(1),
+            page_size: clamp_page_size(request.page_size),
+        };
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let (items, total) = self.trade.list_admin_orders(&mut *tx, &filter).await?;
+            Ok(list_response(&items, total, filter.page, filter.page_size))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 订单详情。客户本人或具备 `order.view` 且落在数据范围内的员工。
+    pub async fn detail(
+        &self,
+        session: Option<&SessionView>,
+        acting_customer_id: Option<CustomerId>,
+        order_no: &str,
+    ) -> Result<Value, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let session = session.ok_or(AppError::AuthRequired)?;
+            let viewer = self
+                .viewer()
+                .resolve(&mut *tx, Some(session), acting_customer_id)
+                .await?;
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            match viewer.customer_id() {
+                Some(customer_id) if customer_id == detail.customer_id => {}
+                Some(_) => return Err(AppError::Forbidden),
+                None => {
+                    ensure_staff_scope(
+                        session,
+                        "order.view",
+                        detail.warehouse_id.get(),
+                        detail.customer_salesperson_id,
+                        detail.placed_at,
+                        self.clock.now(),
+                    )?;
+                }
+            }
+            Ok(order_detail_json(&detail))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 取消未支付订单（O5）：释放券与预留、条件更新状态、写流水与审计、回填幂等响应。
+    pub async fn cancel(
+        &self,
+        session: Option<&SessionView>,
+        acting_customer_id: Option<CustomerId>,
+        request: &CancelOrderRequest,
+        request_id: Option<&str>,
+    ) -> Result<CancelOrderResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_cancel(request)?;
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let viewer = self
+                .viewer()
+                .resolve(&mut *tx, Some(session), acting_customer_id)
+                .await?;
+            let request_hash = cancel_request_hash(&request.order_no, &request.reason);
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    session.session.identity_id,
+                    CANCEL_ORDER_SCOPE,
+                    &request.idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(CancelOrderResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+
+            let order = self
+                .trade
+                .lock_order_by_no(&mut *tx, &request.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            // 授权：客户本人，或具备 order.edit 且落在范围内的员工。
+            match viewer.customer_id() {
+                Some(customer_id) if customer_id == order.customer_id => {}
+                Some(_) => return Err(AppError::Forbidden),
+                None => {
+                    ensure_staff_scope(
+                        session,
+                        "order.edit",
+                        order.warehouse_id.get(),
+                        order.customer_salesperson_id,
+                        order.placed_at,
+                        now,
+                    )?;
+                }
+            }
+
+            // O5 前置：只有待付款且未收款才允许直接取消（已支付订单只能走 M4 售后）。
+            if order.status != "pending_payment" {
+                return Err(AppError::CancellationNotAllowed {
+                    current_status: order.status.clone(),
+                    allowed_actions: allowed_actions_for(&order.status),
+                });
+            }
+            if order.paid_cent > 0 || self.payment.has_succeeded(&mut *tx, order.order_id).await? {
+                return Err(AppError::CancellationNotAllowed {
+                    current_status: order.status.clone(),
+                    allowed_actions: vec!["refund".to_owned()],
+                });
+            }
+
+            // 锁序：订单已锁 → 券实例（id 升序）→ 预留行 → 库存行（sku 升序）。
+            self.coupons.release(&mut *tx, order.order_id, now).await?;
+            self.inventory.release(&mut *tx, order.order_id).await?;
+
+            let affected = self
+                .trade
+                .cancel_order(
+                    &mut *tx,
+                    order.order_id,
+                    &request.reason,
+                    session.session.user_id,
+                    request_id,
+                )
+                .await?;
+            if affected != 1 {
+                // 订单行已 `FOR UPDATE` 且状态刚校验过，0 行说明账实异常，必须显式失败。
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: allowed_actions_for(&order.status),
+                });
+            }
+
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, &request.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let response = order_detail_json(&detail);
+
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    session.session.identity_id,
+                    CANCEL_ORDER_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+
+            Ok(CancelOrderResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+
+        match result {
+            Ok(outcome) => {
+                tx.commit().await?;
+                Ok(outcome)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    warn!(error = %rollback_err, "取消订单失败后回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
+/// 会话四维范围 → 订单查询范围（受限但为空即 fail-closed 403）。
+fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
+    let data = &session.group.data;
+    let warehouse_ids = match data.visible_warehouses() {
+        Some([]) => return Err(AppError::Forbidden),
+        Some(ids) => Some(ids.to_vec()),
+        None => None,
+    };
+    let owner_salesperson = match data.customer_scope {
+        b2b_modules::CustomerScope::Own => Some(session.session.identity_id),
+        b2b_modules::CustomerScope::All => None,
+    };
+    Ok(OrderScope {
+        warehouse_ids,
+        owner_salesperson,
+        months_limit: data.months_limit,
+    })
+}
+
+/// 员工访问单条订单前的范围判定：授权项 + 仓库 + 客户归属 + 时间。
+fn ensure_staff_scope(
+    session: &SessionView,
+    permission: &str,
+    warehouse_id: i64,
+    customer_salesperson_id: Option<b2b_core::IdentityId>,
+    placed_at: chrono::DateTime<Utc>,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), AppError> {
+    // 客户身份不走员工范围判定：客户只能看本人订单，越权已在调用方 403。
+    if session.session.identity_kind == IdentityKind::Customer
+        || !session.group.has_permission(permission)
+    {
+        return Err(AppError::Forbidden);
+    }
+    let data = &session.group.data;
+    if !data.all_warehouses && !data.warehouse_ids.contains(&warehouse_id) {
+        return Err(AppError::Forbidden);
+    }
+    if data.customer_scope == b2b_modules::CustomerScope::Own
+        && customer_salesperson_id != Some(session.session.identity_id)
+    {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(months) = data.months_limit {
+        let limit = u32::try_from(months).unwrap_or(u32::MAX);
+        let earliest = now
+            .checked_sub_months(Months::new(limit))
+            .ok_or(AppError::Forbidden)?;
+        if placed_at < earliest {
+            return Err(AppError::Forbidden);
+        }
+    }
+    Ok(())
+}
+
+/// 详情 JSON（契约 `Order`）；取消响应用同一份，避免两套格式。
+#[must_use]
+pub fn order_detail_json(detail: &OrderDetailView) -> Value {
+    json!({
+        "order_no": detail.order_no,
+        "status": detail.status,
+        "customer_status": detail.customer_status,
+        "channel": detail.channel,
+        "company_name": detail.company_name,
+        "payment_method": detail.payment_method,
+        "warehouse_id": detail.warehouse_id.get(),
+        "goods_amount_cent": detail.goods_amount_cent,
+        "discount_cent": detail.discount_cent,
+        "payable_cent": detail.payable_cent,
+        "paid_cent": detail.paid_cent,
+        "refunded_cent": detail.refunded_cent,
+        "recovery_cent": detail.recovery_cent,
+        "remark": detail.remark,
+        "items": detail.items.iter().map(|item| json!({
+            "order_item_id": item.order_item_id,
+            "product_name": item.product_name,
+            "spec_text": item.spec_text,
+            "unit_name": item.unit_name,
+            "factor_to_base": item.factor_to_base,
+            "qty": item.qty,
+            "unit_price_cent": item.unit_price_cent,
+            "price_source": item.price_source,
+            "line_amount_cent": item.line_amount_cent,
+            "discount_share_cent": item.discount_share_cent,
+            "net_amount_cent": item.net_amount_cent,
+            "delivery_fee_cent": item.delivery_fee_cent,
+            "returned_qty": item.returned_qty,
+        })).collect::<Vec<_>>(),
+        "coupons": detail.coupons.iter().map(|coupon| json!({
+            "coupon_instance_id": coupon.coupon_instance_id,
+            "coupon_id": coupon.coupon_id,
+            "name": coupon.name,
+            "face_cent": coupon.face_cent,
+            "discount_cent": coupon.discount_cent,
+            "sort_no": coupon.sort_no,
+        })).collect::<Vec<_>>(),
+        "receiver": {
+            "name": detail.receiver.name,
+            "phone": detail.receiver.phone,
+            "address": detail.receiver.address,
+            "delivery_area": detail.receiver.delivery_area,
+        },
+        "expected_slot": detail.expected_slot,
+        "pay_deadline_at": detail.pay_deadline_at,
+        "placed_at": detail.placed_at,
+        "closed_reason": detail.closed_reason,
+        "timeline": detail.timeline.iter().map(|entry| json!({
+            "at": entry.at,
+            "event": entry.event,
+            "operator": entry.operator,
+            "result": entry.result,
+        })).collect::<Vec<_>>(),
+        "allowed_actions": allowed_actions_for(&detail.status),
+        "version": detail.version,
+    })
+}
+
+fn list_response(items: &[OrderSummaryView], total: i64, page: i64, page_size: i64) -> Value {
+    json!({
+        "items": items.iter().map(summary_json).collect::<Vec<_>>(),
+        "page": {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+        },
+    })
+}
+
+fn summary_json(item: &OrderSummaryView) -> Value {
+    json!({
+        "order_no": item.order_no,
+        "status": item.status,
+        "customer_status": item.customer_status,
+        "channel": item.channel,
+        "company_name": item.company_name,
+        "customer_id": item.customer_id.get(),
+        "salesperson_id": item.salesperson_id.map(b2b_core::IdentityId::get),
+        "warehouse_id": item.warehouse_id.get(),
+        "warehouse_name": item.warehouse_name,
+        "payment_method": item.payment_method,
+        "goods_amount_cent": item.goods_amount_cent,
+        "discount_cent": item.discount_cent,
+        "payable_cent": item.payable_cent,
+        "paid_cent": item.paid_cent,
+        "cod_overdue": item.cod_overdue,
+        "pay_deadline_at": item.pay_deadline_at,
+        "placed_at": item.placed_at,
+    })
+}
+
+fn clamp_page_size(page_size: i64) -> i64 {
+    if page_size <= 0 {
+        20
+    } else {
+        page_size.min(50)
+    }
+}
+
+fn validate_cancel(request: &CancelOrderRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.order_no.trim().is_empty() {
+        errors.push(FieldError::new("order_no", "订单号不能为空"));
+    }
+    if request.reason.trim().is_empty() {
+        errors.push(FieldError::new("reason", "取消原因不能为空"));
+    }
+    if request.reason.chars().count() > 200 {
+        errors.push(FieldError::new("reason", "取消原因不能超过 200 字"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn cancel_request_hash(order_no: &str, reason: &str) -> String {
+    quote_version_hash(&json!({"order_no": order_no, "reason": reason}))
+}
+
+async fn finish<T>(
+    tx: Box<dyn TransactionHandle>,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "订单查询回滚失败");
+            }
+            Err(err)
+        }
+    }
+}

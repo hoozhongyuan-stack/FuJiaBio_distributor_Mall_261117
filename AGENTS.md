@@ -28,6 +28,12 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 
 **M2-06 补充登记（2026-12-18）**：提交订单在入口先锁**报价行**（`quotes ... FOR UPDATE`，同一报价的并发提交在此排队，后到者读到 `consumed` 返回 409），随后按上面的顺序继续；券在本单尚未落库时只能先置 `status='occupied'`，落单后同事务用 `attach_order` 回填 `occupied_order_id`（`occupied_order_id` 的外键是立即生效的，不能先于订单行写入），对外不可见中间态。
 
+**M2-07/09/10 锁序登记（2026-12-18）**：
+- 取消订单 = 订单（`FOR UPDATE`）→ 券实例（id 升序）→ 预留行 → 库存行（`sku_id` 升序）→ `orders` 条件更新；
+- 支付回调入账 = 支付单（`FOR UPDATE`）→ 订单（`FOR UPDATE`）→ 券实例（id 升序）；
+- 超时关单 = 订单（`FOR UPDATE`）→ 券实例（id 升序）→ 预留行 → 库存行（`sku_id` 升序）；关单**只读**支付单（不加锁），因此与回调不构成环：回调持支付单锁等订单，关单持订单锁不申请支付单锁；
+- 资产入账（余额/预留/订单实付）在同一资金事务内完成，`payments` 与 `orders` 的写入顺序固定为「先核对订单状态、再改支付单」，保证「关单」与「入账」互斥（U09）。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。 | 持久性档位失控，或资金事务被降级为 `off` |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

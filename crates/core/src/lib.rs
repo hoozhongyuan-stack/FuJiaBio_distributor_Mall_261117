@@ -27,10 +27,13 @@ pub use error::{AppError, FieldError};
 pub use health::{Check, CheckStatus, Readiness};
 pub use id::{
     CategoryId, CustomerId, CustomerLevelId, DeliveryTaskId, DocumentNo, FileId, IdentityId,
-    ImportBatchId, OrderId, OrderItemId, OutboxEventId, ProductId, QuoteId, SessionId, SkuId,
-    SkuUnitId, UserId, WarehouseId,
+    ImportBatchId, OrderId, OrderItemId, OutboxEventId, PaymentId, ProductId, QuoteId, SessionId,
+    SkuId, SkuUnitId, UserId, WarehouseId,
 };
 pub use money::{Money, Quantity};
-pub use ports::{BoxFuture, TransactionHandle, UnitOfWork};
+pub use ports::{
+    BoxFuture, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
+    ChannelQueryResult, PaymentGateway, PrepayParams, PrepayRequest, TransactionHandle, UnitOfWork,
+};
 pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};
 pub use quote::{QUOTE_TTL_MINUTES, quote_version_hash};
