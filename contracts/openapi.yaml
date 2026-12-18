@@ -3197,6 +3197,13 @@ components:
       properties:
         cart_id: { type: integer, format: int64 }
         acting_customer_id: { type: [integer, 'null'], format: int64 }
+        price_visible:
+          type: boolean
+          description: 当前身份能否看到价格（游客/未审核客户为 false，明细不返回金额）
+        goods_amount_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 可结算行的合计（失效行不计入）；无价格可见性时为 null
         items:
           type: array
           items:
