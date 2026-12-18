@@ -185,7 +185,9 @@ impl ConfirmOutboundWorkflow {
                 .await?;
 
             // 第三步：扣库存、结转成本、释放锁定，写两条流水。
-            let consumed: Vec<ConsumedOutboundLine> = created
+            // 加锁顺序（R3）：必须按 `sku_id` 升序，且与出库明细顺序无关——
+            // 两张订单共享同一组 sku 时，行序相反才不会交叉等待（40P01）。
+            let mut consumed: Vec<ConsumedOutboundLine> = created
                 .items
                 .iter()
                 .map(|item| ConsumedOutboundLine {
@@ -196,6 +198,7 @@ impl ConfirmOutboundWorkflow {
                     outbound_item_id: item.outbound_item_id,
                 })
                 .collect();
+            consumed.sort_by_key(|line| line.sku_id.get());
             self.inventory
                 .consume(&mut *tx, order.order_id, plan.warehouse_id, &consumed)
                 .await?;

@@ -369,7 +369,8 @@ impl ReservationRepository for PgReservations {
                 .map_err(map_sqlx_error)?;
                 if updated.rows_affected() != 1 {
                     return Err(AppError::Internal(format!(
-                        "出库扣减失败（余额或成本不足）：warehouse={} sku={} qty={}",
+                        "出库扣减失败（余额或成本不足）：order={} warehouse={} sku={} qty={}",
+                        order_id.get(),
                         warehouse_id.get(),
                         line.sku_id.get(),
                         line.qty
@@ -390,8 +391,9 @@ impl ReservationRepository for PgReservations {
                 .map_err(map_sqlx_error)?;
                 if closed.rows_affected() != 1 {
                     return Err(AppError::Internal(format!(
-                        "出库时锁定状态异常：order={} sku={}",
+                        "出库时锁定状态异常：order={} warehouse={} sku={}",
                         order_id.get(),
+                        warehouse_id.get(),
                         line.sku_id.get()
                     )));
                 }

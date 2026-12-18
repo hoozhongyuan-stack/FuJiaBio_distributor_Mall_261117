@@ -943,3 +943,194 @@ async fn m3_02_outbound_requires_permission() {
 
     cleanup(&fx.pool, &tag).await;
 }
+
+/// 再种一个规格（同一商品下，6 瓶/箱），返回 `(sku_id, unit_id)`。
+async fn seed_second_sku(pool: &PgPool, tag: &str) -> (i64, i64) {
+    let product_id: i64 = sqlx::query_scalar("SELECT id FROM products WHERE code = $1")
+        .bind(format!("M3PT{tag}"))
+        .fetch_one(pool)
+        .await
+        .expect("读商品");
+    let sku_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, spec_text, base_unit, status)
+         VALUES ($1, $2, '1L×6', '瓶', 'on') RETURNING id",
+    )
+    .bind(product_id)
+    .bind(format!("M3SKU2{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种第二规格");
+    let unit_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '箱', 6, 3900) RETURNING id",
+    )
+    .bind(sku_id)
+    .fetch_one(pool)
+    .await
+    .expect("种第二销售单位");
+    (sku_id, unit_id)
+}
+
+/// 给某规格铺底库存（含期初流水，保证账实核对从种数据时就成立）。
+async fn seed_balance(pool: &PgPool, warehouse_id: i64, sku_id: i64, on_hand: i64, cost: &str) {
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
+         VALUES ($1, $2, $3, 0, $4::numeric, 1)
+         ON CONFLICT (warehouse_id, sku_id) DO UPDATE SET
+           on_hand = EXCLUDED.on_hand, reserved = 0, cost_value = EXCLUDED.cost_value",
+    )
+    .bind(warehouse_id)
+    .bind(sku_id)
+    .bind(on_hand)
+    .bind(cost)
+    .execute(pool)
+    .await
+    .expect("铺底库存");
+    sqlx::query(
+        "INSERT INTO stock_movements
+           (warehouse_id, sku_id, kind, qty_delta, amount_delta, ref_type)
+         VALUES ($1, $2, 'opening', $3, $4::numeric, 'opening_import_row_seed')",
+    )
+    .bind(warehouse_id)
+    .bind(sku_id)
+    .bind(on_hand)
+    .bind(cost)
+    .execute(pool)
+    .await
+    .expect("种期初流水");
+}
+
+/// 种一张双行待出库订单；`lines` 的顺序决定**预留行的插入顺序**（行序相反用）。
+async fn seed_two_line_order(fx: &Fixture, order_no: &str, lines: &[(i64, i64)]) {
+    let quote_id: i64 = sqlx::query_scalar(
+        "INSERT INTO quotes
+           (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+         VALUES ($1, 'self', $2, 93600, 93600, now() + interval '1 day')
+         RETURNING id",
+    )
+    .bind(fx.customer_id)
+    .bind(fx.warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种报价");
+
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+            payment_method, status, goods_amount_cent, payable_cent,
+            receiver, receiver_phone, receiver_address)
+         VALUES ($1, $2, $3, $4, 'self', $5, 'cod', 'pending_outbound', 93600, 93600,
+                 '丁老板', $6, '上海市浦东新区 M4 路 1 号')
+         RETURNING id",
+    )
+    .bind(order_no)
+    .bind(quote_id)
+    .bind(fx.customer_id)
+    .bind(fx.user_id)
+    .bind(fx.warehouse_id)
+    .bind(PHONE)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种订单");
+
+    for (sku_id, unit_id) in lines {
+        sqlx::query(
+            "INSERT INTO order_items
+               (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+                factor_to_base, qty, base_qty, unit_price_cent, price_source,
+                line_amount_cent, net_amount_cent)
+             VALUES ($1, $2, $3, 'M3 并发测试品', '500ml×12', '箱', 12, 1, 12, 3900, 'base',
+                     3900, 3900)",
+        )
+        .bind(order_id)
+        .bind(sku_id)
+        .bind(unit_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种订单行");
+
+        sqlx::query(
+            "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+             VALUES ($1, $2, $3, 12, 'active')",
+        )
+        .bind(order_id)
+        .bind(fx.warehouse_id)
+        .bind(sku_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种预留");
+
+        sqlx::query(
+            "INSERT INTO stock_movements
+               (warehouse_id, sku_id, kind, qty_delta, reserved_delta, ref_type, ref_id)
+             VALUES ($1, $2, 'reserve', 0, 12, 'order', $3)",
+        )
+        .bind(fx.warehouse_id)
+        .bind(sku_id)
+        .bind(order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种锁定流水");
+
+        sqlx::query(
+            "UPDATE stock_balances SET reserved = reserved + 12
+              WHERE warehouse_id = $1 AND sku_id = $2",
+        )
+        .bind(fx.warehouse_id)
+        .bind(sku_id)
+        .execute(&fx.pool)
+        .await
+        .expect("累加锁定");
+    }
+}
+
+/// 两张订单共享同一组 sku、预留行插入顺序相反，并发出库：
+/// 断言不出现 40P01/500，且两单都按库存条件扣减（U110 的锁序变体）。
+#[tokio::test]
+async fn m3_02_outbound_shared_skus_lock_order() {
+    let tag = format!("dl{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (sku2, unit2) = seed_second_sku(&fx.pool, &tag).await;
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 1000, "3250.00").await;
+    seed_balance(&fx.pool, fx.warehouse_id, sku2, 1000, "3250.00").await;
+
+    let order_a = format!("XS2026121{tag}a");
+    let order_b = format!("XS2026121{tag}b");
+    // A：小 sku 先；B：大 sku 先——只有按 sku_id 升序加锁才不会交叉等待。
+    seed_two_line_order(&fx, &order_a, &[(fx.sku_id, fx.unit_id), (sku2, unit2)]).await;
+    seed_two_line_order(&fx, &order_b, &[(sku2, unit2), (fx.sku_id, fx.unit_id)]).await;
+
+    let key_a = format!("m3-{tag}-a");
+    let key_b = format!("m3-{tag}-b");
+    let (result_a, result_b) =
+        tokio::join!(fx.outbound(&order_a, &key_a), fx.outbound(&order_b, &key_b),);
+    for (label, (status, body)) in [("A", result_a), ("B", result_b)] {
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "订单 {label} 出库失败（出现 40P01 或 500 说明锁序不确定）：{body}"
+        );
+    }
+
+    for sku_id in [fx.sku_id, sku2] {
+        let (on_hand, reserved): (i64, i64) = sqlx::query_as(
+            "SELECT on_hand, reserved FROM stock_balances
+              WHERE warehouse_id = $1 AND sku_id = $2",
+        )
+        .bind(fx.warehouse_id)
+        .bind(sku_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读库存");
+        assert_eq!(on_hand, 976, "两单各扣 12 瓶：sku={sku_id}");
+        assert_eq!(reserved, 0, "锁定应全部解除：sku={sku_id}");
+        assert_reconciliation_clean(&fx.pool, fx.warehouse_id, sku_id).await;
+    }
+
+    assert_eq!(fx.order_status(&order_a).await, "pending_assign");
+    assert_eq!(fx.order_status(&order_b).await, "pending_assign");
+
+    cleanup(&fx.pool, &tag).await;
+}
