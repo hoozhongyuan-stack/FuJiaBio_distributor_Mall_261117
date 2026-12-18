@@ -8,6 +8,7 @@
 
 pub mod auth;
 pub mod clock;
+pub mod coupon;
 pub mod error;
 pub mod health;
 pub mod id;
@@ -18,6 +19,10 @@ pub mod quote;
 pub mod state_machine;
 
 pub use clock::{Clock, ShopTimeZone, SystemClock};
+pub use coupon::{
+    AppliedCoupon, CouponCandidate, CouponLine, CouponRefundPlan, DiscountPlan, OrderCouponRow,
+    RejectedCoupon, plan_coupon_refund, plan_discount,
+};
 pub use error::{AppError, FieldError};
 pub use health::{Check, CheckStatus, Readiness};
 pub use id::{

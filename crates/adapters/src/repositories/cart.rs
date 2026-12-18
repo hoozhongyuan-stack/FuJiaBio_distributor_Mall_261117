@@ -271,7 +271,7 @@ impl CartRepository for PgCarts {
             .bind(sku_unit_id.map(SkuUnitId::get))
             .fetch_optional(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(|err| map_unit_conflict(err, sku_unit_id.is_some()))?;
 
             if updated.is_none() {
                 return Err(AppError::NotFound);
@@ -304,4 +304,25 @@ impl CartRepository for PgCarts {
             Ok(deleted.rows_affected() > 0)
         })
     }
+}
+
+/// 换单位撞上 `(cart_id, sku_unit_id)` 唯一键（23505）时按业务冲突返回 422。
+///
+/// 前面的「目标单位是否已在本车」预检只能挡住顺序场景；两个请求同时把不同行换成
+/// 同一单位时，后提交的一方会在唯一键上失败。这里把 23505 翻译成与预检一致的
+/// 422（`catalog.rs` 的 `is_unique_violation` 同款写法），不把约束名泄露给前端。
+fn map_unit_conflict(err: sqlx::Error, changing_unit: bool) -> AppError {
+    if changing_unit && is_unique_violation(&err) {
+        return AppError::Validation(vec![FieldError::new(
+            "sku_unit_id",
+            "该单位已在购物车中，请直接修改那一行",
+        )]);
+    }
+    map_sqlx_error(err)
+}
+
+fn is_unique_violation(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| code == "23505")
 }

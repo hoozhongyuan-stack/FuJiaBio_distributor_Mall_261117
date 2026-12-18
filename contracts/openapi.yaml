@@ -487,16 +487,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cart'
+        '404':
+          description: 行不存在或不属于本车（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            数量非法，或换单位后该单位已在本车（`VALIDATION_FAILED`，`details[].field=sku_unit_id`）。
+            并发换到同一单位同样按 422 返回，不静默合并两行。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [cart]
-      summary: 删除购物车行
+      summary: 删除购物车行（幂等）
+      description: |
+        幂等且不泄露存在性：行不存在、或属于他人/他人代客车，一律返回 204，
+        不区分「删掉了」与「本来就没有」。401/403 只用于未登录与代客归属校验失败。
       parameters:
         - name: item_id
           in: path
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '204': { description: 已删除 }
+        '204': { description: 已删除（幂等，不区分是否存在） }
 
   /quotes:
     post:

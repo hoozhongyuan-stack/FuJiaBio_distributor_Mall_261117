@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod customer;
 pub mod identity;
 pub mod inventory;
+pub mod marketing;
 pub mod platform;
 pub mod pricing;
 pub mod trade;
@@ -41,6 +42,10 @@ pub use inventory::{
     InventoryFacade, OpeningStockLine, OpeningStockRepository, ReservationLine,
     ReservationRepository, StockBalanceView, StockMovementView,
 };
+pub use marketing::{
+    ClaimedCoupon, CouponFacade, CouponFacts, CouponQuoteContext, CouponRepository, CouponableLine,
+    MyCouponView, OccupiedCoupon, OrderCouponDraft, order_coupon_drafts, validate_coupon_config,
+};
 pub use platform::{
     AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
     IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind, ImportRepository,
@@ -50,7 +55,10 @@ pub use platform::{
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,
     PriceQueryLine, PriceQuote, PricedLine, PricingFacade, PricingRepository, QuoteChannel,
-    QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository, QuoteView,
-    UnitPriceFacts,
+    QuoteCoupon, QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository,
+    QuoteView, UnitPriceFacts,
 };
-pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};
+pub use trade::{
+    OrderReceiver, OrderRepository, SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine,
+    TradeFacade,
+};

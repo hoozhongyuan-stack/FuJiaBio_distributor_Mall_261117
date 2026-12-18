@@ -51,7 +51,9 @@ pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
 pub use price_quote::PriceQuoteWorkflow;
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use session_check::SessionAuthenticator;
-pub use submit_order::SubmitOrderWorkflow;
+pub use submit_order::{
+    SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,
+};
 pub use update_permissions::{
     DelegationError, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome, UpdatePermissionsWorkflow,
     ensure_delegatable,

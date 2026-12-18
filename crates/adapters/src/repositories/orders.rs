@@ -33,12 +33,129 @@ impl OrderRepository for PgOrders {
 
     fn submit_order<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _order_id: OrderId,
-        _order_no: &'a DocumentNo,
-        _input: &'a SubmitOrderInput,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        order_no: &'a DocumentNo,
+        input: &'a SubmitOrderInput,
     ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("trade::submit_order")) })
+        Box::pin(async move {
+            if input.lines.is_empty() {
+                return Err(AppError::Internal("订单缺少商品行".to_owned()));
+            }
+            let tx = downcast_tx(tx)?;
+
+            // id 是 GENERATED ALWAYS：必须 OVERRIDING SYSTEM VALUE 才能写入预分配值。
+            sqlx::query(
+                r#"
+                INSERT INTO orders
+                  (id, order_no, quote_id, customer_id, placed_by_user_id, channel,
+                   salesperson_id, warehouse_id, payment_method, status,
+                   goods_amount_cent, discount_cent, payable_cent, remark, expected_slot,
+                   receiver, receiver_phone, receiver_address, delivery_area_id, pay_deadline_at)
+                OVERRIDING SYSTEM VALUE
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                        $16, $17, $18, $19, $20)
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(order_no.as_str())
+            .bind(input.quote_id.get())
+            .bind(input.customer_id.get())
+            .bind(input.placed_by_user_id.get())
+            .bind(&input.channel)
+            .bind(input.salesperson_id.map(b2b_core::IdentityId::get))
+            .bind(input.warehouse_id.get())
+            .bind(&input.payment_method)
+            .bind(&input.status)
+            .bind(input.goods_amount.cent())
+            .bind(input.discount.cent())
+            .bind(input.payable.cent())
+            .bind(&input.remark)
+            .bind(input.expected_slot.as_deref())
+            .bind(&input.receiver.name)
+            .bind(&input.receiver.phone)
+            .bind(&input.receiver.address)
+            .bind(input.receiver.area_id)
+            .bind(input.pay_deadline_at)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            for line in &input.lines {
+                sqlx::query(
+                    r#"
+                    INSERT INTO order_items
+                      (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+                       factor_to_base, qty, base_qty, unit_price_cent, price_source,
+                       line_amount_cent, discount_share_cent, net_amount_cent,
+                       commission_kind, commission_amount_cent, commission_ratio_bps,
+                       commission_cent, delivery_fee_cent)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                            $15, $16, $17, $18, $19)
+                    "#,
+                )
+                .bind(order_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.sku_unit_id.get())
+                .bind(&line.product_name)
+                .bind(&line.spec_text)
+                .bind(&line.unit_name)
+                .bind(
+                    i32::try_from(line.factor_to_base)
+                        .map_err(|_| AppError::Internal("销售单位换算倍数超出范围".to_owned()))?,
+                )
+                .bind(line.qty)
+                .bind(line.base_qty)
+                .bind(line.unit_price_cent)
+                .bind(&line.price_source)
+                .bind(line.line_amount_cent)
+                .bind(line.discount_share_cent)
+                .bind(line.net_amount_cent)
+                .bind(&line.commission_kind)
+                .bind(line.commission_amount_cent)
+                .bind(line.commission_ratio_bps)
+                .bind(line.commission_cent)
+                .bind(line.delivery_fee_cent)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            for coupon in &input.coupons {
+                sqlx::query(
+                    r#"
+                    INSERT INTO order_coupons
+                      (order_id, coupon_instance_id, coupon_id, face_cent, discount_cent, sort_no)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    "#,
+                )
+                .bind(order_id.get())
+                .bind(coupon.coupon_instance_id)
+                .bind(coupon.coupon_id)
+                .bind(coupon.face_cent)
+                .bind(coupon.discount_cent)
+                .bind(coupon.sort_no)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            // 状态流水只追加：首条无 from_status。
+            sqlx::query(
+                r#"
+                INSERT INTO order_status_logs (order_id, from_status, to_status, event, operator_id)
+                VALUES ($1, NULL, $2, 'submitted', $3)
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(&input.status)
+            .bind(input.placed_by_user_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(())
+        })
     }
 
     fn cancel_order<'a>(

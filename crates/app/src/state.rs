@@ -8,15 +8,15 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgCarts, PgCatalog, PgCustomers, PgDocumentSequence, PgIdempotency, PgImports,
-    PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgQuotes, PgReservations, PgSessions,
+    PgAudit, PgCarts, PgCatalog, PgCoupons, PgCustomers, PgDocumentSequence, PgIdempotency,
+    PgImports, PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgQuotes, PgReservations, PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
-    CartFacade, CatalogFacade, CustomerFacade, IdentityFacade, ImportFacade, InventoryFacade,
-    PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
+    CartFacade, CatalogFacade, CouponFacade, CustomerFacade, IdentityFacade, ImportFacade,
+    InventoryFacade, PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
 };
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CustomerAdminWorkflow,
@@ -56,6 +56,7 @@ pub struct AppState {
     pub pricing: Arc<PricingFacade>,
     pub cart: Arc<CartFacade>,
     pub quotes: Arc<QuoteFacade>,
+    pub coupons: Arc<CouponFacade>,
     pub imports: Arc<ImportFacade>,
 }
 
@@ -78,6 +79,7 @@ impl AppState {
             pricing,
             cart,
             quotes,
+            coupons,
             imports,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -100,6 +102,7 @@ impl AppState {
                 Arc::new(PricingFacade::new(Arc::new(PgPricing))),
                 Arc::new(CartFacade::new(Arc::new(PgCarts))),
                 Arc::new(QuoteFacade::new(Arc::new(PgQuotes))),
+                Arc::new(CouponFacade::new(Arc::new(PgCoupons))),
                 Arc::new(ImportFacade::new(Arc::new(PgImports))),
             ),
             None => {
@@ -121,6 +124,7 @@ impl AppState {
                     Arc::new(PricingFacade::new(stub.clone())),
                     Arc::new(CartFacade::new(stub.clone())),
                     Arc::new(QuoteFacade::new(stub.clone())),
+                    Arc::new(CouponFacade::new(stub.clone())),
                     Arc::new(ImportFacade::new(stub)),
                 )
             }
@@ -143,6 +147,7 @@ impl AppState {
             pricing,
             cart,
             quotes,
+            coupons,
             imports,
         }
     }
@@ -186,6 +191,10 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.pricing),
+            Arc::clone(&self.quotes),
+            Arc::clone(&self.coupons),
         )
     }
 
@@ -306,6 +315,7 @@ impl AppState {
             Arc::clone(&self.customer),
             Arc::clone(&self.pricing),
             Arc::clone(&self.quotes),
+            Arc::clone(&self.coupons),
         )
     }
 

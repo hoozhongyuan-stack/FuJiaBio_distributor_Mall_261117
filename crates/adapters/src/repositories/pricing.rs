@@ -4,7 +4,7 @@
 //! 取价顺序与金额运算在 `b2b_core::pricing`，批量改价口径在 `b2b_modules::pricing`。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, SkuUnitId, TransactionHandle, UserId};
+use b2b_core::{AppError, CustomerId, SkuId, SkuUnitId, TransactionHandle, UserId};
 use sqlx::Row;
 
 use b2b_modules::{CustomerPrice, PricingRepository, UnitPriceFacts};
@@ -17,7 +17,11 @@ pub struct PgPricing;
 
 const FACTS_SQL: &str = r#"
     SELECT su.id                 AS sku_unit_id,
+           s.id                  AS sku_id,
+           p.category_id         AS category_id,
            s.code                AS sku_code,
+           p.name                AS product_name,
+           s.spec_text           AS spec_text,
            su.unit_name          AS unit_name,
            su.factor_to_base::bigint AS factor_to_base,
            su.base_price_cent    AS base_price_cent,
@@ -26,22 +30,43 @@ const FACTS_SQL: &str = r#"
            COALESCE(slp.coupon_allowed, true) AS level_coupon_allowed,
            COALESCE(cl.discount_bps, 1000)    AS level_discount_bps,
            cp.amount_cent        AS customer_amount_cent,
-           COALESCE(cp.coupon_allowed, true)  AS customer_coupon_allowed
+           COALESCE(cp.coupon_allowed, true)  AS customer_coupon_allowed,
+           COALESCE(cr.kind, 'none')          AS commission_kind,
+           cr.amount_cent        AS commission_amount_cent,
+           cr.ratio_bps          AS commission_ratio_bps,
+           COALESCE(dfr.amount_cent, 0)       AS delivery_fee_unit_cent
       FROM sku_units su
       JOIN skus s ON s.id = su.sku_id
+      JOIN products p ON p.id = s.product_id
       LEFT JOIN customers c ON c.id = $1
       LEFT JOIN customer_levels cl ON cl.id = c.level_id
       LEFT JOIN sku_level_prices slp
              ON slp.sku_unit_id = su.id AND slp.level_id = c.level_id
       LEFT JOIN customer_prices cp
              ON cp.sku_unit_id = su.id AND cp.customer_id = $1
+      LEFT JOIN commission_rules cr ON cr.sku_unit_id = su.id
+      LEFT JOIN delivery_fee_rules dfr ON dfr.sku_unit_id = su.id
 "#;
 
 fn map_facts(row: &sqlx::postgres::PgRow) -> Result<UnitPriceFacts, AppError> {
     Ok(UnitPriceFacts {
         sku_unit_id: SkuUnitId::new(row.try_get("sku_unit_id").map_err(map_sqlx_error)?),
+        sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
+        category_id: row.try_get("category_id").map_err(map_sqlx_error)?,
         sku_code: row.try_get("sku_code").map_err(map_sqlx_error)?,
+        product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+        spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
         unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+        commission_kind: row.try_get("commission_kind").map_err(map_sqlx_error)?,
+        commission_amount_cent: row
+            .try_get("commission_amount_cent")
+            .map_err(map_sqlx_error)?,
+        commission_ratio_bps: row
+            .try_get("commission_ratio_bps")
+            .map_err(map_sqlx_error)?,
+        delivery_fee_unit_cent: row
+            .try_get("delivery_fee_unit_cent")
+            .map_err(map_sqlx_error)?,
         factor_to_base: row.try_get("factor_to_base").map_err(map_sqlx_error)?,
         base_price_cent: row.try_get("base_price_cent").map_err(map_sqlx_error)?,
         min_order_qty: row.try_get("min_order_qty").map_err(map_sqlx_error)?,
@@ -90,7 +115,6 @@ impl PricingRepository for PgPricing {
             // 批量改价候选集：客户侧可售（商品上架、规格上架、单位可售）的全部单位。
             let sql = format!(
                 "{FACTS_SQL}
-                 JOIN products p ON p.id = s.product_id
                  WHERE su.sellable AND su.status = 'on' AND s.status = 'on' AND p.status = 'on'
                  ORDER BY p.id, s.id, su.factor_to_base"
             );

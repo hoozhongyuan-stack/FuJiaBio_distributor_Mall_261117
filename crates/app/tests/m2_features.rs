@@ -25,6 +25,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::auth::hash_password;
+use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -129,6 +130,34 @@ async fn call(
     if let Some(customer_id) = acting_customer_id {
         builder = builder.header("X-Acting-Customer-Id", customer_id.to_string());
     }
+    send(router, builder, body).await
+}
+
+/// 带 `Idempotency-Key` 的调用（提交订单等命令必须带）。
+async fn call_with_idem(
+    router: &Router,
+    uri: &str,
+    token: &str,
+    acting_customer_id: Option<i64>,
+    idempotency_key: &str,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("idempotency-key", idempotency_key);
+    if let Some(customer_id) = acting_customer_id {
+        builder = builder.header("X-Acting-Customer-Id", customer_id.to_string());
+    }
+    send(router, builder, body).await
+}
+
+async fn send(
+    router: &Router,
+    builder: axum::http::request::Builder,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Value) {
     let request = builder
         .header("content-type", "application/json")
         .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
@@ -251,46 +280,111 @@ async fn seed_login(
 }
 
 /// 清理本用例造的数据（按外键顺序）。
-async fn cleanup(pool: &PgPool) {
+///
+/// 同一测试二进制里的用例并行跑，共用一套前缀会互相删数据；因此按
+/// （手机号前缀、openid 前缀、编号前缀）三件套隔离。
+async fn cleanup(pool: &PgPool, phone: &str, openid: &str, code: &str) {
     let statements = [
-        "DELETE FROM quote_items WHERE quote_id IN (SELECT id FROM quotes WHERE customer_id IN \
-           (SELECT id FROM customers WHERE phone LIKE '1390002%'))",
-        "DELETE FROM quotes WHERE customer_id IN \
-           (SELECT id FROM customers WHERE phone LIKE '1390002%')",
-        "DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE owner_user_id IN \
-           (SELECT id FROM users WHERE phone LIKE '1390002%' OR openid LIKE 'm2_%'))",
-        "DELETE FROM carts WHERE owner_user_id IN \
-           (SELECT id FROM users WHERE phone LIKE '1390002%' OR openid LIKE 'm2_%')",
-        "DELETE FROM customer_ownership_changes WHERE customer_id IN \
-           (SELECT id FROM customers WHERE phone LIKE '1390002%')",
-        "DELETE FROM customer_prices WHERE customer_id IN \
-           (SELECT id FROM customers WHERE phone LIKE '1390002%')",
-        "DELETE FROM customer_addresses WHERE customer_id IN \
-           (SELECT id FROM customers WHERE phone LIKE '1390002%')",
-        "DELETE FROM customers WHERE phone LIKE '1390002%'",
-        "DELETE FROM sessions WHERE user_id IN \
-           (SELECT id FROM users WHERE phone LIKE '1390002%' OR openid LIKE 'm2_%')",
-        "DELETE FROM principal_auth_version WHERE identity_id IN \
-           (SELECT id FROM identities WHERE code LIKE 'M2%' OR user_id IN \
-              (SELECT id FROM users WHERE phone LIKE '1390002%' OR openid LIKE 'm2_%'))",
-        "DELETE FROM staff_credentials WHERE login_name LIKE 'm2_%'",
-        "DELETE FROM identities WHERE code LIKE 'M2%' OR user_id IN \
-           (SELECT id FROM users WHERE phone LIKE '1390002%' OR openid LIKE 'm2_%')",
-        "DELETE FROM sku_level_prices WHERE sku_unit_id IN \
-           (SELECT id FROM sku_units WHERE sku_id IN \
-              (SELECT id FROM skus WHERE code LIKE 'M2SKU%'))",
-        "DELETE FROM sku_units WHERE sku_id IN \
-           (SELECT id FROM skus WHERE code LIKE 'M2SKU%')",
-        "DELETE FROM skus WHERE code LIKE 'M2SKU%'",
-        "DELETE FROM products WHERE code LIKE 'M2PT%'",
-        "DELETE FROM categories WHERE name LIKE 'M2%'",
-        "DELETE FROM customer_levels WHERE name LIKE 'M2%'",
-        "DELETE FROM warehouses WHERE code LIKE 'M2WH%'",
-        "DELETE FROM users WHERE openid LIKE 'm2_%' OR phone LIKE '1390002%'",
-        "DELETE FROM rate_limit_counters WHERE subject LIKE 'login:m2_%'",
+        format!(
+            "DELETE FROM order_status_logs WHERE order_id IN (SELECT id FROM orders \
+             WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM order_coupons WHERE order_id IN (SELECT id FROM orders \
+             WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM reservations WHERE order_id IN (SELECT id FROM orders \
+             WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM stock_movements WHERE ref_type = 'order' AND ref_id IN \
+             (SELECT id FROM orders WHERE customer_id IN \
+              (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders \
+             WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!(
+            "DELETE FROM coupon_instances WHERE customer_id IN \
+             (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!(
+            "DELETE FROM coupon_levels WHERE coupon_id IN (SELECT id FROM coupons WHERE name LIKE '{code}%')"
+        ),
+        format!(
+            "DELETE FROM coupon_scopes WHERE coupon_id IN (SELECT id FROM coupons WHERE name LIKE '{code}%')"
+        ),
+        format!("DELETE FROM coupons WHERE name LIKE '{code}%'"),
+        format!("DELETE FROM idempotency_keys WHERE scope = 'order.submit' AND key LIKE '{code}%'"),
+        format!(
+            "DELETE FROM stock_balances WHERE sku_id IN \
+             (SELECT id FROM skus WHERE code LIKE '{code}SKU%')"
+        ),
+        format!(
+            "DELETE FROM quote_items WHERE quote_id IN (SELECT id FROM quotes \
+             WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}'))"
+        ),
+        format!(
+            "DELETE FROM quotes WHERE customer_id IN (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!(
+            "DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE owner_user_id IN \
+             (SELECT id FROM users WHERE phone LIKE '{phone}' OR openid LIKE '{openid}%'))"
+        ),
+        format!(
+            "DELETE FROM carts WHERE owner_user_id IN \
+             (SELECT id FROM users WHERE phone LIKE '{phone}' OR openid LIKE '{openid}%')"
+        ),
+        format!(
+            "DELETE FROM customer_ownership_changes WHERE customer_id IN \
+             (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!(
+            "DELETE FROM customer_prices WHERE customer_id IN \
+             (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!(
+            "DELETE FROM customer_addresses WHERE customer_id IN \
+             (SELECT id FROM customers WHERE phone LIKE '{phone}')"
+        ),
+        format!("DELETE FROM customers WHERE phone LIKE '{phone}'"),
+        format!(
+            "DELETE FROM sessions WHERE user_id IN \
+             (SELECT id FROM users WHERE phone LIKE '{phone}' OR openid LIKE '{openid}%')"
+        ),
+        format!(
+            "DELETE FROM principal_auth_version WHERE identity_id IN \
+             (SELECT id FROM identities WHERE code LIKE '{code}%' OR user_id IN \
+                (SELECT id FROM users WHERE phone LIKE '{phone}' OR openid LIKE '{openid}%'))"
+        ),
+        format!("DELETE FROM staff_credentials WHERE login_name LIKE '{openid}%'"),
+        format!(
+            "DELETE FROM identities WHERE code LIKE '{code}%' OR user_id IN \
+             (SELECT id FROM users WHERE phone LIKE '{phone}' OR openid LIKE '{openid}%')"
+        ),
+        format!(
+            "DELETE FROM sku_level_prices WHERE sku_unit_id IN \
+             (SELECT id FROM sku_units WHERE sku_id IN \
+                (SELECT id FROM skus WHERE code LIKE '{code}SKU%'))"
+        ),
+        format!(
+            "DELETE FROM sku_units WHERE sku_id IN (SELECT id FROM skus WHERE code LIKE '{code}SKU%')"
+        ),
+        format!("DELETE FROM skus WHERE code LIKE '{code}SKU%'"),
+        format!("DELETE FROM products WHERE code LIKE '{code}PT%'"),
+        format!("DELETE FROM categories WHERE name LIKE '{code}%'"),
+        format!("DELETE FROM customer_levels WHERE name LIKE '{code}%'"),
+        format!("DELETE FROM warehouses WHERE code LIKE '{code}WH%'"),
+        format!("DELETE FROM users WHERE openid LIKE '{openid}%' OR phone LIKE '{phone}'"),
+        format!("DELETE FROM rate_limit_counters WHERE subject LIKE 'login:{openid}%'"),
     ];
     for statement in statements {
-        let _ = sqlx::query(statement).execute(pool).await;
+        let _ = sqlx::query(&statement).execute(pool).await;
     }
 }
 
@@ -316,7 +410,7 @@ async fn m2_cart_and_quote() {
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库"));
     let pool = PgPool::connect(&url).await.expect("测试用连接池");
-    cleanup(&pool).await;
+    cleanup(&pool, "1390002%", "m2_", "M2").await;
 
     let run = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -993,6 +1087,797 @@ async fn m2_cart_and_quote() {
         body.get("details").is_none_or(Value::is_null),
         "409 不带 details：{body}"
     );
+
+    pool.close().await;
+}
+
+/// 订单用例专用账号（与购物车/报价用例完全隔离，避免并行跑测试时互删数据）。
+const ORDER_ADMIN_LOGIN: &str = "m3_admin";
+const ORDER_SALES_LOGIN: &str = "m3_sales";
+const ORDER_PASSWORD: &str = "M3-order-pass";
+
+/// M2-06 提交订单：状态分支、多券落库、幂等与失败无残留。
+///
+/// 覆盖 U43（在线 → 待付款）、U44（COD → 待打印）、U45（券后 0 元 → 待打印 + 券核销）、
+/// U50（库存不足、无残留且报价仍可用）、U51（改价 → `QUOTE_CHANGED`）、
+/// U52（过期 → `QUOTE_EXPIRED`）、U63（同键并发只出一单）、U65（同键不同参 409）、
+/// U67（`order_coupons` 落库与 `sort_no`）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn m2_submit_order() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .try_init();
+
+    let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库"));
+    let pool = PgPool::connect(&url).await.expect("测试用连接池");
+    cleanup(&pool, "1390003%", "m3_", "M3").await;
+
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() % 1_000_000)
+        .unwrap_or(0);
+    let product_code = format!("M3PT{run}");
+    let sku_code = format!("M3SKU{run}");
+    let category_name = format!("M3订单{run}");
+    let level_name = format!("M3订单等级{run}");
+    let warehouse_code = format!("M3WH{run}");
+
+    // ---------- 种子：管理员 / 业务员 / 仓库 ----------
+    let admin_group = seed_group(
+        &pool,
+        "M2-admin-group",
+        &[
+            "customer.view",
+            "customer.approve",
+            "customer.edit",
+            "price.view",
+            "price.edit",
+            "catalog.edit",
+            "order.view",
+            "order.edit",
+            "sales.edit",
+        ],
+        "all",
+    )
+    .await;
+    seed_login(
+        &pool,
+        "m3_admin",
+        "M3SP0001",
+        "staff",
+        ORDER_ADMIN_LOGIN,
+        ORDER_PASSWORD,
+        admin_group,
+    )
+    .await;
+    let sales_group = seed_group(
+        &pool,
+        "M2-sales-group",
+        &["sales.edit", "customer.view", "order.view"],
+        "own",
+    )
+    .await;
+    let salesperson = seed_login(
+        &pool,
+        "m3_sales",
+        "M3YWY0001",
+        "salesperson",
+        ORDER_SALES_LOGIN,
+        ORDER_PASSWORD,
+        sales_group,
+    )
+    .await;
+
+    let warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'M3 订单仓', false)
+         RETURNING id",
+    )
+    .bind(&warehouse_code)
+    .fetch_one(&pool)
+    .await
+    .expect("种仓库");
+
+    let state = b2b_app::AppState::new(
+        Some(Arc::clone(&adapter)),
+        std::time::Duration::from_millis(500),
+        b2b_core::ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Development,
+    );
+    let router = b2b_app::build_router(state.clone());
+    let admin = staff_login(&router, ORDER_ADMIN_LOGIN, ORDER_PASSWORD).await;
+
+    // ---------- 目录与库存：箱 5200 分 / 瓶 500 分，库存 26 瓶 ----------
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        None,
+        Some(json!({"name": level_name, "discount_bps": 1000, "sort_no": 1, "active": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级失败：{body}");
+    let level_id = body["level_id"].as_i64().expect("level_id");
+
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&admin),
+        None,
+        Some(json!({"name": category_name, "sort_no": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建分类失败：{body}");
+    let category_id = body["category_id"].as_i64().expect("category_id");
+
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&admin),
+        None,
+        Some(json!({
+            "code": product_code,
+            "name": "M3矿泉水",
+            "category_id": category_id,
+            "status": "on",
+            "skus": [{
+                "code": sku_code,
+                "spec_text": "550ml",
+                "base_unit": "瓶",
+                "weight_kg": 0.55,
+                "units": [
+                    {"unit_name": "瓶", "factor_to_base": 1, "base_price_cent": 500, "min_order_qty": 6},
+                    {"unit_name": "箱", "factor_to_base": 12, "base_price_cent": 5200, "min_order_qty": 1}
+                ]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建商品失败：{body}");
+    let product_id = body["product_id"].as_i64().expect("product_id");
+
+    let (status, _, detail) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/products/{product_id}"),
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "商品详情失败：{detail}");
+    let bottle_unit = detail_unit(&detail, 1)["sku_unit_id"].as_i64().expect("瓶");
+    let box_unit = detail_unit(&detail, 12)["sku_unit_id"]
+        .as_i64()
+        .expect("箱");
+
+    let sku_id: i64 = sqlx::query_scalar("SELECT id FROM skus WHERE code = $1")
+        .bind(&sku_code)
+        .fetch_one(&pool)
+        .await
+        .expect("读 sku_id");
+    // 余额与成本必须同时非零（ck_stock_zero_balance_zero_value）。
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, cost_value)
+         VALUES ($1, $2, 26, 26.0)
+         ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+           SET on_hand = 26, reserved = 0, cost_value = 26.0",
+    )
+    .bind(warehouse_id)
+    .bind(sku_id)
+    .execute(&pool)
+    .await
+    .expect("种库存");
+
+    // ---------- 客户：申请 → 审核通过（cod + online）→ 收货地址 ----------
+    // 追加型表（订单/流水）对运行账号禁止 DELETE，历史行删不掉；
+    // 因此手机号按本次运行生成，避免撞上上一次运行留下的客户。
+    let order_phone = format!("139{:08}", run % 100_000_000);
+    let token = mini_login(&router, &order_phone).await;
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/customers/applications",
+        Some(&token),
+        None,
+        Some(json!({
+            "company_name": "M3丙商贸",
+            "store_short_name": "丙店",
+            "group_name": "M3丙集团",
+            "contact_name": "丙老板",
+            "phone": order_phone.clone()
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "提交申请失败：{body}");
+    let customer_id = body["customer_id"].as_i64().expect("customer_id");
+
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        &format!("/api/v1/admin/customers/{customer_id}/review"),
+        Some(&admin),
+        None,
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod", "online"],
+            "salesperson_id": salesperson
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "审核通过失败：{body}");
+
+    let (status, _, address) = call(
+        &router,
+        Method::POST,
+        "/api/v1/customers/me/addresses",
+        Some(&token),
+        None,
+        Some(json!({
+            "receiver": "丙老板",
+            "phone": order_phone.clone(),
+            "province": "上海市",
+            "city": "上海市",
+            "district": "浦东新区",
+            "detail": "M3 路 1 号",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建地址失败：{address}");
+    let address_id = address["address_id"].as_i64().expect("address_id");
+
+    // ---------- 报价：2 箱 + 3 瓶 = 27 瓶（库存只有 26） ----------
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [
+                {"sku_unit_id": box_unit, "qty": 2},
+                {"sku_unit_id": bottle_unit, "qty": 3}
+            ],
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "生成报价失败：{quote}");
+    let quote_super = quote["quote_id"].as_i64().expect("quote_id");
+    let version_super = quote["quote_version"]
+        .as_str()
+        .expect("quote_version")
+        .to_owned();
+    assert_eq!(quote["goods_amount_cent"].as_i64(), Some(11900));
+
+    // ---------- U50：库存不足（27 > 26）→ 422 + 逐行缺口，且无残留 ----------
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-u50-{run}"),
+        Some(json!({
+            "quote_id": quote_super,
+            "payment_method": "cod",
+            "quote_version": version_super,
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "库存不足应 422：{body}"
+    );
+    assert_eq!(body["code"].as_str(), Some("STOCK_INSUFFICIENT"));
+    let gaps = body["details"].as_array().expect("details");
+    assert_eq!(gaps.len(), 1, "同一规格合并成一行缺口：{body}");
+    assert_eq!(gaps[0]["field"].as_str(), Some("sku_id"));
+    assert!(
+        gaps[0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("缺 1")),
+        "缺口必须是 1 瓶：{body}"
+    );
+    let orders_for_quote: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+            .bind(quote_super)
+            .fetch_one(&pool)
+            .await
+            .expect("读订单数");
+    assert_eq!(orders_for_quote, 0, "失败不得留下订单（U50）");
+    let reserved_super: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(reserved), 0)::bigint FROM stock_balances WHERE warehouse_id = $1",
+    )
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读预留");
+    assert_eq!(reserved_super, 0, "失败不得留下预留");
+    let quote_status: String = sqlx::query_scalar("SELECT status FROM quotes WHERE id = $1")
+        .bind(quote_super)
+        .fetch_one(&pool)
+        .await
+        .expect("读报价状态");
+    assert_eq!(quote_status, "open", "失败不得消费报价（U50）");
+    let idem_left: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+        .bind(format!("m3-u50-{run}"))
+        .fetch_one(&pool)
+        .await
+        .expect("读幂等键");
+    assert_eq!(idem_left, 0, "失败必须回滚幂等占位");
+
+    // ---------- U44：补足库存后用同一张报价提交 COD → 直接待打印 ----------
+    sqlx::query(
+        "UPDATE stock_balances SET on_hand = 100, cost_value = 100.0
+          WHERE warehouse_id = $1 AND sku_id = $2",
+    )
+    .bind(warehouse_id)
+    .bind(sku_id)
+    .execute(&pool)
+    .await
+    .expect("补库存");
+
+    let cod_key = format!("m3-u44-{run}");
+    let cod_body = json!({
+        "quote_id": quote_super,
+        "payment_method": "cod",
+        "quote_version": version_super,
+        "expected_slot": "am",
+        "remark": "M2-06 COD"
+    });
+    let (status, _, order) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &cod_key,
+        Some(cod_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "COD 下单失败：{order}");
+    assert_eq!(
+        order["status"].as_str(),
+        Some("pending_print"),
+        "COD 不进待付款（U44）"
+    );
+    assert_eq!(order["customer_status"].as_str(), Some("pending_shipment"));
+    assert_eq!(order["payment_method"].as_str(), Some("cod"));
+    assert_eq!(order["pay_deadline_at"], Value::Null, "COD 无支付截止");
+    assert_eq!(order["payable_cent"].as_i64(), Some(11900));
+    assert_eq!(order["items"].as_array().expect("items").len(), 2);
+    let order_no = order["order_no"].as_str().expect("order_no").to_owned();
+
+    let (db_status, db_deadline, db_payable): (String, Option<DateTime<Utc>>, i64) =
+        sqlx::query_as(
+            "SELECT status, pay_deadline_at, payable_cent FROM orders WHERE quote_id = $1",
+        )
+        .bind(quote_super)
+        .fetch_one(&pool)
+        .await
+        .expect("读订单行");
+    assert_eq!(db_status, "pending_print");
+    assert!(db_deadline.is_none());
+    assert_eq!(db_payable, 11900);
+
+    let order_id: i64 = sqlx::query_scalar("SELECT id FROM orders WHERE quote_id = $1")
+        .bind(quote_super)
+        .fetch_one(&pool)
+        .await
+        .expect("读订单 id");
+    let status_logs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM order_status_logs WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .expect("读状态流水");
+    assert_eq!(status_logs, 1, "首条状态流水必须落库（U43/U44）");
+
+    let active_reservations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM reservations WHERE order_id = $1 AND status = 'active'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读预留");
+    assert_eq!(active_reservations, 1, "同一规格合并成一组预留");
+    let reserved_after: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(reserved), 0)::bigint FROM stock_balances WHERE warehouse_id = $1",
+    )
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读预留");
+    assert_eq!(reserved_after, 27, "预订量 = 2×12 + 3（U50 口径）");
+
+    let outbox_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events WHERE event_type = 'order.submitted' AND aggregate_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .expect("读 outbox");
+    assert_eq!(outbox_events, 1, "提交事件必须落 outbox");
+
+    let consumed: String = sqlx::query_scalar("SELECT status FROM quotes WHERE id = $1")
+        .bind(quote_super)
+        .fetch_one(&pool)
+        .await
+        .expect("读报价状态");
+    assert_eq!(consumed, "consumed", "落单后报价必须置 consumed");
+
+    // ---------- U63：同键重放返回首次订单（200），不产生第二单 ----------
+    let (status, _, replay) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &cod_key,
+        Some(cod_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键重放应 200：{replay}");
+    assert_eq!(replay["order_no"].as_str(), Some(order_no.as_str()));
+    let orders_after_replay: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+            .bind(quote_super)
+            .fetch_one(&pool)
+            .await
+            .expect("读订单数");
+    assert_eq!(orders_after_replay, 1, "重放不得生成第二单（U63）");
+
+    // ---------- U65：同键不同参 → 409 ----------
+    let mut changed_body = cod_body.clone();
+    changed_body["payment_method"] = json!("online");
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &cod_key,
+        Some(changed_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "同键不同参应 409：{body}");
+    assert_eq!(body["code"].as_str(), Some("IDEMPOTENCY_KEY_REUSED"));
+
+    // ---------- 报价已消费：换键再提交同一张 → 409（顶层 current_status） ----------
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-consumed-{run}"),
+        Some(cod_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已消费报价应 409：{body}");
+    assert_eq!(body["code"].as_str(), Some("STATE_CONFLICT"));
+    assert_eq!(body["current_status"].as_str(), Some("consumed"));
+    assert!(
+        body["allowed_actions"]
+            .as_array()
+            .expect("allowed_actions")
+            .iter()
+            .any(|action| action.as_str() == Some("requote")),
+        "409 必须平铺 allowed_actions：{body}"
+    );
+    assert!(
+        body.get("details").is_none_or(Value::is_null),
+        "409 不带 details：{body}"
+    );
+
+    // ---------- U43：在线支付 → 待付款 + 支付截止 ----------
+    sqlx::query("UPDATE shop_settings SET online_pay_enabled = true WHERE id = 1")
+        .execute(&pool)
+        .await
+        .expect("打开在线支付");
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 1}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "在线报价失败：{quote}");
+    let quote_online = quote["quote_id"].as_i64().expect("quote_id");
+    let (status, _, order) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-u43-{run}"),
+        Some(json!({"quote_id": quote_online, "payment_method": "online"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "在线下单失败：{order}");
+    assert_eq!(order["status"].as_str(), Some("pending_payment"));
+    assert_eq!(order["customer_status"].as_str(), Some("pending_payment"));
+    assert!(
+        order["pay_deadline_at"].is_string(),
+        "在线订单必须有支付截止：{order}"
+    );
+    let deadline_ahead: bool =
+        sqlx::query_scalar("SELECT pay_deadline_at > placed_at FROM orders WHERE quote_id = $1")
+            .bind(quote_online)
+            .fetch_one(&pool)
+            .await
+            .expect("读支付截止");
+    assert!(deadline_ahead, "支付截止必须晚于下单时间");
+
+    // ---------- U45 + U67：券后应付 0 → 待打印、券核销、order_coupons 落库 ----------
+    let coupon_id: i64 = sqlx::query_scalar(
+        r#"
+        INSERT INTO coupons
+          (name, kind, face_cent, threshold_cent, total_qty, remaining_qty, issued_qty,
+           per_user_limit, valid_from, valid_to, status)
+        VALUES ($1, 'no_threshold', 5200, 0, 10, 9, 1, 5,
+                now() - interval '1 day', now() + interval '1 day', 'active')
+        RETURNING id
+        "#,
+    )
+    .bind(format!("M3满减{run}"))
+    .fetch_one(&pool)
+    .await
+    .expect("造券活动");
+    sqlx::query("INSERT INTO coupon_levels (coupon_id, level_id) VALUES ($1, $2)")
+        .bind(coupon_id)
+        .bind(level_id)
+        .execute(&pool)
+        .await
+        .expect("券适用等级");
+    let coupon_instance: i64 = sqlx::query_scalar(
+        r#"
+        INSERT INTO coupon_instances (coupon_id, customer_id, status, source, claimed_at, expires_at)
+        VALUES ($1, $2, 'available', 'self', now(), now() + interval '1 day')
+        RETURNING id
+        "#,
+    )
+    .bind(coupon_id)
+    .bind(customer_id)
+    .fetch_one(&pool)
+    .await
+    .expect("造券实例");
+
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 1}],
+            "coupon_instance_ids": [coupon_instance]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "带券报价失败：{quote}");
+    assert_eq!(quote["discount_cent"].as_i64(), Some(5200));
+    assert_eq!(quote["payable_cent"].as_i64(), Some(0));
+    assert_eq!(
+        quote["coupons"][0]["sort_no"].as_i64(),
+        Some(1),
+        "首张券 sort_no 从 1 开始：{quote}"
+    );
+    let quote_coupon = quote["quote_id"].as_i64().expect("quote_id");
+
+    let (status, _, order) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-u45-{run}"),
+        Some(json!({"quote_id": quote_coupon, "payment_method": "online"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "券后 0 元下单失败：{order}");
+    assert_eq!(
+        order["status"].as_str(),
+        Some("pending_print"),
+        "券后应付 0 直接待打印（U45）"
+    );
+    assert_eq!(order["payable_cent"].as_i64(), Some(0));
+    assert_eq!(order["coupons"].as_array().expect("coupons").len(), 1);
+    assert_eq!(order["coupons"][0]["discount_cent"].as_i64(), Some(5200));
+
+    let (instance_status, used_order): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, used_order_id FROM coupon_instances WHERE id = $1")
+            .bind(coupon_instance)
+            .fetch_one(&pool)
+            .await
+            .expect("读券状态");
+    assert_eq!(instance_status, "used", "券后 0 元当场核销（U45）");
+    let coupon_order_id: i64 = sqlx::query_scalar("SELECT id FROM orders WHERE quote_id = $1")
+        .bind(quote_coupon)
+        .fetch_one(&pool)
+        .await
+        .expect("读订单 id");
+    assert_eq!(used_order, Some(coupon_order_id));
+
+    let (sort_no, discount): (i32, i64) =
+        sqlx::query_as("SELECT sort_no, discount_cent FROM order_coupons WHERE order_id = $1")
+            .bind(coupon_order_id)
+            .fetch_one(&pool)
+            .await
+            .expect("读 order_coupons");
+    assert_eq!(sort_no, 1, "order_coupons.sort_no 必须与报价一致（U67）");
+    assert_eq!(discount, 5200);
+
+    // ---------- U63（并发）：同键 5 次并发提交只生成一单 ----------
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 1}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "并发用例报价失败：{quote}");
+    let quote_concurrent = quote["quote_id"].as_i64().expect("quote_id");
+    let concurrent_body = json!({"quote_id": quote_concurrent, "payment_method": "cod"});
+    let concurrent_key = format!("m3-u63-{run}");
+    let mut handles = Vec::new();
+    for _ in 0..5 {
+        let router = router.clone();
+        let token = token.clone();
+        let body = concurrent_body.clone();
+        let key = concurrent_key.clone();
+        handles.push(tokio::spawn(async move {
+            call_with_idem(&router, "/api/v1/orders", &token, None, &key, Some(body)).await
+        }));
+    }
+    let mut order_nos = Vec::new();
+    for handle in handles {
+        let (status, _, body) = handle.await.expect("并发任务");
+        assert!(
+            matches!(status, StatusCode::CREATED | StatusCode::OK),
+            "并发提交必须都成功或重放：{status} {body}"
+        );
+        order_nos.push(body["order_no"].as_str().expect("order_no").to_owned());
+    }
+    order_nos.sort();
+    order_nos.dedup();
+    assert_eq!(order_nos.len(), 1, "同键并发只允许一个订单号（U63）");
+    let concurrent_orders: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+            .bind(quote_concurrent)
+            .fetch_one(&pool)
+            .await
+            .expect("读订单数");
+    assert_eq!(concurrent_orders, 1, "并发只生成一单（U63）");
+
+    // ---------- U51：改价后旧报价提交 → 409 QUOTE_CHANGED ----------
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [{"sku_unit_id": bottle_unit, "qty": 6}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "改价前报价失败：{quote}");
+    let quote_changed = quote["quote_id"].as_i64().expect("quote_id");
+    let old_version = quote["quote_version"]
+        .as_str()
+        .expect("quote_version")
+        .to_owned();
+
+    let (status, _, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/customers/{customer_id}/prices"),
+        Some(&admin),
+        None,
+        Some(json!({"sku_unit_id": bottle_unit, "amount_cent": 600, "coupon_allowed": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "改专属价失败：{body}");
+
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-u51-{run}"),
+        Some(json!({
+            "quote_id": quote_changed,
+            "payment_method": "cod",
+            "quote_version": old_version
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "改价后应 409：{body}");
+    assert_eq!(body["code"].as_str(), Some("QUOTE_CHANGED"));
+    assert_eq!(body["current_status"].as_str(), Some("changed"));
+    assert!(
+        body["allowed_actions"]
+            .as_array()
+            .expect("allowed_actions")
+            .iter()
+            .any(|action| action.as_str() == Some("requote")),
+        "409 必须平铺 allowed_actions：{body}"
+    );
+    let changed_orders: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+        .bind(quote_changed)
+        .fetch_one(&pool)
+        .await
+        .expect("读订单数");
+    assert_eq!(changed_orders, 0, "QUOTE_CHANGED 不得生成订单");
+
+    // ---------- U52：报价过期 → 409 QUOTE_EXPIRED ----------
+    let (status, _, quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&token),
+        None,
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": address_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 1}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "过期用例报价失败：{quote}");
+    let quote_expired = quote["quote_id"].as_i64().expect("quote_id");
+    sqlx::query("UPDATE quotes SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(quote_expired)
+        .execute(&pool)
+        .await
+        .expect("把报价改成已过期");
+
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        None,
+        &format!("m3-u52-{run}"),
+        Some(json!({"quote_id": quote_expired, "payment_method": "cod"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "过期报价应 409：{body}");
+    assert_eq!(body["code"].as_str(), Some("QUOTE_EXPIRED"));
+    assert_eq!(body["current_status"].as_str(), Some("expired"));
+    let expired_orders: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+        .bind(quote_expired)
+        .fetch_one(&pool)
+        .await
+        .expect("读订单数");
+    assert_eq!(expired_orders, 0, "过期报价不得生成订单（U52）");
+
+    // 还原店铺开关，避免影响其它用例（默认 online 关闭）。
+    sqlx::query("UPDATE shop_settings SET online_pay_enabled = false WHERE id = 1")
+        .execute(&pool)
+        .await
+        .expect("还原在线支付开关");
 
     pool.close().await;
 }

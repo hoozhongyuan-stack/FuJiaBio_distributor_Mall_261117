@@ -1,0 +1,434 @@
+//! marketing 模块：券（配置、领取、我的券、占用/释放/核销、多券抵扣）（M2-05/05A/05B）。
+//!
+//! 金额与顺序的计算全部在 `b2b_core::coupon` 的纯函数里（可被 M4 退款直接复用）；
+//! 本模块只负责把库里的券事实翻译成候选券、做等级/范围交集，然后调用纯函数。
+//!
+//! 锁定顺序（AGENTS.md R3）：券实例一律按 `coupon_instance_id` **升序**加锁；
+//! 抵扣顺序（面额/到期/创建）只决定 `sort_no` 与回退顺序，不改变加锁顺序。
+
+use std::sync::Arc;
+
+use b2b_core::coupon::{
+    AppliedCoupon, CouponCandidate, CouponLine, DiscountPlan, OrderCouponRow, RejectedCoupon,
+    plan_coupon_refund, plan_discount,
+};
+use b2b_core::{AppError, BoxFuture, CustomerId, FieldError, OrderId, TransactionHandle};
+use chrono::{DateTime, Utc};
+
+/// 我的一张券（含不可用原因）。
+#[derive(Debug, Clone)]
+pub struct MyCouponView {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub face_cent: i64,
+    pub threshold_cent: i64,
+    pub status: String,
+    pub source: String,
+    pub expires_at: DateTime<Utc>,
+    pub unavailable_reason: Option<String>,
+}
+
+/// 领券结果。
+#[derive(Debug, Clone)]
+pub struct ClaimedCoupon {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// 报价/下单时参与计算的券事实（由仓库一次读出，避免 N+1）。
+#[derive(Debug, Clone)]
+pub struct CouponFacts {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub name: String,
+    pub face_cent: i64,
+    pub threshold_cent: i64,
+    /// 实例状态（available/occupied/used/void/expired）。
+    pub instance_status: String,
+    /// 活动状态（draft/active/paused/ended）。
+    pub coupon_status: String,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub claimed_at: DateTime<Utc>,
+    /// 适用等级；空表示不适用（C12 交集的第一半）。
+    pub level_ids: Vec<i64>,
+    pub scope_sku_ids: Vec<i64>,
+    pub scope_category_ids: Vec<i64>,
+}
+
+impl CouponFacts {
+    /// 该券能否覆盖这条明细（分类或 SKU 命中，且行允许用券）。
+    fn covers(&self, line: &CouponableLine) -> bool {
+        if !line.coupon_allowed || line.amount_cent <= 0 {
+            return false;
+        }
+        if self.scope_sku_ids.is_empty() && self.scope_category_ids.is_empty() {
+            // 范围为空视为全场可用（后台表单要求必填，历史数据兜底不误伤）。
+            return true;
+        }
+        self.scope_sku_ids.contains(&line.sku_id)
+            || line
+                .category_id
+                .is_some_and(|category| self.scope_category_ids.contains(&category))
+    }
+}
+
+/// 一条待优惠明细（报价/下单共用）。
+#[derive(Debug, Clone)]
+pub struct CouponableLine {
+    pub sku_id: i64,
+    pub category_id: Option<i64>,
+    pub amount_cent: i64,
+    pub coupon_allowed: bool,
+}
+
+/// 多券计算上下文：客户等级 + 明细 + 现在。
+#[derive(Debug, Clone)]
+pub struct CouponQuoteContext {
+    pub level_id: Option<i64>,
+    pub now: DateTime<Utc>,
+    pub lines: Vec<CouponableLine>,
+}
+
+/// 已成功占用的券（占用结果，抵扣额由报价计划提供）。
+#[derive(Debug, Clone)]
+pub struct OccupiedCoupon {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub face_cent: i64,
+}
+
+/// 下单时要写入 `order_coupons` 的一行。
+#[derive(Debug, Clone)]
+pub struct OrderCouponDraft {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+}
+
+/// 券仓库端口（`coupons` / `coupon_instances` 的唯一写入口）。
+pub trait CouponRepository: Send + Sync + std::fmt::Debug {
+    fn list_customer_coupons<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<MyCouponView>, AppError>>;
+
+    /// 自领一张：锁 `coupons` 行 → 校验窗口/限领/余量 → 生成实例并扣减余量。
+    fn claim<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        coupon_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<ClaimedCoupon, AppError>>;
+
+    /// 读取参与计算的券事实（只读本人实例）。
+    fn load_facts<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<CouponFacts>, AppError>>;
+
+    /// 逐张占用（id 升序，条件更新）；任一张失败返回 422，由调用方回滚整单。
+    ///
+    /// `order_id` 为 `None` 表示订单尚未落库（提交订单阶段的锁序是券先于订单），
+    /// 占用只置 `status='occupied'`，落单后必须调用 [`CouponRepository::attach_order`] 回填。
+    fn occupy<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        order_id: Option<OrderId>,
+        coupon_instance_ids: &'a [i64],
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<OccupiedCoupon>, AppError>>;
+
+    /// 把已占用的券回填到刚生成的订单上（提交订单专用，与落单同事务）。
+    ///
+    /// 每行必须命中「`status='occupied'` 且尚未绑定订单」，否则返回 500——说明
+    /// 占用与回填之间被别的路径改走，账实已经不一致。
+    fn attach_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 释放该订单占用的券（取消/关单）：未过期回 `available`，过期置 `expired`。
+    fn release<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 核销该订单占用的券（在线支付成功 / COD 收款）。
+    fn consume<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+}
+
+/// marketing 门面。
+#[derive(Debug, Clone)]
+pub struct CouponFacade {
+    repo: Arc<dyn CouponRepository>,
+}
+
+impl CouponFacade {
+    #[must_use]
+    pub fn new(repo: Arc<dyn CouponRepository>) -> Self {
+        Self { repo }
+    }
+
+    pub async fn my_coupons(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<MyCouponView>, AppError> {
+        self.repo.list_customer_coupons(tx, customer_id, now).await
+    }
+
+    pub async fn claim(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        coupon_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<ClaimedCoupon, AppError> {
+        self.repo.claim(tx, customer_id, coupon_id, now).await
+    }
+
+    /// 多券抵扣与分摊（逐券独立校验 → 抵扣顺序 → 分摊到分）。
+    pub async fn plan_quote(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        coupon_instance_ids: &[i64],
+        context: &CouponQuoteContext,
+    ) -> Result<DiscountPlan, AppError> {
+        if coupon_instance_ids.is_empty() {
+            return Ok(plan_discount(&[], &core_lines(&context.lines)));
+        }
+
+        let facts = self
+            .repo
+            .load_facts(tx, customer_id, coupon_instance_ids)
+            .await?;
+        if facts.len() != coupon_instance_ids.len() {
+            return Err(AppError::CouponUnavailable(
+                "优惠券不存在或不属于当前客户".to_owned(),
+            ));
+        }
+
+        // 同一活动券每单限一张（D-01）：不静默取一张。
+        let mut seen = std::collections::BTreeSet::new();
+        for fact in &facts {
+            if !seen.insert(fact.coupon_id) {
+                return Err(AppError::CouponDuplicate {
+                    coupon_id: fact.coupon_id,
+                });
+            }
+        }
+
+        let core_lines = core_lines(&context.lines);
+        let mut candidates: Vec<CouponCandidate> = Vec::new();
+        let mut rejected: Vec<RejectedCoupon> = Vec::new();
+
+        for fact in &facts {
+            if let Some(reason) = unavailable_reason(fact, context) {
+                rejected.push(RejectedCoupon {
+                    coupon_instance_id: fact.coupon_instance_id,
+                    coupon_id: fact.coupon_id,
+                    name: fact.name.clone(),
+                    reason,
+                });
+                continue;
+            }
+            let eligible_lines = context
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| fact.covers(line))
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            candidates.push(CouponCandidate {
+                coupon_instance_id: fact.coupon_instance_id,
+                coupon_id: fact.coupon_id,
+                name: fact.name.clone(),
+                face_cent: fact.face_cent,
+                threshold_cent: fact.threshold_cent,
+                expires_at: fact.expires_at,
+                created_at: fact.claimed_at,
+                eligible_lines,
+            });
+        }
+
+        let mut plan = plan_discount(&candidates, &core_lines);
+        plan.rejected.extend(rejected);
+
+        // 明确勾选却一张都用不了：按 422 返回，不静默按无券计算。
+        if plan.coupons.is_empty() {
+            let reason = plan
+                .rejected
+                .first()
+                .map(|item| item.reason.clone())
+                .unwrap_or_else(|| "优惠券不可用".to_owned());
+            return Err(AppError::CouponUnavailable(reason));
+        }
+        Ok(plan)
+    }
+
+    pub async fn occupy(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        order_id: Option<OrderId>,
+        coupon_instance_ids: &[i64],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<OccupiedCoupon>, AppError> {
+        self.repo
+            .occupy(tx, customer_id, order_id, coupon_instance_ids, now)
+            .await
+    }
+
+    /// 落单后把占用的券回填到订单（与提交订单同事务）。
+    pub async fn attach_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        coupon_instance_ids: &[i64],
+    ) -> Result<(), AppError> {
+        self.repo
+            .attach_order(tx, order_id, coupon_instance_ids)
+            .await
+    }
+
+    pub async fn release(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> Result<u64, AppError> {
+        self.repo.release(tx, order_id, now).await
+    }
+
+    pub async fn consume(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> Result<u64, AppError> {
+        self.repo.consume(tx, order_id, now).await
+    }
+
+    /// 券回退计算（M2-05B，纯计算不写库；M4 退款复用）。
+    #[must_use]
+    pub fn plan_refund(
+        &self,
+        rows: &[OrderCouponRow],
+        payable_cent: i64,
+        refund_cent: i64,
+    ) -> Vec<b2b_core::CouponRefundPlan> {
+        plan_coupon_refund(rows, payable_cent, refund_cent)
+    }
+}
+
+fn core_lines(lines: &[CouponableLine]) -> Vec<CouponLine> {
+    lines
+        .iter()
+        .map(|line| CouponLine {
+            amount_cent: line.amount_cent,
+        })
+        .collect()
+}
+
+/// 逐券可用性：状态、有效期、活动状态、等级交集（明细交集在 `covers` 里）。
+fn unavailable_reason(fact: &CouponFacts, context: &CouponQuoteContext) -> Option<String> {
+    if fact.instance_status != "available" {
+        return Some(match fact.instance_status.as_str() {
+            "occupied" => "该券已被订单占用".to_owned(),
+            "used" => "该券已使用".to_owned(),
+            "expired" => "该券已过期".to_owned(),
+            _ => "该券不可用".to_owned(),
+        });
+    }
+    if fact.coupon_status != "active" {
+        return Some("券活动已暂停或结束".to_owned());
+    }
+    if fact.expires_at <= context.now
+        || fact.valid_to <= context.now
+        || fact.valid_from > context.now
+    {
+        return Some("该券不在有效期内".to_owned());
+    }
+    if fact.level_ids.is_empty() {
+        return Some("该券未配置适用等级".to_owned());
+    }
+    if let Some(level_id) = context.level_id {
+        if !fact.level_ids.contains(&level_id) {
+            return Some("等级不符".to_owned());
+        }
+    } else {
+        return Some("客户未设置等级".to_owned());
+    }
+    None
+}
+
+/// 把 `DiscountPlan` 转成 `order_coupons` 行与明细分摊（下单/报价共用）。
+#[must_use]
+pub fn order_coupon_drafts(plan: &DiscountPlan) -> Vec<OrderCouponDraft> {
+    plan.coupons
+        .iter()
+        .map(|coupon: &AppliedCoupon| OrderCouponDraft {
+            coupon_instance_id: coupon.coupon_instance_id,
+            coupon_id: coupon.coupon_id,
+            face_cent: coupon.face_cent,
+            discount_cent: coupon.discount_cent,
+            sort_no: coupon.sort_no,
+        })
+        .collect()
+}
+
+/// 券配置校验（后台新建/编辑用；M2 只做基础校验）。
+pub fn validate_coupon_config(
+    face_cent: i64,
+    threshold_cent: i64,
+    per_user_limit: i32,
+    total_qty: i32,
+    valid_from: DateTime<Utc>,
+    valid_to: DateTime<Utc>,
+) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if face_cent <= 0 {
+        errors.push(FieldError::new("face_cent", "面额必须大于零"));
+    }
+    if threshold_cent < 0 {
+        errors.push(FieldError::new("threshold_cent", "门槛不能为负"));
+    }
+    if per_user_limit <= 0 {
+        errors.push(FieldError::new("per_user_limit", "每人限领必须大于零"));
+    }
+    if total_qty < per_user_limit {
+        errors.push(FieldError::new("total_qty", "总量不能小于每人限领数"));
+    }
+    if valid_to <= valid_from {
+        errors.push(FieldError::new("valid_to", "有效期结束必须晚于开始"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}

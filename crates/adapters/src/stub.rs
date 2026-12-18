@@ -427,6 +427,17 @@ impl CustomerRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("customer::shop_min_order_cent")) })
     }
 
+    fn shop_pay_timeout_minutes<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::shop_pay_timeout_minutes",
+            ))
+        })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -877,6 +888,90 @@ impl QuoteRepository for StubRepositories {
         _quote_id: b2b_core::QuoteId,
     ) -> BoxFuture<'a, Result<Option<b2b_modules::QuoteView>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("quote::find_quote")) })
+    }
+
+    fn lock_quote<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _quote_id: b2b_core::QuoteId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::QuoteView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::lock_quote")) })
+    }
+
+    fn consume<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _quote_id: b2b_core::QuoteId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::consume")) })
+    }
+}
+
+impl b2b_modules::CouponRepository for StubRepositories {
+    fn list_customer_coupons<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::MyCouponView>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn claim<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _coupon_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::ClaimedCoupon, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::claim")) })
+    }
+
+    fn load_facts<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::CouponFacts>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn occupy<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _order_id: Option<OrderId>,
+        _coupon_instance_ids: &'a [i64],
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::OccupiedCoupon>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn attach_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn consume<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
     }
 }
 
