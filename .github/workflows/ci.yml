@@ -126,9 +126,16 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
 
+      # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
+      # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
+      - name: 适配器真库写路径（预留 / 券）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-adapters --test reservations_pg --test coupons_pg -- --nocapture
+
       - name: 安装 sqlx-cli
         run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features postgres,rustls --locked
-
       - name: .sqlx 漂移检查
         run: cargo sqlx prepare --check --workspace -- --all-targets
 

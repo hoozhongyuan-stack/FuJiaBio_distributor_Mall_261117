@@ -190,7 +190,7 @@ impl ReservationRepository for PgReservations {
                     )));
                 }
 
-                sqlx::query(
+                let closed = sqlx::query(
                     r#"
                     UPDATE reservations
                        SET status = 'released', closed_at = now()
@@ -201,6 +201,12 @@ impl ReservationRepository for PgReservations {
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
+                if closed.rows_affected() != 1 {
+                    // 同一行的状态在本次事务内被改走：说明有别的释放/消耗路径绕过了锁序。
+                    return Err(AppError::Internal(format!(
+                        "释放预留时状态已变更：reservation={reservation_id}"
+                    )));
+                }
 
                 sqlx::query(
                     r#"
