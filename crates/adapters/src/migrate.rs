@@ -36,7 +36,7 @@ use sqlx::{Postgres, Transaction};
 use crate::pg::{PgAdapter, map_sqlx_error};
 
 /// 期望的 schema 版本（readiness 用它判断是否迁移到位）。新增迁移时同步 +1。
-pub const EXPECTED_SCHEMA_VERSION: i64 = 4;
+pub const EXPECTED_SCHEMA_VERSION: i64 = 6;
 
 /// 迁移角色名。`SET ROLE` 不能参数化，SQL 里按此字面量拼接/书写。
 const MIGRATION_ROLE: &str = "b2b_migrator";
