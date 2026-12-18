@@ -174,10 +174,124 @@ if (pathsStart >= 0) {
   }
 }
 
+// ---------- 3c. M3 履约底座：五个错误码 + 缺口端点 + 结构字段 ----------
+const M3_ERROR_CODES = [
+  'COURIER_UNAVAILABLE',
+  'TRANSFER_NOT_ALLOWED',
+  'SIGN_QTY_MISMATCH',
+  'RECOVERY_PRODUCT_DISABLED',
+  'NOTE_VERSION_VOID',
+]
+
+/** 取某个 components 子段里定义的键（4 空格缩进）。 */
+const componentNames = (section) => {
+  const at = raw.indexOf(`\n  ${section}:\n`)
+  if (at < 0) return new Set()
+  const rest = raw.slice(at + `\n  ${section}:\n`.length)
+  const end = rest.search(/\n[A-Za-z]/)
+  const block = end < 0 ? rest : rest.slice(0, end)
+  return new Set([...block.matchAll(/^ {4}([A-Za-z0-9_]+):\s*$/gm)].map((m) => m[1]))
+}
+
+/** 取某个 schema 的属性名（8 空格缩进，只看该 schema 段内）。 */
+const schemaProperties = (name) => {
+  const at = raw.indexOf(`\n    ${name}:\n`)
+  if (at < 0) return new Set()
+  const rest = raw.slice(at + `\n    ${name}:\n`.length)
+  const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+  const block = next < 0 ? rest : rest.slice(0, next)
+  return new Set([...block.matchAll(/^ {8}([A-Za-z0-9_]+):/gm)].map((m) => m[1]))
+}
+
+{
+  const codeIndex = errorBlock.search(/^ {8}code:/m)
+  if (codeIndex >= 0) {
+    const afterEnum = errorBlock.slice(codeIndex)
+    const codes = [...afterEnum.matchAll(/^\s*-\s*([A-Z][A-Z0-9_]*)\s*$/gm)].map((m) => m[1])
+    for (const code of M3_ERROR_CODES) {
+      check(codes.includes(code), `Error.code 枚举缺少 M3 错误码 ${code}`)
+    }
+  }
+}
+
+// 15 项契约缺口的落点（R10：先改契约再写实现）
+const M3_PATHS = [
+  '/orders/{order_no}/delivery-note',
+  '/delivery-notes/{note_no}',
+  '/delivery-notes/{note_no}/reissue',
+  '/print-jobs/batch',
+  '/admin/print-jobs',
+  '/admin/print-settings',
+  '/admin/print-settings/test',
+  '/admin/delivery-tasks',
+  '/delivery-tasks/{task_no}/sign-preview',
+  '/delivery-tasks/{task_no}/reject',
+  '/admin/couriers',
+  '/admin/couriers/{courier_id}/status',
+  '/couriers/me/delivery-fees',
+  '/admin/recovery-products',
+  '/admin/recovery-products/{product_id}/status',
+  '/admin/cash-collections',
+  '/admin/paper-receipts',
+  '/paper-receipts/{note_no}',
+]
+for (const path of M3_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M3 端点 ${path}（R10 契约先行）`)
+}
+
+// 送货单创建语义：GET 只读之外必须有 POST 建单（缺口 #1）
+check(
+  /\/orders\/\{order_no\}\/delivery-note:\n(?:.*\n)*?    post:\n/.test(raw),
+  '缺口 #1：/orders/{order_no}/delivery-note 必须有 POST 建单（幂等）',
+)
+
+// PrintView 缺口 #14 的四个字段必须存在
+for (const field of ['copies', 'page_total', 'lines_per_page', 'outbound_no']) {
+  check(
+    schemaProperties('PrintView').has(field),
+    `PrintView 缺少 M3 字段 ${field}（缺口 #14）`,
+  )
+}
+
+// DeliveryTask 已否决 handover_note（复用订单内部备注）
+check(
+  !schemaProperties('DeliveryTask').has('handover_note'),
+  'DeliveryTask 不得再有 handover_note（LEO 2026-12-18 已否决）',
+)
+
+// 回单聚合口径：PaperReceiptSummary 必须是按送货单聚合的字段
+for (const field of ['expected_pages', 'finance_received_pages', 'returned_received_pages', 'missing']) {
+  check(
+    schemaProperties('PaperReceiptSummary').has(field),
+    `PaperReceiptSummary 缺少聚合字段 ${field}（缺口 #11）`,
+  )
+}
+
+// 409 的 allowed_actions 取值集合必须在契约里写明（前端只渲染，不推断）
+check(
+  /^ {8}allowed_actions:\n(?: {10}.*\n)+/m.test(errorBlock) &&
+    /取值集合/.test(errorBlock.slice(errorBlock.search(/^ {8}allowed_actions:/m))),
+  'Error.allowed_actions 必须写明取值集合（M3 起为闭集）',
+)
+
+// $ref 必须可解析：悬空引用会让两端代码生成/联调同时失败
+{
+  const sections = ['schemas', 'responses', 'parameters', 'securitySchemes']
+  const available = Object.fromEntries(sections.map((name) => [name, componentNames(name)]))
+  const refs = [...raw.matchAll(/\$ref: '#\/components\/(\w+)\/([A-Za-z0-9_]+)'/g)]
+  check(refs.length > 0, '未发现任何 $ref')
+  for (const [, section, name] of refs) {
+    check(
+      Boolean(available[section]) && available[section].has(name),
+      `$ref 悬空：components.${section}.${name}`,
+    )
+  }
+}
+
 if (failures.length > 0) {
   console.error('契约校验失败：')
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、18 个缺口端点、PrintView 四字段与回单聚合口径齐全，$ref 无悬空')

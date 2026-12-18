@@ -250,6 +250,13 @@ pub const PERMISSION_CODES: &[&str] = &[
     // M2：优惠券配置（后台营销）独立授权项，避免与订单/客户权限混用。
     "marketing.view",
     "marketing.edit",
+    // M3：履约四轴各自独立授权项（方案 §7.2 / D-M3-05）。
+    // 「确认出库」不得并进 `order.edit`：扣库存与改单据必须职责分离。
+    "outbound.confirm",   // 确认出库、退货入库验收（仓库维度）
+    "print.execute",      // 打印视图、建任务、确认出纸、批量、打印设置
+    "delivery.manage",    // 派单、发布/撤销抢单、强制转单、配送员档案、任务列表
+    "collection.confirm", // 代收交款确认与列表（财务四维）
+    "receipt.confirm",    // 纸质回单登记与核对（财务四维）
 ];
 
 /// 权限组（角色）。
@@ -1199,5 +1206,15 @@ mod tests {
         }
         assert!(PERMISSION_CODES.contains(&"export.execute"));
         assert!(PERMISSION_CODES.contains(&"cost.view"));
+        // M3 五个履约授权项（方案 §7.2 / D-M3-05）：四轴独立，出库不得并入 order.edit。
+        for code in [
+            "outbound.confirm",
+            "print.execute",
+            "delivery.manage",
+            "collection.confirm",
+            "receipt.confirm",
+        ] {
+            assert!(PERMISSION_CODES.contains(&code), "缺少 M3 授权项：{code}");
+        }
     }
 }

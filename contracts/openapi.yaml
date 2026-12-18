@@ -1057,6 +1057,640 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+    post:
+      tags: [fulfillment]
+      summary: 创建送货单（缺口 #1：首次打印建单，幂等）
+      description: |
+        缺省只为 `pending_print` 订单建单并生成 `SH` 单号与第 1 版（`active`）；
+        已存在有效版本时直接返回该版本，不重复建单也不升版次。
+        建单不触发出库、扣库存、收款或签收（§8.3.1）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/OrderNo'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已存在有效版本（幂等重放或重复建单）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '201':
+          description: 新建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /delivery-notes/{note_no}:
+    get:
+      tags: [fulfillment]
+      summary: 送货单版本历史（缺口 #2）
+      description: |
+        返回全部版次（版次、状态、页数、作废原因、打印次数）；打印视图只返回当前 `active` 版。
+        已作废版本仍可查，供 C16「旧版可追溯」验收。
+      security:
+        - pcSession: []
+      parameters:
+        - name: note_no
+          in: path
+          required: true
+          schema: { type: string, example: SH202612150001 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /delivery-notes/{note_no}/reissue:
+    post:
+      tags: [fulfillment]
+      summary: 作废旧版并升版次（缺口 #3）
+      description: |
+        旧版置 `void` 并写 `void_reason`，同时生成下一版次并置 `active`；
+        同一送货单任一时刻只有一版 `active`。换仓端点不在 M3，但 M4 复用本能力。
+        已打印过的旧版不回收，仍可打印追溯。
+      security:
+        - pcSession: []
+      parameters:
+        - name: note_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 200 }
+                changes:
+                  type: array
+                  description: 触发重建的字段名，如 receiver_address / warehouse_id
+                  items: { type: string }
+      responses:
+        '201':
+          description: 已升版次
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '409':
+          description: 版本已作废（`NOTE_VERSION_VOID`，顶层 `current_status='void'`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /print-jobs/batch:
+    post:
+      tags: [fulfillment]
+      summary: 批量打印（缺口 #4）
+      description: |
+        服务端只生成打印任务与视图数据，**不产生物理出纸**；10 单 ≤3s（C27 / D-M3-12），
+        物理出纸由前端逐单调起浏览器打印窗口。已验证出纸的订单默认跳过（`skip_printed=true`）。
+        单项失败不影响其他项，逐单返回 `job_id` / `skipped` / `error`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_nos]
+              properties:
+                order_nos:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { type: string }
+                skip_printed: { type: boolean, default: true }
+      responses:
+        '200':
+          description: 逐单结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintJobBatchResult'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/print-jobs:
+    get:
+      tags: [fulfillment]
+      summary: 打印队列（缺口 #5：打印轴独立清单）
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, printed, failed, void] }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: is_reprint
+          in: query
+          schema: { type: boolean }
+        - $ref: '#/components/parameters/PageNo'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PrintJob'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/print-settings:
+    get:
+      tags: [fulfillment]
+      summary: 打印设置（缺口 #12）
+      security:
+        - pcSession: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintSettings'
+    put:
+      tags: [fulfillment]
+      summary: 保存打印设置（下一次打印生效，不影响已打印版本）
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrintSettings'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintSettings'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/print-settings/test:
+    post:
+      tags: [fulfillment]
+      summary: 生成版式校准样张（不绑定订单）
+      description: |
+        只返回一份样张视图与校准记录，不创建 `delivery_notes` / `print_jobs` 行，
+        因此不推进任何订单状态。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 样张
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintView'
+
+  /admin/delivery-tasks:
+    get:
+      tags: [delivery]
+      summary: 后台配送任务列表（缺口 #6）
+      description: 后台维度视图；大厅 / 我的配送仍走 `GET /delivery-tasks?scope=`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
+        - name: courier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: delivery_area_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: cod_only
+          in: query
+          schema: { type: boolean }
+        - name: abnormal_only
+          in: query
+          schema: { type: boolean }
+        - $ref: '#/components/parameters/PageNo'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeliveryTask'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /delivery-tasks/{task_no}/sign-preview:
+    get:
+      tags: [delivery]
+      summary: 签收试算（缺口 #7）
+      description: |
+        与正式签收**共用同一计提函数**（§1.5 第 5 条），不得两份算法；
+        只读，不落任何单据。
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignPreview'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /delivery-tasks/{task_no}/reject:
+    post:
+      tags: [delivery]
+      summary: 拒收 / 无法送达登记（缺口 #13）
+      description: |
+        `action=retry` 时任务回到 `pending_delivery`（D10/O16），必填原因、不新建任务、不计费；
+        `action=return` 时生成 `source='delivery_rejected'` 的退货入库单，
+        仓库验收回补后订单置 `closed`，配送费为 0。已签收或已代收不得拒收。
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, action]
+              properties:
+                reason: { type: string, maxLength: 200 }
+                action: { type: string, enum: [retry, return] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task:
+                    $ref: '#/components/schemas/DeliveryTask'
+                  return_inbound_no:
+                    type: [string, 'null']
+                    description: '`action=return` 时的退货入库单号；`retry` 为 null'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/couriers:
+    get:
+      tags: [delivery]
+      summary: 配送员档案列表（缺口 #8）
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, disabled] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Courier'
+    post:
+      tags: [delivery]
+      summary: 新增配送员档案
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone]
+              properties:
+                name: { type: string }
+                phone: { type: string }
+                identity_id:
+                  type: [integer, 'null']
+                  format: int64
+                  description: 绑定的 `courier` 身份；为空时先建身份再绑
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Courier'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/couriers/{courier_id}/status:
+    put:
+      tags: [delivery]
+      summary: 启停配送员（缺口 #8）
+      description: 停用只拦新派单与进厅，不影响其在途任务；仍有在途任务时返回 409。
+      security:
+        - pcSession: []
+      parameters:
+        - name: courier_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Courier'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /couriers/me/delivery-fees:
+    get:
+      tags: [delivery]
+      summary: 我的配送费（月汇总 + 逐单）
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, example: '2026-12' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  month: { type: string }
+                  total_cent: { type: integer, format: int64 }
+                  settled_cent: { type: integer, format: int64 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        task_no: { type: string }
+                        order_no: { type: string }
+                        signed_at: { type: [string, 'null'], format: date-time }
+                        delivery_fee_cent: { type: integer, format: int64 }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/recovery-products:
+    get:
+      tags: [delivery]
+      summary: 回收商品列表（缺口 #9）
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: ['on', 'off'] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RecoveryProduct'
+    post:
+      tags: [delivery]
+      summary: 新增回收商品
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, unit_name, unit_price_cent]
+              properties:
+                name: { type: string }
+                unit_name: { type: string }
+                unit_price_cent: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryProduct'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/recovery-products/{product_id}/status:
+    put:
+      tags: [delivery]
+      summary: 启停回收商品（停用后签收不得再选）
+      security:
+        - pcSession: []
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: ['on', 'off'] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryProduct'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /admin/cash-collections:
+    get:
+      tags: [finance]
+      summary: 代收交款列表（缺口 #10）
+      security:
+        - pcSession: []
+      parameters:
+        - name: courier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, partial, cleared] }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - $ref: '#/components/parameters/PageNo'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CashCollectionSummary'
+                  outstanding_total_cent:
+                    type: integer
+                    format: int64
+                    description: 当前筛选条件内的待上交合计
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/paper-receipts:
+    get:
+      tags: [finance]
+      summary: 纸质回单聚合列表（缺口 #11）
+      description: |
+        **按送货单聚合**一行：应交页数（active 版本页数 × 2 联）、两联实收页数、
+        缺联清单、代收与已交、差异。缺联与欠款可分别定位（U17 / Q13）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, partial, received, missing] }
+        - name: courier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: note_no
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/PageNo'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaperReceiptSummary'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /paper-receipts/{note_no}:
+    get:
+      tags: [finance]
+      summary: 某送货单的回单明细（缺口 #11，按页）
+      security:
+        - pcSession: []
+      parameters:
+        - name: note_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  summary:
+                    $ref: '#/components/schemas/PaperReceiptSummary'
+                  pages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaperReceiptPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /delivery-notes/{note_no}/print-jobs:
     post:
@@ -1424,7 +2058,11 @@ paths:
   /paper-receipts:
     get:
       tags: [finance]
-      summary: 纸质回单列表（缺联/欠款可分别定位）
+      summary: 纸质回单列表（M3 起按送货单聚合，缺口 #11）
+      description: |
+        M2 及以前按**页**返回；M3 起改为**按送货单聚合**一行
+        （应交页数、两联实收、缺联、代收与已交、差异），逐页明细走
+        `GET /paper-receipts/{note_no}`，后台入口为 `GET /admin/paper-receipts`。
       security:
         - pcSession: []
       parameters:
@@ -1445,6 +2083,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/PaperReceiptSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /paper-receipts/{receipt_id}/receive:
     post:
@@ -2978,6 +3618,16 @@ components:
       in: path
       required: true
       schema: { type: string }
+    PageNo:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
 
   responses:
     Unauthorized:
@@ -3052,6 +3702,11 @@ components:
             - CANCELLATION_NOT_ALLOWED
             - RETURN_QTY_EXCEEDS
             - COUPON_BATCH_WITHDRAWN
+            - COURIER_UNAVAILABLE
+            - TRANSFER_NOT_ALLOWED
+            - SIGN_QTY_MISMATCH
+            - RECOVERY_PRODUCT_DISABLED
+            - NOTE_VERSION_VOID
             - RATE_LIMITED
             - INTERNAL
         message:
@@ -3066,11 +3721,16 @@ components:
           type: [string, 'null']
           description: |
             409 类错误返回（`STATE_CONFLICT`、`QUOTE_EXPIRED`、`QUOTE_CHANGED`、
-            `CANCELLATION_NOT_ALLOWED`），平铺顶层，不放 `details`
+            `CANCELLATION_NOT_ALLOWED`、`PRINT_JOB_INFLIGHT`、`TRANSFER_NOT_ALLOWED`、
+            `NOTE_VERSION_VOID`），平铺顶层，不放 `details`
         allowed_actions:
           type: array
           items: { type: string }
-          description: 409 类错误返回，前端直接渲染，不由前端推断
+          description: |
+            409 类错误返回，前端直接渲染，不由前端推断。取值集合（M3 补齐后为闭集）：
+            `pay`、`cancel`、`requote`、`submit`、`print`、`outbound`、
+            `reissue`、`republish`、`assign`、`grab`、`start`、`sign`、
+            `reject`、`transfer`、`receive`、`collect`。新增取值必须先改本处再实现。
         details:
           type: array
           description: 422 类错误的字段明细；409 不使用该字段
@@ -3437,6 +4097,37 @@ components:
               event: { type: string }
               operator: { type: [string, 'null'] }
               result: { type: string }
+        delivery:
+          type: object
+          description: 履约只读派生段（缺口 #15）；无配送任务时为 null
+          nullable: true
+          properties:
+            task_no: { type: string }
+            task_status:
+              type: string
+              enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
+            courier_name: { type: [string, 'null'] }
+            courier_phone: { type: [string, 'null'] }
+            signed_at: { type: [string, 'null'], format: date-time }
+        documents:
+          type: object
+          description: 打印 / 回单 / 代收三轴的只读摘要（缺口 #15）；三轴独立，不回写订单主状态
+          properties:
+            note_no: { type: [string, 'null'] }
+            version_no: { type: [integer, 'null'] }
+            print_status:
+              type: [string, 'null']
+              enum: [pending, printed, failed, void, null]
+            receipt_status:
+              type: [string, 'null']
+              enum: [pending, partial, received, missing, null]
+            collection_status:
+              type: [string, 'null']
+              enum: [pending, partial, cleared, null]
+        after_sale_deadline_at:
+          type: [string, 'null']
+          format: date-time
+          description: 签收时间 + 售后天数；未签收为 null（售后单本体属 M4）
         version: { type: integer, format: int64 }
 
     Cancellation:
@@ -3634,9 +4325,28 @@ components:
       properties:
         note_no: { type: string }
         order_no: { type: string }
+        outbound_no:
+          type: [string, 'null']
+          description: 关联的销售出库单；未出库为 null（缺口 #14）
         version_no: { type: integer }
+        copies:
+          type: array
+          description: 联次清单（财务联 / 回单联 / 客户联）；内容相同，页眉标注联次
+          items:
+            type: object
+            properties:
+              copy_kind: { type: string, enum: [finance, returned, customer] }
+              label: { type: string }
         page_no: { type: integer }
-        page_total: { type: integer }
+        page_total:
+          type: integer
+          description: 每联页数（= 本版 `page_total`）；续页固定「续页，不单独收款」
+        lines_per_page:
+          type: integer
+          description: 单页明细行数（取自打印设置，缺口 #14）
+        printed:
+          type: boolean
+          description: 本版是否已有「已确认出纸」的打印任务（缺口 #14）
         shop_name: { type: string }
         shop_phone: { type: string }
         warehouse_name: { type: string }
@@ -3675,11 +4385,148 @@ components:
       properties:
         job_id: { type: integer, format: int64 }
         note_no: { type: string }
+        order_no: { type: string }
+        note_version_id: { type: integer, format: int64 }
         status: { type: string, enum: [pending, printed, failed, void] }
         pages: { type: integer }
         attempt_no: { type: integer }
         is_reprint: { type: boolean }
+        reprint_reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
         printed_at: { type: [string, 'null'], format: date-time }
+
+    DeliveryNote:
+      type: object
+      description: 送货单与版次历史（缺口 #1/#2/#3）；任一时刻只有一版 `active`
+      properties:
+        note_no: { type: string, example: SH202612150001 }
+        order_no: { type: string }
+        outbound_no: { type: [string, 'null'] }
+        status: { type: string, enum: [active, void] }
+        current_version_no:
+          type: [integer, 'null']
+          description: 当前 `active` 版次；全部作废时为 null
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveryNoteVersion'
+
+    DeliveryNoteVersion:
+      type: object
+      properties:
+        version_no: { type: integer }
+        status: { type: string, enum: [draft, active, void] }
+        page_total:
+          type: integer
+          description: 每联页数；回单应交页数 = 本列 × 2 联
+        print_count:
+          type: integer
+          description: 该版已确认出纸的打印任务数（补打不计入版次）
+        void_reason:
+          type: [string, 'null']
+          description: 作废原因；作废原因**只**记在版本表，`PrintJob` 不重复承载
+        created_at: { type: string, format: date-time }
+
+    PrintJobBatchResult:
+      type: object
+      description: 批量打印逐单结果（缺口 #4）；单项失败不影响其他项
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              order_no: { type: string }
+              note_no: { type: [string, 'null'] }
+              job_id: { type: [integer, 'null'], format: int64 }
+              skipped:
+                type: boolean
+                description: 已验证出纸或已存在进行中任务而跳过
+              error:
+                type: [string, 'null']
+                description: 单项失败的错误码；成功为 null
+
+    PrintSettings:
+      type: object
+      description: 打印设置（缺口 #12），保存后只影响下一次打印，不改已打印版本
+      properties:
+        lines_per_page:
+          type: integer
+          minimum: 1
+          maximum: 40
+          description: 单页明细行数上限，超出分页并在续页标注「不单独收款」
+        margin_mm:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: 页边距（毫米），用于版式校准
+        footer_note:
+          type: string
+          description: 页脚说明，空串表示不打印
+        paper_size:
+          type: string
+          const: A4
+          description: 只读，当前只支持 A4
+
+    Courier:
+      type: object
+      properties:
+        courier_id: { type: integer, format: int64 }
+        name: { type: string }
+        phone: { type: string }
+        identity_id: { type: [integer, 'null'], format: int64 }
+        status: { type: string, enum: [active, disabled] }
+        active_task_count:
+          type: integer
+          description: 在途任务数；停用前用于判断是否需要先转单
+
+    RecoveryProduct:
+      type: object
+      properties:
+        recovery_product_id: { type: integer, format: int64 }
+        name: { type: string }
+        unit_name: { type: string }
+        unit_price_cent: { type: integer, format: int64 }
+        status: { type: string, enum: ['on', 'off'] }
+
+    CashCollectionSummary:
+      type: object
+      description: 代收交款行（缺口 #10）；部分上交按金额累加
+      properties:
+        task_no: { type: string }
+        order_no: { type: string }
+        courier_name: { type: string }
+        signed_at: { type: [string, 'null'], format: date-time }
+        receivable_cent: { type: integer, format: int64 }
+        confirmed_cent: { type: integer, format: int64 }
+        outstanding_cent: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, partial, cleared] }
+
+    SignPreview:
+      type: object
+      description: 签收试算（缺口 #7）；与正式签收共用同一计提函数，只读不落单
+      properties:
+        task_no: { type: string }
+        order_no: { type: string }
+        receivable_cent:
+          type: integer
+          format: int64
+          description: 本次应收（在线已付与零元订单为 0）
+        recovery_candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecoveryProduct'
+        billable_qty:
+          type: array
+          items:
+            type: object
+            properties:
+              order_item_id: { type: integer, format: int64 }
+              qty: { type: integer, format: int64 }
+        delivery_fee_cent:
+          type: integer
+          format: int64
+          description: 按实收数量计提的配送费总额（C18）
 
     DeliveryTask:
       type: object
@@ -3705,7 +4552,11 @@ components:
         receivable_cent: { type: integer, format: int64 }
         estimated_delivery_fee_cent: { type: integer, format: int64 }
         courier_id: { type: [integer, 'null'], format: int64 }
-        handover_note: { type: [string, 'null'] }
+        courier_name: { type: [string, 'null'] }
+        courier_phone: { type: [string, 'null'] }
+        abnormal_reason:
+          type: [string, 'null']
+          description: 最近一次异常/拒收登记原因
         version: { type: integer, format: int64 }
 
     TransferRequest:
@@ -3769,6 +4620,11 @@ components:
             properties:
               order_item_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
+        shortage_inbound_no:
+          type: [string, 'null']
+          description: |
+            部分签收少货时自动生成的 `source='delivery_shortage'` 退货入库单号（Q12）；
+            无少货为 null。该单只补库存，不回冲配送费、不改订单状态。
 
     CashCollection:
       type: object
@@ -3780,18 +4636,56 @@ components:
 
     PaperReceiptSummary:
       type: object
+      description: |
+        按送货单聚合的回单行（缺口 #11 / Q13）：应交页数只按**当前 active 版本**计算
+        （= 每联页数 × 2）；版本作废的旧行不计入应交，已收到的保留可查。
       properties:
         note_no: { type: string }
         order_no: { type: string }
+        courier_name: { type: [string, 'null'] }
+        signed_at: { type: [string, 'null'], format: date-time }
+        expected_pages:
+          type: integer
+          description: 每联应交页数（active 版本 page_total）；无有效版本时为 0
+        finance_received_pages: { type: integer }
+        returned_received_pages: { type: integer }
+        missing:
+          type: array
+          description: 缺联清单（联次 + 页码）
+          items:
+            type: object
+            properties:
+              copy_kind: { type: string, enum: [finance, returned, customer] }
+              page_no: { type: integer }
+        receivable_cent:
+          type: integer
+          format: int64
+          description: 代收应收
+        confirmed_cent:
+          type: integer
+          format: int64
+          description: 已交回款
+        diff_cent:
+          type: integer
+          format: int64
+          description: 差异 = 应收 − 已交（欠款为正）
+        status: { type: string, enum: [pending, partial, received, missing] }
+
+    PaperReceiptPage:
+      type: object
+      description: 回单逐页行（`GET /paper-receipts/{note_no}` 明细）
+      properties:
+        receipt_id: { type: integer, format: int64 }
+        note_version_id:
+          type: [integer, 'null']
+          format: int64
+          description: 版本未知（M3 前的旧行）为 null，核对页需显式标注
         copy_kind: { type: string, enum: [finance, returned, customer] }
         page_no: { type: integer }
         status: { type: string, enum: [pending, received, missing] }
-        receivable_cent: { type: integer, format: int64 }
-        confirmed_cent: { type: integer, format: int64 }
-        missing_copies:
-          type: array
-          items: { type: string }
-          description: 缺联清单；客户联不计应交（§8.3.3）
+        received_at: { type: [string, 'null'], format: date-time }
+        archived_location: { type: [string, 'null'] }
+        remark: { type: [string, 'null'] }
 
     # ---- M1：客户与定价 ----
     CustomerProfile:

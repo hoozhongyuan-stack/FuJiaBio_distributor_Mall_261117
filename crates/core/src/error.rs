@@ -118,6 +118,37 @@ pub enum AppError {
         allowed_actions: Vec<String>,
     },
 
+    /// 配送员不可用（422）：不存在、已停用，或绑定身份已停用（M3 §4.4）。
+    #[error("配送员不可用：{courier_id}")]
+    CourierUnavailable { courier_id: i64 },
+
+    /// 当前状态不允许转单（409）：已代收、已签收、已有待确认申请，
+    /// 或强制转单超出「已分配且未开始配送」（M3 §4.4）。
+    #[error("当前状态不允许转单：{current_status}")]
+    TransferNotAllowed {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 签收数量或代收金额与订单不一致（422）：`details[]` 逐行给字段与原因。
+    #[error("签收数量或收款金额与订单不一致")]
+    SignQtyMismatch { details: Vec<FieldError> },
+
+    /// 回收商品已停用（422）：停用后不得继续用于签收抵扣（M3 §4.4）。
+    #[error("回收商品已停用：{recovery_product_id}")]
+    RecoveryProductDisabled {
+        /// 在请求 `recovery_items[]` 中的下标，用于定位明细行。
+        index: usize,
+        recovery_product_id: i64,
+    },
+
+    /// 送货单版本已作废（409）：打印任务或打印视图绑定的是 `void` 版本（M3 §4.4）。
+    #[error("送货单版本已作废，请重新生成版本")]
+    NoteVersionVoid {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -141,13 +172,18 @@ impl AppError {
             | Self::CouponUnavailable(_)
             | Self::CouponDuplicate { .. }
             | Self::PaymentAmountMismatch { .. }
-            | Self::PaymentChannelDisabled { .. } => 422,
+            | Self::PaymentChannelDisabled { .. }
+            | Self::CourierUnavailable { .. }
+            | Self::SignQtyMismatch { .. }
+            | Self::RecoveryProductDisabled { .. } => 422,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
             | Self::LastAdmin
             | Self::QuoteExpired { .. }
             | Self::QuoteChanged { .. }
-            | Self::CancellationNotAllowed { .. } => 409,
+            | Self::CancellationNotAllowed { .. }
+            | Self::TransferNotAllowed { .. }
+            | Self::NoteVersionVoid { .. } => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -176,6 +212,11 @@ impl AppError {
             Self::QuoteExpired { .. } => "QUOTE_EXPIRED",
             Self::QuoteChanged { .. } => "QUOTE_CHANGED",
             Self::CancellationNotAllowed { .. } => "CANCELLATION_NOT_ALLOWED",
+            Self::CourierUnavailable { .. } => "COURIER_UNAVAILABLE",
+            Self::TransferNotAllowed { .. } => "TRANSFER_NOT_ALLOWED",
+            Self::SignQtyMismatch { .. } => "SIGN_QTY_MISMATCH",
+            Self::RecoveryProductDisabled { .. } => "RECOVERY_PRODUCT_DISABLED",
+            Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }
@@ -208,6 +249,18 @@ impl AppError {
                 "payment_method",
                 format!("支付方式 {payment_method} 未开通或不适用于该客户"),
             )]),
+            Self::CourierUnavailable { courier_id } => Some(vec![FieldError::new(
+                "courier_id",
+                format!("配送员 {courier_id} 不存在、已停用或身份已停用"),
+            )]),
+            Self::SignQtyMismatch { details } => Some(details.clone()),
+            Self::RecoveryProductDisabled {
+                index,
+                recovery_product_id,
+            } => Some(vec![FieldError::new(
+                format!("recovery_items[{index}].recovery_product_id"),
+                format!("回收商品 {recovery_product_id} 已停用"),
+            )]),
             _ => None,
         }
     }
@@ -232,6 +285,14 @@ impl AppError {
                 current_status,
                 allowed_actions,
             } => Some((current_status.as_str(), allowed_actions.as_slice())),
+            Self::TransferNotAllowed {
+                current_status,
+                allowed_actions,
+            }
+            | Self::NoteVersionVoid {
+                current_status,
+                allowed_actions,
+            } => Some((current_status.as_str(), allowed_actions.as_slice())),
             _ => None,
         }
     }
@@ -251,6 +312,15 @@ impl AppError {
         Self::QuoteChanged {
             current_status: "changed".to_owned(),
             allowed_actions: vec!["requote".to_owned(), "submit".to_owned()],
+        }
+    }
+
+    /// 送货单版本已作废：固定语义，`current_status='void'`，前端只刷新到新版本（N3）。
+    #[must_use]
+    pub fn note_version_void() -> Self {
+        Self::NoteVersionVoid {
+            current_status: "void".to_owned(),
+            allowed_actions: vec!["reissue".to_owned()],
         }
     }
 
@@ -379,6 +449,56 @@ mod tests {
         assert_eq!(cancel.code(), "CANCELLATION_NOT_ALLOWED");
         assert_eq!(cancel.conflict().unwrap().0, "pending_print");
         assert!(cancel.field_errors().is_none());
+    }
+
+    #[test]
+    fn m3_codes_split_into_409_and_422_shapes() {
+        // 422：字段级明细走 details[]，不带 current_status
+        let courier = AppError::CourierUnavailable { courier_id: 12 };
+        assert_eq!(courier.http_status(), 422);
+        assert_eq!(courier.code(), "COURIER_UNAVAILABLE");
+        assert_eq!(courier.field_errors().unwrap()[0].field, "courier_id");
+        assert!(courier.conflict().is_none());
+
+        let sign = AppError::SignQtyMismatch {
+            details: vec![
+                FieldError::new("items[0].qty_received", "实收超过订单量"),
+                FieldError::new("actual_collected_cent", "在线已付不得再收款"),
+            ],
+        };
+        assert_eq!(sign.http_status(), 422);
+        assert_eq!(sign.code(), "SIGN_QTY_MISMATCH");
+        assert_eq!(sign.field_errors().unwrap().len(), 2);
+        assert!(sign.conflict().is_none());
+
+        let recovery = AppError::RecoveryProductDisabled {
+            index: 1,
+            recovery_product_id: 7,
+        };
+        assert_eq!(recovery.http_status(), 422);
+        assert_eq!(recovery.code(), "RECOVERY_PRODUCT_DISABLED");
+        assert_eq!(
+            recovery.field_errors().unwrap()[0].field,
+            "recovery_items[1].recovery_product_id"
+        );
+
+        // 409：current_status 与 allowed_actions 平铺顶层，不带 details
+        let transfer = AppError::TransferNotAllowed {
+            current_status: "delivering".to_owned(),
+            allowed_actions: vec![],
+        };
+        assert_eq!(transfer.http_status(), 409);
+        assert_eq!(transfer.code(), "TRANSFER_NOT_ALLOWED");
+        assert_eq!(transfer.conflict().unwrap().0, "delivering");
+        assert!(transfer.field_errors().is_none());
+
+        let void = AppError::note_version_void();
+        assert_eq!(void.http_status(), 409);
+        assert_eq!(void.code(), "NOTE_VERSION_VOID");
+        let (status, actions) = void.conflict().unwrap();
+        assert_eq!(status, "void");
+        assert_eq!(actions, ["reissue".to_owned()]);
+        assert!(void.field_errors().is_none(), "409 不得带 details");
     }
 
     #[test]

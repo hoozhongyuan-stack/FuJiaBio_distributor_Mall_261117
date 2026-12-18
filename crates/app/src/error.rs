@@ -164,6 +164,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn m3_codes_render_flat_409_and_array_422() {
+        // 409：current_status 与 allowed_actions 平铺顶层，不得进入 details
+        let (status, body) = render(AppError::note_version_void()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "NOTE_VERSION_VOID");
+        assert_eq!(body["current_status"], "void");
+        assert_eq!(body["allowed_actions"][0], "reissue");
+        assert!(body.get("details").is_none(), "409 不得带 details");
+
+        let (status, body) = render(AppError::TransferNotAllowed {
+            current_status: "delivering".to_owned(),
+            allowed_actions: vec![],
+        })
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "TRANSFER_NOT_ALLOWED");
+        assert_eq!(body["current_status"], "delivering");
+        assert!(body["allowed_actions"].is_array());
+
+        // 422：details 必须是数组，且每项含 field/reason，不带 current_status
+        let (status, body) = render(AppError::RecoveryProductDisabled {
+            index: 0,
+            recovery_product_id: 5,
+        })
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "RECOVERY_PRODUCT_DISABLED");
+        assert!(body["details"].is_array());
+        assert_eq!(
+            body["details"][0]["field"],
+            "recovery_items[0].recovery_product_id"
+        );
+        assert!(body["details"][0]["reason"].is_string());
+        assert!(body.get("current_status").is_none());
+
+        let (status, body) = render(AppError::SignQtyMismatch {
+            details: vec![FieldError::new(
+                "actual_collected_cent",
+                "在线已付不得再收款",
+            )],
+        })
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "SIGN_QTY_MISMATCH");
+        assert!(body["details"].is_array());
+
+        let (status, body) = render(AppError::CourierUnavailable { courier_id: 3 }).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "COURIER_UNAVAILABLE");
+        assert_eq!(body["details"][0]["field"], "courier_id");
+    }
+
+    #[tokio::test]
     async fn not_implemented_never_reaches_the_client() {
         let (status, body) = render(AppError::NotImplemented("inventory::reserve")).await;
 
