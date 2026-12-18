@@ -3728,7 +3728,7 @@ components:
           items: { type: string }
           description: |
             409 类错误返回，前端直接渲染，不由前端推断。取值集合（M3 补齐后为闭集）：
-            `pay`、`cancel`、`requote`、`submit`、`print`、`outbound`、
+            `pay`、`cancel`、`requote`、`submit`、`print`、`confirm_print`、`outbound`、
             `reissue`、`republish`、`assign`、`grab`、`start`、`sign`、
             `reject`、`transfer`、`receive`、`collect`。新增取值必须先改本处再实现。
         details:

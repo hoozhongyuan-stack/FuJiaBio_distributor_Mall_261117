@@ -10,12 +10,44 @@
 use std::sync::Arc;
 
 use b2b_core::{AppError, BoxFuture, OrderId, Quantity, SkuId, TransactionHandle, WarehouseId};
+use rust_decimal::Decimal;
 
 /// 一条预留行。
 #[derive(Debug, Clone)]
 pub struct ReservationLine {
     pub sku_id: SkuId,
     pub qty: Quantity,
+}
+
+/// 出库成本计划的一行（按 `sku_id` 升序，数量为基础单位）。
+///
+/// 数量与成本在这一步只**算**不写：`plan_outbound` 会锁住对应库存行，
+/// 单据落库后再由 `consume` 在同一事务里扣减，两步之间不允许任何其他写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundCostLine {
+    pub sku_id: SkuId,
+    pub qty: i64,
+    /// 单位成本（元，8 位小数，对应 `numeric(28,8)`）。
+    pub unit_cost: Decimal,
+    /// 整行结转金额（元，8 位小数）。
+    pub amount: Decimal,
+}
+
+/// 出库成本计划：仓库 + 逐行成本（尚未扣库存、尚未落单据）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundCostPlan {
+    pub warehouse_id: WarehouseId,
+    pub lines: Vec<OutboundCostLine>,
+}
+
+/// 已落单后的一行消耗（`outbound_item_id` 供 `sale_out` 流水按明细幂等）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumedOutboundLine {
+    pub sku_id: SkuId,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+    pub outbound_item_id: i64,
 }
 
 /// 期初库存导入的一行（金额为整行成本，单位：分）。
@@ -77,11 +109,25 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 锁定转消耗：扣减 `on_hand` 并追加 `consume` 流水。
+    /// 出库成本计划：按 `sku_id` 升序锁住该单 active 预留对应的库存行，
+    /// 用移动加权平均算出逐行成本；库存不足返回 `STOCK_INSUFFICIENT`（逐行缺口）。
+    ///
+    /// 本方法**不写任何数据**（不扣库存、不动预留、不记流水），
+    /// 落单后必须紧接着调用 [`ReservationRepository::consume`]。
+    fn plan_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<OutboundCostPlan, AppError>>;
+
+    /// 锁定转消耗：扣减 `on_hand` 与 `cost_value`、释放锁定，
+    /// 并追加 `consume`（释放锁定）与 `sale_out`（出库结转）两条流水。
     fn consume<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
+        warehouse_id: WarehouseId,
+        lines: &'a [ConsumedOutboundLine],
     ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
@@ -126,13 +172,26 @@ impl InventoryFacade {
         self.reservations.release(tx, order_id).await
     }
 
-    /// 确认出库：锁定转消耗、扣减 `on_hand` 并追加 `consume` 流水。
+    /// 确认出库第一步：算成本并锁住库存行（不写数据）。
+    pub async fn plan_outbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<OutboundCostPlan, AppError> {
+        self.reservations.plan_outbound(tx, order_id).await
+    }
+
+    /// 确认出库第二步：扣减库存与成本、释放锁定并写两条流水。
     pub async fn consume(
         &self,
         tx: &mut dyn TransactionHandle,
         order_id: OrderId,
+        warehouse_id: WarehouseId,
+        lines: &[ConsumedOutboundLine],
     ) -> Result<(), AppError> {
-        self.reservations.consume(tx, order_id).await
+        self.reservations
+            .consume(tx, order_id, warehouse_id, lines)
+            .await
     }
 
     /// 期初库存过账：只追加 `kind='opening'` 流水，按导入行幂等。

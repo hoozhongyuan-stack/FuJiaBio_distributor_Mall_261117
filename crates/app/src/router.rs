@@ -18,8 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, health, marketing, orders,
-    payments, platform, quotes, sales,
+    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, fulfillment, health,
+    marketing, orders, payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -56,6 +56,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/orders", post(orders::create).get(orders::list))
         .route("/orders/{order_no}", get(orders::detail))
         .route("/orders/{order_no}/cancel", post(orders::cancel))
+        // 履约：确认出库（M3-02，幂等键必填）
+        .route(
+            "/orders/{order_no}/outbound",
+            post(fulfillment::confirm_outbound),
+        )
         // 支付：发起（幂等键必填）、查询、查单（M2-09）
         .route("/orders/{order_no}/payments", post(payments::create))
         .route("/payments/{payment_no}", get(payments::get))

@@ -9,6 +9,7 @@ pub mod cart;
 pub mod catalog;
 pub mod customer;
 pub mod extract;
+pub mod fulfillment;
 pub mod health;
 pub mod marketing;
 pub mod orders;

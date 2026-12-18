@@ -13,6 +13,7 @@
 pub mod cart;
 pub mod catalog;
 pub mod customer;
+pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
 pub mod marketing;
@@ -35,6 +36,10 @@ pub use customer::{
     PaymentMethodSet, ReviewDecision, ReviewOutcome, SalespersonInvite, VisitInput, VisitRecord,
     effective_payment_methods,
 };
+pub use fulfillment::{
+    CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundFacade, OutboundRepository,
+    SaleOutboundLine,
+};
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
     DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
@@ -42,8 +47,9 @@ pub use identity::{
     SessionRepository, SessionSnapshot, SessionView, StaffLogin, WarehouseTarget,
 };
 pub use inventory::{
-    InventoryFacade, OpeningStockLine, OpeningStockRepository, ReservationLine,
-    ReservationRepository, StockBalanceView, StockMovementView,
+    ConsumedOutboundLine, InventoryFacade, OpeningStockLine, OpeningStockRepository,
+    OutboundCostLine, OutboundCostPlan, ReservationLine, ReservationRepository, StockBalanceView,
+    StockMovementView,
 };
 pub use marketing::{
     ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,

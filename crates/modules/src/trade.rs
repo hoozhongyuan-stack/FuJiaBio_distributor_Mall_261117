@@ -335,6 +335,18 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 确认出库：条件更新 `status='pending_outbound'` → `pending_assign` 并追加流水。
+    ///
+    /// 受影响行数为 0 表示订单已不在待出库（已被并发出库或状态被别处改动），
+    /// 由用例层按当下状态返回 409 `STATE_CONFLICT`。
+    fn mark_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 已过支付截止的待付款订单（关单任务扫描用，只读）。
     fn due_payment_order_ids<'a>(
         &'a self,
@@ -475,6 +487,19 @@ impl TradeFacade {
             .await
     }
 
+    /// 确认出库：订单置待分配（条件更新），返回受影响行数。
+    pub async fn mark_outbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .mark_outbound(tx, order_id, operator_user_id, request_id)
+            .await
+    }
+
     /// 已过支付截止的待付款订单 id（关单任务扫描）。
     pub async fn due_payment_order_ids(
         &self,
@@ -514,7 +539,11 @@ pub fn customer_status_of(status: &str) -> &'static str {
 pub fn allowed_actions_for(status: &str) -> Vec<String> {
     match status {
         "pending_payment" => vec!["pay".to_owned(), "cancel".to_owned()],
-        // 待打印及以后：M2 只读（打印/出库/派单/签收属 M3）。
+        // 待打印：只能先确认出纸（M3-04）；直接出库一律 409（U87）。
+        "pending_print" => vec!["confirm_print".to_owned()],
+        // 待出库：唯一推进动作是确认出库（M3-02）。
+        "pending_outbound" => vec!["outbound".to_owned()],
+        // 待分配及以后由 M3-05 起的切片补齐，这里不提前编造可执行动作。
         _ => Vec::new(),
     }
 }
@@ -541,7 +570,15 @@ mod tests {
             allowed_actions_for("pending_payment"),
             vec!["pay".to_owned(), "cancel".to_owned()]
         );
-        assert!(allowed_actions_for("pending_print").is_empty());
+        assert_eq!(
+            allowed_actions_for("pending_print"),
+            vec!["confirm_print".to_owned()]
+        );
+        assert_eq!(
+            allowed_actions_for("pending_outbound"),
+            vec!["outbound".to_owned()]
+        );
+        assert!(allowed_actions_for("pending_assign").is_empty());
         assert!(allowed_actions_for("closed").is_empty());
     }
 }
