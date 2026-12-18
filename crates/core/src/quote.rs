@@ -6,7 +6,9 @@
 //!
 //! 失效口径（D-10 已拍板）：**时间只决定过期**（`expires_at` 到点 → 409 `QUOTE_EXPIRED`），
 //! **内容变化只决定版本不一致**（`quote_version` 不同 → 409 `QUOTE_CHANGED`）。
-//! 两者都不看 `shop_settings`，避免改店铺设置把在途报价一起作废。
+//! `expires_at` 由 D-10 的 15 分钟固定口径计算，**不读 `shop_settings`**（改配置不影响已发报价的寿命）；
+//! 但快照内容**包含店铺设置**（起送额、支付方式交集），所以店铺设置或价格变化会改变摘要，
+//! 提交时按 `QUOTE_CHANGED` 让用户重新确认，而不是让旧报价继续生效。
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};

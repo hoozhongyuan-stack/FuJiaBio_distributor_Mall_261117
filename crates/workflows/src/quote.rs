@@ -9,6 +9,12 @@
 //!
 //! 失效口径（D-10）：**时间到点 → `QUOTE_EXPIRED`；内容变化 → `QUOTE_CHANGED`**
 //! （后者由提交订单时比对 `quote_version` 判定，本切片只保证摘要可复算）。
+//!
+//! 已知限制（评审 N2/N5/N6 登记）：
+//! - 报价不做「到期写回」：`status` 保持 `open`，过期一律按 `expires_at` 判定；
+//!   按 `(expires_at, status)` 的扫描索引见迁移 `0005`，后台过期/关单任务在 M2-10 接入。
+//! - `status` 只有 `open/consumed/expired` 三种（0001 CHECK），未知值按 500 处理，不放行。
+//! - 券能力在 M2-05 接入前 `discount` 恒为 0，带券请求明确返回 422 `COUPON_UNAVAILABLE`。
 
 use std::sync::Arc;
 
@@ -199,13 +205,23 @@ impl QuoteWorkflow {
                 return Err(AppError::Forbidden);
             }
 
-            if quote.status == "consumed" {
-                return Err(AppError::StateConflict {
-                    current_status: "consumed".to_owned(),
-                    allowed_actions: vec!["requote".to_owned()],
-                });
+            // 报价状态只有 open/consumed/expired 三种（0001 的 CHECK）。这里穷举，
+            // 未知值直接 500，避免脏数据被当成「可用报价」放行。
+            match quote.status.as_str() {
+                "open" => {}
+                "expired" => return Err(AppError::quote_expired()),
+                // `consumed` 由提交订单（M2-06）置位；历史上已消费的报价也走同一分支。
+                "consumed" => {
+                    return Err(AppError::StateConflict {
+                        current_status: "consumed".to_owned(),
+                        allowed_actions: vec!["requote".to_owned()],
+                    });
+                }
+                other => {
+                    return Err(AppError::Internal(format!("未知的报价状态：{other}")));
+                }
             }
-            if quote.status == "expired" || quote.expires_at <= self.clock.now() {
+            if quote.expires_at <= self.clock.now() {
                 return Err(AppError::quote_expired());
             }
             Ok(quote)
