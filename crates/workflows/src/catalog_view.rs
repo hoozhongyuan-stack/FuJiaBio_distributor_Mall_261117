@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, CustomerId, Money, ProductId, SkuId, SkuUnitId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, ProductId, SkuId, SkuUnitId, TransactionHandle};
 use b2b_modules::{
-    CartFacade, CatalogFacade, CustomerFacade, IdentityKind, InventoryFacade, PriceQueryLine,
-    PricingFacade, ProductFilter, ProductView, SessionView,
+    CatalogFacade, CustomerFacade, InventoryFacade, PriceQueryLine, PricingFacade, ProductFilter,
+    ProductView, SessionView,
 };
 
 use crate::viewer::{PriceViewer, ViewerResolver};
@@ -95,6 +95,8 @@ pub struct CartLineView {
     pub price_cent: Option<i64>,
     pub price_source: Option<&'static str>,
     pub line_amount_cent: Option<i64>,
+    /// 下架/停售原因；非空时不可结算（M2-02）。
+    pub invalid_reason: Option<String>,
 }
 
 /// 购物车视图。
@@ -115,7 +117,6 @@ pub struct CatalogQueryWorkflow {
     catalog: Arc<CatalogFacade>,
     pricing: Arc<PricingFacade>,
     inventory: Arc<InventoryFacade>,
-    cart: Arc<CartFacade>,
 }
 
 impl CatalogQueryWorkflow {
@@ -126,7 +127,6 @@ impl CatalogQueryWorkflow {
         catalog: Arc<CatalogFacade>,
         pricing: Arc<PricingFacade>,
         inventory: Arc<InventoryFacade>,
-        cart: Arc<CartFacade>,
     ) -> Self {
         Self {
             uow,
@@ -134,7 +134,6 @@ impl CatalogQueryWorkflow {
             catalog,
             pricing,
             inventory,
-            cart,
         }
     }
 
@@ -289,91 +288,6 @@ impl CatalogQueryWorkflow {
                 detail_html: product.detail_html,
                 image_keys: product.image_keys,
                 skus,
-            })
-        }
-        .await;
-        finish(tx, result).await
-    }
-
-    /// 购物车：本人或代客，价格与详情页同一套判定。
-    pub async fn cart(
-        &self,
-        session: &SessionView,
-        acting_customer_id: Option<CustomerId>,
-    ) -> Result<CartView, AppError> {
-        let mut tx = self.uow.begin().await?;
-        let result = async {
-            let viewer = self
-                .viewer
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-
-            // 客户身份调用代客头无效：购物车归属仍按本人账号。
-            let acting = match session.session.identity_kind {
-                IdentityKind::Customer => None,
-                _ => viewer.customer_id(),
-            };
-
-            let snapshot = self
-                .cart
-                .load(&mut *tx, session.session.user_id, acting)
-                .await?;
-
-            let line_items: Vec<PriceQueryLine> = snapshot
-                .items
-                .iter()
-                .map(|item| PriceQueryLine {
-                    sku_unit_id: item.sku_unit_id,
-                    qty: item.qty,
-                })
-                .collect();
-
-            let quote = match viewer.customer_id() {
-                Some(customer_id) if !line_items.is_empty() => Some(
-                    self.pricing
-                        .quote(&mut *tx, customer_id, &line_items)
-                        .await?,
-                ),
-                _ => None,
-            };
-
-            let mut items = Vec::with_capacity(snapshot.items.len());
-            let mut total = Money::ZERO;
-            for item in &snapshot.items {
-                let priced = quote.as_ref().and_then(|quote| {
-                    quote
-                        .lines
-                        .iter()
-                        .find(|line| line.sku_unit_id == item.sku_unit_id)
-                });
-                if let Some(priced) = priced {
-                    total = total
-                        .checked_add(priced.line_amount)
-                        .ok_or_else(|| AppError::Internal("购物车金额溢出".to_owned()))?;
-                }
-                items.push(CartLineView {
-                    item_id: item.item_id,
-                    sku_unit_id: item.sku_unit_id.get(),
-                    product_name: item.product_name.clone(),
-                    spec_text: item.spec_text.clone(),
-                    unit_name: priced
-                        .map(|line| line.unit_name.clone())
-                        .unwrap_or_default(),
-                    factor_to_base: item.factor_to_base,
-                    qty: item.qty,
-                    min_order_qty: priced.map_or(1, |line| line.min_order_qty),
-                    price_cent: priced.map(|line| line.unit_price.cent()),
-                    price_source: priced.map(|line| line.source.as_str()),
-                    line_amount_cent: priced.map(|line| line.line_amount.cent()),
-                });
-            }
-
-            Ok(CartView {
-                cart_id: snapshot.cart_id,
-                acting_customer_id: snapshot.acting_customer_id,
-                price_visible: quote.is_some(),
-                items,
-                goods_amount_cent: quote.as_ref().map(|_| total.cent()),
             })
         }
         .await;

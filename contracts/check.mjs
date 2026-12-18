@@ -101,6 +101,62 @@ check(
   'contracts/openapi.yaml 不得出现 NOT_IMPLEMENTED（内部占位不对外）',
 )
 
+// ---------- 3b. M2 交易主链：九个错误码 + 多券字段 + 新增端点 ----------
+const M2_ERROR_CODES = [
+  'STOCK_INSUFFICIENT',
+  'MIN_ORDER_NOT_MET',
+  'COUPON_UNAVAILABLE',
+  'COUPON_DUPLICATE',
+  'PAYMENT_AMOUNT_MISMATCH',
+  'PAYMENT_CHANNEL_DISABLED',
+  'QUOTE_EXPIRED',
+  'QUOTE_CHANGED',
+  'CANCELLATION_NOT_ALLOWED',
+]
+{
+  const codeIndex = errorBlock.search(/^ {8}code:/m)
+  if (codeIndex >= 0) {
+    const afterEnum = errorBlock.slice(codeIndex)
+    const codes = [...afterEnum.matchAll(/^\s*-\s*([A-Z][A-Z0-9_]*)\s*$/gm)].map(
+      (m) => m[1],
+    )
+    for (const code of M2_ERROR_CODES) {
+      check(codes.includes(code), `Error.code 枚举缺少 M2 错误码 ${code}`)
+    }
+  }
+}
+
+// 多券：请求入参是数组，响应逐张返回（D-01 已拍板）
+const quoteRequestBlock = (() => {
+  const at = raw.indexOf('\n    QuoteRequest:\n')
+  if (at < 0) return ''
+  const rest = raw.slice(at + '\n    QuoteRequest:\n'.length)
+  const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+  return next < 0 ? rest : rest.slice(0, next)
+})()
+check(Boolean(quoteRequestBlock), '缺少 QuoteRequest')
+if (quoteRequestBlock) {
+  check(
+    /coupon_instance_ids:/.test(quoteRequestBlock),
+    'QuoteRequest 必须用 coupon_instance_ids 数组（一单可叠加多张券）',
+  )
+  check(
+    !/coupon_instance_id:/.test(quoteRequestBlock),
+    'QuoteRequest 不得再用单券字段 coupon_instance_id',
+  )
+}
+
+const M2_PATHS = [
+  '/admin/orders',
+  '/customers/me/coupons',
+  '/coupons/{coupon_id}/claim',
+  '/admin/coupons',
+  '/admin/coupons/{coupon_id}/status',
+]
+for (const path of M2_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M2 端点 ${path}（R10 契约先行）`)
+}
+
 // ---------- 4. paths 必须以 / 开头 ----------
 const pathsStart = raw.indexOf('\npaths:\n')
 check(pathsStart >= 0, '缺少 paths 段')
@@ -124,4 +180,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全')

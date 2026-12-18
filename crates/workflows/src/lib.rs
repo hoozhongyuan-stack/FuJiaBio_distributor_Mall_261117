@@ -5,6 +5,7 @@
 
 pub mod access_denied;
 pub mod actor;
+pub mod cart;
 pub mod catalog_admin;
 pub mod catalog_view;
 pub mod customer_admin;
@@ -18,6 +19,7 @@ pub mod mini_login;
 pub mod opening_import;
 pub mod outbox;
 pub mod price_quote;
+pub mod quote;
 pub mod session_check;
 pub mod submit_order;
 pub mod update_permissions;
@@ -26,6 +28,7 @@ pub mod visit_followup;
 
 pub use access_denied::AccessDeniedWorkflow;
 pub use actor::AuditActor;
+pub use cart::CartWorkflow;
 pub use catalog_admin::CatalogAdminWorkflow;
 pub use catalog_view::{
     CartLineView, CartView, CatalogQueryWorkflow, CategoryView, ProductDetailView, ProductSkuView,
@@ -46,6 +49,7 @@ pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};
 pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
 pub use price_quote::PriceQuoteWorkflow;
+pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use session_check::SessionAuthenticator;
 pub use submit_order::SubmitOrderWorkflow;
 pub use update_permissions::{

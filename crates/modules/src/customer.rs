@@ -332,6 +332,12 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<PaymentMethodSet, AppError>>;
 
+    /// 整单起送额（分）；0 表示不限（`shop_settings.min_order_cent`）。
+    fn shop_min_order_cent<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -542,6 +548,13 @@ impl CustomerFacade {
         tx: &mut dyn TransactionHandle,
     ) -> Result<PaymentMethodSet, AppError> {
         self.repo.shop_payment_methods(tx).await
+    }
+
+    pub async fn shop_min_order_cent(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<i64, AppError> {
+        self.repo.shop_min_order_cent(tx).await
     }
 
     pub async fn find_by_identity(

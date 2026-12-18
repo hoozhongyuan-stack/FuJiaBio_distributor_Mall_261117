@@ -2667,6 +2667,227 @@ paths:
                         content: { type: string }
                         created_at: { type: string, format: date-time }
 
+  # ---------------------------------------------------------------------------
+  # M2 交易主链：后台订单列表、我的券、领券、券配置（R10 契约先行）
+  # ---------------------------------------------------------------------------
+  /admin/orders:
+    get:
+      tags: [admin, order]
+      summary: 后台订单列表（数据范围由后端注入）
+      description: |
+        需要 `order.view`；仓库/业务员/客户归属/时间四维范围由后端收窄，
+        不信任前端传入的 `salesperson_id`。越权返回 403 且不返回订单摘要。
+        同一筛选条件下分页稳定，前端把筛选写入 URL query 以便返回时恢复（U23）。
+      parameters:
+        - name: order_no
+          in: query
+          schema: { type: string }
+        - name: placed_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: placed_to
+          in: query
+          schema: { type: string, format: date-time }
+        - name: company
+          in: query
+          schema: { type: string }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: salesperson_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: payment_method
+          in: query
+          schema: { type: string, enum: [online, cod] }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_payment, pending_print, pending_outbound, pending_assign, pending_grab,
+                   pending_delivery, delivering, completed, cancelled, closed]
+        - name: cod_overdue
+          in: query
+          description: true 时只返回 COD 且已过第 8 天提醒阈值的订单（U27 提醒清单）
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderSummary'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /customers/me/coupons:
+    get:
+      tags: [customer, marketing]
+      summary: 我的优惠券（可用 / 已用 / 已过期）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [available, used, expired] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CouponInstance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /coupons/{coupon_id}/claim:
+    post:
+      tags: [customer, marketing]
+      summary: 客户自领优惠券
+      description: |
+        每人限领与总量扣减在同一事务内完成；`Idempotency-Key` 同键同参返回首次券实例，
+        不重复生成实例。领完、超限、未开始或已结束返回 409 并带 `current_status`。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: coupon_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 返回券实例（首次领取或同键重放）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponInstance'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/coupons:
+    get:
+      tags: [admin, marketing]
+      summary: 券配置列表
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, active, paused, ended] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Coupon'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin, marketing]
+      summary: 新建券配置（落库为 draft）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind, face_cent, total_qty, valid_from, valid_to]
+              properties:
+                name: { type: string, minLength: 1 }
+                kind:
+                  type: string
+                  enum: [threshold, no_threshold]
+                face_cent: { type: integer, format: int64, minimum: 1 }
+                threshold_cent: { type: integer, format: int64, minimum: 0, default: 0 }
+                total_qty: { type: integer, minimum: 0 }
+                per_user_limit: { type: integer, minimum: 1, default: 1 }
+                claim_start_at: { type: [string, 'null'], format: date-time }
+                claim_end_at: { type: [string, 'null'], format: date-time }
+                valid_from: { type: string, format: date-time }
+                valid_to: { type: string, format: date-time }
+                level_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                category_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                sku_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coupon'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/coupons/{coupon_id}/status:
+    put:
+      tags: [admin, marketing]
+      summary: 启用 / 暂停 / 结束券配置
+      parameters:
+        - name: coupon_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [draft, active, paused, ended] }
+      responses:
+        '200':
+          description: 返回更新后的券配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coupon'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
 components:
   securitySchemes:
     pcSession:
@@ -2777,8 +2998,10 @@ components:
             - STOCK_INSUFFICIENT
             - MIN_ORDER_NOT_MET
             - COUPON_UNAVAILABLE
+            - COUPON_DUPLICATE
             - CUSTOMER_DISABLED
             - PAYMENT_AMOUNT_MISMATCH
+            - PAYMENT_CHANNEL_DISABLED
             - COLLECTION_EXCEEDS_RECEIVABLE
             - RECOVERY_EXCEEDS_PAYABLE
             - PRINT_JOB_INFLIGHT
@@ -2797,13 +3020,16 @@ components:
             时才沿用入站值（8–64 位，`[A-Za-z0-9._:-]`）；否则由服务端生成并回填响应头。
         current_status:
           type: [string, 'null']
-          description: 仅 STATE_CONFLICT 返回
+          description: |
+            409 类错误返回（`STATE_CONFLICT`、`QUOTE_EXPIRED`、`QUOTE_CHANGED`、
+            `CANCELLATION_NOT_ALLOWED`），平铺顶层，不放 `details`
         allowed_actions:
           type: array
           items: { type: string }
-          description: 仅 STATE_CONFLICT 返回，前端直接渲染
+          description: 409 类错误返回，前端直接渲染，不由前端推断
         details:
           type: array
+          description: 422 类错误的字段明细；409 不使用该字段
           items:
             type: object
             properties:
@@ -2971,6 +3197,13 @@ components:
       properties:
         cart_id: { type: integer, format: int64 }
         acting_customer_id: { type: [integer, 'null'], format: int64 }
+        price_visible:
+          type: boolean
+          description: 当前身份能否看到价格（游客/未审核客户为 false，明细不返回金额）
+        goods_amount_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 可结算行的合计（失效行不计入）；无价格可见性时为 null
         items:
           type: array
           items:
@@ -3005,7 +3238,12 @@ components:
             properties:
               sku_unit_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64, minimum: 1 }
-        coupon_instance_id: { type: [integer, 'null'], format: int64 }
+        coupon_instance_ids:
+          type: array
+          description: |
+            可叠加多张券（PRD V1.4 §11.1）；同一活动券（同 `coupon_id`）每单限一张，
+            重复选同一活动券返回 422 `COUPON_DUPLICATE`。不传或空数组表示不用券。
+          items: { type: integer, format: int64 }
         expected_slot:
           type: [string, 'null']
           enum: [am, pm, null]
@@ -3014,7 +3252,7 @@ components:
       type: object
       properties:
         quote_id: { type: integer, format: int64 }
-        quote_version: { type: string, description: 价格/资格/地址版本摘要 }
+        quote_version: { type: string, description: 价格/资格/地址/券集合的摘要（`quotes.version_hash`） }
         warehouse_id: { type: integer, format: int64 }
         items:
           type: array
@@ -3032,13 +3270,22 @@ components:
         goods_amount_cent: { type: integer, format: int64 }
         discount_cent: { type: integer, format: int64 }
         payable_cent: { type: integer, format: int64 }
-        coupon:
-          type: [object, 'null']
-          properties:
-            coupon_instance_id: { type: integer, format: int64 }
-            name: { type: string }
-            face_cent: { type: integer, format: int64 }
-            unavailable_reason: { type: [string, 'null'] }
+        coupons:
+          type: array
+          description: 逐张券的抵扣与顺序；`discount_cent` 之和等于顶层 `discount_cent`
+          items:
+            type: object
+            properties:
+              coupon_instance_id: { type: integer, format: int64 }
+              coupon_id: { type: integer, format: int64 }
+              name: { type: string }
+              face_cent: { type: integer, format: int64 }
+              threshold_cent: { type: integer, format: int64 }
+              discount_cent: { type: integer, format: int64 }
+              sort_no: { type: integer, description: 抵扣与退款回退顺序 }
+              unavailable_reason:
+                type: [string, 'null']
+                description: 非空表示该券本次不可用，前端显示原因且不计入抵扣
         payment_methods:
           type: array
           description: 店铺启用 ∩ 客户获准的交集（§3.3）
@@ -3059,9 +3306,22 @@ components:
         status:
           type: string
           description: 主状态（后台可见）
-        payable_cent: { type: integer, format: int64 }
-        placed_at: { type: string, format: date-time }
+        channel: { type: string, enum: [self, assisted] }
+        company_name: { type: string }
+        customer_id: { type: integer, format: int64 }
+        salesperson_id: { type: [integer, 'null'], format: int64 }
+        warehouse_id: { type: integer, format: int64 }
         warehouse_name: { type: string }
+        payment_method: { type: string, enum: [online, cod] }
+        goods_amount_cent: { type: integer, format: int64 }
+        discount_cent: { type: integer, format: int64 }
+        payable_cent: { type: integer, format: int64 }
+        paid_cent: { type: integer, format: int64 }
+        cod_overdue:
+          type: boolean
+          description: COD 且已过第 8 天提醒阈值（U27 提醒清单）
+        pay_deadline_at: { type: [string, 'null'], format: date-time }
+        placed_at: { type: string, format: date-time }
 
     Order:
       type: object
@@ -3102,7 +3362,19 @@ components:
               line_amount_cent: { type: integer, format: int64 }
               discount_share_cent: { type: integer, format: int64 }
               net_amount_cent: { type: integer, format: int64 }
+              delivery_fee_cent:
+                type: integer
+                format: int64
+                description: |
+                  单位配送费（分）：**行合计 = 单位费 × 数量**，不是该行的配送费总额；
+                  与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
+                  购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
+        coupons:
+          type: array
+          description: 与 `order_coupons` 一一对应；`discount_cent` 之和等于订单顶层 `discount_cent`
+          items:
+            $ref: '#/components/schemas/OrderCoupon'
         receiver:
           type: object
           properties:
@@ -3203,6 +3475,67 @@ components:
         issued_by: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         withdrawn_at: { type: [string, 'null'], format: date-time }
+
+    Coupon:
+      type: object
+      description: 券配置（后台营销）；适用等级与范围用交集判定（C12）
+      properties:
+        coupon_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [threshold, no_threshold]
+        face_cent: { type: integer, format: int64 }
+        threshold_cent: { type: integer, format: int64 }
+        total_qty: { type: integer }
+        issued_qty: { type: integer }
+        remaining_qty: { type: integer }
+        per_user_limit: { type: integer }
+        claim_start_at: { type: [string, 'null'], format: date-time }
+        claim_end_at: { type: [string, 'null'], format: date-time }
+        valid_from: { type: string, format: date-time }
+        valid_to: { type: string, format: date-time }
+        status: { type: string, enum: [draft, active, paused, ended] }
+        level_ids:
+          type: array
+          items: { type: integer, format: int64 }
+        category_ids:
+          type: array
+          items: { type: integer, format: int64 }
+        sku_ids:
+          type: array
+          items: { type: integer, format: int64 }
+
+    CouponInstance:
+      type: object
+      description: 客户持有的券实例（我的优惠券）
+      properties:
+        coupon_instance_id: { type: integer, format: int64 }
+        coupon_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [threshold, no_threshold]
+        face_cent: { type: integer, format: int64 }
+        threshold_cent: { type: integer, format: int64 }
+        status: { type: string, enum: [available, occupied, used, void, expired] }
+        source: { type: string, enum: [self, directed] }
+        claimed_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        unavailable_reason:
+          type: [string, 'null']
+          description: 非空表示当前不可用于新单（未达门槛/等级不符/已占用等）
+
+    OrderCoupon:
+      type: object
+      description: 订单券明细（`order_coupons`）；同一活动券每单限一张
+      properties:
+        coupon_instance_id: { type: integer, format: int64 }
+        coupon_id: { type: integer, format: int64 }
+        name: { type: string }
+        face_cent: { type: integer, format: int64 }
+        discount_cent: { type: integer, format: int64 }
+        sort_no: { type: integer, description: 抵扣顺序；退款回退按此逆序 }
 
     Payment:
       type: object

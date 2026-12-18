@@ -70,6 +70,54 @@ pub enum AppError {
     #[error("不能停用最后一个管理员身份")]
     LastAdmin,
 
+    /// 库存不足（422）：`details[]` 每行给缺口（缺 N 瓶/箱）。不拆仓、不跨仓合并（U06）。
+    #[error("库存不足")]
+    StockInsufficient(Vec<FieldError>),
+
+    /// 未达起送额（422）：`details[field=min_order]` 给出还差多少分。
+    #[error("未达起送额")]
+    MinOrderNotMet { gap_cent: i64 },
+
+    /// 券不可用（422）：未达门槛、过期、等级不符或已被占用（U05）。
+    #[error("优惠券不可用：{0}")]
+    CouponUnavailable(String),
+
+    /// 同一活动券每单限一张（422，D-01 多券叠加）。
+    #[error("同一活动券每单限用一张")]
+    CouponDuplicate { coupon_id: i64 },
+
+    /// 支付金额与应付不一致（422；回调场景记异常，不入账）。
+    #[error("支付金额与应付不一致")]
+    PaymentAmountMismatch {
+        expected_cent: i64,
+        actual_cent: i64,
+    },
+
+    /// 支付方式未开通或不适用于该客户（422）。
+    #[error("支付方式不可用：{payment_method}")]
+    PaymentChannelDisabled { payment_method: String },
+
+    /// 报价已过期（409）：顶层 `current_status='expired'`，前端重新取价。
+    #[error("报价已过期，请重新取价")]
+    QuoteExpired {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 报价版本不一致（409）：需重新确认后再次提交。
+    #[error("报价内容已变化，请重新确认")]
+    QuoteChanged {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 当前状态不允许取消（409）：已出库或已终结（U33）。
+    #[error("当前状态不允许取消：{current_status}")]
+    CancellationNotAllowed {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -88,7 +136,18 @@ impl AppError {
             Self::Forbidden | Self::IdentityDisabled | Self::CustomerDisabled => 403,
             Self::NotFound => 404,
             Self::Validation(_) => 422,
-            Self::StateConflict { .. } | Self::IdempotencyKeyReused | Self::LastAdmin => 409,
+            Self::StockInsufficient(_)
+            | Self::MinOrderNotMet { .. }
+            | Self::CouponUnavailable(_)
+            | Self::CouponDuplicate { .. }
+            | Self::PaymentAmountMismatch { .. }
+            | Self::PaymentChannelDisabled { .. } => 422,
+            Self::StateConflict { .. }
+            | Self::IdempotencyKeyReused
+            | Self::LastAdmin
+            | Self::QuoteExpired { .. }
+            | Self::QuoteChanged { .. }
+            | Self::CancellationNotAllowed { .. } => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -108,15 +167,47 @@ impl AppError {
             Self::StateConflict { .. } => "STATE_CONFLICT",
             Self::IdempotencyKeyReused => "IDEMPOTENCY_KEY_REUSED",
             Self::LastAdmin => "LAST_ADMIN",
+            Self::StockInsufficient(_) => "STOCK_INSUFFICIENT",
+            Self::MinOrderNotMet { .. } => "MIN_ORDER_NOT_MET",
+            Self::CouponUnavailable(_) => "COUPON_UNAVAILABLE",
+            Self::CouponDuplicate { .. } => "COUPON_DUPLICATE",
+            Self::PaymentAmountMismatch { .. } => "PAYMENT_AMOUNT_MISMATCH",
+            Self::PaymentChannelDisabled { .. } => "PAYMENT_CHANNEL_DISABLED",
+            Self::QuoteExpired { .. } => "QUOTE_EXPIRED",
+            Self::QuoteChanged { .. } => "QUOTE_CHANGED",
+            Self::CancellationNotAllowed { .. } => "CANCELLATION_NOT_ALLOWED",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }
 
     /// 422 的字段明细。`details` 只承载数组形式的结构化校验信息。
     #[must_use]
-    pub fn field_errors(&self) -> Option<&[FieldError]> {
+    pub fn field_errors(&self) -> Option<Vec<FieldError>> {
         match self {
-            Self::Validation(fields) => Some(fields),
+            Self::Validation(fields) => Some(fields.clone()),
+            Self::StockInsufficient(details) => Some(details.clone()),
+            Self::MinOrderNotMet { gap_cent } => Some(vec![FieldError::new(
+                "min_order",
+                format!("还差 {gap_cent} 分达到起送额"),
+            )]),
+            Self::CouponUnavailable(reason) => {
+                Some(vec![FieldError::new("coupon", reason.clone())])
+            }
+            Self::CouponDuplicate { coupon_id } => Some(vec![FieldError::new(
+                "coupons",
+                format!("同一活动券（{coupon_id}）每单限用一张"),
+            )]),
+            Self::PaymentAmountMismatch {
+                expected_cent,
+                actual_cent,
+            } => Some(vec![FieldError::new(
+                "amount",
+                format!("应付 {expected_cent} 分，实付 {actual_cent} 分"),
+            )]),
+            Self::PaymentChannelDisabled { payment_method } => Some(vec![FieldError::new(
+                "payment_method",
+                format!("支付方式 {payment_method} 未开通或不适用于该客户"),
+            )]),
             _ => None,
         }
     }
@@ -128,8 +219,38 @@ impl AppError {
             Self::StateConflict {
                 current_status,
                 allowed_actions,
+            }
+            | Self::QuoteExpired {
+                current_status,
+                allowed_actions,
+            }
+            | Self::QuoteChanged {
+                current_status,
+                allowed_actions,
+            }
+            | Self::CancellationNotAllowed {
+                current_status,
+                allowed_actions,
             } => Some((current_status.as_str(), allowed_actions.as_slice())),
             _ => None,
+        }
+    }
+
+    /// 报价过期：固定语义，避免调用方各写一份 `current_status`。
+    #[must_use]
+    pub fn quote_expired() -> Self {
+        Self::QuoteExpired {
+            current_status: "expired".to_owned(),
+            allowed_actions: vec!["requote".to_owned()],
+        }
+    }
+
+    /// 报价版本变化：需要用户重新确认，可选重新取价或按新版本提交。
+    #[must_use]
+    pub fn quote_changed() -> Self {
+        Self::QuoteChanged {
+            current_status: "changed".to_owned(),
+            allowed_actions: vec!["requote".to_owned(), "submit".to_owned()],
         }
     }
 
@@ -196,6 +317,68 @@ mod tests {
         assert_eq!(err.retry_after_seconds(), Some(42));
         assert_eq!(AppError::InvalidCredentials.http_status(), 401);
         assert_eq!(AppError::InvalidCredentials.code(), "INVALID_CREDENTIALS");
+    }
+
+    #[test]
+    fn m2_validation_codes_carry_field_details() {
+        let stock = AppError::StockInsufficient(vec![FieldError::new("items[0]", "缺 5 瓶")]);
+        assert_eq!(stock.http_status(), 422);
+        assert_eq!(stock.code(), "STOCK_INSUFFICIENT");
+        assert_eq!(stock.field_errors().unwrap()[0].field, "items[0]");
+        assert!(stock.conflict().is_none(), "422 不带 current_status");
+
+        let min_order = AppError::MinOrderNotMet { gap_cent: 1200 };
+        assert_eq!(min_order.http_status(), 422);
+        assert_eq!(min_order.code(), "MIN_ORDER_NOT_MET");
+        assert_eq!(min_order.field_errors().unwrap()[0].field, "min_order");
+
+        let coupon = AppError::CouponUnavailable("未达门槛".to_owned());
+        assert_eq!(coupon.code(), "COUPON_UNAVAILABLE");
+        assert_eq!(coupon.field_errors().unwrap()[0].field, "coupon");
+
+        let duplicate = AppError::CouponDuplicate { coupon_id: 9 };
+        assert_eq!(duplicate.http_status(), 422);
+        assert_eq!(duplicate.code(), "COUPON_DUPLICATE");
+        assert_eq!(duplicate.field_errors().unwrap()[0].field, "coupons");
+
+        let mismatch = AppError::PaymentAmountMismatch {
+            expected_cent: 10_000,
+            actual_cent: 9_900,
+        };
+        assert_eq!(mismatch.code(), "PAYMENT_AMOUNT_MISMATCH");
+        assert_eq!(mismatch.field_errors().unwrap()[0].field, "amount");
+
+        let disabled = AppError::PaymentChannelDisabled {
+            payment_method: "online".to_owned(),
+        };
+        assert_eq!(disabled.http_status(), 422);
+        assert_eq!(disabled.code(), "PAYMENT_CHANNEL_DISABLED");
+        assert_eq!(disabled.field_errors().unwrap()[0].field, "payment_method");
+    }
+
+    #[test]
+    fn m2_conflict_codes_flatten_state_on_top_level() {
+        let expired = AppError::quote_expired();
+        assert_eq!(expired.http_status(), 409);
+        assert_eq!(expired.code(), "QUOTE_EXPIRED");
+        assert_eq!(expired.conflict().unwrap().0, "expired");
+        assert!(expired.field_errors().is_none(), "409 不得带 details");
+
+        let changed = AppError::quote_changed();
+        assert_eq!(changed.http_status(), 409);
+        assert_eq!(changed.code(), "QUOTE_CHANGED");
+        let (status, actions) = changed.conflict().unwrap();
+        assert_eq!(status, "changed");
+        assert_eq!(actions, ["requote".to_owned(), "submit".to_owned()]);
+
+        let cancel = AppError::CancellationNotAllowed {
+            current_status: "pending_print".to_owned(),
+            allowed_actions: vec![],
+        };
+        assert_eq!(cancel.http_status(), 409);
+        assert_eq!(cancel.code(), "CANCELLATION_NOT_ALLOWED");
+        assert_eq!(cancel.conflict().unwrap().0, "pending_print");
+        assert!(cancel.field_errors().is_none());
     }
 
     #[test]

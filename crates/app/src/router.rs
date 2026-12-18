@@ -11,13 +11,15 @@ use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderName;
 use axum::middleware::Next;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use b2b_core::AppError;
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::{admin, admin_m1, auth, catalog, customer, health, platform, sales};
+use crate::routes::{
+    admin, admin_m1, auth, cart, catalog, customer, health, platform, quotes, sales,
+};
 use crate::state::AppState;
 
 /// 业务接口基路径（改这里要同步契约、Nginx、Vite 与冒烟测试）。
@@ -39,7 +41,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/products", get(catalog::products))
         .route("/products/{product_id}", get(catalog::product))
         .route("/pricing/quote", post(catalog::quote))
-        .route("/cart", get(catalog::cart))
+        .route("/cart", get(cart::cart))
+        .route("/cart/items", post(cart::add_item))
+        .route(
+            "/cart/items/{item_id}",
+            patch(cart::update_item).delete(cart::remove_item),
+        )
+        // 报价（只算不占）：生成与查询
+        .route("/quotes", post(quotes::create))
+        .route("/quotes/{quote_id}", get(quotes::get))
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

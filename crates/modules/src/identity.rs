@@ -247,6 +247,9 @@ pub const PERMISSION_CODES: &[&str] = &[
     "catalog.edit",
     "import.execute",
     "sales.edit",
+    // M2：优惠券配置（后台营销）独立授权项，避免与订单/客户权限混用。
+    "marketing.view",
+    "marketing.edit",
 ];
 
 /// 权限组（角色）。

@@ -124,6 +124,21 @@ impl CustomerRepository for PgCustomers {
         })
     }
 
+    fn shop_min_order_cent<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let cent: i64 =
+                sqlx::query_scalar("SELECT min_order_cent FROM shop_settings WHERE id = 1")
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(cent)
+        })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

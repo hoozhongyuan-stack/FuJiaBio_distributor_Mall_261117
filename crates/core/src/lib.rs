@@ -14,6 +14,7 @@ pub mod id;
 pub mod money;
 pub mod ports;
 pub mod pricing;
+pub mod quote;
 pub mod state_machine;
 
 pub use clock::{Clock, ShopTimeZone, SystemClock};
@@ -27,3 +28,4 @@ pub use id::{
 pub use money::{Money, Quantity};
 pub use ports::{BoxFuture, TransactionHandle, UnitOfWork};
 pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};
+pub use quote::{QUOTE_TTL_MINUTES, quote_version_hash};

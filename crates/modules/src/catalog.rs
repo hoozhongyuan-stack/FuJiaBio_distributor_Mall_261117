@@ -567,12 +567,8 @@ mod tests {
             }],
         };
         let err = validate_product(&input).unwrap_err();
-        let fields: Vec<_> = err
-            .field_errors()
-            .unwrap()
-            .iter()
-            .map(|field| field.field.as_str())
-            .collect();
+        let details = err.field_errors().unwrap();
+        let fields: Vec<_> = details.iter().map(|field| field.field.as_str()).collect();
         assert!(fields.contains(&"unit_name"));
         assert!(fields.contains(&"factor_to_base"));
     }

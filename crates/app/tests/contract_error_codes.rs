@@ -49,6 +49,27 @@ fn emitted_codes() -> Vec<&'static str> {
         }
         .code(),
         AppError::IdempotencyKeyReused.code(),
+        // M2 交易主链九个错误码（契约 Error.code 必须同步收录）
+        AppError::StockInsufficient(vec![FieldError::new("items[0]", "缺 5 瓶")]).code(),
+        AppError::MinOrderNotMet { gap_cent: 1200 }.code(),
+        AppError::CouponUnavailable("未达门槛".to_owned()).code(),
+        AppError::CouponDuplicate { coupon_id: 1 }.code(),
+        AppError::PaymentAmountMismatch {
+            expected_cent: 10_000,
+            actual_cent: 9_900,
+        }
+        .code(),
+        AppError::PaymentChannelDisabled {
+            payment_method: "online".to_owned(),
+        }
+        .code(),
+        AppError::quote_expired().code(),
+        AppError::quote_changed().code(),
+        AppError::CancellationNotAllowed {
+            current_status: "pending_print".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
         AppError::NotImplemented("any::facade").code(),
         AppError::Internal("boom".to_owned()).code(),
     ]

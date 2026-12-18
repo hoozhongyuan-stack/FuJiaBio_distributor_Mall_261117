@@ -12,9 +12,12 @@
 use std::sync::Arc;
 
 use b2b_core::pricing::{BulkPriceMode, PriceSource, ResolvedPrice, bulk_price, resolve_price};
+use b2b_core::quote::quote_version_hash;
 use b2b_core::{
-    AppError, BoxFuture, CustomerId, FieldError, Money, SkuUnitId, TransactionHandle, UserId,
+    AppError, BoxFuture, CustomerId, FieldError, Money, QuoteId, SkuUnitId, TransactionHandle,
+    UserId, WarehouseId,
 };
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 /// 取价行入参。
@@ -493,6 +496,256 @@ fn build_preview(
     })
 }
 
+// -----------------------------------------------------------------------------
+// 报价单据化（M2-03）：快照 + 版本摘要 + 有效期（只算不占）
+// -----------------------------------------------------------------------------
+
+/// 报价渠道：客户自购 / 业务员代客。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteChannel {
+    SelfPurchase,
+    Assisted,
+}
+
+impl QuoteChannel {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SelfPurchase => "self",
+            Self::Assisted => "assisted",
+        }
+    }
+}
+
+/// 报价行草稿：取价结果 + 分摊，尚未落库。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteDraftLine {
+    pub sku_unit_id: SkuUnitId,
+    pub factor_to_base: i64,
+    pub qty: i64,
+    pub unit_price: Money,
+    pub source: PriceSource,
+    pub coupon_allowed: bool,
+    pub line_amount: Money,
+    pub discount_share: Money,
+}
+
+impl QuoteDraftLine {
+    /// 基础单位数量（`qty × factor_to_base`）。
+    pub fn base_qty(&self) -> Result<i64, AppError> {
+        self.qty
+            .checked_mul(self.factor_to_base)
+            .ok_or_else(|| AppError::Internal("报价行基础数量溢出".to_owned()))
+    }
+}
+
+/// 报价草稿：工作流算好的事实，由门面固化成快照并落库。
+#[derive(Debug, Clone)]
+pub struct QuoteDraft {
+    pub customer_id: CustomerId,
+    pub acting_user_id: Option<UserId>,
+    pub channel: QuoteChannel,
+    pub warehouse_id: WarehouseId,
+    pub address_id: Option<i64>,
+    pub expected_slot: Option<String>,
+    pub goods_amount: Money,
+    pub discount: Money,
+    pub payable: Money,
+    pub payment_methods: Vec<String>,
+    pub min_order_cent: i64,
+    pub expires_at: DateTime<Utc>,
+    pub lines: Vec<QuoteDraftLine>,
+}
+
+impl QuoteDraft {
+    /// 版本快照：价格/等级/支付权限/地址/券集合（M2-03 无券，`coupons` 恒为空数组）。
+    ///
+    /// **不含**时间与报价 id：同一批事实跨请求得到同一摘要（U42）；
+    /// 价格、数量、支付权限、地址任一变化都会改变摘要（U51）。
+    pub fn snapshot(&self) -> Result<Value, AppError> {
+        let mut items = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            items.push(serde_json::json!({
+                "sku_unit_id": line.sku_unit_id.get(),
+                "qty": line.qty,
+                "base_qty": line.base_qty()?,
+                "unit_price_cent": line.unit_price.cent(),
+                "price_source": line.source.as_str(),
+                "coupon_allowed": line.coupon_allowed,
+                "line_amount_cent": line.line_amount.cent(),
+                "discount_share_cent": line.discount_share.cent(),
+            }));
+        }
+        Ok(serde_json::json!({
+            "customer_id": self.customer_id.get(),
+            "channel": self.channel.as_str(),
+            "warehouse_id": self.warehouse_id.get(),
+            "address_id": self.address_id,
+            "expected_slot": self.expected_slot,
+            "goods_amount_cent": self.goods_amount.cent(),
+            "discount_cent": self.discount.cent(),
+            "payable_cent": self.payable.cent(),
+            "min_order_cent": self.min_order_cent,
+            "payment_methods": self.payment_methods,
+            "coupons": [],
+            "items": items,
+        }))
+    }
+}
+
+/// 报价行视图（生成与查询共用同一形状）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteLineView {
+    pub sku_unit_id: SkuUnitId,
+    pub qty: i64,
+    pub base_qty: i64,
+    pub unit_price_cent: i64,
+    pub price_source: String,
+    pub coupon_allowed: bool,
+    pub line_amount_cent: i64,
+    pub discount_share_cent: i64,
+}
+
+/// 报价视图。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteView {
+    pub quote_id: i64,
+    pub customer_id: CustomerId,
+    pub warehouse_id: WarehouseId,
+    pub address_id: Option<i64>,
+    pub expected_slot: Option<String>,
+    pub goods_amount_cent: i64,
+    pub discount_cent: i64,
+    pub payable_cent: i64,
+    pub status: String,
+    pub expires_at: DateTime<Utc>,
+    pub version_hash: String,
+    /// 店铺启用 ∩ 客户获准的交集；从快照读回，查询时不必再取一次客户档案。
+    pub payment_methods: Vec<String>,
+    pub min_order_cent: i64,
+    pub lines: Vec<QuoteLineView>,
+}
+
+/// 报价数据入口（`quotes` / `quote_items` 的唯一写入主权）。
+pub trait QuoteRepository: Send + Sync + std::fmt::Debug {
+    /// 仓库必须是启用状态：报价绑定单仓，不跨仓。
+    fn warehouse_active<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 写入报价与行，返回 `quote_id`。
+    fn insert_quote<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        draft: &'a QuoteDraft,
+        snapshot: Value,
+        version_hash: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 按 id 查询报价（含行与快照里的支付权限）。
+    fn find_quote<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> BoxFuture<'a, Result<Option<QuoteView>, AppError>>;
+}
+
+/// 报价门面。
+#[derive(Debug, Clone)]
+pub struct QuoteFacade {
+    repo: Arc<dyn QuoteRepository>,
+}
+
+impl QuoteFacade {
+    #[must_use]
+    pub fn new(repo: Arc<dyn QuoteRepository>) -> Self {
+        Self { repo }
+    }
+
+    /// 生成报价：只算不占（不写预留、不动券实例、不锁库存行）。
+    pub async fn create(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        draft: &QuoteDraft,
+    ) -> Result<QuoteView, AppError> {
+        if draft.lines.is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "items",
+                "至少选择一件商品",
+            )]));
+        }
+        if draft.payable.cent() < 0 || draft.discount.cent() > draft.goods_amount.cent() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "discount_cent",
+                "优惠不能超过商品合计",
+            )]));
+        }
+        let expected = draft
+            .goods_amount
+            .checked_sub(draft.discount)
+            .ok_or_else(|| AppError::Internal("应付金额计算溢出".to_owned()))?;
+        if expected != draft.payable {
+            return Err(AppError::Internal(
+                "应付金额必须等于商品合计减去优惠".to_owned(),
+            ));
+        }
+        if !self.repo.warehouse_active(tx, draft.warehouse_id).await? {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "warehouse_id",
+                "仓库不存在或已停用",
+            )]));
+        }
+
+        let snapshot = draft.snapshot()?;
+        let version_hash = quote_version_hash(&snapshot);
+        let quote_id = self
+            .repo
+            .insert_quote(tx, draft, snapshot, &version_hash)
+            .await?;
+
+        let mut lines = Vec::with_capacity(draft.lines.len());
+        for line in &draft.lines {
+            lines.push(QuoteLineView {
+                sku_unit_id: line.sku_unit_id,
+                qty: line.qty,
+                base_qty: line.base_qty()?,
+                unit_price_cent: line.unit_price.cent(),
+                price_source: line.source.as_str().to_owned(),
+                coupon_allowed: line.coupon_allowed,
+                line_amount_cent: line.line_amount.cent(),
+                discount_share_cent: line.discount_share.cent(),
+            });
+        }
+
+        Ok(QuoteView {
+            quote_id,
+            customer_id: draft.customer_id,
+            warehouse_id: draft.warehouse_id,
+            address_id: draft.address_id,
+            expected_slot: draft.expected_slot.clone(),
+            goods_amount_cent: draft.goods_amount.cent(),
+            discount_cent: draft.discount.cent(),
+            payable_cent: draft.payable.cent(),
+            status: "open".to_owned(),
+            expires_at: draft.expires_at,
+            version_hash,
+            payment_methods: draft.payment_methods.clone(),
+            min_order_cent: draft.min_order_cent,
+            lines,
+        })
+    }
+
+    pub async fn get(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> Result<Option<QuoteView>, AppError> {
+        self.repo.find_quote(tx, quote_id).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,5 +847,54 @@ mod tests {
         assert!(preview.rows[0].skipped);
         assert!(preview.rows[0].new_amount.is_none());
         assert_eq!(preview.changed_count, 0);
+    }
+
+    fn draft(unit_price_cent: i64, qty: i64) -> QuoteDraft {
+        QuoteDraft {
+            customer_id: CustomerId::new(7),
+            acting_user_id: None,
+            channel: QuoteChannel::SelfPurchase,
+            warehouse_id: WarehouseId::new(3),
+            address_id: Some(11),
+            expected_slot: Some("am".to_owned()),
+            goods_amount: Money::from_cent(unit_price_cent * qty),
+            discount: Money::ZERO,
+            payable: Money::from_cent(unit_price_cent * qty),
+            payment_methods: vec!["cod".to_owned()],
+            min_order_cent: 10_000,
+            expires_at: DateTime::from_timestamp(1_800_000_000, 0).expect("合法时间"),
+            lines: vec![QuoteDraftLine {
+                sku_unit_id: SkuUnitId::new(5),
+                factor_to_base: 12,
+                qty,
+                unit_price: Money::from_cent(unit_price_cent),
+                source: PriceSource::LevelFixed,
+                coupon_allowed: true,
+                line_amount: Money::from_cent(unit_price_cent * qty),
+                discount_share: Money::ZERO,
+            }],
+        }
+    }
+
+    #[test]
+    fn quote_snapshot_is_stable_and_price_sensitive() {
+        // U42：同一批事实两次生成摘要一致；有效期变化不影响摘要（时间不参与版本）。
+        let first = draft(5200, 2);
+        let mut second = draft(5200, 2);
+        second.expires_at = DateTime::from_timestamp(1_900_000_000, 0).expect("合法时间");
+
+        let a = first.snapshot().unwrap();
+        let b = second.snapshot().unwrap();
+        assert_eq!(quote_version_hash(&a), quote_version_hash(&b));
+
+        // U51：改价后摘要必须变化，提交时才能判出 QUOTE_CHANGED。
+        let changed = draft(5500, 2).snapshot().unwrap();
+        assert_ne!(quote_version_hash(&a), quote_version_hash(&changed));
+    }
+
+    #[test]
+    fn quote_draft_line_computes_base_qty() {
+        let line = &draft(5200, 2).lines[0];
+        assert_eq!(line.base_qty().unwrap(), 24);
     }
 }
