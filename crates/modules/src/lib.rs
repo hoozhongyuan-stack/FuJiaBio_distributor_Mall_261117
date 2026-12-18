@@ -49,6 +49,8 @@ pub use platform::{
 };
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,
-    PriceQueryLine, PriceQuote, PricedLine, PricingFacade, PricingRepository, UnitPriceFacts,
+    PriceQueryLine, PriceQuote, PricedLine, PricingFacade, PricingRepository, QuoteChannel,
+    QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository, QuoteView,
+    UnitPriceFacts,
 };
 pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};

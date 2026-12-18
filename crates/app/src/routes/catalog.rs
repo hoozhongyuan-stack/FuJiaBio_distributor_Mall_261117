@@ -5,13 +5,13 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use b2b_core::{AppError, CustomerId, ProductId, SkuUnitId};
+use b2b_core::{AppError, ProductId, SkuUnitId};
 use b2b_modules::ProductFilter;
-use b2b_workflows::{CartView, CategoryView};
+use b2b_workflows::CategoryView;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use crate::routes::extract::{ActingCustomer, AuthedSession, OptionalSession};
+use crate::routes::extract::{ActingCustomer, OptionalSession};
 use crate::state::AppState;
 
 /// 商品列表查询参数。
@@ -140,33 +140,6 @@ pub struct QuoteLineBody {
 pub struct QuoteResponse {
     pub items: Vec<QuoteLineBody>,
     pub goods_amount_cent: i64,
-}
-
-/// 购物车行响应。
-#[derive(Debug, Serialize)]
-pub struct CartItemBody {
-    pub item_id: i64,
-    pub sku_unit_id: i64,
-    pub product_name: String,
-    pub spec_text: String,
-    pub unit_name: String,
-    pub factor_to_base: i64,
-    pub qty: i64,
-    pub unit_price_cent: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub price_source: Option<&'static str>,
-    pub line_amount_cent: Option<i64>,
-    pub min_order_met: bool,
-}
-
-/// 购物车响应。
-#[derive(Debug, Serialize)]
-pub struct CartResponse {
-    pub cart_id: Option<i64>,
-    pub acting_customer_id: Option<i64>,
-    pub price_visible: bool,
-    pub items: Vec<CartItemBody>,
-    pub goods_amount_cent: Option<i64>,
 }
 
 /// `GET /api/v1/categories`
@@ -324,47 +297,6 @@ pub async fn quote(
             .collect(),
         goods_amount_cent: quote.goods_amount.cent(),
     }))
-}
-
-/// `GET /api/v1/cart`
-pub async fn cart(
-    State(state): State<AppState>,
-    AuthedSession(view): AuthedSession,
-    ActingCustomer(acting): ActingCustomer,
-) -> Result<Json<CartResponse>, ApiError> {
-    let cart = state
-        .catalog_query_workflow()
-        .cart(&view, acting)
-        .await
-        .map_err(ApiError)?;
-
-    Ok(Json(cart_response(cart)))
-}
-
-fn cart_response(cart: CartView) -> CartResponse {
-    CartResponse {
-        cart_id: cart.cart_id,
-        acting_customer_id: cart.acting_customer_id.map(CustomerId::get),
-        price_visible: cart.price_visible,
-        items: cart
-            .items
-            .into_iter()
-            .map(|item| CartItemBody {
-                item_id: item.item_id,
-                sku_unit_id: item.sku_unit_id,
-                product_name: item.product_name,
-                spec_text: item.spec_text,
-                unit_name: item.unit_name,
-                factor_to_base: item.factor_to_base,
-                qty: item.qty,
-                unit_price_cent: item.price_cent,
-                price_source: item.price_source,
-                line_amount_cent: item.line_amount_cent,
-                min_order_met: item.qty >= item.min_order_qty,
-            })
-            .collect(),
-        goods_amount_cent: cart.goods_amount_cent,
-    }
 }
 
 fn category_body(node: CategoryView) -> CategoryBody {

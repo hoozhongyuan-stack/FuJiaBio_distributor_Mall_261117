@@ -12,6 +12,7 @@ mod opening_stock;
 mod orders;
 mod platform;
 mod pricing;
+mod quotes;
 mod reservations;
 mod sessions;
 
@@ -24,5 +25,6 @@ pub use opening_stock::PgOpeningStock;
 pub use orders::PgOrders;
 pub use platform::{PgAudit, PgIdempotency, PgOutbox, PgRateLimits};
 pub use pricing::PgPricing;
+pub use quotes::PgQuotes;
 pub use reservations::PgReservations;
 pub use sessions::PgSessions;

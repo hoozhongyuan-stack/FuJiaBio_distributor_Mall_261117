@@ -3355,6 +3355,13 @@ components:
               line_amount_cent: { type: integer, format: int64 }
               discount_share_cent: { type: integer, format: int64 }
               net_amount_cent: { type: integer, format: int64 }
+              delivery_fee_cent:
+                type: integer
+                format: int64
+                description: |
+                  单位配送费（分）：**行合计 = 单位费 × 数量**，不是该行的配送费总额；
+                  与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
+                  购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
         coupons:
           type: array

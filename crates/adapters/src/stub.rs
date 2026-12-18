@@ -19,10 +19,10 @@ use b2b_modules::{
     ImportRowView, InviteResolution, NewOutboxEvent, NewSession, OpeningBalanceInput,
     OpeningStockLine, OpeningStockRepository, OrderRepository, OutboxEvent, OutboxRepository,
     OwnershipChange, PaymentMethodSet, PermissionGroupView, PricingRepository, ProductFilter,
-    ProductInput, ProductStatus, ProductView, RateLimitOutcome, RateLimitRepository,
-    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
-    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
-    VisitInput, VisitRecord,
+    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
+    RateLimitRepository, ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite,
+    SessionRepository, SessionView, StaffLogin, StockBalanceView, StockMovementView,
+    SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -420,6 +420,13 @@ impl CustomerRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("customer::shop_payment_methods")) })
     }
 
+    fn shop_min_order_cent<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::shop_min_order_cent")) })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -809,6 +816,67 @@ impl CartRepository for StubRepositories {
         _acting_customer_id: Option<CustomerId>,
     ) -> BoxFuture<'a, Result<CartSnapshot, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("cart::load")) })
+    }
+
+    fn add_item<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _owner_user_id: UserId,
+        _acting_customer_id: Option<CustomerId>,
+        _sku_unit_id: SkuUnitId,
+        _qty: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("cart::add_item")) })
+    }
+
+    fn update_item<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _owner_user_id: UserId,
+        _acting_customer_id: Option<CustomerId>,
+        _item_id: i64,
+        _qty: Option<i64>,
+        _sku_unit_id: Option<SkuUnitId>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("cart::update_item")) })
+    }
+
+    fn remove_item<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _owner_user_id: UserId,
+        _acting_customer_id: Option<CustomerId>,
+        _item_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("cart::remove_item")) })
+    }
+}
+
+impl QuoteRepository for StubRepositories {
+    fn warehouse_active<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::warehouse_active")) })
+    }
+
+    fn insert_quote<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _draft: &'a QuoteDraft,
+        _snapshot: Value,
+        _version_hash: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::insert_quote")) })
+    }
+
+    fn find_quote<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _quote_id: b2b_core::QuoteId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::QuoteView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::find_quote")) })
     }
 }
 

@@ -9,20 +9,21 @@ use std::time::Duration;
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCustomers, PgDocumentSequence, PgIdempotency, PgImports,
-    PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgReservations, PgSessions,
+    PgOpeningStock, PgOrders, PgOutbox, PgPricing, PgQuotes, PgReservations, PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CustomerFacade, IdentityFacade, ImportFacade, InventoryFacade,
-    PlatformFacade, PricingFacade, TradeFacade,
+    PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
 };
 use b2b_workflows::{
-    CatalogAdminWorkflow, CatalogQueryWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow,
-    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
-    LoginWorkflow, LogoutWorkflow, OutboxDispatcher, OutboxWorker, PriceQuoteWorkflow,
-    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CustomerAdminWorkflow,
+    CustomerPricingWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
+    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, OutboxDispatcher, OutboxWorker,
+    PriceQuoteWorkflow, QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -54,6 +55,7 @@ pub struct AppState {
     pub catalog: Arc<CatalogFacade>,
     pub pricing: Arc<PricingFacade>,
     pub cart: Arc<CartFacade>,
+    pub quotes: Arc<QuoteFacade>,
     pub imports: Arc<ImportFacade>,
 }
 
@@ -65,51 +67,64 @@ impl AppState {
         shop_tz: ShopTimeZone,
         environment: Environment,
     ) -> Self {
-        let (uow, identity, platform, inventory, trade, customer, catalog, pricing, cart, imports) =
-            match pg.as_deref() {
-                Some(adapter) => (
-                    Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
-                    Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
+        let (
+            uow,
+            identity,
+            platform,
+            inventory,
+            trade,
+            customer,
+            catalog,
+            pricing,
+            cart,
+            quotes,
+            imports,
+        ) = match pg.as_deref() {
+            Some(adapter) => (
+                Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
+                Arc::new(IdentityFacade::new(Arc::new(PgSessions))),
+                Arc::new(PlatformFacade::new(
+                    Arc::new(PgDocumentSequence),
+                    Arc::new(PgAudit),
+                    Arc::new(PgIdempotency),
+                    Arc::new(PgOutbox),
+                    Arc::new(adapter.rate_limits()),
+                )),
+                Arc::new(InventoryFacade::new(
+                    Arc::new(PgReservations),
+                    Arc::new(PgOpeningStock),
+                )),
+                Arc::new(TradeFacade::new(Arc::new(PgOrders))),
+                Arc::new(CustomerFacade::new(Arc::new(PgCustomers))),
+                Arc::new(CatalogFacade::new(Arc::new(PgCatalog))),
+                Arc::new(PricingFacade::new(Arc::new(PgPricing))),
+                Arc::new(CartFacade::new(Arc::new(PgCarts))),
+                Arc::new(QuoteFacade::new(Arc::new(PgQuotes))),
+                Arc::new(ImportFacade::new(Arc::new(PgImports))),
+            ),
+            None => {
+                let stub = StubRepositories::shared();
+                (
+                    Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
+                    Arc::new(IdentityFacade::new(stub.clone())),
                     Arc::new(PlatformFacade::new(
-                        Arc::new(PgDocumentSequence),
-                        Arc::new(PgAudit),
-                        Arc::new(PgIdempotency),
-                        Arc::new(PgOutbox),
-                        Arc::new(adapter.rate_limits()),
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
                     )),
-                    Arc::new(InventoryFacade::new(
-                        Arc::new(PgReservations),
-                        Arc::new(PgOpeningStock),
-                    )),
-                    Arc::new(TradeFacade::new(Arc::new(PgOrders))),
-                    Arc::new(CustomerFacade::new(Arc::new(PgCustomers))),
-                    Arc::new(CatalogFacade::new(Arc::new(PgCatalog))),
-                    Arc::new(PricingFacade::new(Arc::new(PgPricing))),
-                    Arc::new(CartFacade::new(Arc::new(PgCarts))),
-                    Arc::new(ImportFacade::new(Arc::new(PgImports))),
-                ),
-                None => {
-                    let stub = StubRepositories::shared();
-                    (
-                        Arc::new(NoopUnitOfWork) as Arc<dyn UnitOfWork>,
-                        Arc::new(IdentityFacade::new(stub.clone())),
-                        Arc::new(PlatformFacade::new(
-                            stub.clone(),
-                            stub.clone(),
-                            stub.clone(),
-                            stub.clone(),
-                            stub.clone(),
-                        )),
-                        Arc::new(InventoryFacade::new(stub.clone(), stub.clone())),
-                        Arc::new(TradeFacade::new(stub.clone())),
-                        Arc::new(CustomerFacade::new(stub.clone())),
-                        Arc::new(CatalogFacade::new(stub.clone())),
-                        Arc::new(PricingFacade::new(stub.clone())),
-                        Arc::new(CartFacade::new(stub.clone())),
-                        Arc::new(ImportFacade::new(stub)),
-                    )
-                }
-            };
+                    Arc::new(InventoryFacade::new(stub.clone(), stub.clone())),
+                    Arc::new(TradeFacade::new(stub.clone())),
+                    Arc::new(CustomerFacade::new(stub.clone())),
+                    Arc::new(CatalogFacade::new(stub.clone())),
+                    Arc::new(PricingFacade::new(stub.clone())),
+                    Arc::new(CartFacade::new(stub.clone())),
+                    Arc::new(QuoteFacade::new(stub.clone())),
+                    Arc::new(ImportFacade::new(stub)),
+                )
+            }
+        };
 
         Self {
             pg,
@@ -127,6 +142,7 @@ impl AppState {
             catalog,
             pricing,
             cart,
+            quotes,
             imports,
         }
     }
@@ -258,7 +274,7 @@ impl AppState {
         )
     }
 
-    /// 组装商品浏览用例（列表/搜索/详情/分享/购物车共用）。
+    /// 组装商品浏览用例（列表/搜索/详情/分享共用）。
     #[must_use]
     pub fn catalog_query_workflow(&self) -> CatalogQueryWorkflow {
         CatalogQueryWorkflow::new(
@@ -267,7 +283,29 @@ impl AppState {
             Arc::clone(&self.catalog),
             Arc::clone(&self.pricing),
             Arc::clone(&self.inventory),
+        )
+    }
+
+    /// 组装购物车用例（读取 + 加购/改量/换单位/删除）。
+    #[must_use]
+    pub fn cart_workflow(&self) -> CartWorkflow {
+        CartWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.customer),
             Arc::clone(&self.cart),
+            Arc::clone(&self.pricing),
+        )
+    }
+
+    /// 组装报价用例（快照 + 版本 + 有效期，只算不占）。
+    #[must_use]
+    pub fn quote_workflow(&self) -> QuoteWorkflow {
+        QuoteWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.pricing),
+            Arc::clone(&self.quotes),
         )
     }
 
