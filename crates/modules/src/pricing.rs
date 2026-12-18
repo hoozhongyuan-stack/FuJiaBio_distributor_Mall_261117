@@ -14,8 +14,8 @@ use std::sync::Arc;
 use b2b_core::pricing::{BulkPriceMode, PriceSource, ResolvedPrice, bulk_price, resolve_price};
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{
-    AppError, BoxFuture, CustomerId, FieldError, Money, QuoteId, SkuUnitId, TransactionHandle,
-    UserId, WarehouseId,
+    AppError, BoxFuture, CustomerId, FieldError, Money, QuoteId, SkuId, SkuUnitId,
+    TransactionHandle, UserId, WarehouseId,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -31,6 +31,9 @@ pub struct PriceQueryLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PricedLine {
     pub sku_unit_id: SkuUnitId,
+    pub sku_id: SkuId,
+    /// 商品分类（券范围判定用；为空表示未分类）。
+    pub category_id: Option<i64>,
     pub sku_code: String,
     pub unit_name: String,
     pub factor_to_base: i64,
@@ -54,6 +57,8 @@ pub struct PriceQuote {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitPriceFacts {
     pub sku_unit_id: SkuUnitId,
+    pub sku_id: SkuId,
+    pub category_id: Option<i64>,
     pub sku_code: String,
     pub unit_name: String,
     pub factor_to_base: i64,
@@ -293,6 +298,8 @@ impl PricingFacade {
                 .ok_or_else(|| AppError::Internal("合计金额溢出".to_owned()))?;
             priced.push(PricedLine {
                 sku_unit_id: fact.sku_unit_id,
+                sku_id: fact.sku_id,
+                category_id: fact.category_id,
                 sku_code: fact.sku_code.clone(),
                 unit_name: fact.unit_name.clone(),
                 factor_to_base: fact.factor_to_base,
@@ -539,6 +546,17 @@ impl QuoteDraftLine {
     }
 }
 
+/// 报价里的单张券（含抵扣额与顺序，M2-05A 多券）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteCoupon {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub name: String,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+}
+
 /// 报价草稿：工作流算好的事实，由门面固化成快照并落库。
 #[derive(Debug, Clone)]
 pub struct QuoteDraft {
@@ -555,6 +573,8 @@ pub struct QuoteDraft {
     pub min_order_cent: i64,
     pub expires_at: DateTime<Utc>,
     pub lines: Vec<QuoteDraftLine>,
+    /// 多券抵扣明细（M2-05A）；无券为空数组，顺序即 `sort_no`。
+    pub coupons: Vec<QuoteCoupon>,
 }
 
 impl QuoteDraft {
@@ -587,7 +607,19 @@ impl QuoteDraft {
             "payable_cent": self.payable.cent(),
             "min_order_cent": self.min_order_cent,
             "payment_methods": self.payment_methods,
-            "coupons": [],
+            "coupons": self
+                .coupons
+                .iter()
+                .map(|coupon| {
+                    serde_json::json!({
+                        "coupon_instance_id": coupon.coupon_instance_id,
+                        "coupon_id": coupon.coupon_id,
+                        "face_cent": coupon.face_cent,
+                        "discount_cent": coupon.discount_cent,
+                        "sort_no": coupon.sort_no,
+                    })
+                })
+                .collect::<Vec<_>>(),
             "items": items,
         }))
     }
@@ -624,6 +656,8 @@ pub struct QuoteView {
     pub payment_methods: Vec<String>,
     pub min_order_cent: i64,
     pub lines: Vec<QuoteLineView>,
+    /// 多券抵扣明细（与 `quotes.price_snapshot.coupons` 一致）。
+    pub coupons: Vec<QuoteCoupon>,
 }
 
 /// 报价数据入口（`quotes` / `quote_items` 的唯一写入主权）。
@@ -734,6 +768,7 @@ impl QuoteFacade {
             payment_methods: draft.payment_methods.clone(),
             min_order_cent: draft.min_order_cent,
             lines,
+            coupons: draft.coupons.clone(),
         })
     }
 
@@ -759,6 +794,8 @@ mod tests {
     ) -> UnitPriceFacts {
         UnitPriceFacts {
             sku_unit_id: SkuUnitId::new(id),
+            sku_id: SkuId::new(id),
+            category_id: Some(1),
             sku_code: format!("S{id:06}"),
             unit_name: "箱".to_owned(),
             factor_to_base: 12,
@@ -873,6 +910,7 @@ mod tests {
                 line_amount: Money::from_cent(unit_price_cent * qty),
                 discount_share: Money::ZERO,
             }],
+            coupons: Vec::new(),
         }
     }
 

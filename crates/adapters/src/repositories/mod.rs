@@ -5,6 +5,7 @@
 
 mod cart;
 mod catalog;
+mod coupons;
 mod customers;
 mod document_sequence;
 mod imports;
@@ -18,6 +19,7 @@ mod sessions;
 
 pub use cart::PgCarts;
 pub use catalog::PgCatalog;
+pub use coupons::PgCoupons;
 pub use customers::PgCustomers;
 pub use document_sequence::PgDocumentSequence;
 pub use imports::PgImports;

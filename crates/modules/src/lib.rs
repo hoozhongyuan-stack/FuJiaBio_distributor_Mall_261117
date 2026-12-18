@@ -44,7 +44,7 @@ pub use inventory::{
 };
 pub use marketing::{
     ClaimedCoupon, CouponFacade, CouponFacts, CouponQuoteContext, CouponRepository, CouponableLine,
-    MyCouponView, OrderCouponDraft, order_coupon_drafts, validate_coupon_config,
+    MyCouponView, OccupiedCoupon, OrderCouponDraft, order_coupon_drafts, validate_coupon_config,
 };
 pub use platform::{
     AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
@@ -55,7 +55,7 @@ pub use platform::{
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,
     PriceQueryLine, PriceQuote, PricedLine, PricingFacade, PricingRepository, QuoteChannel,
-    QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository, QuoteView,
-    UnitPriceFacts,
+    QuoteCoupon, QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository,
+    QuoteView, UnitPriceFacts,
 };
 pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};

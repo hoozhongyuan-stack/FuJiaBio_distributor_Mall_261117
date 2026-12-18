@@ -9,7 +9,7 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::types::Json;
 
-use b2b_modules::{QuoteDraft, QuoteLineView, QuoteRepository, QuoteView};
+use b2b_modules::{QuoteCoupon, QuoteDraft, QuoteLineView, QuoteRepository, QuoteView};
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
@@ -145,6 +145,30 @@ impl QuoteRepository for PgQuotes {
                 .get("min_order_cent")
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
+            // 券明细只存在快照里（不另建报价券表，避免两套账）。
+            let coupons = snapshot
+                .get("coupons")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            Some(QuoteCoupon {
+                                coupon_instance_id: item.get("coupon_instance_id")?.as_i64()?,
+                                coupon_id: item.get("coupon_id")?.as_i64()?,
+                                name: item
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                face_cent: item.get("face_cent")?.as_i64()?,
+                                discount_cent: item.get("discount_cent")?.as_i64()?,
+                                sort_no: i32::try_from(item.get("sort_no")?.as_i64()?).ok()?,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
 
             let rows = sqlx::query(
                 r#"
@@ -199,6 +223,7 @@ impl QuoteRepository for PgQuotes {
                 payment_methods,
                 min_order_cent,
                 lines,
+                coupons,
             }))
         })
     }

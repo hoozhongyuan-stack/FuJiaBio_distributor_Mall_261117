@@ -880,6 +880,65 @@ impl QuoteRepository for StubRepositories {
     }
 }
 
+impl b2b_modules::CouponRepository for StubRepositories {
+    fn list_customer_coupons<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::MyCouponView>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn claim<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _coupon_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::ClaimedCoupon, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::claim")) })
+    }
+
+    fn load_facts<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::CouponFacts>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn occupy<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _order_id: OrderId,
+        _coupon_instance_ids: &'a [i64],
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::OccupiedCoupon>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn consume<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
 impl ImportRepository for StubRepositories {
     fn create_batch<'a>(
         &'a self,

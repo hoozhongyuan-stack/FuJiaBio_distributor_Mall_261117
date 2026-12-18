@@ -14,7 +14,7 @@
 //! - 报价不做「到期写回」：`status` 保持 `open`，过期一律按 `expires_at` 判定；
 //!   按 `(expires_at, status)` 的扫描索引见迁移 `0005`，后台过期/关单任务在 M2-10 接入。
 //! - `status` 只有 `open/consumed/expired` 三种（0001 CHECK），未知值按 500 处理，不放行。
-//! - 券能力在 M2-05 接入前 `discount` 恒为 0，带券请求明确返回 422 `COUPON_UNAVAILABLE`。
+//! - 券抵扣走 marketing 门面，券一张都用不了时明确返回 422，不静默按无券计算。
 
 use std::sync::Arc;
 
@@ -24,8 +24,9 @@ use b2b_core::{
     WarehouseId,
 };
 use b2b_modules::{
-    CustomerFacade, IdentityKind, PriceQueryLine, PricingFacade, QuoteChannel, QuoteDraft,
-    QuoteDraftLine, QuoteFacade, QuoteView, SessionView, effective_payment_methods,
+    CouponFacade, CouponQuoteContext, CouponableLine, CustomerFacade, IdentityKind, PriceQueryLine,
+    PricingFacade, QuoteChannel, QuoteCoupon, QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteView,
+    SessionView, effective_payment_methods,
 };
 use chrono::Timelike;
 
@@ -38,6 +39,8 @@ pub struct CreateQuoteRequest {
     pub address_id: Option<i64>,
     pub expected_slot: Option<String>,
     pub items: Vec<PriceQueryLine>,
+    /// 多券选择（D-01）；同一活动券重复勾选返回 422 `COUPON_DUPLICATE`。
+    pub coupon_instance_ids: Vec<i64>,
 }
 
 /// 报价用例。
@@ -49,6 +52,7 @@ pub struct QuoteWorkflow {
     customer: Arc<CustomerFacade>,
     pricing: Arc<PricingFacade>,
     quotes: Arc<QuoteFacade>,
+    coupons: Arc<CouponFacade>,
 }
 
 impl QuoteWorkflow {
@@ -59,6 +63,7 @@ impl QuoteWorkflow {
         customer: Arc<CustomerFacade>,
         pricing: Arc<PricingFacade>,
         quotes: Arc<QuoteFacade>,
+        coupons: Arc<CouponFacade>,
     ) -> Self {
         Self {
             uow,
@@ -67,6 +72,7 @@ impl QuoteWorkflow {
             customer,
             pricing,
             quotes,
+            coupons,
         }
     }
 
@@ -125,8 +131,31 @@ impl QuoteWorkflow {
                 .await?;
             let min_order_cent = self.customer.shop_min_order_cent(&mut *tx).await?;
 
-            // M2-03 尚未接券：优惠恒为 0，起送额按「商品合计 − 总优惠」判定。
-            let discount = Money::ZERO;
+            // 多券抵扣（M2-05A）：逐券独立校验 → 抵扣顺序 → 分摊到分。
+            let couponable = priced
+                .lines
+                .iter()
+                .map(|line| CouponableLine {
+                    sku_id: line.sku_id.get(),
+                    category_id: line.category_id,
+                    amount_cent: line.line_amount.cent(),
+                    coupon_allowed: line.coupon_allowed,
+                })
+                .collect::<Vec<_>>();
+            let plan = self
+                .coupons
+                .plan_quote(
+                    &mut *tx,
+                    customer_id,
+                    &request.coupon_instance_ids,
+                    &CouponQuoteContext {
+                        level_id: profile.level_id.map(b2b_core::CustomerLevelId::get),
+                        now: self.clock.now(),
+                        lines: couponable,
+                    },
+                )
+                .await?;
+            let discount = Money::from_cent(plan.discount_cent);
             let payable = priced
                 .goods_amount
                 .checked_sub(discount)
@@ -140,7 +169,8 @@ impl QuoteWorkflow {
             let lines = priced
                 .lines
                 .iter()
-                .map(|line| QuoteDraftLine {
+                .enumerate()
+                .map(|(index, line)| QuoteDraftLine {
                     sku_unit_id: line.sku_unit_id,
                     factor_to_base: line.factor_to_base,
                     qty: line.qty,
@@ -148,7 +178,22 @@ impl QuoteWorkflow {
                     source: line.source,
                     coupon_allowed: line.coupon_allowed,
                     line_amount: line.line_amount,
-                    discount_share: Money::ZERO,
+                    discount_share: Money::from_cent(
+                        plan.line_shares.get(index).copied().unwrap_or(0),
+                    ),
+                })
+                .collect::<Vec<_>>();
+
+            let coupons = plan
+                .coupons
+                .iter()
+                .map(|coupon| QuoteCoupon {
+                    coupon_instance_id: coupon.coupon_instance_id,
+                    coupon_id: coupon.coupon_id,
+                    name: coupon.name.clone(),
+                    face_cent: coupon.face_cent,
+                    discount_cent: coupon.discount_cent,
+                    sort_no: coupon.sort_no,
                 })
                 .collect::<Vec<_>>();
 
@@ -169,6 +214,7 @@ impl QuoteWorkflow {
                 min_order_cent,
                 expires_at: micros(self.clock.now() + chrono::Duration::minutes(QUOTE_TTL_MINUTES)),
                 lines,
+                coupons,
             };
 
             self.quotes.create(&mut *tx, &draft).await

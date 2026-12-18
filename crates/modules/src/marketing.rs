@@ -94,6 +94,14 @@ pub struct CouponQuoteContext {
     pub lines: Vec<CouponableLine>,
 }
 
+/// 已成功占用的券（占用结果，抵扣额由报价计划提供）。
+#[derive(Debug, Clone)]
+pub struct OccupiedCoupon {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub face_cent: i64,
+}
+
 /// 下单时要写入 `order_coupons` 的一行。
 #[derive(Debug, Clone)]
 pub struct OrderCouponDraft {
@@ -138,7 +146,7 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
         coupon_instance_ids: &'a [i64],
         now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<Vec<OrderCouponDraft>, AppError>>;
+    ) -> BoxFuture<'a, Result<Vec<OccupiedCoupon>, AppError>>;
 
     /// 释放该订单占用的券（取消/关单）：未过期回 `available`，过期置 `expired`。
     fn release<'a>(
@@ -275,7 +283,7 @@ impl CouponFacade {
         order_id: OrderId,
         coupon_instance_ids: &[i64],
         now: DateTime<Utc>,
-    ) -> Result<Vec<OrderCouponDraft>, AppError> {
+    ) -> Result<Vec<OccupiedCoupon>, AppError> {
         self.repo
             .occupy(tx, customer_id, order_id, coupon_instance_ids, now)
             .await

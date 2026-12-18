@@ -5,7 +5,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use b2b_core::{AppError, QuoteId, SkuUnitId, WarehouseId};
+use b2b_core::{QuoteId, SkuUnitId, WarehouseId};
 use b2b_modules::QuoteView;
 use b2b_workflows::CreateQuoteRequest;
 use chrono::{DateTime, Utc};
@@ -34,6 +34,18 @@ pub struct QuoteRequestBody {
     pub expected_slot: Option<String>,
 }
 
+/// 报价中的单张券响应（契约 `Quote.coupons[]`）。
+#[derive(Debug, Serialize)]
+pub struct QuoteCouponBody {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub name: String,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+    pub unavailable_reason: Option<String>,
+}
+
 /// 报价行响应。
 #[derive(Debug, Serialize)]
 pub struct QuoteLineBody {
@@ -59,8 +71,8 @@ pub struct QuoteResponse {
     pub goods_amount_cent: i64,
     pub discount_cent: i64,
     pub payable_cent: i64,
-    /// 逐张券抵扣；M2-03 无券，恒为空数组。
-    pub coupons: Vec<serde_json::Value>,
+    /// 逐张券抵扣（M2-05A 多券）；无券为空数组。
+    pub coupons: Vec<QuoteCouponBody>,
     pub payment_methods: Vec<String>,
     pub min_order_gap_cent: i64,
     pub expires_at: DateTime<Utc>,
@@ -73,17 +85,11 @@ pub async fn create(
     ActingCustomer(acting): ActingCustomer,
     Json(body): Json<QuoteRequestBody>,
 ) -> Result<Json<QuoteResponse>, ApiError> {
-    if !body.coupon_instance_ids.is_empty() {
-        // 券能力随 M2-05 上线；这里拒绝而不是当作没用券，避免给出错误的应付金额。
-        return Err(ApiError(AppError::CouponUnavailable(
-            "报价暂不支持用券".to_owned(),
-        )));
-    }
-
     let request = CreateQuoteRequest {
         warehouse_id: WarehouseId::new(body.warehouse_id),
         address_id: body.address_id,
         expected_slot: body.expected_slot,
+        coupon_instance_ids: body.coupon_instance_ids,
         items: body
             .items
             .into_iter()
@@ -142,7 +148,19 @@ fn quote_response(quote: QuoteView) -> QuoteResponse {
         goods_amount_cent: quote.goods_amount_cent,
         discount_cent: quote.discount_cent,
         payable_cent: quote.payable_cent,
-        coupons: Vec::new(),
+        coupons: quote
+            .coupons
+            .into_iter()
+            .map(|coupon| QuoteCouponBody {
+                coupon_instance_id: coupon.coupon_instance_id,
+                coupon_id: coupon.coupon_id,
+                name: coupon.name,
+                face_cent: coupon.face_cent,
+                discount_cent: coupon.discount_cent,
+                sort_no: coupon.sort_no,
+                unavailable_reason: None,
+            })
+            .collect(),
         payment_methods: quote.payment_methods,
         min_order_gap_cent,
         expires_at: quote.expires_at,
