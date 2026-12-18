@@ -191,6 +191,10 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.inventory),
             Arc::clone(&self.trade),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.pricing),
+            Arc::clone(&self.quotes),
+            Arc::clone(&self.coupons),
         )
     }
 

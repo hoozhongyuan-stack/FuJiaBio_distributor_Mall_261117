@@ -8,30 +8,85 @@
 use std::sync::Arc;
 
 use b2b_core::{
-    AppError, BoxFuture, CustomerId, DocumentNo, IdentityId, Money, OrderId, Quantity, QuoteId,
-    SkuId, TransactionHandle, WarehouseId,
+    AppError, BoxFuture, CustomerId, DocumentNo, IdentityId, Money, OrderId, QuoteId, SkuId,
+    SkuUnitId, TransactionHandle, UserId, WarehouseId,
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 
-/// 提交订单入参（M0 只落结构，字段随 M2 补全）。
+/// 收货快照：下单时从客户地址复制，之后改地址不影响已生成订单（§5.1）。
+#[derive(Debug, Clone)]
+pub struct OrderReceiver {
+    pub name: String,
+    pub phone: String,
+    pub address: String,
+    /// 配送区域（`customer_addresses.area_id` 快照）。
+    pub area_id: Option<i64>,
+}
+
+/// `order_coupons` 的一行（`sort_no` 决定抵扣展示与退款回退顺序）。
+#[derive(Debug, Clone)]
+pub struct SubmitOrderCoupon {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+}
+
+/// 提交订单入参（M2-06）。
 #[derive(Debug, Clone)]
 pub struct SubmitOrderInput {
     pub quote_id: QuoteId,
     pub customer_id: CustomerId,
     pub warehouse_id: WarehouseId,
-    /// 代客下单时的操作业务员身份；客户自购为 `None`（C01、§4.3）。
-    pub acting_identity_id: Option<IdentityId>,
-    pub idempotency_key: String,
+    /// 报价渠道快照：`self`（客户自购）/ `assisted`（业务员代客）。
+    pub channel: String,
+    /// 支付方式：`online` / `cod`（必须落在店铺与客户授权的交集内）。
+    pub payment_method: String,
+    /// 下单归属快照：客户当前业务员（§4.3），与代客操作人无关。
+    pub salesperson_id: Option<IdentityId>,
+    pub placed_by_user_id: UserId,
+    /// 初始主状态：在线待付款 `pending_payment`；COD 或券后应付 0 直接 `pending_print`。
+    pub status: String,
+    pub remark: String,
+    pub expected_slot: Option<String>,
+    pub receiver: OrderReceiver,
     pub goods_amount: Money,
+    pub discount: Money,
     pub payable: Money,
+    /// 在线支付截止时间（COD 与零元订单为 `None`）。
+    pub pay_deadline_at: Option<DateTime<Utc>>,
     pub requested_date: Option<NaiveDate>,
+    pub idempotency_key: String,
+    /// 券抵扣明细；无券为空数组。
+    pub coupons: Vec<SubmitOrderCoupon>,
     pub lines: Vec<SubmitOrderLine>,
 }
 
+/// 订单行：下单时的商品与价格快照（`order_items` 的一行）。
 #[derive(Debug, Clone)]
 pub struct SubmitOrderLine {
     pub sku_id: SkuId,
-    pub qty: Quantity,
+    pub sku_unit_id: SkuUnitId,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub qty: i64,
+    /// 基础单位数量（`qty × factor_to_base`），库存预留按它扣。
+    pub base_qty: i64,
+    pub unit_price_cent: i64,
+    pub price_source: String,
+    pub line_amount_cent: i64,
+    pub discount_share_cent: i64,
+    /// `line_amount_cent - discount_share_cent`（库层 CHECK 同口径）。
+    pub net_amount_cent: i64,
+    pub commission_kind: String,
+    pub commission_amount_cent: Option<i64>,
+    pub commission_ratio_bps: Option<i32>,
+    pub commission_cent: i64,
+    /// 单位配送费（分）：行合计 = 单位费 × 数量，不进客户应付（C32）。
+    pub delivery_fee_cent: i64,
 }
 
 /// 订单仓库端口（订单写入主权的唯一出口）。

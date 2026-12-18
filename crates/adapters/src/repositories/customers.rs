@@ -139,6 +139,21 @@ impl CustomerRepository for PgCustomers {
         })
     }
 
+    fn shop_pay_timeout_minutes<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let minutes: i32 =
+                sqlx::query_scalar("SELECT pay_timeout_minutes FROM shop_settings WHERE id = 1")
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(i64::from(minutes))
+        })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

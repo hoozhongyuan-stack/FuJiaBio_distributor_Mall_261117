@@ -35,6 +35,9 @@ pub struct PricedLine {
     /// 商品分类（券范围判定用；为空表示未分类）。
     pub category_id: Option<i64>,
     pub sku_code: String,
+    /// 商品名与规格：下单时原样写入订单行快照（§5.1「已生成订单保留原名称」）。
+    pub product_name: String,
+    pub spec_text: String,
     pub unit_name: String,
     pub factor_to_base: i64,
     pub qty: i64,
@@ -43,6 +46,12 @@ pub struct PricedLine {
     pub coupon_allowed: bool,
     pub min_order_qty: i64,
     pub line_amount: Money,
+    /// 提成规则快照（C14，按实际下单单位）。
+    pub commission_kind: String,
+    pub commission_amount_cent: Option<i64>,
+    pub commission_ratio_bps: Option<i32>,
+    /// 单位配送费（分）：行合计 = 单位费 × 数量，不进客户应付（C32）。
+    pub delivery_fee_unit_cent: i64,
 }
 
 /// 报价结果：逐行价格 + 商品合计（不含配送费与提成，C32）。
@@ -60,7 +69,15 @@ pub struct UnitPriceFacts {
     pub sku_id: SkuId,
     pub category_id: Option<i64>,
     pub sku_code: String,
+    pub product_name: String,
+    pub spec_text: String,
     pub unit_name: String,
+    /// 提成规则（`commission_rules`，按销售单位；未配置视为 `none`）。
+    pub commission_kind: String,
+    pub commission_amount_cent: Option<i64>,
+    pub commission_ratio_bps: Option<i32>,
+    /// 单位配送费（`delivery_fee_rules`，按销售单位；未配置为 0）。
+    pub delivery_fee_unit_cent: i64,
     pub factor_to_base: i64,
     pub base_price_cent: i64,
     pub min_order_qty: i64,
@@ -301,6 +318,8 @@ impl PricingFacade {
                 sku_id: fact.sku_id,
                 category_id: fact.category_id,
                 sku_code: fact.sku_code.clone(),
+                product_name: fact.product_name.clone(),
+                spec_text: fact.spec_text.clone(),
                 unit_name: fact.unit_name.clone(),
                 factor_to_base: fact.factor_to_base,
                 qty: line.qty,
@@ -309,6 +328,10 @@ impl PricingFacade {
                 coupon_allowed: resolved.coupon_allowed,
                 min_order_qty: fact.min_order_qty,
                 line_amount,
+                commission_kind: fact.commission_kind.clone(),
+                commission_amount_cent: fact.commission_amount_cent,
+                commission_ratio_bps: fact.commission_ratio_bps,
+                delivery_fee_unit_cent: fact.delivery_fee_unit_cent,
             });
         }
 
@@ -643,6 +666,8 @@ pub struct QuoteLineView {
 pub struct QuoteView {
     pub quote_id: i64,
     pub customer_id: CustomerId,
+    /// 报价渠道（`self`/`assisted`）：提交订单时原样写入 `orders.channel`。
+    pub channel: String,
     pub warehouse_id: WarehouseId,
     pub address_id: Option<i64>,
     pub expected_slot: Option<String>,
@@ -684,6 +709,23 @@ pub trait QuoteRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         quote_id: QuoteId,
     ) -> BoxFuture<'a, Result<Option<QuoteView>, AppError>>;
+
+    /// 按 id 查询报价并加行锁（提交订单专用）。
+    ///
+    /// 两个请求同时用同一张报价下单时，后到者在此等待先到者提交，随后读到
+    /// `consumed` 并返回 409——`orders.quote_id` 唯一约束只做最后兜底。
+    fn lock_quote<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> BoxFuture<'a, Result<Option<QuoteView>, AppError>>;
+
+    /// 报价置 `consumed`：条件更新 `open → consumed`，返回是否命中（0 行即已被消费）。
+    fn consume<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 }
 
 /// 报价门面。
@@ -756,6 +798,7 @@ impl QuoteFacade {
         Ok(QuoteView {
             quote_id,
             customer_id: draft.customer_id,
+            channel: draft.channel.as_str().to_owned(),
             warehouse_id: draft.warehouse_id,
             address_id: draft.address_id,
             expected_slot: draft.expected_slot.clone(),
@@ -779,6 +822,24 @@ impl QuoteFacade {
     ) -> Result<Option<QuoteView>, AppError> {
         self.repo.find_quote(tx, quote_id).await
     }
+
+    /// 提交订单前锁定报价行（与 `consume` 同事务，提交时释放）。
+    pub async fn lock(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> Result<Option<QuoteView>, AppError> {
+        self.repo.lock_quote(tx, quote_id).await
+    }
+
+    /// 报价置 `consumed`；返回 `false` 表示已被其它请求消费。
+    pub async fn consume(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        quote_id: QuoteId,
+    ) -> Result<bool, AppError> {
+        self.repo.consume(tx, quote_id).await
+    }
 }
 
 #[cfg(test)]
@@ -797,7 +858,13 @@ mod tests {
             sku_id: SkuId::new(id),
             category_id: Some(1),
             sku_code: format!("S{id:06}"),
+            product_name: "测试商品".to_owned(),
+            spec_text: "500ml".to_owned(),
             unit_name: "箱".to_owned(),
+            commission_kind: "none".to_owned(),
+            commission_amount_cent: None,
+            commission_ratio_bps: None,
+            delivery_fee_unit_cent: 0,
             factor_to_base: 12,
             base_price_cent: base,
             min_order_qty: 1,

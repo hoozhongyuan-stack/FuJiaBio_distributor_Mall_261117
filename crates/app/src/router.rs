@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, auth, cart, catalog, customer, health, platform, quotes, sales,
+    admin, admin_m1, auth, cart, catalog, customer, health, orders, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -50,6 +50,8 @@ pub fn build_router(state: AppState) -> Router {
         // 报价（只算不占）：生成与查询
         .route("/quotes", post(quotes::create))
         .route("/quotes/{quote_id}", get(quotes::get))
+        // 订单：提交（幂等键必填）
+        .route("/orders", post(orders::create))
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

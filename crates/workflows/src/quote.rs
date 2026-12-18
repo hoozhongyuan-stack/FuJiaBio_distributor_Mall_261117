@@ -118,106 +118,31 @@ impl QuoteWorkflow {
                 }
             }
 
-            let shop_payment = self.customer.shop_payment_methods(&mut *tx).await?;
-            let payment_methods = effective_payment_methods(shop_payment, profile.payment)
-                .methods()
-                .into_iter()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-
-            let priced = self
-                .pricing
-                .quote(&mut *tx, customer_id, &request.items)
-                .await?;
-            let min_order_cent = self.customer.shop_min_order_cent(&mut *tx).await?;
-
-            // 多券抵扣（M2-05A）：逐券独立校验 → 抵扣顺序 → 分摊到分。
-            let couponable = priced
-                .lines
-                .iter()
-                .map(|line| CouponableLine {
-                    sku_id: line.sku_id.get(),
-                    category_id: line.category_id,
-                    amount_cent: line.line_amount.cent(),
-                    coupon_allowed: line.coupon_allowed,
-                })
-                .collect::<Vec<_>>();
-            let plan = self
-                .coupons
-                .plan_quote(
-                    &mut *tx,
+            let computation = compute_quote(
+                &mut *tx,
+                &ComputeQuoteContext {
                     customer_id,
-                    &request.coupon_instance_ids,
-                    &CouponQuoteContext {
-                        level_id: profile.level_id.map(b2b_core::CustomerLevelId::get),
-                        now: self.clock.now(),
-                        lines: couponable,
+                    level_id: profile.level_id,
+                    channel: match session.session.identity_kind {
+                        IdentityKind::Customer => QuoteChannel::SelfPurchase,
+                        _ => QuoteChannel::Assisted,
                     },
-                )
-                .await?;
-            let discount = Money::from_cent(plan.discount_cent);
-            let payable = priced
-                .goods_amount
-                .checked_sub(discount)
-                .ok_or_else(|| AppError::Internal("应付金额计算溢出".to_owned()))?;
-            if payable.cent() < min_order_cent {
-                return Err(AppError::MinOrderNotMet {
-                    gap_cent: min_order_cent - payable.cent(),
-                });
-            }
-
-            let lines = priced
-                .lines
-                .iter()
-                .enumerate()
-                .map(|(index, line)| QuoteDraftLine {
-                    sku_unit_id: line.sku_unit_id,
-                    factor_to_base: line.factor_to_base,
-                    qty: line.qty,
-                    unit_price: line.unit_price,
-                    source: line.source,
-                    coupon_allowed: line.coupon_allowed,
-                    line_amount: line.line_amount,
-                    discount_share: Money::from_cent(
-                        plan.line_shares.get(index).copied().unwrap_or(0),
-                    ),
-                })
-                .collect::<Vec<_>>();
-
-            let coupons = plan
-                .coupons
-                .iter()
-                .map(|coupon| QuoteCoupon {
-                    coupon_instance_id: coupon.coupon_instance_id,
-                    coupon_id: coupon.coupon_id,
-                    name: coupon.name.clone(),
-                    face_cent: coupon.face_cent,
-                    discount_cent: coupon.discount_cent,
-                    sort_no: coupon.sort_no,
-                })
-                .collect::<Vec<_>>();
-
-            let draft = QuoteDraft {
-                customer_id,
-                acting_user_id: Some(session.session.user_id),
-                channel: match session.session.identity_kind {
-                    IdentityKind::Customer => QuoteChannel::SelfPurchase,
-                    _ => QuoteChannel::Assisted,
+                    acting_user_id: Some(session.session.user_id),
+                    warehouse_id: request.warehouse_id,
+                    address_id: request.address_id,
+                    expected_slot: request.expected_slot.clone(),
+                    payment: profile.payment,
+                    items: &request.items,
+                    coupon_instance_ids: &request.coupon_instance_ids,
+                    now: self.clock.now(),
                 },
-                warehouse_id: request.warehouse_id,
-                address_id: request.address_id,
-                expected_slot: request.expected_slot.clone(),
-                goods_amount: priced.goods_amount,
-                discount,
-                payable,
-                payment_methods,
-                min_order_cent,
-                expires_at: micros(self.clock.now() + chrono::Duration::minutes(QUOTE_TTL_MINUTES)),
-                lines,
-                coupons,
-            };
+                self.customer.as_ref(),
+                self.pricing.as_ref(),
+                self.coupons.as_ref(),
+            )
+            .await?;
 
-            self.quotes.create(&mut *tx, &draft).await
+            self.quotes.create(&mut *tx, &computation.draft).await
         }
         .await;
         finish(tx, result).await
@@ -275,6 +200,133 @@ impl QuoteWorkflow {
         .await;
         finish(tx, result).await
     }
+}
+
+/// 报价计算上下文（生成与提交重算共用，保证两处是同一套取价与分摊）。
+pub(crate) struct ComputeQuoteContext<'a> {
+    pub customer_id: CustomerId,
+    pub level_id: Option<b2b_core::CustomerLevelId>,
+    pub channel: QuoteChannel,
+    pub acting_user_id: Option<b2b_core::UserId>,
+    pub warehouse_id: WarehouseId,
+    pub address_id: Option<i64>,
+    pub expected_slot: Option<String>,
+    /// 客户获准的支付方式（店铺开关交给门面求交集）。
+    pub payment: b2b_modules::PaymentMethodSet,
+    pub items: &'a [PriceQueryLine],
+    pub coupon_instance_ids: &'a [i64],
+    pub now: chrono::DateTime<chrono::Utc>,
+}
+
+/// 计算结果：报价草稿（含快照与券明细）+ 逐行取价事实（下单快照用）。
+pub(crate) struct QuoteComputation {
+    pub draft: QuoteDraft,
+    pub priced: b2b_modules::PriceQuote,
+}
+
+/// 报价重算：取价 → 券分摊 → 起送额 → 草稿（不写库）。
+///
+/// 提交订单时用同一函数重算，再比对 `version_hash`；两处逻辑分叉就等于没做版本校验。
+pub(crate) async fn compute_quote(
+    tx: &mut dyn TransactionHandle,
+    context: &ComputeQuoteContext<'_>,
+    customer: &CustomerFacade,
+    pricing: &PricingFacade,
+    coupons: &CouponFacade,
+) -> Result<QuoteComputation, AppError> {
+    let shop_payment = customer.shop_payment_methods(tx).await?;
+    let payment_methods = effective_payment_methods(shop_payment, context.payment)
+        .methods()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+
+    let priced = pricing
+        .quote(tx, context.customer_id, context.items)
+        .await?;
+    let min_order_cent = customer.shop_min_order_cent(tx).await?;
+
+    // 多券抵扣（M2-05A）：逐券独立校验 → 抵扣顺序 → 分摊到分。
+    let couponable = priced
+        .lines
+        .iter()
+        .map(|line| CouponableLine {
+            sku_id: line.sku_id.get(),
+            category_id: line.category_id,
+            amount_cent: line.line_amount.cent(),
+            coupon_allowed: line.coupon_allowed,
+        })
+        .collect::<Vec<_>>();
+    let plan = coupons
+        .plan_quote(
+            tx,
+            context.customer_id,
+            context.coupon_instance_ids,
+            &CouponQuoteContext {
+                level_id: context.level_id.map(b2b_core::CustomerLevelId::get),
+                now: context.now,
+                lines: couponable,
+            },
+        )
+        .await?;
+    let discount = Money::from_cent(plan.discount_cent);
+    let payable = priced
+        .goods_amount
+        .checked_sub(discount)
+        .ok_or_else(|| AppError::Internal("应付金额计算溢出".to_owned()))?;
+    if payable.cent() < min_order_cent {
+        return Err(AppError::MinOrderNotMet {
+            gap_cent: min_order_cent - payable.cent(),
+        });
+    }
+
+    let lines = priced
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| QuoteDraftLine {
+            sku_unit_id: line.sku_unit_id,
+            factor_to_base: line.factor_to_base,
+            qty: line.qty,
+            unit_price: line.unit_price,
+            source: line.source,
+            coupon_allowed: line.coupon_allowed,
+            line_amount: line.line_amount,
+            discount_share: Money::from_cent(plan.line_shares.get(index).copied().unwrap_or(0)),
+        })
+        .collect::<Vec<_>>();
+
+    let coupons = plan
+        .coupons
+        .iter()
+        .map(|coupon| QuoteCoupon {
+            coupon_instance_id: coupon.coupon_instance_id,
+            coupon_id: coupon.coupon_id,
+            name: coupon.name.clone(),
+            face_cent: coupon.face_cent,
+            discount_cent: coupon.discount_cent,
+            sort_no: coupon.sort_no,
+        })
+        .collect::<Vec<_>>();
+
+    let draft = QuoteDraft {
+        customer_id: context.customer_id,
+        acting_user_id: context.acting_user_id,
+        channel: context.channel,
+        warehouse_id: context.warehouse_id,
+        address_id: context.address_id,
+        expected_slot: context.expected_slot.clone(),
+        goods_amount: priced.goods_amount,
+        discount,
+        payable,
+        payment_methods,
+        min_order_cent,
+        expires_at: micros(context.now + chrono::Duration::minutes(QUOTE_TTL_MINUTES)),
+        lines,
+        coupons,
+    };
+
+    Ok(QuoteComputation { draft, priced })
 }
 
 /// 截到微秒：`timestamptz` 只存微秒，避免「生成响应」与「查询响应」差一个纳秒尾数。

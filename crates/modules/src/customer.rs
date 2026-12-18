@@ -338,6 +338,14 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<i64, AppError>>;
 
+    /// 在线支付超时分钟数（`shop_settings.pay_timeout_minutes`，默认 30）。
+    ///
+    /// 下单时按当时的配置算出 `orders.pay_deadline_at`（§7.2 / S6）。
+    fn shop_pay_timeout_minutes<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -555,6 +563,13 @@ impl CustomerFacade {
         tx: &mut dyn TransactionHandle,
     ) -> Result<i64, AppError> {
         self.repo.shop_min_order_cent(tx).await
+    }
+
+    pub async fn shop_pay_timeout_minutes(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<i64, AppError> {
+        self.repo.shop_pay_timeout_minutes(tx).await
     }
 
     pub async fn find_by_identity(

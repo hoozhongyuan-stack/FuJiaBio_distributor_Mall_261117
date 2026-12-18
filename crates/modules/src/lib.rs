@@ -58,4 +58,7 @@ pub use pricing::{
     QuoteCoupon, QuoteDraft, QuoteDraftLine, QuoteFacade, QuoteLineView, QuoteRepository,
     QuoteView, UnitPriceFacts,
 };
-pub use trade::{OrderRepository, SubmitOrderInput, SubmitOrderLine, TradeFacade};
+pub use trade::{
+    OrderReceiver, OrderRepository, SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine,
+    TradeFacade,
+};

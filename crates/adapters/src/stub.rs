@@ -427,6 +427,17 @@ impl CustomerRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("customer::shop_min_order_cent")) })
     }
 
+    fn shop_pay_timeout_minutes<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::shop_pay_timeout_minutes",
+            ))
+        })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -878,6 +889,22 @@ impl QuoteRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<Option<b2b_modules::QuoteView>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("quote::find_quote")) })
     }
+
+    fn lock_quote<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _quote_id: b2b_core::QuoteId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::QuoteView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::lock_quote")) })
+    }
+
+    fn consume<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _quote_id: b2b_core::QuoteId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("quote::consume")) })
+    }
 }
 
 impl b2b_modules::CouponRepository for StubRepositories {
@@ -913,11 +940,20 @@ impl b2b_modules::CouponRepository for StubRepositories {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
-        _order_id: OrderId,
+        _order_id: Option<OrderId>,
         _coupon_instance_ids: &'a [i64],
         _now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<Vec<b2b_modules::OccupiedCoupon>, AppError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn attach_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn release<'a>(

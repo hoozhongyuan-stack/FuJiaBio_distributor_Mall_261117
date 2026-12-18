@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod customer;
 pub mod extract;
 pub mod health;
+pub mod orders;
 pub mod platform;
 pub mod quotes;
 pub mod sales;

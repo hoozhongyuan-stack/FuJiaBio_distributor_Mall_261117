@@ -130,7 +130,13 @@ async fn occupy_release_reoccupy_and_rollback_on_second_failure() {
     // ---------- 占用：入参乱序也必须按 id 升序返回与更新 ----------
     let mut tx = uow.begin().await.expect("开启事务");
     let occupied = repo
-        .occupy(&mut *tx, customer_id, first, &[instance_2, instance_1], now)
+        .occupy(
+            &mut *tx,
+            customer_id,
+            Some(first),
+            &[instance_2, instance_1],
+            now,
+        )
         .await
         .expect("两张券都可用时应整单占用成功");
     tx.commit().await.expect("提交占用");
@@ -158,7 +164,7 @@ async fn occupy_release_reoccupy_and_rollback_on_second_failure() {
     // ---------- 状态守卫：occupied 的券不能再被别的订单占用 ----------
     let mut tx = uow.begin().await.expect("开启事务");
     let err = repo
-        .occupy(&mut *tx, customer_id, second, &[instance_1], now)
+        .occupy(&mut *tx, customer_id, Some(second), &[instance_1], now)
         .await
         .expect_err("已被占用的券必须失败");
     assert_eq!(err.http_status(), 422, "券不可用是 422");
@@ -192,7 +198,7 @@ async fn occupy_release_reoccupy_and_rollback_on_second_failure() {
         .occupy(
             &mut *tx,
             customer_id,
-            second,
+            Some(second),
             &[instance_1, instance_2],
             now,
         )
@@ -216,7 +222,13 @@ async fn occupy_release_reoccupy_and_rollback_on_second_failure() {
     assert!(instance_3 > instance_2);
     let mut tx = uow.begin().await.expect("开启事务");
     let err = repo
-        .occupy(&mut *tx, customer_id, third, &[instance_3, instance_2], now)
+        .occupy(
+            &mut *tx,
+            customer_id,
+            Some(third),
+            &[instance_3, instance_2],
+            now,
+        )
         .await
         .expect_err("第二张已被占用时必须整单失败");
     assert_eq!(err.http_status(), 422);

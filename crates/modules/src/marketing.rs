@@ -139,14 +139,28 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Vec<CouponFacts>, AppError>>;
 
     /// 逐张占用（id 升序，条件更新）；任一张失败返回 422，由调用方回滚整单。
+    ///
+    /// `order_id` 为 `None` 表示订单尚未落库（提交订单阶段的锁序是券先于订单），
+    /// 占用只置 `status='occupied'`，落单后必须调用 [`CouponRepository::attach_order`] 回填。
     fn occupy<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
-        order_id: OrderId,
+        order_id: Option<OrderId>,
         coupon_instance_ids: &'a [i64],
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Vec<OccupiedCoupon>, AppError>>;
+
+    /// 把已占用的券回填到刚生成的订单上（提交订单专用，与落单同事务）。
+    ///
+    /// 每行必须命中「`status='occupied'` 且尚未绑定订单」，否则返回 500——说明
+    /// 占用与回填之间被别的路径改走，账实已经不一致。
+    fn attach_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 
     /// 释放该订单占用的券（取消/关单）：未过期回 `available`，过期置 `expired`。
     fn release<'a>(
@@ -280,12 +294,24 @@ impl CouponFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
-        order_id: OrderId,
+        order_id: Option<OrderId>,
         coupon_instance_ids: &[i64],
         now: DateTime<Utc>,
     ) -> Result<Vec<OccupiedCoupon>, AppError> {
         self.repo
             .occupy(tx, customer_id, order_id, coupon_instance_ids, now)
+            .await
+    }
+
+    /// 落单后把占用的券回填到订单（与提交订单同事务）。
+    pub async fn attach_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        coupon_instance_ids: &[i64],
+    ) -> Result<(), AppError> {
+        self.repo
+            .attach_order(tx, order_id, coupon_instance_ids)
             .await
     }
 

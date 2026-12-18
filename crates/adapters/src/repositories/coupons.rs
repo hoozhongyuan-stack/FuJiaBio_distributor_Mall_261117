@@ -293,7 +293,7 @@ impl CouponRepository for PgCoupons {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
-        order_id: OrderId,
+        order_id: Option<OrderId>,
         coupon_instance_ids: &'a [i64],
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Vec<OccupiedCoupon>, AppError>> {
@@ -317,7 +317,7 @@ impl CouponRepository for PgCoupons {
                 )
                 .bind(id)
                 .bind(customer_id.get())
-                .bind(order_id.get())
+                .bind(order_id.map(OrderId::get))
                 .bind(now)
                 .fetch_optional(&mut **tx)
                 .await
@@ -334,6 +334,41 @@ impl CouponRepository for PgCoupons {
                 });
             }
             Ok(occupied)
+        })
+    }
+
+    fn attach_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        coupon_instance_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 与占用同序（id 升序），保证多张券的写入顺序确定。
+            let ids: BTreeSet<i64> = coupon_instance_ids.iter().copied().collect();
+            for id in ids {
+                let attached = sqlx::query(
+                    r#"
+                    UPDATE coupon_instances
+                       SET occupied_order_id = $2
+                     WHERE id = $1 AND status = 'occupied' AND occupied_order_id IS NULL
+                    "#,
+                )
+                .bind(id)
+                .bind(order_id.get())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if attached.rows_affected() != 1 {
+                    // 占用与回填之间被改走：账实不一致，必须显式失败。
+                    return Err(AppError::Internal(format!(
+                        "券回填订单失败：instance={id} order={}",
+                        order_id.get()
+                    )));
+                }
+            }
+            Ok(())
         })
     }
 
