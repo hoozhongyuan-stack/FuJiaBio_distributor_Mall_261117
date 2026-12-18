@@ -1874,6 +1874,30 @@ async fn m2_submit_order() {
     assert_eq!(expired_orders, 0, "过期报价不得生成订单（U52）");
 
     // ---------- 券端点（M2-12/13 前端依赖）：授权、创建、领券幂等、状态机 ----------
+    // `GET /warehouses` 契约声明了 401：仓库属经营数据，匿名一律拒绝。
+    let (status, _, body) =
+        call(&router, Method::GET, "/api/v1/warehouses", None, None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "匿名访问仓库必须 401（与契约一致）：{body}"
+    );
+    let (status, _, body) = call(
+        &router,
+        Method::GET,
+        "/api/v1/warehouses",
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "登录后应能取仓库列表：{body}");
+    assert!(
+        body.as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row["warehouse_id"].as_i64() == Some(warehouse_id))),
+        "仓库列表必须包含本用例造的仓库：{body}"
+    );
     // 「M2-admin-group」被同文件的其它用例并行改写，这里用独立权限组与账号验证 marketing.*，
     // 避免用例之间互相覆盖权限而出现假 403。
     let marketing_group = seed_group(

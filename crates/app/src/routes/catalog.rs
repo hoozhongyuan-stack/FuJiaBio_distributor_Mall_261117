@@ -11,7 +11,7 @@ use b2b_workflows::CategoryView;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use crate::routes::extract::{ActingCustomer, OptionalSession};
+use crate::routes::extract::{ActingCustomer, AuthedSession, OptionalSession};
 use crate::state::AppState;
 
 /// 商品列表查询参数。
@@ -170,8 +170,12 @@ pub async fn categories(
 }
 
 /// `GET /api/v1/warehouses`（报价/下单取默认仓，客户端不再写死仓库 id）
+///
+/// 契约声明了 401：仓库属于经营数据，不向匿名游客开放（与 `/products` 的游客口径不同），
+/// 因此这里用 [`AuthedSession`]，未登录或旧会话失效一律 401。
 pub async fn warehouses(
     State(state): State<AppState>,
+    AuthedSession(_view): AuthedSession,
 ) -> Result<Json<Vec<WarehouseBody>>, ApiError> {
     let rows = state
         .catalog_query_workflow()
