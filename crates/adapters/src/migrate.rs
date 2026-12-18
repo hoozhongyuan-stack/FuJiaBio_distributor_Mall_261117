@@ -71,6 +71,21 @@ pub struct MigrationReport {
     pub skipped: Vec<i64>,
 }
 
+impl MigrationError {
+    /// 可安全落盘的摘要。
+    ///
+    /// L6：`Db` 分支只给错误类别 / SQLSTATE / 表名 / 约束名，**不带** sqlx 原文——
+    /// 约束 `detail` 会回显业务字段值（例如唯一键的 `Key (...)=(值)`）。
+    /// 非数据库分支（文件名/校验和）本身只含版本号与摘要，可直接使用。
+    #[must_use]
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Db(err) => crate::pg::summarize_sqlx_error(err),
+            other => other.to_string(),
+        }
+    }
+}
+
 impl PgAdapter {
     /// 迁移入口。连接池不对外暴露，迁移逻辑留在适配器层。
     #[must_use]

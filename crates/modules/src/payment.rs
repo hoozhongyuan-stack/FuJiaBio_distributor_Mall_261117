@@ -240,24 +240,49 @@ impl PaymentFacade {
         self.repo.lock_by_out_trade_no(tx, out_trade_no).await
     }
 
-    pub async fn transition(
+    /// 非资金迁移白名单：`created` → 渠道在途状态。
+    ///
+    /// `succeeded` **不在**白名单里：改支付单为成功是资金事实，只能经
+    /// [`Self::mark_succeeded_in_funds`] 在资金事务内写（安全复核 L10）。
+    const CHANNEL_INFLIGHT_TARGETS: [&str; 2] = ["pending", "unknown"];
+
+    /// 非资金迁移：渠道下单后回写 `created` → `pending`/`unknown`。
+    ///
+    /// 门面**不提供**「任意目标状态」的迁移入口：目标只接受
+    /// [`Self::CHANNEL_INFLIGHT_TARGETS`] 白名单，`succeeded` 只能走资金事务。
+    pub async fn mark_channel_inflight(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        payment_id: PaymentId,
+        to: &str,
+    ) -> Result<u64, AppError> {
+        if !Self::CHANNEL_INFLIGHT_TARGETS.contains(&to) {
+            return Err(AppError::Internal(format!(
+                "支付单迁移目标 {to} 不在普通事务白名单内"
+            )));
+        }
+        self.repo
+            .transition(tx, payment_id, &["created"], to, None, None)
+            .await
+    }
+
+    /// 非资金迁移：查单确认渠道已关闭 → `closed`。
+    pub async fn mark_closed(
         &self,
         tx: &mut dyn TransactionHandle,
         payment_id: PaymentId,
         from: &[&str],
-        to: &str,
-        transaction_id: Option<&str>,
-        paid_at: Option<DateTime<Utc>>,
     ) -> Result<u64, AppError> {
         self.repo
-            .transition(tx, payment_id, from, to, transaction_id, paid_at)
+            .transition(tx, payment_id, from, "closed", None, None)
             .await
     }
 
     /// 入账：在途支付单 → `succeeded`。
     ///
     /// 只接受 [`FundsTx`]：改支付单为成功属于资金事实，普通事务在类型上就调不到
-    /// （安全复核 L10）。非资金的 `closed` 等迁移仍走 [`Self::transition`]。
+    /// （安全复核 L10）。非资金的 `pending`/`unknown`/`closed` 迁移仍走
+    /// [`Self::mark_channel_inflight`] 与 [`Self::mark_closed`]。
     pub async fn mark_succeeded_in_funds(
         &self,
         tx: &mut FundsTx,

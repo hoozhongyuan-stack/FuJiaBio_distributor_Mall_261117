@@ -22,7 +22,9 @@ use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
 /// 本地网关配置（全部来自环境变量，不入库、不入仓）。
-#[derive(Debug, Clone)]
+///
+/// L9：`secret` 是验签凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**。
+#[derive(Clone)]
 pub struct LocalGatewayConfig {
     /// 验签密钥（开发环境用固定假值，生产不装配本网关）。
     secret: String,
@@ -30,6 +32,16 @@ pub struct LocalGatewayConfig {
     mchid: String,
     /// 期望的 AppID，回调一致性校验用。
     appid: String,
+}
+
+impl std::fmt::Debug for LocalGatewayConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalGatewayConfig")
+            .field("secret", &"<redacted>")
+            .field("mchid", &self.mchid)
+            .field("appid", &self.appid)
+            .finish()
+    }
 }
 
 impl LocalGatewayConfig {
@@ -62,9 +74,19 @@ impl LocalGatewayConfig {
 }
 
 /// 本地支付网关。
-#[derive(Debug, Clone)]
+///
+/// L9：内部持有验签密钥，`Debug` 只透传配置的手写实现（密钥已脱敏）。
+#[derive(Clone)]
 pub struct LocalGateway {
     config: Arc<LocalGatewayConfig>,
+}
+
+impl std::fmt::Debug for LocalGateway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalGateway")
+            .field("config", &self.config)
+            .finish()
+    }
 }
 
 impl LocalGateway {
@@ -392,5 +414,24 @@ mod tests {
     fn empty_secret_is_rejected() {
         assert!(LocalGatewayConfig::new("  ", "m", "a").is_err());
         assert!(LocalGatewayConfig::new("secret", "m", "a").is_ok());
+    }
+
+    #[test]
+    fn debug_output_never_prints_the_secret() {
+        let gateway = LocalGateway::new(
+            LocalGatewayConfig::new("real-local-secret-value", "MCHID1", "APPID1")
+                .expect("配置合法"),
+        );
+
+        let rendered = format!("{gateway:?}");
+        assert!(
+            !rendered.contains("real-local-secret-value"),
+            "验签密钥不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
+        assert!(rendered.contains("MCHID1"), "商户号可留：{rendered}");
     }
 }

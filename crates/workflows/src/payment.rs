@@ -251,14 +251,7 @@ impl PaymentWorkflow {
                 }
             };
             self.payment
-                .transition(
-                    &mut *tx,
-                    payment.payment_id,
-                    &["created"],
-                    status,
-                    None,
-                    None,
-                )
+                .mark_channel_inflight(&mut *tx, payment.payment_id, status)
                 .await?;
 
             let updated = PaymentRecord {
@@ -380,13 +373,10 @@ impl PaymentWorkflow {
         let result = async {
             if channel.state == ChannelPaymentState::Closed {
                 self.payment
-                    .transition(
+                    .mark_closed(
                         &mut *tx,
                         payment.payment_id,
                         &["created", "pending", "unknown"],
-                        "closed",
-                        None,
-                        None,
                     )
                     .await?;
             }

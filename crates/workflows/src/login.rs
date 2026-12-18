@@ -39,7 +39,10 @@ impl std::fmt::Debug for LoginRequest {
 }
 
 /// 登录结果。`token` 只在这里出现一次。
-#[derive(Debug, Clone)]
+///
+/// L9：明文令牌是凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**，
+/// 手写实现把它替换成 `<redacted>`。
+#[derive(Clone)]
 pub struct LoginResult {
     pub token: String,
     pub session_id: SessionId,
@@ -47,6 +50,19 @@ pub struct LoginResult {
     pub user_id: UserId,
     pub identity_id: IdentityId,
     pub identity_code: String,
+}
+
+impl std::fmt::Debug for LoginResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginResult")
+            .field("token", &"<redacted>")
+            .field("session_id", &self.session_id)
+            .field("expires_at", &self.expires_at)
+            .field("user_id", &self.user_id)
+            .field("identity_id", &self.identity_id)
+            .field("identity_code", &self.identity_code)
+            .finish()
+    }
 }
 
 /// 登录失败计数的固定窗口：60 秒，单登录名最多 10 次失败（ADR-002 D2）。
@@ -376,6 +392,29 @@ mod tests {
         assert_eq!(lock_seconds(100, 12), LOGIN_MAX_LOCK_SECONDS);
         // 不低于当前窗口剩余时间
         assert_eq!(lock_seconds(11, 300), 300);
+    }
+
+    #[test]
+    fn login_result_debug_never_prints_the_token() {
+        let result = LoginResult {
+            token: "opaque-session-token-value".to_owned(),
+            session_id: SessionId::new(11),
+            expires_at: Utc::now(),
+            user_id: UserId::new(7),
+            identity_id: IdentityId::new(3),
+            identity_code: "ST-0001".to_owned(),
+        };
+
+        let rendered = format!("{result:?}");
+        assert!(rendered.contains("ST-0001"), "身份编码可留：{rendered}");
+        assert!(
+            !rendered.contains("opaque-session-token-value"),
+            "明文令牌不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
     }
 
     #[test]

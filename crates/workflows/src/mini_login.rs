@@ -17,12 +17,26 @@ use chrono::Duration;
 const MINI_SESSION_HOURS: i64 = 12;
 
 /// 小程序登录结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// L9：明文令牌是凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**，
+/// 手写实现把它替换成 `<redacted>`。
+#[derive(Clone, PartialEq, Eq)]
 pub struct MiniLoginResult {
     pub token: String,
     pub user_id: UserId,
     pub identity_id: IdentityId,
     pub expires_in_seconds: i64,
+}
+
+impl std::fmt::Debug for MiniLoginResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MiniLoginResult")
+            .field("token", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .field("identity_id", &self.identity_id)
+            .field("expires_in_seconds", &self.expires_in_seconds)
+            .finish()
+    }
 }
 
 /// 小程序登录用例。
@@ -99,5 +113,30 @@ impl MiniLoginWorkflow {
                 Err(err)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mini_login_result_debug_never_prints_the_token() {
+        let result = MiniLoginResult {
+            token: "opaque-mini-session-token".to_owned(),
+            user_id: UserId::new(7),
+            identity_id: IdentityId::new(3),
+            expires_in_seconds: 43_200,
+        };
+
+        let rendered = format!("{result:?}");
+        assert!(
+            !rendered.contains("opaque-mini-session-token"),
+            "明文令牌不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
     }
 }

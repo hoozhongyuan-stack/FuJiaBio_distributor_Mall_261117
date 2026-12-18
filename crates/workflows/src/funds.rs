@@ -9,7 +9,8 @@
 //!
 //! 其余约束：
 //! - 外部 IO（渠道下单 / 查单 / 验签）由调用方在事务外完成后再进来；
-//! - 锁序（AGENTS.md R3）：支付单（`FOR UPDATE`）→ 订单（`FOR UPDATE`）→ 券实例；
+//! - 锁序（AGENTS.md R3「支付回调入账」）：支付单（`FOR UPDATE`）→ 订单（`FOR UPDATE`）
+//!   → 券实例（`id` 升序）；
 //! - 迟到到账（订单已 `closed`/`cancelled`）不写任何订单/券事实，只回 `Anomaly`。
 
 use b2b_core::ports::UnitOfWork;
@@ -201,7 +202,10 @@ async fn settle(
     operator_user_id: Option<UserId>,
     request_id: Option<&str>,
 ) -> Result<bool, AppError> {
-    // 先锁订单再改支付单：关单只锁订单、不锁支付单，顺序一致即无死锁（AGENTS.md R3）。
+    // 锁序（AGENTS.md R3）：支付单已由调用方 `lock_by_out_trade_no` 锁定，
+    // 这里接着锁订单，然后才是券实例（`id` 升序，由 `consume_in_funds` 保证）。
+    // 关单「订单 → 券实例 → 预留 → 库存行」只锁订单、不申请支付单锁，
+    // 因此与回调不构成环。
     let order = deps
         .trade
         .lock_order_by_id(tx.handle(), record.order_id)

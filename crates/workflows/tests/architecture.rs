@@ -269,10 +269,72 @@ fn funds_tx_can_only_be_minted_by_the_adapter() {
         }
     }
 
-    let adapter =
-        fs::read_to_string(root.join("crates/adapters/src/pg.rs")).expect("读取 PostgreSQL 适配器");
+    // 适配器层同样要扫：`from_handle` 只允许出现在 `pg.rs` 的 `begin_funds` 里，
+    // 否则别的适配器（或测试辅助）就能再开一个铸造点（复核要求扩大扫描范围）。
+    let mut found_in_adapter = false;
+    for (path, source) in rust_sources(&root, "crates/adapters/src") {
+        if source.contains("FundsTx::from_handle") {
+            assert!(
+                path.ends_with("adapters/src/pg.rs"),
+                "{} 自行构造资金事务：适配器里只允许 pg.rs 的 begin_funds（AGENTS.md R5）",
+                path.display()
+            );
+            found_in_adapter = true;
+        }
+    }
     assert!(
-        adapter.contains("FundsTx::from_handle"),
+        found_in_adapter,
         "适配器的 begin_funds 必须是 FundsTx 的唯一来源"
+    );
+}
+
+#[test]
+fn funds_writes_only_appear_in_funds_use_case() {
+    // 安全复核 L10：三个只接受 `&mut FundsTx` 的资金写入方法只允许在 funds.rs 里调用。
+    // 其他用例出现同名调用，说明资金写入跑进了普通事务（持久性档位不受控）。
+    let root = workspace_root();
+    let funds = root.join("crates/workflows/src/funds.rs");
+
+    for (path, source) in rust_sources(&root, "crates/workflows/src") {
+        if path == funds {
+            continue;
+        }
+        for forbidden in ["mark_paid", "mark_succeeded_in_funds", "consume_in_funds"] {
+            assert!(
+                !source.contains(forbidden),
+                "{} 出现 {forbidden}：资金写入只允许在 funds.rs（AGENTS.md R5 / L10）",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn payment_facade_has_no_generic_transition_entry() {
+    // 安全复核 L10：普通事务入口不得接受任意目标状态——`succeeded` 只能经
+    // `mark_succeeded_in_funds` 写。门面只暴露 `mark_channel_inflight`
+    // （白名单 `pending`/`unknown`）与 `mark_closed`。
+    let root = workspace_root();
+    let path = root.join("crates/modules/src/payment.rs");
+    let source = fs::read_to_string(&path).expect("读取 payment 门面源码");
+
+    assert!(
+        !source.contains("pub async fn transition("),
+        "{} 暴露了任意目标状态的迁移入口：succeeded 只能走资金事务（L10）",
+        path.display()
+    );
+    for required in [
+        "pub async fn mark_channel_inflight(",
+        "pub async fn mark_closed(",
+    ] {
+        assert!(
+            source.contains(required),
+            "{} 缺少 {required}",
+            path.display()
+        );
+    }
+    assert!(
+        source.contains(r#"["pending", "unknown"]"#),
+        "普通事务的目标状态必须有白名单，且不得包含 succeeded"
     );
 }

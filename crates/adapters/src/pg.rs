@@ -27,7 +27,7 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
 }
 
 /// 生成可安全落日志的 sqlx 错误摘要（不含 `message` / `detail` / `hint`）。
-fn summarize_sqlx_error(err: &sqlx::Error) -> String {
+pub(crate) fn summarize_sqlx_error(err: &sqlx::Error) -> String {
     match err {
         sqlx::Error::Database(db) => {
             let mut summary = format!(

@@ -589,7 +589,10 @@ impl SessionView {
 }
 
 /// 新建会话的参数集合（令牌摘要 + 授权版本快照）。
-#[derive(Debug, Clone)]
+///
+/// L9：`token_hash` 是令牌摘要，按凭据对待，不得经 `Debug` 外泄，
+/// 因此手写实现把它替换成 `<redacted>`。
+#[derive(Clone)]
 pub struct NewSession<'a> {
     pub user_id: UserId,
     pub identity_id: IdentityId,
@@ -598,6 +601,19 @@ pub struct NewSession<'a> {
     /// 登录时的 `principal_auth_version` 快照。
     pub auth_version: i64,
     pub expires_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for NewSession<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewSession")
+            .field("user_id", &self.user_id)
+            .field("identity_id", &self.identity_id)
+            .field("channel", &self.channel)
+            .field("token_hash", &"<redacted>")
+            .field("auth_version", &self.auth_version)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// 后台登录凭据（仅登录用例读取；口令摘要不出本结构）。
@@ -962,6 +978,32 @@ mod tests {
         assert!(
             !rendered.contains("argon2"),
             "口令摘要不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
+    }
+
+    #[test]
+    fn new_session_debug_never_prints_the_token_hash() {
+        let hash = [222_u8, 173, 190, 239];
+        let expires_at = DateTime::parse_from_rfc3339("2026-12-18T00:00:00Z")
+            .expect("固定时间")
+            .with_timezone(&Utc);
+        let session = NewSession {
+            user_id: UserId::new(7),
+            identity_id: IdentityId::new(3),
+            channel: SessionChannel::Pc,
+            token_hash: &hash,
+            auth_version: 5,
+            expires_at,
+        };
+
+        let rendered = format!("{session:?}");
+        assert!(
+            !rendered.contains("222"),
+            "令牌摘要不得进 Debug 输出：{rendered}"
         );
         assert!(
             rendered.contains("<redacted>"),
