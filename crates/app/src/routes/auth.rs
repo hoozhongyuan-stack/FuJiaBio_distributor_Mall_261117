@@ -18,20 +18,45 @@ use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
 /// 登录请求体（`POST /api/v1/auth/staff/login`）。
-#[derive(Debug, Deserialize)]
+///
+/// L9：`password` 是明文口令，不得经 `Debug` 外泄，因此**不 derive `Debug`**。
+#[derive(Deserialize)]
 pub struct StaffLoginBody {
     pub login_name: String,
     pub password: String,
 }
 
+impl std::fmt::Debug for StaffLoginBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StaffLoginBody")
+            .field("login_name", &self.login_name)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
 /// 登录响应：令牌明文只出现这一次。
-#[derive(Debug, Serialize)]
+///
+/// L9：`token` 是凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**。
+#[derive(Serialize)]
 pub struct StaffLoginResponse {
     pub token: String,
     pub expires_at: DateTime<Utc>,
     pub user_id: i64,
     pub identity_id: i64,
     pub identity_code: String,
+}
+
+impl std::fmt::Debug for StaffLoginResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StaffLoginResponse")
+            .field("token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .field("user_id", &self.user_id)
+            .field("identity_id", &self.identity_id)
+            .field("identity_code", &self.identity_code)
+            .finish()
+    }
 }
 
 /// PC 后台登录。
@@ -127,4 +152,50 @@ pub async fn logout(
         .await
         .map_err(ApiError)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_body_debug_never_prints_the_password() {
+        let body = StaffLoginBody {
+            login_name: "admin".to_owned(),
+            password: "S3cret-Passw0rd!".to_owned(),
+        };
+
+        let rendered = format!("{body:?}");
+        assert!(rendered.contains("admin"), "登录名可留：{rendered}");
+        assert!(
+            !rendered.contains("S3cret-Passw0rd!"),
+            "明文口令不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
+    }
+
+    #[test]
+    fn login_response_debug_never_prints_the_token() {
+        let response = StaffLoginResponse {
+            token: "opaque-session-token-value".to_owned(),
+            expires_at: Utc::now(),
+            user_id: 7,
+            identity_id: 3,
+            identity_code: "ST-0001".to_owned(),
+        };
+
+        let rendered = format!("{response:?}");
+        assert!(rendered.contains("ST-0001"), "身份编码可留：{rendered}");
+        assert!(
+            !rendered.contains("opaque-session-token-value"),
+            "明文令牌不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
+    }
 }

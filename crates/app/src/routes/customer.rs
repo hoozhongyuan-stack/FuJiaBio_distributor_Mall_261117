@@ -22,11 +22,23 @@ pub struct MiniLoginBody {
 }
 
 /// 小程序登录响应。
-#[derive(Debug, Serialize)]
+///
+/// L9：`token` 是凭据，不得经 `Debug` 外泄，因此**不 derive `Debug`**。
+#[derive(Serialize)]
 pub struct MiniLoginResponse {
     pub token: String,
     pub identity_id: i64,
     pub expires_in_seconds: i64,
+}
+
+impl std::fmt::Debug for MiniLoginResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MiniLoginResponse")
+            .field("token", &"<redacted>")
+            .field("identity_id", &self.identity_id)
+            .field("expires_in_seconds", &self.expires_in_seconds)
+            .finish()
+    }
 }
 
 /// 注册/重新申请请求。
@@ -385,5 +397,29 @@ fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
             view.session.identity_kind.as_str(),
             view.session.identity_code
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mini_login_response_debug_never_prints_the_token() {
+        let response = MiniLoginResponse {
+            token: "opaque-mini-session-token".to_owned(),
+            identity_id: 3,
+            expires_in_seconds: 43_200,
+        };
+
+        let rendered = format!("{response:?}");
+        assert!(
+            !rendered.contains("opaque-mini-session-token"),
+            "明文令牌不得进 Debug 输出：{rendered}"
+        );
+        assert!(
+            rendered.contains("<redacted>"),
+            "应显式标注脱敏：{rendered}"
+        );
     }
 }

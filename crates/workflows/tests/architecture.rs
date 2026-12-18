@@ -338,3 +338,193 @@ fn payment_facade_has_no_generic_transition_entry() {
         "普通事务的目标状态必须有白名单，且不得包含 succeeded"
     );
 }
+
+/// 凭据字段名关键词（AGENTS.md R9 结构体级规则）。
+const CREDENTIAL_FIELD_MARKERS: [&str; 3] = ["token", "password", "secret"];
+
+/// 一个结构体的最小形状：名字、凭据相关字段、是否 `derive(Debug)`、声明行号。
+struct StructShape {
+    name: String,
+    fields: Vec<String>,
+    derives_debug: bool,
+    line: usize,
+}
+
+/// 逐个结构体读出「字段名 + 是否 derive(Debug)」，够用来守 R9 的结构体级规则。
+fn struct_shapes(source: &str) -> Vec<StructShape> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut shapes = Vec::new();
+
+    for (index, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim_start();
+        let Some(rest) = trimmed
+            .strip_prefix("pub struct ")
+            .or_else(|| trimmed.strip_prefix("struct "))
+        else {
+            continue;
+        };
+        let name = rest.split(['{', '<', '(', ' ']).next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+
+        // 属性块：声明上方连续的 `#[...]`（中间允许夹文档注释）。
+        let mut derives_debug = false;
+        let mut above = index;
+        while above > 0 {
+            above -= 1;
+            let attr = lines[above].trim();
+            if attr.starts_with("#[") {
+                if attr.contains("derive") && attr.contains("Debug") {
+                    derives_debug = true;
+                }
+            } else if attr.starts_with("//") {
+                continue;
+            } else {
+                break;
+            }
+        }
+
+        // 字段：从声明行的 `{` 之后开始，到同缩进的 `}` 为止。
+        let mut fields = Vec::new();
+        let mut cursor = index;
+        let mut opened = false;
+        while cursor < lines.len() {
+            let line = lines[cursor];
+            if !opened {
+                if line.contains('{') {
+                    opened = true;
+                } else if line.trim_end().ends_with(';') {
+                    // 元组结构体/别名：没有字段块。
+                    break;
+                } else {
+                    cursor += 1;
+                    continue;
+                }
+            }
+            if cursor > index || line.contains('{') {
+                if let Some(field) = credential_field_name(line) {
+                    fields.push(field);
+                }
+            }
+            if cursor > index && line.trim() == "}" {
+                break;
+            }
+            cursor += 1;
+        }
+
+        shapes.push(StructShape {
+            name: name.to_owned(),
+            fields,
+            derives_debug,
+            line: index + 1,
+        });
+    }
+
+    shapes
+}
+
+/// 取字段名（`pub token: String` → `token`）；不是字段声明的行返回 `None`。
+fn credential_field_name(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("//") || trimmed.starts_with('#') {
+        return None;
+    }
+    let rest = trimmed
+        .strip_prefix("pub(crate) ")
+        .or_else(|| trimmed.strip_prefix("pub(super) "))
+        .or_else(|| trimmed.strip_prefix("pub "))
+        .unwrap_or(trimmed);
+    let (name, _) = rest.split_once(':')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '#')
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// 找出 `impl ... Debug for <name>` 的起点。
+fn debug_impl_offset(source: &str, name: &str) -> Option<usize> {
+    for prefix in ["impl std::fmt::Debug for ", "impl fmt::Debug for "] {
+        let needle = format!("{prefix}{name}");
+        if let Some(offset) = source.find(&needle) {
+            let after = &source[offset + needle.len()..];
+            let continues = after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !continues {
+                return Some(offset);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn credential_structures_never_derive_debug() {
+    // 安全复核 L9 二次结论（AGENTS.md R9 结构体级规则）：含 `token|password|secret`
+    // 字段的结构不得 `derive(Debug)`；手写 `Debug` 也不得直接打印该字段。
+    let root = workspace_root();
+    let mut scanned = 0;
+
+    for crate_src in [
+        "crates/app/src",
+        "crates/modules/src",
+        "crates/workflows/src",
+        "crates/adapters/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            for shape in struct_shapes(&source) {
+                let sensitive: Vec<&String> = shape
+                    .fields
+                    .iter()
+                    .filter(|field| {
+                        let lowered = field.to_lowercase();
+                        CREDENTIAL_FIELD_MARKERS
+                            .iter()
+                            .any(|marker| lowered.contains(marker))
+                    })
+                    .collect();
+                if sensitive.is_empty() {
+                    continue;
+                }
+                scanned += 1;
+
+                assert!(
+                    !shape.derives_debug,
+                    "{}:{} 结构 {} 含凭据字段 {:?} 却 derive(Debug)：改为手写 Debug \
+                     并输出 <redacted>（AGENTS.md R9）",
+                    path.display(),
+                    shape.line,
+                    shape.name,
+                    sensitive
+                );
+
+                if let Some(offset) = debug_impl_offset(&source, &shape.name) {
+                    let rest = &source[offset..];
+                    let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+                    for field in &sensitive {
+                        assert!(
+                            !body.contains(&format!("self.{field}")),
+                            "{} 结构 {} 的手写 Debug 直接打印了 {field}：必须输出 <redacted>\
+                             （AGENTS.md R9）",
+                            path.display(),
+                            shape.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 扫描逻辑自检：仓内至少有这些已知的凭据结构，数量骤降说明解析失效。
+    assert!(
+        scanned >= 8,
+        "含凭据字段的结构只扫到 {scanned} 个，扫描逻辑可能失效"
+    );
+}

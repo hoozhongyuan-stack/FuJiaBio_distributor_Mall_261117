@@ -51,7 +51,7 @@ impl std::fmt::Debug for PaymentConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PaymentConfig")
             .field("gateway", &self.gateway)
-            .field("local_secret", &"***")
+            .field("local_secret", &"<redacted>")
             .field("mchid", &self.mchid)
             .field("appid", &self.appid)
             .finish()
@@ -346,8 +346,8 @@ mod tests {
             "Debug 输出泄露了支付密钥：{rendered}"
         );
         assert!(
-            rendered.contains("\"***\""),
-            "密钥字段应替换为 ***：{rendered}"
+            rendered.contains("\"<redacted>\""),
+            "密钥字段应替换为 <redacted>：{rendered}"
         );
     }
 
