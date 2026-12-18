@@ -25,7 +25,7 @@ use b2b_adapters::payment::{LocalGateway, LocalGatewayConfig};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::hash_password;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -388,7 +388,6 @@ struct Fixture {
     state: b2b_app::AppState,
     gateway: LocalGateway,
     admin: String,
-    salesperson: i64,
     warehouse_id: i64,
     token: String,
     phone: String,
@@ -706,7 +705,6 @@ async fn fixture(phone: &str) -> Option<Fixture> {
         state,
         gateway: LocalGateway::new(LocalGatewayConfig::development_default()),
         admin,
-        salesperson,
         warehouse_id,
         token,
         phone: phone.to_owned(),
@@ -974,9 +972,6 @@ async fn m2_ops_payment_and_notifications() {
     .await;
     assert_eq!(status, StatusCode::OK, "归属业务员可看：{body}");
 
-    let _ = f.salesperson;
-    let _ = f.warehouse_id;
-    let _ = f.phone;
     restore_settings(&f.pool).await;
     f.pool.close().await;
 }
@@ -1314,7 +1309,6 @@ async fn m2_ops_cod_overdue_list() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["items"][0]["cod_overdue"].as_bool(), Some(true));
 
-    let _: Option<DateTime<Utc>> = None;
     restore_settings(&f.pool).await;
     f.pool.close().await;
 }
