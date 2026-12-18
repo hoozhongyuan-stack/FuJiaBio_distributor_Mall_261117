@@ -124,6 +124,8 @@ pub struct OrderLineView {
     pub product_name: String,
     pub spec_text: String,
     pub unit_name: String,
+    /// 基础单位名（如「瓶」）：送货单快照据此生成包装说明「12瓶/箱」。
+    pub base_unit: String,
     pub factor_to_base: i64,
     pub qty: i64,
     pub unit_price_cent: i64,

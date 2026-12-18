@@ -12,6 +12,7 @@ pub mod close_orders;
 pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
+pub mod delivery_note;
 pub mod disable_identity;
 pub mod funds;
 pub mod inventory_report;
@@ -47,6 +48,10 @@ pub use confirm_outbound::{
 };
 pub use customer_admin::{ApplicationOutcome, CustomerAdminWorkflow};
 pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
+pub use delivery_note::{
+    DELIVERY_NOTE_PREFIX, DeliveryNoteResult, DeliveryNoteWorkflow, ENSURE_NOTE_SCOPE,
+    EnsureDeliveryNoteRequest, REISSUE_NOTE_SCOPE, ReissueDeliveryNoteRequest,
+};
 pub use disable_identity::{
     DisableIdentityOutcome, DisableIdentityWorkflow, DisableRejection, ensure_disable_allowed,
 };

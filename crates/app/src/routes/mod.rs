@@ -8,6 +8,7 @@ pub mod callbacks;
 pub mod cart;
 pub mod catalog;
 pub mod customer;
+pub mod documents;
 pub mod extract;
 pub mod fulfillment;
 pub mod health;

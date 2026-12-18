@@ -1147,12 +1147,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryNote'
+        '200':
+          description: 幂等重放（同一 `Idempotency-Key` 同参重复提交，返回首次那份）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           description: 版本已作废（`NOTE_VERSION_VOID`，顶层 `current_status='void'`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /print-jobs/batch:
     post:

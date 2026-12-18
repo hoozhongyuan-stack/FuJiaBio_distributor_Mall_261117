@@ -14,18 +14,20 @@ use b2b_modules::{
     AddressInput, AdminOrderFilter, AuditEntry, AuditRepository, CartRepository, CartSnapshot,
     CatalogRepository, CategoryNode, ConsumedOutboundLine, CreatedSaleOutbound, CustomerAddress,
     CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
-    CustomerRepository, CustomerStatus, DocumentSequenceRepository, FollowUpInput, FollowUpRecord,
+    CustomerRepository, CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository,
+    DeliveryNoteSnapshot, DocumentSequenceRepository, FollowUpInput, FollowUpRecord,
     IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
-    ImportRepository, ImportRowView, InviteResolution, NewNotification, NewOutboxEvent, NewPayment,
-    NewSaleOutbound, NewSession, NotificationDraft, NotificationRepository, NotificationResult,
-    NotificationView, OpeningBalanceInput, OpeningStockLine, OpeningStockRepository,
-    OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView,
-    OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange,
-    PaymentMethodSet, PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository,
-    ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository,
-    RateLimitOutcome, RateLimitRepository, ReservationLine, ReservationRepository, ReviewDecision,
-    SalespersonInvite, SessionRepository, SessionView, StaffLogin, StockBalanceView,
-    StockMovementView, SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
+    ImportRepository, ImportRowView, InviteResolution, NewDeliveryNote, NewNotification,
+    NewOutboxEvent, NewPayment, NewSaleOutbound, NewSession, NotificationDraft,
+    NotificationRepository, NotificationResult, NotificationView, OpeningBalanceInput,
+    OpeningStockLine, OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository,
+    OrderSnapshot, OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent,
+    OutboxRepository, OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, PrintContext, ProductFilter, ProductInput,
+    ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
+    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
+    VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -333,6 +335,60 @@ impl OutboundRepository for StubRepositories {
                 "fulfillment::create_sale_outbound",
             ))
         })
+    }
+}
+
+impl DeliveryNoteRepository for StubRepositories {
+    fn find_note_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryNoteRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::find_note_by_order")) })
+    }
+
+    fn find_note<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryNoteRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::find_note")) })
+    }
+
+    fn create_note<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewDeliveryNote,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::create_note")) })
+    }
+
+    fn void_active_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+        _reason: &'a str,
+    ) -> BoxFuture<'a, Result<Option<i32>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::void_active_version")) })
+    }
+
+    fn append_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+        _version_no: i32,
+        _snapshot: &'a DeliveryNoteSnapshot,
+        _page_total: i32,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::append_version")) })
+    }
+
+    fn load_print_context<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<PrintContext, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::load_print_context")) })
     }
 }
 

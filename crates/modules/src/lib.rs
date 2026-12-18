@@ -13,6 +13,7 @@
 pub mod cart;
 pub mod catalog;
 pub mod customer;
+pub mod documents;
 pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
@@ -35,6 +36,11 @@ pub use customer::{
     FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange,
     PaymentMethodSet, ReviewDecision, ReviewOutcome, SalespersonInvite, VisitInput, VisitRecord,
     effective_payment_methods,
+};
+pub use documents::{
+    DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
+    DeliveryNoteVersionRecord, DocumentFacade, NewDeliveryNote, PrintContext, next_version_no,
+    page_total_for,
 };
 pub use fulfillment::{
     CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundFacade, OutboundRepository,

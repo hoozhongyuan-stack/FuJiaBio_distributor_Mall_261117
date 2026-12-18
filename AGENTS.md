@@ -34,6 +34,8 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - 超时关单 = 订单（`FOR UPDATE`）→ 券实例（id 升序）→ 预留行 → 库存行（`sku_id` 升序）；关单**只读**支付单（不加锁），因此与回调不构成环：回调持支付单锁等订单，关单持订单锁不申请支付单锁；
 - 资产入账（余额/预留/订单实付）在同一资金事务内完成，`payments` 与 `orders` 的写入顺序固定为「先核对订单状态、再改支付单」，保证「关单」与「入账」互斥（U09）。
 
+**M3-03 锁序登记（2026-12-18，送货单与版本快照）**：建送货单 = 订单（`FOR UPDATE`）→ 送货单（读 / INSERT）→ 版本（INSERT）；升版次 = 读送货单取订单号（不加锁）→ 订单（`FOR UPDATE`）→ 版本（旧版 `void` UPDATE → 新版 INSERT）。并发建单在订单行上排队，后到者读到已有 `active` 版本直接返回 200，`ux_note_version_active` 兜底「同时只有一版有效」。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

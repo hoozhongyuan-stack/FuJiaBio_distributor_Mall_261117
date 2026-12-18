@@ -807,12 +807,14 @@ async fn load_items(
 ) -> Result<Vec<OrderLineView>, AppError> {
     let rows = sqlx::query(
         r#"
-        SELECT id, product_name, spec_text, unit_name, factor_to_base, qty, unit_price_cent,
-               price_source, line_amount_cent, discount_share_cent, net_amount_cent,
-               delivery_fee_cent, returned_qty
-          FROM order_items
-         WHERE order_id = $1
-         ORDER BY id
+        SELECT oi.id, oi.product_name, oi.spec_text, oi.unit_name, oi.factor_to_base, oi.qty,
+               oi.unit_price_cent, oi.price_source, oi.line_amount_cent, oi.discount_share_cent,
+               oi.net_amount_cent, oi.delivery_fee_cent, oi.returned_qty,
+               sk.base_unit
+          FROM order_items oi
+          JOIN skus sk ON sk.id = oi.sku_id
+         WHERE oi.order_id = $1
+         ORDER BY oi.id
         "#,
     )
     .bind(order_id)
@@ -826,6 +828,7 @@ async fn load_items(
                 product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
                 spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
                 unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                base_unit: row.try_get("base_unit").map_err(map_sqlx_error)?,
                 factor_to_base: i64::from(
                     row.try_get::<i32, _>("factor_to_base")
                         .map_err(map_sqlx_error)?,

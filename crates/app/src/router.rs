@@ -18,8 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, fulfillment, health,
-    marketing, orders, payments, platform, quotes, sales,
+    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, documents, fulfillment,
+    health, marketing, orders, payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -60,6 +60,16 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/orders/{order_no}/outbound",
             post(fulfillment::confirm_outbound),
+        )
+        // 履约：送货单建单与打印视图、版本历史与升版次（M3-03）
+        .route(
+            "/orders/{order_no}/delivery-note",
+            post(documents::ensure).get(documents::print_view),
+        )
+        .route("/delivery-notes/{note_no}", get(documents::history))
+        .route(
+            "/delivery-notes/{note_no}/reissue",
+            post(documents::reissue),
         )
         // 支付：发起（幂等键必填）、查询、查单（M2-09）
         .route("/orders/{order_no}/payments", post(payments::create))
