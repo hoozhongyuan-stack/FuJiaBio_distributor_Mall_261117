@@ -165,9 +165,10 @@ impl AppState {
             imports,
             notifications,
             payment_repo,
-            payment_gateway: Arc::new(b2b_adapters::payment::LocalGateway::new(
-                b2b_adapters::payment::LocalGatewayConfig::development_default(),
-            )),
+            // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
+            // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
+            // （M2-08 生产禁用、V4-B 前真实渠道未接）。
+            payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
         }
     }
 

@@ -582,7 +582,11 @@ async fn fixture(phone: &str) -> Option<Fixture> {
         std::time::Duration::from_millis(500),
         ShopTimeZone::default_cn(),
         b2b_app::config::Environment::Development,
-    );
+    )
+    // 默认是「未接入渠道」，在线支付链路要显式注入本地网关（与 server.rs 的装配口径一致）。
+    .with_payment_gateway(Arc::new(LocalGateway::new(
+        LocalGatewayConfig::development_default(),
+    )));
     let router = b2b_app::build_router(state.clone());
     let admin = staff_login(&router, ADMIN_LOGIN, PASSWORD).await;
 
