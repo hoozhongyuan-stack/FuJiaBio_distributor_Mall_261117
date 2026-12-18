@@ -23,11 +23,11 @@ use b2b_modules::{
     OpeningStockLine, OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository,
     OrderSnapshot, OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent,
     OutboxRepository, OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository,
-    PermissionGroupView, PricingRepository, PrintContext, ProductFilter, ProductInput,
-    ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
-    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
-    VisitInput, VisitRecord,
+    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
+    PrintJobRepository, ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft,
+    QuoteRepository, RateLimitOutcome, RateLimitRepository, ReservationLine, ReservationRepository,
+    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, StaffLogin,
+    StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -258,6 +258,16 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::mark_paid")) })
     }
 
+    fn mark_printed<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::mark_printed")) })
+    }
+
     fn mark_outbound<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -347,6 +357,14 @@ impl DeliveryNoteRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("documents::find_note_by_order")) })
     }
 
+    fn find_note_order_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::find_note_order_no")) })
+    }
+
     fn find_note<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -359,7 +377,7 @@ impl DeliveryNoteRepository for StubRepositories {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _input: &'a NewDeliveryNote,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("documents::create_note")) })
     }
 
@@ -389,6 +407,76 @@ impl DeliveryNoteRepository for StubRepositories {
         _warehouse_id: WarehouseId,
     ) -> BoxFuture<'a, Result<PrintContext, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("documents::load_print_context")) })
+    }
+
+    fn void_note_for_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+        _reason: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::void_note_for_order")) })
+    }
+}
+
+impl PrintJobRepository for StubRepositories {
+    fn find_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _job_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::find_job")) })
+    }
+
+    fn create_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::NewPrintJob,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::create_job")) })
+    }
+
+    fn confirm_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _job_id: i64,
+        _printed_by: i64,
+        _printed_at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::confirm_job")) })
+    }
+
+    fn fail_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _job_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::fail_job")) })
+    }
+
+    fn void_jobs_for_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+        _version_no: i32,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::void_jobs_for_version")) })
+    }
+
+    fn void_jobs_for_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::void_jobs_for_order")) })
+    }
+
+    fn list_jobs<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a PrintJobFilter,
+    ) -> BoxFuture<'a, Result<(Vec<PrintJobRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::list_jobs")) })
     }
 }
 

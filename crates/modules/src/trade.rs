@@ -337,6 +337,18 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 确认出纸：条件更新 `status='pending_print'` → `pending_outbound` 并追加流水（PJ2）。
+    ///
+    /// 受影响行数为 0 表示订单已不在待打印（并发确认或状态被别处推进），
+    /// 由用例层按当下状态决定是否忽略。
+    fn mark_printed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 确认出库：条件更新 `status='pending_outbound'` → `pending_assign` 并追加流水。
     ///
     /// 受影响行数为 0 表示订单已不在待出库（已被并发出库或状态被别处改动），
@@ -495,6 +507,19 @@ impl TradeFacade {
                 operator_user_id,
                 request_id,
             )
+            .await
+    }
+
+    /// 确认出纸：订单置待出库（条件更新），返回受影响行数（PJ2）。
+    pub async fn mark_printed(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .mark_printed(tx, order_id, operator_user_id, request_id)
             .await
     }
 

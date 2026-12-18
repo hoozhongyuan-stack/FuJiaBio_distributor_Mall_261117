@@ -28,7 +28,7 @@ use b2b_modules::{
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::order::ensure_staff_scope;
+use crate::order::{ensure_print_permission, ensure_staff_scope};
 
 /// 幂等作用域（与契约 `note.ensure` 一致）。
 pub const ENSURE_NOTE_SCOPE: &str = "note.ensure";
@@ -101,6 +101,8 @@ impl DeliveryNoteWorkflow {
     ) -> Result<DeliveryNoteResult, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         validate_ensure(request)?;
+        // 评审 D：先判 `print.execute`，再开事务取资源（未授权不占订单行锁）。
+        ensure_print_permission(session)?;
         let now = self.clock.now();
         let business_date = self.shop_tz.business_date(now);
 
@@ -232,12 +234,17 @@ impl DeliveryNoteWorkflow {
     }
 
     /// 打印视图（三联数据）；只返回当前 `active` 版，字段全部来自快照。
+    ///
+    /// `page` 为空取第 1 页；分页按快照的 `lines_per_page` 切分，返回该页明细，
+    /// 续页带固定提示「续页，不单独收款」（评审 F：`page_no` 不再恒为 1）。
     pub async fn print_view(
         &self,
         session: Option<&SessionView>,
         order_no: &str,
+        page: Option<i32>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_print_permission(session)?;
         let now = self.clock.now();
 
         let mut tx = self.uow.begin().await?;
@@ -264,7 +271,7 @@ impl DeliveryNoteWorkflow {
             let version = note
                 .active_version()
                 .ok_or_else(AppError::note_version_void)?;
-            Ok(print_view_json(&note, version))
+            print_view_json(&note, version, page.unwrap_or(1))
         }
         .await;
 
@@ -289,6 +296,7 @@ impl DeliveryNoteWorkflow {
         note_no: &str,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_print_permission(session)?;
         let now = self.clock.now();
 
         let mut tx = self.uow.begin().await?;
@@ -337,6 +345,7 @@ impl DeliveryNoteWorkflow {
     ) -> Result<DeliveryNoteResult, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         validate_reissue(request)?;
+        ensure_print_permission(session)?;
         let now = self.clock.now();
 
         let mut tx = self.uow.begin().await?;
@@ -461,7 +470,10 @@ async fn finish(
 }
 
 /// 从订单详情 + 打印上下文组装版本快照（白名单字段，见 `DeliveryNoteSnapshot`）。
-fn build_snapshot(detail: &OrderDetailView, context: &PrintContext) -> DeliveryNoteSnapshot {
+pub(crate) fn build_snapshot(
+    detail: &OrderDetailView,
+    context: &PrintContext,
+) -> DeliveryNoteSnapshot {
     let lines: Vec<DeliveryNoteLine> = detail
         .items
         .iter()
@@ -504,7 +516,7 @@ fn build_snapshot(detail: &OrderDetailView, context: &PrintContext) -> DeliveryN
 }
 
 /// 包装说明：「12瓶/箱」；拆零（基础单位 = 销售单位）或未知时留空。
-fn packing_text(factor_to_base: i64, base_unit: &str, unit_name: &str) -> String {
+pub(crate) fn packing_text(factor_to_base: i64, base_unit: &str, unit_name: &str) -> String {
     if factor_to_base <= 1 || base_unit.is_empty() || base_unit == unit_name {
         String::new()
     } else {
@@ -532,8 +544,47 @@ fn note_json(note: &DeliveryNoteRecord) -> Value {
 }
 
 /// 打印视图 JSON（契约 `PrintView`）：快照字段平铺 + 联次/页码/出纸事实。
-fn print_view_json(note: &DeliveryNoteRecord, version: &DeliveryNoteVersionRecord) -> Value {
+///
+/// `page` 是**按页展开**的页码（1 起），`lines` 只返回该页明细；续页带固定提示。
+/// 整单金额/应收（`goods_amount_cent` / `discount_cent` / `payable_cent` /
+/// `paid_cent` / `receivable_cent`）只在末页出现，非末页按契约省略。
+/// 页码越界按 422 拒绝（`details[field=page]`），不返回空页冒充有效页。
+fn print_view_json(
+    note: &DeliveryNoteRecord,
+    version: &DeliveryNoteVersionRecord,
+    page: i32,
+) -> Result<Value, AppError> {
+    let page_total = version.page_total.max(1);
+    if page < 1 || page > page_total {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "page",
+            format!("页码超出范围：本版共 {page_total} 页"),
+        )]));
+    }
+
     let mut view = version.snapshot.as_object().cloned().unwrap_or_default();
+    // 快照里的 `lines` 是整版明细；视图按页切片后再放回，前端不再自己分段。
+    let all_lines = view
+        .get("lines")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let lines_per_page = view
+        .get("lines_per_page")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(1)
+        .max(1);
+    let start = usize::try_from((page - 1) * lines_per_page).unwrap_or(usize::MAX);
+    let end = usize::try_from(page * lines_per_page)
+        .unwrap_or(usize::MAX)
+        .min(all_lines.len());
+    let page_lines: Vec<Value> = if start >= all_lines.len() {
+        Vec::new()
+    } else {
+        all_lines[start..end].to_vec()
+    };
+
     view.insert("note_no".to_owned(), json!(note.note_no));
     view.insert("order_no".to_owned(), json!(note.order_no));
     view.insert("outbound_no".to_owned(), json!(note.outbound_no));
@@ -546,14 +597,34 @@ fn print_view_json(note: &DeliveryNoteRecord, version: &DeliveryNoteVersionRecor
             {"copy_kind": "customer", "label": "客户联"},
         ]),
     );
-    view.insert("page_no".to_owned(), json!(1));
-    view.entry("page_total".to_owned())
-        .or_insert_with(|| json!(version.page_total));
+    view.insert("page_no".to_owned(), json!(page));
+    view.insert("page_total".to_owned(), json!(page_total));
+    view.insert("lines_per_page".to_owned(), json!(lines_per_page));
+    view.insert("lines".to_owned(), Value::Array(page_lines));
     view.insert("printed".to_owned(), json!(version.print_count > 0));
     view.insert("printed_at".to_owned(), json!(version.printed_at));
-    // 单页单张时无续页提示；分页版式由 M3-04 打印任务按页展开。
-    view.insert("continuation_note".to_owned(), Value::Null);
-    Value::Object(view)
+    // 续页固定「续页，不单独收款」；第 1 页不提示。
+    view.insert(
+        "continuation_note".to_owned(),
+        if page > 1 {
+            json!("续页，不单独收款")
+        } else {
+            Value::Null
+        },
+    );
+    // 契约：整单金额/应收只在末页展示，续页不重复打印金额（避免每页都像要收款）。
+    if page < page_total {
+        for key in [
+            "goods_amount_cent",
+            "discount_cent",
+            "payable_cent",
+            "paid_cent",
+            "receivable_cent",
+        ] {
+            view.remove(key);
+        }
+    }
+    Ok(Value::Object(view))
 }
 
 fn validate_ensure(request: &EnsureDeliveryNoteRequest) -> Result<(), AppError> {
@@ -595,6 +666,7 @@ fn finish_validation(errors: Vec<FieldError>) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
     #[test]
     fn packing_text_uses_factor_and_units() {
@@ -603,5 +675,68 @@ mod tests {
         assert_eq!(packing_text(6, "瓶", "箱"), "6瓶/箱");
         assert_eq!(packing_text(0, "瓶", "箱"), "");
         assert_eq!(packing_text(12, "", "箱"), "");
+    }
+
+    fn sample_note() -> (DeliveryNoteRecord, DeliveryNoteVersionRecord) {
+        let version = DeliveryNoteVersionRecord {
+            version_id: 1,
+            version_no: 1,
+            status: "active".to_owned(),
+            page_total: 2,
+            print_count: 0,
+            void_reason: None,
+            created_at: Utc::now(),
+            printed_at: None,
+            snapshot: json!({
+                "lines_per_page": 2,
+                "page_total": 2,
+                "payable_cent": 100,
+                "lines": [
+                    {"product_name": "A"},
+                    {"product_name": "B"},
+                    {"product_name": "C"},
+                ],
+            }),
+        };
+        let note = DeliveryNoteRecord {
+            note_no: "SH0001".to_owned(),
+            order_no: "XS0001".to_owned(),
+            outbound_no: None,
+            status: "active".to_owned(),
+            current_version_no: Some(1),
+            versions: vec![version.clone()],
+        };
+        (note, version)
+    }
+
+    #[test]
+    fn print_view_expands_pages_with_correct_page_no() {
+        let (note, version) = sample_note();
+
+        let page1 = print_view_json(&note, &version, 1).expect("第 1 页必须可展开");
+        assert_eq!(page1["page_no"], 1, "第 1 页页码必须是 1");
+        assert_eq!(page1["page_total"], 2);
+        assert_eq!(page1["lines"].as_array().map(Vec::len), Some(2));
+        assert_eq!(page1["lines"][0]["product_name"], "A");
+        assert!(page1["continuation_note"].is_null(), "首页不带续页提示");
+        assert!(
+            page1["payable_cent"].is_null(),
+            "非末页不展示整单金额（契约：整单应收只在末页）"
+        );
+
+        let page2 = print_view_json(&note, &version, 2).expect("第 2 页必须可展开");
+        assert_eq!(page2["page_no"], 2, "评审 F：page_no 不能恒为 1");
+        assert_eq!(page2["lines"].as_array().map(Vec::len), Some(1));
+        assert_eq!(page2["lines"][0]["product_name"], "C");
+        assert_eq!(page2["continuation_note"], "续页，不单独收款");
+        assert_eq!(page2["payable_cent"], 100, "整单应收只在末页展示");
+
+        let overflow = print_view_json(&note, &version, 3).expect_err("越界页码必须 422");
+        assert_eq!(overflow.http_status(), 422);
+        assert_eq!(
+            overflow.field_errors().unwrap()[0].field,
+            "page",
+            "越界页码走 details[field=page]"
+        );
     }
 }

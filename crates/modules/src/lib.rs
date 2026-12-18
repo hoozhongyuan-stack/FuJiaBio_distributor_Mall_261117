@@ -39,8 +39,8 @@ pub use customer::{
 };
 pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
-    DeliveryNoteVersionRecord, DocumentFacade, NewDeliveryNote, PrintContext, next_version_no,
-    page_total_for,
+    DeliveryNoteVersionRecord, DocumentFacade, NewDeliveryNote, NewPrintJob, PrintContext,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, next_version_no, page_total_for,
 };
 pub use fulfillment::{
     CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundFacade, OutboundRepository,

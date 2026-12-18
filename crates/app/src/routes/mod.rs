@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod admin_m1;
 pub mod admin_m2;
+pub mod admin_m3;
 pub mod auth;
 pub mod callbacks;
 pub mod cart;

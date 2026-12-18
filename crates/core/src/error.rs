@@ -149,6 +149,13 @@ pub enum AppError {
         allowed_actions: Vec<String>,
     },
 
+    /// 同一版本已有进行中的打印任务（409）：`ux_print_jobs_inflight`（M3 §4.4）。
+    #[error("该送货单已有进行中的打印任务")]
+    PrintJobInflight {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -183,7 +190,8 @@ impl AppError {
             | Self::QuoteChanged { .. }
             | Self::CancellationNotAllowed { .. }
             | Self::TransferNotAllowed { .. }
-            | Self::NoteVersionVoid { .. } => 409,
+            | Self::NoteVersionVoid { .. }
+            | Self::PrintJobInflight { .. } => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -217,6 +225,7 @@ impl AppError {
             Self::SignQtyMismatch { .. } => "SIGN_QTY_MISMATCH",
             Self::RecoveryProductDisabled { .. } => "RECOVERY_PRODUCT_DISABLED",
             Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
+            Self::PrintJobInflight { .. } => "PRINT_JOB_INFLIGHT",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }
@@ -292,6 +301,10 @@ impl AppError {
             | Self::NoteVersionVoid {
                 current_status,
                 allowed_actions,
+            }
+            | Self::PrintJobInflight {
+                current_status,
+                allowed_actions,
             } => Some((current_status.as_str(), allowed_actions.as_slice())),
             _ => None,
         }
@@ -321,6 +334,15 @@ impl AppError {
         Self::NoteVersionVoid {
             current_status: "void".to_owned(),
             allowed_actions: vec!["reissue".to_owned()],
+        }
+    }
+
+    /// 同一版本已有进行中打印任务：固定语义，`current_status='pending'`（M3 §4.4）。
+    #[must_use]
+    pub fn print_job_inflight() -> Self {
+        Self::PrintJobInflight {
+            current_status: "pending".to_owned(),
+            allowed_actions: vec!["confirm_print".to_owned()],
         }
     }
 
@@ -499,6 +521,12 @@ mod tests {
         assert_eq!(status, "void");
         assert_eq!(actions, ["reissue".to_owned()]);
         assert!(void.field_errors().is_none(), "409 不得带 details");
+
+        let inflight = AppError::print_job_inflight();
+        assert_eq!(inflight.http_status(), 409);
+        assert_eq!(inflight.code(), "PRINT_JOB_INFLIGHT");
+        assert_eq!(inflight.conflict().unwrap().0, "pending");
+        assert!(inflight.field_errors().is_none(), "409 不得带 details");
     }
 
     #[test]

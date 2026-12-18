@@ -1042,8 +1042,15 @@ paths:
       description: |
         返回三联版式所需字段。三层内容相同；禁止打印成本、等级、提成、
         配送工资与内部备注（PRD §8.3.2）。打印视图不触发出库、收款或签收。
+        按页展开：`page` 缺省为第 1 页，`lines` 只返回该页明细；续页带
+        `continuation_note="续页，不单独收款"`，整单应收只在末页展示。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+          description: 页码（1 起，不得超过本版 `page_total`，越界 422）
       responses:
         '200':
           description: OK
@@ -1726,24 +1733,39 @@ paths:
                 is_reprint: { type: boolean, default: false }
                 reprint_reason: { type: [string, 'null'] }
       responses:
+        '200':
+          description: 同键重放（返回首次创建的那条任务，不重复生成）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintJob'
         '201':
           description: 任务已创建
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PrintJob'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: 已有进行中的打印任务
+          description: |
+            已有进行中的打印任务（`PRINT_JOB_INFLIGHT`，顶层 `current_status='pending'`），
+            或版本已作废（`NOTE_VERSION_VOID`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /print-jobs/{job_id}/confirm:
     post:
       tags: [fulfillment]
       summary: 人工确认出纸（打印轴的唯一成功事件）
-      description: 仅预览、取消窗口、提交到队列均不能认定已打印（C16）。
+      description: |
+        仅预览、取消窗口、提交到队列均不能认定已打印（C16）。
+        同事务把 `pending_print` 的订单推进到 `pending_outbound`；
+        不扣库存、不收款、不签收。
       parameters:
         - name: job_id
           in: path
@@ -1752,11 +1774,59 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
-          description: 订单推进到待出库
+          description: 已确认出纸（订单推进到待出库）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PrintJob'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 任务不在 `pending`（`STATE_CONFLICT`）或版本已作废（`NOTE_VERSION_VOID`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /print-jobs/{job_id}/fail:
+    post:
+      tags: [fulfillment]
+      summary: 登记打印失败/卡纸（PJ3）
+      description: |
+        只把任务置 `failed` 并记审计原因；订单停留 `pending_print`，
+        卡纸后按页补打走 `POST /delivery-notes/{note_no}/print-jobs`（`is_reprint=true`）。
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 200, description: 失败/卡纸原因 }
+      responses:
+        '200':
+          description: 已登记失败（订单不推进）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrintJob'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 任务不在 `pending`（`STATE_CONFLICT`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /delivery-tasks/{task_no}/publish:
     post:
@@ -4347,7 +4417,9 @@ components:
             properties:
               copy_kind: { type: string, enum: [finance, returned, customer] }
               label: { type: string }
-        page_no: { type: integer }
+        page_no:
+          type: integer
+          description: 当前页页码（1 起，对应请求的 `page`；不再恒为 1）
         page_total:
           type: integer
           description: 每联页数（= 本版 `page_total`）；续页固定「续页，不单独收款」
@@ -4367,6 +4439,7 @@ components:
         printed_at: { type: string, format: date-time }
         lines:
           type: array
+          description: 当前页明细（按 `lines_per_page` 切分）；整单应收只在末页展示
           items:
             type: object
             properties:
@@ -4377,14 +4450,26 @@ components:
               qty: { type: integer, format: int64 }
               unit_price_cent: { type: integer, format: int64 }
               line_amount_cent: { type: integer, format: int64 }
-        goods_amount_cent: { type: integer, format: int64 }
-        discount_cent: { type: integer, format: int64 }
-        payable_cent: { type: integer, format: int64 }
-        paid_cent: { type: integer, format: int64 }
+        goods_amount_cent:
+          type: integer
+          format: int64
+          description: 整单金额；**仅末页返回**，非末页省略
+        discount_cent:
+          type: integer
+          format: int64
+          description: 整单优惠；仅末页返回，非末页省略
+        payable_cent:
+          type: integer
+          format: int64
+          description: 整单应付；仅末页返回，非末页省略
+        paid_cent:
+          type: integer
+          format: int64
+          description: 整单已付；仅末页返回，非末页省略
         receivable_cent:
           type: integer
           format: int64
-          description: 本次应收；在线已付与零元订单为 0
+          description: 本次应收；仅末页返回，非末页省略；在线已付与零元订单为 0
         payment_method: { type: string, enum: [online, cod] }
         continuation_note:
           type: [string, 'null']

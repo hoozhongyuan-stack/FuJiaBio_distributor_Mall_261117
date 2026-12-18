@@ -14,9 +14,9 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AdminOrderFilter, CouponFacade, CustomerFacade, IdempotencyOutcome, IdentityKind,
-    InventoryFacade, OrderDetailView, OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade,
-    PlatformFacade, SessionView, TradeFacade,
+    AdminOrderFilter, CouponFacade, CustomerFacade, DocumentFacade, IdempotencyOutcome,
+    IdentityKind, InventoryFacade, OrderDetailView, OrderListFilter, OrderScope, OrderSummaryView,
+    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
 };
 use chrono::{Months, Utc};
 use serde_json::{Value, json};
@@ -78,6 +78,7 @@ pub struct OrderWorkflow {
     inventory: Arc<InventoryFacade>,
     payment: Arc<PaymentFacade>,
     customer: Arc<CustomerFacade>,
+    documents: Arc<DocumentFacade>,
 }
 
 impl OrderWorkflow {
@@ -92,6 +93,7 @@ impl OrderWorkflow {
         inventory: Arc<InventoryFacade>,
         payment: Arc<PaymentFacade>,
         customer: Arc<CustomerFacade>,
+        documents: Arc<DocumentFacade>,
     ) -> Self {
         Self {
             uow,
@@ -102,6 +104,7 @@ impl OrderWorkflow {
             inventory,
             payment,
             customer,
+            documents,
         }
     }
 
@@ -292,6 +295,14 @@ impl OrderWorkflow {
             self.coupons.release(&mut *tx, order.order_id, now).await?;
             self.inventory.release(&mut *tx, order.order_id).await?;
 
+            // 纸单作废（M3-04 / 评审 B）：订单已锁，作废送货单/版本与待打任务。
+            // 当前入口只允许取消 `pending_payment`（尚无纸单），因此这里是幂等空操作；
+            // 待打印/待出库取消入口属 M3-09，接入时复用同一作废链，锁序仍为
+            // 订单 → 送货单 → 版本 → 打印任务。
+            self.documents
+                .void_note_for_order(&mut *tx, &order.order_no, &request.reason)
+                .await?;
+
             let affected = self
                 .trade
                 .cancel_order(
@@ -372,6 +383,19 @@ fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
 /// 员工访问单条订单前的范围判定：授权项 + 仓库 + 客户归属 + 时间。
 ///
 /// 出库（`confirm_outbound`）复用同一判定，避免两处口径漂移。
+/// 打印轴的入口授权（评审 D）：先判 `print.execute`，再取资源。
+///
+/// 只判授权项与身份类型，不碰仓库/归属/时间维度——那三维必须拿到订单才能判。
+/// 放在任何查询/加锁之前，未授权请求因此拿不到 404/403 的枚举差异，也不会先占订单行锁。
+pub(crate) fn ensure_print_permission(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind == IdentityKind::Customer
+        || !session.group.has_permission("print.execute")
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_staff_scope(
     session: &SessionView,
     permission: &str,

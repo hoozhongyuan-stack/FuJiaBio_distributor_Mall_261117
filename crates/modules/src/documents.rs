@@ -1,9 +1,12 @@
-//! documents 模块：送货单与版本快照（写入主权，M3-03）。
+//! documents 模块：送货单与版本快照、打印任务（写入主权，M3-03/M3-04）。
 //!
-//! 职责边界（M3 §3.2 / §6.2 M3-03）：
+//! 职责边界（M3 §3.2 / §6.2 M3-03、M3-04）：
 //! - **除出库回填 `outbound_id` 外**，`delivery_notes` / `delivery_note_versions`
 //!   只允许本模块经 [`DeliveryNoteRepository`] 写入（`outbound_id` 由 M3-02 确认出库
 //!   在出库事务内回填，属履约写入链的既有约定）；
+//! - `print_jobs` 只允许本模块经 [`PrintJobRepository`] 写入：`pending → printed`
+//!   只能由人工确认触发，`void` 只随版本作废或订单取消发生（PJ4），补打只新建任务、
+//!   不升版次（PJ5）；
 //! - 一单一送货单（`delivery_notes.order_id` 唯一），任一时刻只允许一版 `active`
 //!   （`ux_note_version_active` 兜底）；
 //! - 每个版本落**内容快照**：收货信息、明细、金额、每联页数。之后改价/改址/改商品
@@ -106,6 +109,8 @@ pub fn page_total_for(line_count: usize, lines_per_page: i32) -> i32 {
 /// 已落库的一个版本。
 #[derive(Debug, Clone)]
 pub struct DeliveryNoteVersionRecord {
+    /// 版本行 id：打印任务挂在它上面（`print_jobs.note_version_id`）。
+    pub version_id: i64,
     pub version_no: i32,
     pub status: String,
     pub page_total: i32,
@@ -160,6 +165,50 @@ pub struct NewDeliveryNote {
     pub snapshot: DeliveryNoteSnapshot,
 }
 
+/// 已落库的打印任务（契约 `PrintJob`）。
+///
+/// `version_status` 只给门面/用例判定「版本是否已作废」，不参与对外 JSON。
+#[derive(Debug, Clone)]
+pub struct PrintJobRecord {
+    pub job_id: i64,
+    pub note_no: String,
+    pub order_no: String,
+    pub note_version_id: i64,
+    pub status: String,
+    pub pages: i32,
+    pub attempt_no: i32,
+    pub is_reprint: bool,
+    pub reprint_reason: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub printed_at: Option<DateTime<Utc>>,
+    pub version_status: String,
+}
+
+/// 建打印任务入参：`attempt_no` 由仓库按同版本已有任务递增（PJ1）。
+#[derive(Debug, Clone)]
+pub struct NewPrintJob {
+    pub note_version_id: i64,
+    pub pages: i32,
+    pub is_reprint: bool,
+    pub reprint_reason: Option<String>,
+}
+
+/// 打印队列筛选（`GET /admin/print-jobs`）；范围字段由会话注入，前端不可放宽。
+#[derive(Debug, Clone, Default)]
+pub struct PrintJobFilter {
+    pub status: Option<String>,
+    pub warehouse_id: Option<i64>,
+    pub is_reprint: Option<bool>,
+    /// `None` = 全部仓库；`Some([])` = 受限但为空，调用方必须 fail-closed。
+    pub scope_warehouse_ids: Option<Vec<i64>>,
+    /// 客户归属为本人时只返回该业务员名下客户的订单。
+    pub scope_owner_salesperson: Option<i64>,
+    /// 近 N 个月范围（下单时间下限）。
+    pub scope_placed_after: Option<DateTime<Utc>>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
 /// 送货单仓库端口（`delivery_notes` / `delivery_note_versions` 的唯一出口）。
 pub trait DeliveryNoteRepository: Send + Sync + std::fmt::Debug {
     /// 按订单号取送货单（含全部版次）；不存在返回 `None`。
@@ -169,6 +218,16 @@ pub trait DeliveryNoteRepository: Send + Sync + std::fmt::Debug {
         order_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<DeliveryNoteRecord>, AppError>>;
 
+    /// 按送货单号取订单号（只读单头，不读版本、不加锁）；不存在返回 `None`。
+    ///
+    /// 打印用例先拿它定位订单，再按 R3「订单 → 版本 → 打印任务」加锁，
+    /// 避免在读版本/插任务之后再申请订单锁（评审 P0-2）。
+    fn find_note_order_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>>;
+
     /// 按送货单号取送货单（含全部版次）；不存在返回 `None`。
     fn find_note<'a>(
         &'a self,
@@ -176,12 +235,13 @@ pub trait DeliveryNoteRepository: Send + Sync + std::fmt::Debug {
         note_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<DeliveryNoteRecord>, AppError>>;
 
-    /// 建单头 + 首个 `active` 版本（调用方保证该订单尚无送货单）。
+    /// 建单头 + 首个 `active` 版本；`delivery_notes.order_id` 已有行时返回 `false`
+    /// （`ON CONFLICT DO NOTHING`，不抛异常、不落 500，由门面决定返回 200 还是 409）。
     fn create_note<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         input: &'a NewDeliveryNote,
-    ) -> BoxFuture<'a, Result<(), AppError>>;
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 把当前 `active` 版本置 `void` 并写原因，返回被作废的版次（无 active 返回 `None`）。
     fn void_active_version<'a>(
@@ -207,6 +267,71 @@ pub trait DeliveryNoteRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         warehouse_id: WarehouseId,
     ) -> BoxFuture<'a, Result<PrintContext, AppError>>;
+
+    /// 订单取消/关闭时整体作废送货单：`active` 单头 → `void`，当前有效版本置
+    /// `void` 并写原因。返回被作废的送货单号（本就没有有效送货单时返回 `None`）。
+    fn void_note_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>>;
+}
+
+/// 打印任务仓库端口（`print_jobs` 的唯一出口）。
+pub trait PrintJobRepository: Send + Sync + std::fmt::Debug {
+    /// 按任务 id 取任务（连同版本状态）；不存在返回 `None`。
+    fn find_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        job_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>>;
+
+    /// 建任务并递增 `attempt_no`；同版本已有 `pending` 时返回 `None`
+    /// （`ux_print_jobs_inflight` 冲突，门面映射 409 `PRINT_JOB_INFLIGHT`）。
+    fn create_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewPrintJob,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>>;
+
+    /// `pending → printed`（条件更新）；返回更新后的任务，0 行返回 `None`。
+    fn confirm_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        job_id: i64,
+        printed_by: i64,
+        printed_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>>;
+
+    /// `pending → failed`（条件更新）；返回更新后的任务，0 行返回 `None`。
+    fn fail_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        job_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PrintJobRecord>, AppError>>;
+
+    /// 版本作废时把该版 `pending`/`failed` 任务置 `void`（`printed` 事实保留）。
+    fn void_jobs_for_version<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        note_no: &'a str,
+        version_no: i32,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 订单取消/关闭时把该单全部 `pending`/`failed` 任务置 `void`。
+    fn void_jobs_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 打印队列（后台清单）：按筛选与数据范围分页，返回 `(items, total)`。
+    fn list_jobs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a PrintJobFilter,
+    ) -> BoxFuture<'a, Result<(Vec<PrintJobRecord>, i64), AppError>>;
 }
 
 /// 下一版次：已有最大版次 + 1（作废后按原单号升版次，不另取新号）。
@@ -224,12 +349,13 @@ pub fn next_version_no(versions: &[DeliveryNoteVersionRecord]) -> i32 {
 #[derive(Debug, Clone)]
 pub struct DocumentFacade {
     notes: Arc<dyn DeliveryNoteRepository>,
+    jobs: Arc<dyn PrintJobRepository>,
 }
 
 impl DocumentFacade {
     #[must_use]
-    pub fn new(notes: Arc<dyn DeliveryNoteRepository>) -> Self {
-        Self { notes }
+    pub fn new(notes: Arc<dyn DeliveryNoteRepository>, jobs: Arc<dyn PrintJobRepository>) -> Self {
+        Self { notes, jobs }
     }
 
     /// 按订单号取送货单（含版次历史）。
@@ -239,6 +365,15 @@ impl DocumentFacade {
         order_no: &str,
     ) -> Result<Option<DeliveryNoteRecord>, AppError> {
         self.notes.find_note_by_order(tx, order_no).await
+    }
+
+    /// 按送货单号取订单号（只读单头，不加锁）。
+    pub async fn find_note_order_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        note_no: &str,
+    ) -> Result<Option<String>, AppError> {
+        self.notes.find_note_order_no(tx, note_no).await
     }
 
     /// 按送货单号取送货单（含版次历史）。
@@ -261,6 +396,11 @@ impl DocumentFacade {
 
     /// 建单或取当前有效版本：已有 `active` 版直接返回（幂等），不重复建单也不升版次。
     ///
+    /// **硬前置（E）**：调用方必须已在同一事务内持有该订单的行锁
+    /// （`TradeFacade::lock_order_by_no`）。建单读的是订单事实（地址/金额/明细），
+    /// 不持锁会让并发建单读到半更新的快照；`delivery_notes.order_id` 的唯一冲突
+    /// 说明调用方跳过了锁，本门面按 200/409 收敛，不落 500。
+    ///
     /// 返回 `(记录, 是否本次新建)`。单头存在但已无有效版本（被关单作废）时不静默重建，
     /// 返回 409 `NOTE_VERSION_VOID`，避免「客户已取消却重新打印」。
     pub async fn ensure_note(
@@ -275,7 +415,19 @@ impl DocumentFacade {
             return Err(AppError::note_version_void());
         }
 
-        self.notes.create_note(tx, input).await?;
+        // 唯一冲突不抛错：`ON CONFLICT DO NOTHING` → 重新读一次。
+        // 读到有效版本说明并发建单已成功（200）；读不到有效版本说明单据已作废（409）。
+        if !self.notes.create_note(tx, input).await? {
+            let record = self
+                .notes
+                .find_note_by_order(tx, &input.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if record.current_version_no.is_some() {
+                return Ok((record, false));
+            }
+            return Err(AppError::note_version_void());
+        }
         let record = self
             .notes
             .find_note_by_order(tx, &input.order_no)
@@ -285,6 +437,9 @@ impl DocumentFacade {
     }
 
     /// 有效变更：旧版 `void` + 升版次（单号不变），返回升版后的记录。
+    ///
+    /// 同事务把被作废版本上的 `pending`/`failed` 打印任务置 `void`（PJ4 / U89）；
+    /// 已确认出纸的 `printed` 任务保留事实供追溯。
     pub async fn reissue(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -309,6 +464,7 @@ impl DocumentFacade {
             .void_active_version(tx, note_no, reason)
             .await?
             .ok_or_else(AppError::note_version_void)?;
+        self.jobs.void_jobs_for_version(tx, note_no, voided).await?;
         let next = next_version_no(&record.versions);
         if next <= voided {
             return Err(AppError::Internal(format!(
@@ -324,6 +480,101 @@ impl DocumentFacade {
             .await?
             .ok_or_else(|| AppError::Internal("送货单升版后读不回来".to_owned()))
     }
+
+    /// 建打印任务（PJ1）：`attempt_no` 递增；同版本已有进行中任务时 409 `PRINT_JOB_INFLIGHT`。
+    pub async fn create_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewPrintJob,
+    ) -> Result<PrintJobRecord, AppError> {
+        self.jobs
+            .create_job(tx, input)
+            .await?
+            .ok_or_else(AppError::print_job_inflight)
+    }
+
+    /// 按 id 取打印任务；不存在返回 `None`。
+    pub async fn find_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        job_id: i64,
+    ) -> Result<Option<PrintJobRecord>, AppError> {
+        self.jobs.find_job(tx, job_id).await
+    }
+
+    /// 人工确认出纸（PJ2）：`pending → printed`；版本已作废时 409 `NOTE_VERSION_VOID`。
+    pub async fn confirm_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        job_id: i64,
+        printed_by: i64,
+        printed_at: DateTime<Utc>,
+    ) -> Result<PrintJobRecord, AppError> {
+        let current = self
+            .jobs
+            .find_job(tx, job_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if current.version_status != "active" {
+            return Err(AppError::note_version_void());
+        }
+        match self
+            .jobs
+            .confirm_job(tx, job_id, printed_by, printed_at)
+            .await?
+        {
+            Some(job) => Ok(job),
+            None => Err(AppError::StateConflict {
+                current_status: current.status,
+                allowed_actions: Vec::new(),
+            }),
+        }
+    }
+
+    /// 登记打印失败（PJ3）：`pending → failed`，不推进订单。
+    pub async fn fail_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        job_id: i64,
+    ) -> Result<PrintJobRecord, AppError> {
+        let current = self
+            .jobs
+            .find_job(tx, job_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        match self.jobs.fail_job(tx, job_id).await? {
+            Some(job) => Ok(job),
+            None => Err(AppError::StateConflict {
+                current_status: current.status,
+                allowed_actions: Vec::new(),
+            }),
+        }
+    }
+
+    /// 订单取消/关闭时整体作废送货单与待打任务（PJ4）。
+    ///
+    /// 返回被作废的送货单号；本就没有有效送货单时返回 `None`（不报错）。
+    pub async fn void_note_for_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+        reason: &str,
+    ) -> Result<Option<String>, AppError> {
+        let Some(note_no) = self.notes.void_note_for_order(tx, order_no, reason).await? else {
+            return Ok(None);
+        };
+        self.jobs.void_jobs_for_order(tx, order_no).await?;
+        Ok(Some(note_no))
+    }
+
+    /// 打印队列（后台清单）：筛选 + 数据范围 + 分页。
+    pub async fn list_jobs(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &PrintJobFilter,
+    ) -> Result<(Vec<PrintJobRecord>, i64), AppError> {
+        self.jobs.list_jobs(tx, filter).await
+    }
 }
 
 #[cfg(test)]
@@ -332,6 +583,7 @@ mod tests {
 
     fn version(version_no: i32, status: &str) -> DeliveryNoteVersionRecord {
         DeliveryNoteVersionRecord {
+            version_id: i64::from(version_no),
             version_no,
             status: status.to_owned(),
             page_total: 1,

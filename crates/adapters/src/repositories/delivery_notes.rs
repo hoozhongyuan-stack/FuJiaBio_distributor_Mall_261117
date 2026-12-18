@@ -55,6 +55,29 @@ impl DeliveryNoteRepository for PgDeliveryNotes {
         })
     }
 
+    fn find_note_order_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let order_no: Option<String> = sqlx::query_scalar(
+                r#"
+                SELECT o.order_no
+                  FROM delivery_notes n
+                  JOIN orders o ON o.id = n.order_id
+                 WHERE n.note_no = $1
+                "#,
+            )
+            .bind(note_no)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(order_no)
+        })
+    }
+
     fn find_note<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -86,23 +109,29 @@ impl DeliveryNoteRepository for PgDeliveryNotes {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         input: &'a NewDeliveryNote,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let note_id: i64 = sqlx::query_scalar(
+            // 唯一冲突不抛错：已存在单头时返回 false，由门面重读后决定 200/409（评审 E）。
+            let note_id: Option<i64> = sqlx::query_scalar(
                 r#"
                 INSERT INTO delivery_notes (note_no, order_id)
                 VALUES ($1, $2)
+                ON CONFLICT (order_id) DO NOTHING
                 RETURNING id
                 "#,
             )
             .bind(input.note_no.as_str())
             .bind(input.order_id.get())
-            .fetch_one(&mut **tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
 
-            insert_version(tx, note_id, 1, &input.snapshot, input.snapshot.page_total).await
+            let Some(note_id) = note_id else {
+                return Ok(false);
+            };
+            insert_version(tx, note_id, 1, &input.snapshot, input.snapshot.page_total).await?;
+            Ok(true)
         })
     }
 
@@ -149,6 +178,49 @@ impl DeliveryNoteRepository for PgDeliveryNotes {
                     .await
                     .map_err(map_sqlx_error)?;
             insert_version(tx, note_id, version_no, snapshot, page_total).await
+        })
+    }
+
+    fn void_note_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 先作废当前有效版本（写原因），再把单头置 void；同一事务，顺序固定。
+            sqlx::query(
+                r#"
+                UPDATE delivery_note_versions v
+                   SET status = 'void', void_reason = $2
+                 WHERE v.note_id = (
+                         SELECT n.id FROM delivery_notes n
+                           JOIN orders o ON o.id = n.order_id
+                          WHERE o.order_no = $1 AND n.status = 'active')
+                   AND v.status = 'active'
+                "#,
+            )
+            .bind(order_no)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let note_no: Option<String> = sqlx::query_scalar(
+                r#"
+                UPDATE delivery_notes n
+                   SET status = 'void'
+                 WHERE n.order_id = (SELECT id FROM orders WHERE order_no = $1)
+                   AND n.status = 'active'
+                RETURNING n.note_no
+                "#,
+            )
+            .bind(order_no)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(note_no)
         })
     }
 
@@ -220,7 +292,7 @@ async fn load_record(
     let note_id: i64 = head.try_get("id").map_err(map_sqlx_error)?;
     let rows = sqlx::query(
         r#"
-        SELECT v.version_no, v.status, v.page_total, v.void_reason, v.created_at,
+        SELECT v.id, v.version_no, v.status, v.page_total, v.void_reason, v.created_at,
                v.snapshot,
                (SELECT count(*) FROM print_jobs j
                  WHERE j.note_version_id = v.id AND j.status = 'printed') AS print_count,
@@ -246,6 +318,7 @@ async fn load_record(
         }
         let Json(snapshot): Json<Value> = row.try_get("snapshot").map_err(map_sqlx_error)?;
         versions.push(DeliveryNoteVersionRecord {
+            version_id: row.try_get("id").map_err(map_sqlx_error)?,
             version_no,
             status,
             page_total: row.try_get("page_total").map_err(map_sqlx_error)?,

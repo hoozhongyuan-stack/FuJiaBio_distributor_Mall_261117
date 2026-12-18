@@ -87,6 +87,7 @@ fn emitted_codes() -> Vec<&'static str> {
         }
         .code(),
         AppError::note_version_void().code(),
+        AppError::print_job_inflight().code(),
         AppError::NotImplemented("any::facade").code(),
         AppError::Internal("boom".to_owned()).code(),
     ]

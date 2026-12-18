@@ -27,6 +27,7 @@ pub mod order;
 pub mod outbox;
 pub mod payment;
 pub mod price_quote;
+pub mod print;
 pub mod quote;
 pub mod session_check;
 pub mod submit_order;
@@ -74,6 +75,11 @@ pub use payment::{
     CREATE_PAYMENT_SCOPE, PaymentNotifyWorkflow, PaymentPrepayResult, PaymentWorkflow,
 };
 pub use price_quote::PriceQuoteWorkflow;
+pub use print::{
+    BATCH_JOB_SCOPE, BatchPrintRequest, CONFIRM_JOB_SCOPE, CREATE_JOB_SCOPE,
+    ConfirmPrintJobRequest, CreatePrintJobRequest, FAIL_JOB_SCOPE, FailPrintJobRequest,
+    ListPrintJobsRequest, PrintJobResult, PrintWorkflow,
+};
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use session_check::SessionAuthenticator;
 pub use submit_order::{

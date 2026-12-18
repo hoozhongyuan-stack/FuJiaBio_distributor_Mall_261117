@@ -18,8 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, auth, callbacks, cart, catalog, customer, documents, fulfillment,
-    health, marketing, orders, payments, platform, quotes, sales,
+    admin, admin_m1, admin_m2, admin_m3, auth, callbacks, cart, catalog, customer, documents,
+    fulfillment, health, marketing, orders, payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -71,6 +71,18 @@ pub fn build_router(state: AppState) -> Router {
             "/delivery-notes/{note_no}/reissue",
             post(documents::reissue),
         )
+        // 履约：打印任务（M3-04，幂等键必填）
+        .route(
+            "/delivery-notes/{note_no}/print-jobs",
+            post(documents::create_print_job),
+        )
+        .route(
+            "/print-jobs/{job_id}/confirm",
+            post(documents::confirm_print_job),
+        )
+        .route("/print-jobs/{job_id}/fail", post(documents::fail_print_job))
+        .route("/print-jobs/batch", post(documents::batch_print_jobs))
+        .route("/admin/print-jobs", get(admin_m3::list_print_jobs))
         // 支付：发起（幂等键必填）、查询、查单（M2-09）
         .route("/orders/{order_no}/payments", post(payments::create))
         .route("/payments/{payment_no}", get(payments::get))

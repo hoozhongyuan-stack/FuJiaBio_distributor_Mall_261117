@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, TransactionHandle};
-use b2b_modules::{CouponFacade, InventoryFacade, PaymentFacade, TradeFacade};
+use b2b_modules::{CouponFacade, DocumentFacade, InventoryFacade, PaymentFacade, TradeFacade};
 use tracing::warn;
 
 /// 一次关单扫描的结果。
@@ -41,6 +41,7 @@ pub struct CloseOrdersWorkflow {
     coupons: Arc<CouponFacade>,
     inventory: Arc<InventoryFacade>,
     payment: Arc<PaymentFacade>,
+    documents: Arc<DocumentFacade>,
 }
 
 impl CloseOrdersWorkflow {
@@ -52,6 +53,7 @@ impl CloseOrdersWorkflow {
         coupons: Arc<CouponFacade>,
         inventory: Arc<InventoryFacade>,
         payment: Arc<PaymentFacade>,
+        documents: Arc<DocumentFacade>,
     ) -> Self {
         Self {
             uow,
@@ -60,6 +62,7 @@ impl CloseOrdersWorkflow {
             coupons,
             inventory,
             payment,
+            documents,
         }
     }
 
@@ -135,6 +138,14 @@ impl CloseOrdersWorkflow {
             .trade
             .close_order(tx, order_id, CLOSE_REASON_TIMEOUT, request_id)
             .await?;
+        if affected == 1 {
+            // 纸单作废（M3-04 / 评审 B）：超时关单与取消共用同一作废链。
+            // 关单当前只处理 `pending_payment`（尚无纸单），故为幂等空操作；
+            // 待打印/出库后关单入口属 M3-09，接入时复用本链。
+            self.documents
+                .void_note_for_order(tx, &order.order_no, CLOSE_REASON_TIMEOUT)
+                .await?;
+        }
         Ok(if affected == 1 { Some(true) } else { None })
     }
 }
