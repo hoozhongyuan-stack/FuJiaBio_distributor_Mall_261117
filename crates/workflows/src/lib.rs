@@ -13,6 +13,7 @@ pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
 pub mod delivery_note;
+pub mod delivery_task;
 pub mod disable_identity;
 pub mod funds;
 pub mod inventory_report;
@@ -52,6 +53,11 @@ pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
 pub use delivery_note::{
     DELIVERY_NOTE_PREFIX, DeliveryNoteResult, DeliveryNoteWorkflow, ENSURE_NOTE_SCOPE,
     EnsureDeliveryNoteRequest, REISSUE_NOTE_SCOPE, ReissueDeliveryNoteRequest,
+};
+pub use delivery_task::{
+    ASSIGN_TASK_SCOPE, AdminTaskListRequest, AssignTaskRequest, DeliveryTaskWorkflow,
+    GRAB_TASK_SCOPE, PUBLISH_TASK_SCOPE, START_TASK_SCOPE, TaskActionRequest, TaskActionResult,
+    TaskListRequest, UNPUBLISH_TASK_SCOPE, UnpublishTaskRequest, task_json,
 };
 pub use disable_identity::{
     DisableIdentityOutcome, DisableIdentityWorkflow, DisableRejection, ensure_disable_allowed,

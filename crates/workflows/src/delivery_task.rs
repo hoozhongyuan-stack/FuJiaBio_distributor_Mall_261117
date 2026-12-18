@@ -1,0 +1,1056 @@
+//! 配送任务生命周期用例（M3-05，D1–D6/D8）。
+//!
+//! 规则（M3 §3.3.1 / §6.2 M3-05）：
+//! - 发布（D2）与撤销（D3）只由后台 `delivery.manage` 触发，均写审计；
+//! - 派单（D5）校验「配送员在用 + 绑定身份启用」，不可用返回 422 `COURIER_UNAVAILABLE`；
+//! - 抢单（D4）只允许当前激活身份为 `courier` 且配送员在用，首个成功者生效；
+//!   同一配送员重复抢同一任务返回 200 首次结果（U120），不对抗式报 409；
+//! - 开始配送（D6）只允许当前责任人，非责任人 403 且不返回任务摘要（U99）；
+//! - 大厅 `scope=pool` 与 `scope=mine` 分别只查「待抢单」与「本人任务」，互不串；
+//!   大厅额外校验配送身份启用（T-11 / U100），行内按 C17 展示完整收件资料，
+//!   但不含成本、提成与预估配送费（费用字段只在后台且 `cost.view` 双条件时输出）。
+//!
+//! 锁序（AGENTS.md R3）：订单（`FOR UPDATE`）→ 配送任务（`FOR UPDATE` / 条件更新）
+//! → 订单状态条件更新。托盘/转单表只在同一语句内处理 pending 行，不另起锁序。
+//!
+//! 幂等（R7）：`task.publish` / `task.unpublish` / `task.assign` / `task.grab` /
+//! `task.start` 按操作者隔离；同键同参重放首次响应，同键不同参 409。
+
+use std::sync::Arc;
+
+use b2b_core::ports::UnitOfWork;
+use b2b_core::quote::quote_version_hash;
+use b2b_core::{AppError, Clock, FieldError, TransactionHandle};
+use b2b_modules::trade::allowed_actions_for;
+use b2b_modules::{
+    AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
+    IdempotencyOutcome, IdentityKind, PlatformFacade, SessionView, TradeFacade,
+    task_allowed_actions_for, weight_as_f64,
+};
+use chrono::{Months, Utc};
+use serde_json::{Value, json};
+use tracing::warn;
+
+use crate::order::ensure_staff_scope;
+
+/// 发布抢单幂等作用域（与契约一致）。
+pub const PUBLISH_TASK_SCOPE: &str = "task.publish";
+/// 撤销发布幂等作用域（与契约一致；契约新增端点同步登记）。
+pub const UNPUBLISH_TASK_SCOPE: &str = "task.unpublish";
+/// 后台派单幂等作用域（与契约一致）。
+pub const ASSIGN_TASK_SCOPE: &str = "task.assign";
+/// 抢单幂等作用域（与契约一致）。
+pub const GRAB_TASK_SCOPE: &str = "task.grab";
+/// 开始配送幂等作用域（与契约一致）。
+pub const START_TASK_SCOPE: &str = "task.start";
+
+/// 只带任务号的动作请求（发布/开始）。
+#[derive(Debug, Clone)]
+pub struct TaskActionRequest {
+    pub task_no: String,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 撤销发布请求（D3，必填原因）。
+#[derive(Debug, Clone)]
+pub struct UnpublishTaskRequest {
+    pub task_no: String,
+    pub reason: String,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 后台派单请求（D5）。
+#[derive(Debug, Clone)]
+pub struct AssignTaskRequest {
+    pub task_no: String,
+    pub courier_id: i64,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 大厅 / 我的配送请求（`GET /delivery-tasks`）。
+#[derive(Debug, Clone)]
+pub struct TaskListRequest {
+    /// `pool`（待抢单）或 `mine`（本人任务）。
+    pub scope: String,
+    pub status: Option<String>,
+}
+
+/// 后台任务列表请求（`GET /admin/delivery-tasks`）。
+#[derive(Debug, Clone, Default)]
+pub struct AdminTaskListRequest {
+    pub status: Option<String>,
+    pub courier_id: Option<i64>,
+    pub warehouse_id: Option<i64>,
+    pub delivery_area_id: Option<i64>,
+    pub cod_only: bool,
+    pub abnormal_only: bool,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 任务动作结果：`replayed` 只影响审计与日志，成功码统一 200。
+#[derive(Debug, Clone)]
+pub struct TaskActionResult {
+    pub replayed: bool,
+    pub response: Value,
+}
+
+/// 配送任务用例。
+#[derive(Clone)]
+pub struct DeliveryTaskWorkflow {
+    uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
+    platform: Arc<PlatformFacade>,
+    trade: Arc<TradeFacade>,
+    delivery: Arc<DeliveryFacade>,
+}
+
+impl DeliveryTaskWorkflow {
+    #[must_use]
+    pub fn new(
+        uow: Arc<dyn UnitOfWork>,
+        clock: Arc<dyn Clock>,
+        platform: Arc<PlatformFacade>,
+        trade: Arc<TradeFacade>,
+        delivery: Arc<DeliveryFacade>,
+    ) -> Self {
+        Self {
+            uow,
+            clock,
+            platform,
+            trade,
+            delivery,
+        }
+    }
+
+    /// 发布抢单（D2）：`pending_assign → pending_grab`，订单同向推进。
+    pub async fn publish(
+        &self,
+        session: Option<&SessionView>,
+        request: &TaskActionRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        validate_task_action(request.task_no.as_str(), &request.idempotency_key)?;
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let hash = quote_version_hash(&json!({ "task_no": request.task_no }));
+            if let Some(replayed) = self
+                .replay_or_claim(
+                    &mut *tx,
+                    session,
+                    PUBLISH_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                return Ok(replayed);
+            }
+
+            let order = self
+                .staff_task_order(&mut *tx, session, &request.task_no, now)
+                .await?;
+            let task = self
+                .delivery
+                .lock_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.status != "pending_assign" {
+                return Err(task_conflict(&task.status));
+            }
+            if order.status != "pending_assign" {
+                return Err(order_conflict(&order.status));
+            }
+            if !self
+                .delivery
+                .publish(&mut *tx, &request.task_no, now)
+                .await?
+            {
+                // 仍待分配却发布失败：只可能是存在待确认转单（D2 前置）。
+                return Err(AppError::StateConflict {
+                    current_status: task.status,
+                    allowed_actions: Vec::new(),
+                });
+            }
+            self.move_order(
+                &mut *tx,
+                session,
+                &order,
+                "pending_assign",
+                "pending_grab",
+                "grab_published",
+                request.request_id.as_deref(),
+            )
+            .await?;
+
+            let updated = self
+                .delivery
+                .find_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_task_audit(
+                &mut *tx,
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.published",
+                &updated,
+                json!({"from": task.status, "to": updated.status}),
+            )
+            .await?;
+            let response = task_json(&updated, false);
+            self.save_response(
+                &mut *tx,
+                session,
+                PUBLISH_TASK_SCOPE,
+                &request.idempotency_key,
+                &response,
+            )
+            .await?;
+            Ok(TaskActionResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 撤销发布（D3）：`pending_grab → pending_assign`，订单同向回退。
+    pub async fn unpublish(
+        &self,
+        session: Option<&SessionView>,
+        request: &UnpublishTaskRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        validate_task_action(request.task_no.as_str(), &request.idempotency_key)?;
+        validate_reason(&request.reason)?;
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let hash = quote_version_hash(&json!({
+                "task_no": request.task_no,
+                "reason": request.reason,
+            }));
+            if let Some(replayed) = self
+                .replay_or_claim(
+                    &mut *tx,
+                    session,
+                    UNPUBLISH_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                return Ok(replayed);
+            }
+
+            let order = self
+                .staff_task_order(&mut *tx, session, &request.task_no, now)
+                .await?;
+            let task = self
+                .delivery
+                .lock_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.status != "pending_grab" {
+                return Err(task_conflict(&task.status));
+            }
+            if order.status != "pending_grab" {
+                return Err(order_conflict(&order.status));
+            }
+            if !self.delivery.unpublish(&mut *tx, &request.task_no).await? {
+                return Err(task_conflict(&task.status));
+            }
+            self.move_order(
+                &mut *tx,
+                session,
+                &order,
+                "pending_grab",
+                "pending_assign",
+                "grab_withdrawn",
+                request.request_id.as_deref(),
+            )
+            .await?;
+
+            let updated = self
+                .delivery
+                .find_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_task_audit(
+                &mut *tx,
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.unpublished",
+                &updated,
+                json!({"from": task.status, "to": updated.status, "reason": request.reason}),
+            )
+            .await?;
+            let response = task_json(&updated, false);
+            self.save_response(
+                &mut *tx,
+                session,
+                UNPUBLISH_TASK_SCOPE,
+                &request.idempotency_key,
+                &response,
+            )
+            .await?;
+            Ok(TaskActionResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台派单（D5）：`pending_assign → pending_delivery`，配送员必须可用。
+    pub async fn assign(
+        &self,
+        session: Option<&SessionView>,
+        request: &AssignTaskRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        validate_task_action(request.task_no.as_str(), &request.idempotency_key)?;
+        if request.courier_id <= 0 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "courier_id",
+                "配送员 id 必须为正数",
+            )]));
+        }
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let hash = quote_version_hash(&json!({
+                "task_no": request.task_no,
+                "courier_id": request.courier_id,
+            }));
+            if let Some(replayed) = self
+                .replay_or_claim(
+                    &mut *tx,
+                    session,
+                    ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                return Ok(replayed);
+            }
+
+            // 先判配送员可用（只读、不加锁），不可用不占订单行锁。
+            let courier = self
+                .delivery
+                .find_available_courier(&mut *tx, request.courier_id)
+                .await?
+                .ok_or(AppError::CourierUnavailable {
+                    courier_id: request.courier_id,
+                })?;
+
+            let order = self
+                .staff_task_order(&mut *tx, session, &request.task_no, now)
+                .await?;
+            let task = self
+                .delivery
+                .lock_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.status != "pending_assign" {
+                return Err(task_conflict(&task.status));
+            }
+            if order.status != "pending_assign" {
+                return Err(order_conflict(&order.status));
+            }
+            if !self
+                .delivery
+                .assign(
+                    &mut *tx,
+                    &request.task_no,
+                    courier.courier_id,
+                    session.session.user_id,
+                    now,
+                )
+                .await?
+            {
+                return Err(task_conflict(&task.status));
+            }
+            self.move_order(
+                &mut *tx,
+                session,
+                &order,
+                "pending_assign",
+                "pending_delivery",
+                "delivery_assigned",
+                request.request_id.as_deref(),
+            )
+            .await?;
+
+            let updated = self
+                .delivery
+                .find_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_task_audit(
+                &mut *tx,
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.assigned",
+                &updated,
+                json!({
+                    "from": task.status,
+                    "to": updated.status,
+                    "courier_id": courier.courier_id,
+                }),
+            )
+            .await?;
+            let response = task_json(&updated, false);
+            self.save_response(
+                &mut *tx,
+                session,
+                ASSIGN_TASK_SCOPE,
+                &request.idempotency_key,
+                &response,
+            )
+            .await?;
+            Ok(TaskActionResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 抢单（D4）：首个成功者生效；同一责任人重复抢返回 200 首次结果（U120）。
+    pub async fn grab(
+        &self,
+        session: Option<&SessionView>,
+        request: &TaskActionRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        validate_task_action(request.task_no.as_str(), &request.idempotency_key)?;
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let hash = quote_version_hash(&json!({"task_no": request.task_no}));
+            if let Some(replayed) = self
+                .replay_or_claim(
+                    &mut *tx,
+                    session,
+                    GRAB_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                return Ok(replayed);
+            }
+
+            let order = self.lock_order_for_task(&mut *tx, &request.task_no).await?;
+            let task = self
+                .delivery
+                .lock_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            // U120：本人已是责任人，重复抢单返回 200 首次结果，`assigned_at` 不变。
+            if task.status == "pending_delivery" && task.courier_id == Some(courier.courier_id) {
+                let response = task_json(&task, false);
+                self.save_response(
+                    &mut *tx,
+                    session,
+                    GRAB_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &response,
+                )
+                .await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response,
+                });
+            }
+            if task.status != "pending_grab" {
+                return Err(task_conflict(&task.status));
+            }
+            if order.status != "pending_grab" && order.status != "pending_assign" {
+                return Err(order_conflict(&order.status));
+            }
+            if !self
+                .delivery
+                .grab(
+                    &mut *tx,
+                    &request.task_no,
+                    courier.courier_id,
+                    session.session.user_id,
+                    now,
+                )
+                .await?
+            {
+                return Err(task_conflict(&task.status));
+            }
+            self.move_order(
+                &mut *tx,
+                session,
+                &order,
+                order.status.as_str(),
+                "pending_delivery",
+                "delivery_assigned",
+                request.request_id.as_deref(),
+            )
+            .await?;
+
+            let updated = self
+                .delivery
+                .find_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_task_audit(
+                &mut *tx,
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.grabbed",
+                &updated,
+                json!({
+                    "from": task.status,
+                    "to": updated.status,
+                    "courier_id": courier.courier_id,
+                }),
+            )
+            .await?;
+            let response = task_json(&updated, false);
+            self.save_response(
+                &mut *tx,
+                session,
+                GRAB_TASK_SCOPE,
+                &request.idempotency_key,
+                &response,
+            )
+            .await?;
+            Ok(TaskActionResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 开始配送（D6）：只有当前责任人可以推进，非责任人 403（U99）。
+    pub async fn start(
+        &self,
+        session: Option<&SessionView>,
+        request: &TaskActionRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        validate_task_action(request.task_no.as_str(), &request.idempotency_key)?;
+        let now = self.clock.now();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let hash = quote_version_hash(&json!({"task_no": request.task_no}));
+            if let Some(replayed) = self
+                .replay_or_claim(
+                    &mut *tx,
+                    session,
+                    START_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                return Ok(replayed);
+            }
+
+            let order = self.lock_order_for_task(&mut *tx, &request.task_no).await?;
+            let task = self
+                .delivery
+                .lock_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.courier_id != Some(courier.courier_id) {
+                // 非责任人：403 且不返回任务摘要（U99）。
+                return Err(AppError::Forbidden);
+            }
+            // 重复开始按幂等处理：已配送中直接返回当前事实。
+            if task.status == "delivering" {
+                let response = task_json(&task, false);
+                self.save_response(
+                    &mut *tx,
+                    session,
+                    START_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &response,
+                )
+                .await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response,
+                });
+            }
+            if task.status != "pending_delivery" {
+                return Err(task_conflict(&task.status));
+            }
+            if order.status != "pending_delivery" {
+                return Err(order_conflict(&order.status));
+            }
+            if !self.delivery.start(&mut *tx, &request.task_no, now).await? {
+                return Err(task_conflict(&task.status));
+            }
+            self.move_order(
+                &mut *tx,
+                session,
+                &order,
+                "pending_delivery",
+                "delivering",
+                "delivery_started",
+                request.request_id.as_deref(),
+            )
+            .await?;
+
+            let updated = self
+                .delivery
+                .find_task(&mut *tx, &request.task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_task_audit(
+                &mut *tx,
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.started",
+                &updated,
+                json!({"from": task.status, "to": updated.status}),
+            )
+            .await?;
+            let response = task_json(&updated, false);
+            self.save_response(
+                &mut *tx,
+                session,
+                START_TASK_SCOPE,
+                &request.idempotency_key,
+                &response,
+            )
+            .await?;
+            Ok(TaskActionResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 大厅 / 我的配送：`pool` 只看待抢单，`mine` 只看本人任务，互不串。
+    pub async fn list(
+        &self,
+        session: Option<&SessionView>,
+        request: &TaskListRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        let scope = request.scope.as_str();
+        if scope != "pool" && scope != "mine" {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "scope",
+                "scope 只能是 pool 或 mine",
+            )]));
+        }
+        if let Some(status) = request.status.as_deref() {
+            validate_task_status(status)?;
+        }
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            // T-11：配送身份停用（身份层已拦）与配送员档案停用都在这里拒绝进厅。
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let filter = if scope == "pool" {
+                // 大厅固定只查待抢单；传其他状态视为空集，不放开成「全部任务」。
+                if request
+                    .status
+                    .as_deref()
+                    .is_some_and(|status| status != "pending_grab")
+                {
+                    return Ok(json!([]));
+                }
+                DeliveryTaskFilter {
+                    status: Some("pending_grab".to_owned()),
+                    page: 1,
+                    page_size: 200,
+                    ..DeliveryTaskFilter::default()
+                }
+            } else {
+                DeliveryTaskFilter {
+                    status: request.status.clone(),
+                    courier_id: Some(courier.courier_id),
+                    page: 1,
+                    page_size: 200,
+                    ..DeliveryTaskFilter::default()
+                }
+            };
+            let (tasks, _total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
+            // 大厅与我的配送都不返回费用字段（成本可见性双条件在后台列表判定）。
+            Ok(Value::Array(
+                tasks.iter().map(|task| task_json(task, false)).collect(),
+            ))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台任务列表（`GET /admin/delivery-tasks`）：授权 + 四维范围 + 分页。
+    pub async fn admin_list(
+        &self,
+        session: Option<&SessionView>,
+        request: &AdminTaskListRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        if let Some(status) = request.status.as_deref() {
+            validate_task_status(status)?;
+        }
+        let page = request.page.max(1);
+        let page_size = if request.page_size <= 0 {
+            20
+        } else {
+            request.page_size.min(100)
+        };
+        let data = &session.group.data;
+        let placed_after = match data.months_limit {
+            Some(months) => {
+                let limit = u32::try_from(months).unwrap_or(u32::MAX);
+                self.clock.now().checked_sub_months(Months::new(limit))
+            }
+            None => None,
+        };
+        let scope_warehouse_ids = data.visible_warehouses().map(|ids| ids.to_vec());
+        // fail-closed：受限但仓库集合为空时直接返回空页，不下发条件放宽的查询。
+        if scope_warehouse_ids
+            .as_ref()
+            .is_some_and(|ids| ids.is_empty())
+        {
+            return Ok(json!({
+                "items": [],
+                "meta": {"page": page, "page_size": page_size, "total": 0},
+            }));
+        }
+        let filter = DeliveryTaskFilter {
+            status: request.status.clone(),
+            courier_id: request.courier_id,
+            warehouse_id: request.warehouse_id,
+            delivery_area_id: request.delivery_area_id,
+            cod_only: request.cod_only,
+            abnormal_only: request.abnormal_only,
+            scope_warehouse_ids,
+            scope_owner_salesperson: data
+                .customer_owner_filter(session.session.identity_id)
+                .map(b2b_core::IdentityId::get),
+            scope_placed_after: placed_after,
+            page,
+            page_size,
+        };
+        let include_fee = session.group.cost_visible();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let (tasks, total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
+            Ok(json!({
+                "items": tasks.iter().map(|task| task_json(task, include_fee)).collect::<Vec<_>>(),
+                "meta": {"page": page, "page_size": page_size, "total": total},
+            }))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 幂等占位：重放返回首次响应；同键不同参 409；首次返回 `None` 继续执行。
+    async fn replay_or_claim(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        scope: &str,
+        key: &str,
+        hash: &str,
+    ) -> Result<Option<TaskActionResult>, AppError> {
+        match self
+            .platform
+            .claim_idempotency(tx, session.session.identity_id, scope, key, hash)
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => Ok(Some(TaskActionResult {
+                replayed: true,
+                response: response_body,
+            })),
+            IdempotencyOutcome::Conflict => Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => Ok(None),
+        }
+    }
+
+    /// 只读定位任务 → 按「订单 → 任务」加锁；范围判定由调用方按入口补。
+    async fn lock_order_for_task(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_no: &str,
+    ) -> Result<b2b_modules::OrderSnapshot, AppError> {
+        let header = self
+            .delivery
+            .find_task_header(tx, task_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        self.trade
+            .lock_order_by_no(tx, &header.order_no)
+            .await?
+            .ok_or(AppError::NotFound)
+    }
+
+    /// 后台入口：锁订单 + 四维范围判定（仓库/客户归属/时间）。
+    async fn staff_task_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        task_no: &str,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<b2b_modules::OrderSnapshot, AppError> {
+        let order = self.lock_order_for_task(tx, task_no).await?;
+        ensure_staff_scope(
+            session,
+            "delivery.manage",
+            order.warehouse_id.get(),
+            order.customer_salesperson_id,
+            order.placed_at,
+            now,
+        )?;
+        Ok(order)
+    }
+
+    /// 当前配送员：身份类型已校验，档案必须存在且在用；否则 403 `IDENTITY_DISABLED`。
+    async fn current_courier(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+    ) -> Result<CourierRecord, AppError> {
+        let courier = self
+            .delivery
+            .find_courier_by_identity(tx, session.session.identity_id)
+            .await?
+            .ok_or(AppError::Forbidden)?;
+        if !courier.is_available() {
+            return Err(AppError::IdentityDisabled);
+        }
+        Ok(courier)
+    }
+
+    /// 订单状态条件迁移；0 行即 409（顶层 `current_status` + `allowed_actions`）。
+    #[allow(clippy::too_many_arguments)]
+    async fn move_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        order: &b2b_modules::OrderSnapshot,
+        from_status: &str,
+        to_status: &str,
+        event: &str,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let affected = self
+            .trade
+            .mark_delivery_status(
+                tx,
+                order.order_id,
+                from_status,
+                to_status,
+                event,
+                Some(session.session.user_id),
+                request_id,
+            )
+            .await?;
+        if affected != 1 {
+            return Err(AppError::StateConflict {
+                current_status: order.status.clone(),
+                allowed_actions: allowed_actions_for(&order.status),
+            });
+        }
+        Ok(())
+    }
+
+    async fn append_task_audit(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        request_id: Option<&str>,
+        event: &str,
+        task: &DeliveryTaskRecord,
+        after: Value,
+    ) -> Result<(), AppError> {
+        let mut audit = AuditEntry::ok(event, "delivery_task", Some(task.task_id));
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(after);
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        self.platform.append_audit(tx, &audit).await
+    }
+
+    async fn save_response(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        scope: &str,
+        key: &str,
+        response: &Value,
+    ) -> Result<(), AppError> {
+        self.platform
+            .save_idempotent_response(tx, session.session.identity_id, scope, key, 200, response)
+            .await
+    }
+}
+
+/// 后台配送操作：非客户身份且具备 `delivery.manage`（先判权限再取资源）。
+pub(crate) fn ensure_manage(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind == IdentityKind::Customer
+        || !session.group.has_permission("delivery.manage")
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+/// 配送端操作：当前激活身份必须是 `courier`（身份启用由会话校验保证）。
+pub(crate) fn ensure_courier_identity(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind != IdentityKind::Courier {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+/// 契约 `DeliveryTask`；`include_fee=false` 时不下发预估配送费（R12 / U102）。
+#[must_use]
+pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool) -> Value {
+    let mut value = json!({
+        "task_no": task.task_no,
+        "order_no": task.order_no,
+        "status": task.status,
+        "warehouse_name": task.warehouse_name,
+        "customer_company": task.customer_company,
+        "receiver": task.receiver,
+        "receiver_phone": task.receiver_phone,
+        "receiver_address": task.receiver_address,
+        "delivery_area": task.delivery_area,
+        "expected_slot": task.expected_slot,
+        "box_count": task.box_count,
+        "estimated_weight_kg": weight_as_f64(task.estimated_weight_kg),
+        "distance_km": Value::Null,
+        "eta_minutes": Value::Null,
+        "receivable_cent": task.receivable_cent,
+        "courier_id": task.courier_id,
+        "courier_name": task.courier_name,
+        "courier_phone": task.courier_phone,
+        "abnormal_reason": task.abnormal_reason,
+        "version": task.version,
+    });
+    if include_fee {
+        value["estimated_delivery_fee_cent"] = json!(task.estimated_delivery_fee_cent);
+    }
+    value
+}
+
+fn task_conflict(status: &str) -> AppError {
+    AppError::StateConflict {
+        current_status: status.to_owned(),
+        allowed_actions: task_allowed_actions_for(status),
+    }
+}
+
+fn order_conflict(status: &str) -> AppError {
+    AppError::StateConflict {
+        current_status: status.to_owned(),
+        allowed_actions: allowed_actions_for(status),
+    }
+}
+
+fn validate_task_action(task_no: &str, idempotency_key: &str) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if task_no.trim().is_empty() {
+        errors.push(FieldError::new("task_no", "任务号不能为空"));
+    }
+    if idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new(
+            "Idempotency-Key",
+            "配送任务操作必须携带幂等键",
+        ));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn validate_reason(reason: &str) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if reason.trim().is_empty() {
+        errors.push(FieldError::new("reason", "撤销发布必须填写原因"));
+    }
+    if reason.chars().count() > 200 {
+        errors.push(FieldError::new("reason", "原因不得超过 200 字"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn validate_task_status(status: &str) -> Result<(), AppError> {
+    const STATUSES: [&str; 6] = [
+        "pending_assign",
+        "pending_grab",
+        "pending_delivery",
+        "delivering",
+        "completed",
+        "cancelled",
+    ];
+    if STATUSES.contains(&status) {
+        Ok(())
+    } else {
+        Err(AppError::Validation(vec![FieldError::new(
+            "status",
+            "未知的配送任务状态",
+        )]))
+    }
+}
+
+async fn finish<T>(
+    tx: Box<dyn TransactionHandle>,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "配送任务用例失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}

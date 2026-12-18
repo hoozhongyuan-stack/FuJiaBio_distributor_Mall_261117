@@ -8,26 +8,27 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgCarts, PgCatalog, PgCoupons, PgCustomers, PgDeliveryNotes, PgDocumentSequence,
-    PgIdempotency, PgImports, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox,
-    PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations, PgSessions,
+    PgAudit, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes,
+    PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports, PgNotifications, PgOpeningStock,
+    PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations,
+    PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
-    CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DocumentFacade, IdentityFacade,
-    ImportFacade, InventoryFacade, NotificationFacade, OutboundFacade, PaymentFacade,
-    PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
+    CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
+    IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade, OutboundFacade,
+    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
 };
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
     ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow,
-    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
-    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
-    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow,
-    PrintWorkflow, QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    DeliveryTaskWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
+    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
+    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
+    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow, SessionAuthenticator,
+    SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -76,6 +77,8 @@ pub struct AppState {
     pub outbounds: Arc<OutboundFacade>,
     /// 送货单门面（M3-03）：`delivery_notes` / `delivery_note_versions` 的唯一写入口。
     pub documents: Arc<DocumentFacade>,
+    /// 配送任务门面（M3-05）：`delivery_tasks` 状态迁移与配送员可用性判定。
+    pub delivery: Arc<DeliveryFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -117,6 +120,7 @@ impl AppState {
             imports,
             payment_repo,
             documents,
+            delivery,
             notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -147,6 +151,10 @@ impl AppState {
                     Arc::new(PgDeliveryNotes),
                     Arc::new(PgPrintJobs),
                 )),
+                Arc::new(DeliveryFacade::new(
+                    Arc::new(PgDeliveryTasks),
+                    Arc::new(PgCouriers),
+                )),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
@@ -173,6 +181,7 @@ impl AppState {
                     Arc::new(ImportFacade::new(stub.clone())),
                     stub.clone() as Arc<dyn PaymentRepository>,
                     Arc::new(DocumentFacade::new(stub.clone(), stub.clone())),
+                    Arc::new(DeliveryFacade::new(stub.clone(), stub.clone())),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -191,6 +200,7 @@ impl AppState {
             inventory,
             outbounds,
             documents,
+            delivery,
             trade,
             customer,
             catalog,
@@ -479,6 +489,7 @@ impl AppState {
             self.payment_facade(),
             Arc::clone(&self.customer),
             Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
         )
     }
 
@@ -548,6 +559,19 @@ impl AppState {
             Arc::clone(&self.inventory),
             self.payment_facade(),
             Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
+        )
+    }
+
+    /// 组装配送任务用例（M3-05）。
+    #[must_use]
+    pub fn delivery_task_workflow(&self) -> DeliveryTaskWorkflow {
+        DeliveryTaskWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.delivery),
         )
     }
 

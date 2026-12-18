@@ -361,6 +361,23 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 配送轴条件迁移（M3-05 D2/D3/D4/D5/D6）：`WHERE id = $1 AND status = $2`，
+    /// 成功时追加一条 `order_status_logs`。
+    ///
+    /// `from_status` 由用例层在持有订单行锁时读出，保证流水的前后状态真实；
+    /// 受影响行数为 0 表示订单已被别处推进，用例层返回 409。
+    #[allow(clippy::too_many_arguments)]
+    fn mark_delivery_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
+        to_status: &'a str,
+        event: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 已过支付截止的待付款订单（关单任务扫描用，只读）。
     fn due_payment_order_ids<'a>(
         &'a self,
@@ -536,6 +553,31 @@ impl TradeFacade {
             .await
     }
 
+    /// 配送轴条件迁移（D2/D3/D4/D5/D6），返回受影响行数（0 = 已被别处推进）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mark_delivery_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &str,
+        to_status: &str,
+        event: &str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .mark_delivery_status(
+                tx,
+                order_id,
+                from_status,
+                to_status,
+                event,
+                operator_user_id,
+                request_id,
+            )
+            .await
+    }
+
     /// 已过支付截止的待付款订单 id（关单任务扫描）。
     pub async fn due_payment_order_ids(
         &self,
@@ -579,7 +621,11 @@ pub fn allowed_actions_for(status: &str) -> Vec<String> {
         "pending_print" => vec!["confirm_print".to_owned()],
         // 待出库：唯一推进动作是确认出库（M3-02）。
         "pending_outbound" => vec!["outbound".to_owned()],
-        // 待分配及以后由 M3-05 起的切片补齐，这里不提前编造可执行动作。
+        // 待分配/待抢单/待配送（M3-05）：动作与配送任务状态一一对应。
+        "pending_assign" => vec!["publish".to_owned(), "assign".to_owned()],
+        "pending_grab" => vec!["unpublish".to_owned(), "grab".to_owned()],
+        "pending_delivery" => vec!["start".to_owned()],
+        // 配送中及以后由 M3-06/M3-07 起的切片补齐，这里不提前编造可执行动作。
         _ => Vec::new(),
     }
 }
@@ -614,7 +660,19 @@ mod tests {
             allowed_actions_for("pending_outbound"),
             vec!["outbound".to_owned()]
         );
-        assert!(allowed_actions_for("pending_assign").is_empty());
+        assert_eq!(
+            allowed_actions_for("pending_assign"),
+            vec!["publish".to_owned(), "assign".to_owned()]
+        );
+        assert_eq!(
+            allowed_actions_for("pending_grab"),
+            vec!["unpublish".to_owned(), "grab".to_owned()]
+        );
+        assert_eq!(
+            allowed_actions_for("pending_delivery"),
+            vec!["start".to_owned()]
+        );
+        assert!(allowed_actions_for("delivering").is_empty());
         assert!(allowed_actions_for("closed").is_empty());
     }
 }

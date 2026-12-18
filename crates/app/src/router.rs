@@ -18,8 +18,8 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, admin_m3, auth, callbacks, cart, catalog, customer, documents,
-    fulfillment, health, marketing, orders, payments, platform, quotes, sales,
+    admin, admin_m1, admin_m2, admin_m3, auth, callbacks, cart, catalog, customer, delivery,
+    documents, fulfillment, health, marketing, orders, payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -83,6 +83,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/print-jobs/{job_id}/fail", post(documents::fail_print_job))
         .route("/print-jobs/batch", post(documents::batch_print_jobs))
         .route("/admin/print-jobs", get(admin_m3::list_print_jobs))
+        // 履约：配送任务（M3-05，幂等键必填）
+        .route("/delivery-tasks/{task_no}/publish", post(delivery::publish))
+        .route(
+            "/delivery-tasks/{task_no}/unpublish",
+            post(delivery::unpublish),
+        )
+        .route("/delivery-tasks/{task_no}/assign", post(delivery::assign))
+        .route("/delivery-tasks/{task_no}/grab", post(delivery::grab))
+        .route("/delivery-tasks/{task_no}/start", post(delivery::start))
+        .route("/delivery-tasks", get(delivery::list))
+        .route("/admin/delivery-tasks", get(delivery::admin_list))
         // 支付：发起（幂等键必填）、查询、查单（M2-09）
         .route("/orders/{order_no}/payments", post(payments::create))
         .route("/payments/{payment_no}", get(payments::get))

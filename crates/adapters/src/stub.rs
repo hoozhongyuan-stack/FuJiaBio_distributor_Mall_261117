@@ -12,13 +12,14 @@ use serde_json::Value;
 
 use b2b_modules::{
     AddressInput, AdminOrderFilter, AuditEntry, AuditRepository, CartRepository, CartSnapshot,
-    CatalogRepository, CategoryNode, ConsumedOutboundLine, CreatedSaleOutbound, CustomerAddress,
-    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
-    CustomerRepository, CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository,
-    DeliveryNoteSnapshot, DocumentSequenceRepository, FollowUpInput, FollowUpRecord,
-    IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
-    ImportRepository, ImportRowView, InviteResolution, NewDeliveryNote, NewNotification,
-    NewOutboxEvent, NewPayment, NewSaleOutbound, NewSession, NotificationDraft,
+    CatalogRepository, CategoryNode, ConsumedOutboundLine, CourierRecord, CourierRepository,
+    CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
+    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
+    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FollowUpInput,
+    FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView,
+    ImportKind, ImportRepository, ImportRowView, InviteResolution, NewDeliveryNote,
+    NewNotification, NewOutboxEvent, NewPayment, NewSaleOutbound, NewSession, NotificationDraft,
     NotificationRepository, NotificationResult, NotificationView, OpeningBalanceInput,
     OpeningStockLine, OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository,
     OrderSnapshot, OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent,
@@ -278,6 +279,20 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::mark_outbound")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn mark_delivery_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_status: &'a str,
+        _to_status: &'a str,
+        _event: &'a str,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::mark_delivery_status")) })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -477,6 +492,119 @@ impl PrintJobRepository for StubRepositories {
         _filter: &'a PrintJobFilter,
     ) -> BoxFuture<'a, Result<(Vec<PrintJobRecord>, i64), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("documents::list_jobs")) })
+    }
+}
+
+impl DeliveryTaskRepository for StubRepositories {
+    fn find_task_header<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskHeader>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_task_header")) })
+    }
+
+    fn find_task<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_task")) })
+    }
+
+    fn lock_task<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::lock_task")) })
+    }
+
+    fn publish<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::publish")) })
+    }
+
+    fn unpublish<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::unpublish")) })
+    }
+
+    fn assign<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _courier_id: i64,
+        _assigned_by: UserId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::assign")) })
+    }
+
+    fn grab<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _courier_id: i64,
+        _assigned_by: UserId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::grab")) })
+    }
+
+    fn start<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::start")) })
+    }
+
+    fn cancel_for_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+        _reason: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::cancel_for_order")) })
+    }
+
+    fn list_tasks<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a DeliveryTaskFilter,
+    ) -> BoxFuture<'a, Result<(Vec<DeliveryTaskRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::list_tasks")) })
+    }
+}
+
+impl CourierRepository for StubRepositories {
+    fn find_by_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "delivery::find_courier_by_identity",
+            ))
+        })
+    }
+
+    fn find_available<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_available_courier")) })
     }
 }
 

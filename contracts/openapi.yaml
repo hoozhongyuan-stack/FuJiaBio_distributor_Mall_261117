@@ -1851,6 +1851,41 @@ paths:
         '409':
           $ref: '#/components/responses/StateConflict'
 
+  /delivery-tasks/{task_no}/unpublish:
+    post:
+      tags: [delivery]
+      summary: 撤销发布（D3，待抢单回到待分配）
+      description: |
+        仅后台 `delivery.manage`；仅 `pending_grab` 且尚无人抢单时可撤销，
+        必填原因并写审计；清空 `grab_published_at`，订单同步回到 `pending_assign`。
+        幂等 scope 为 `task.unpublish`（摘要 = `task_no + reason`）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 200, description: 撤销发布原因 }
+      responses:
+        '200':
+          description: 已撤销发布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryTask'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /delivery-tasks/{task_no}/assign:
     post:
       tags: [delivery]
@@ -1879,6 +1914,12 @@ paths:
                 $ref: '#/components/schemas/DeliveryTask'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          description: 配送员不存在、已停用或绑定身份已停用（`COURIER_UNAVAILABLE`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /delivery-tasks:
     get:

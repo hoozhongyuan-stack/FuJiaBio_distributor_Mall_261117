@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, TransactionHandle};
-use b2b_modules::{CouponFacade, DocumentFacade, InventoryFacade, PaymentFacade, TradeFacade};
+use b2b_modules::{
+    CouponFacade, DeliveryFacade, DocumentFacade, InventoryFacade, PaymentFacade, TradeFacade,
+};
 use tracing::warn;
 
 /// 一次关单扫描的结果。
@@ -42,10 +44,12 @@ pub struct CloseOrdersWorkflow {
     inventory: Arc<InventoryFacade>,
     payment: Arc<PaymentFacade>,
     documents: Arc<DocumentFacade>,
+    delivery: Arc<DeliveryFacade>,
 }
 
 impl CloseOrdersWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
@@ -54,6 +58,7 @@ impl CloseOrdersWorkflow {
         inventory: Arc<InventoryFacade>,
         payment: Arc<PaymentFacade>,
         documents: Arc<DocumentFacade>,
+        delivery: Arc<DeliveryFacade>,
     ) -> Self {
         Self {
             uow,
@@ -63,6 +68,7 @@ impl CloseOrdersWorkflow {
             inventory,
             payment,
             documents,
+            delivery,
         }
     }
 
@@ -144,6 +150,10 @@ impl CloseOrdersWorkflow {
             // 待打印/出库后关单入口属 M3-09，接入时复用本链。
             self.documents
                 .void_note_for_order(tx, &order.order_no, CLOSE_REASON_TIMEOUT)
+                .await?;
+            // 配送任务作废（M3-05 / D8）：同一关单事务内作废非终态任务（当前为空操作）。
+            self.delivery
+                .cancel_for_order(tx, &order.order_no, CLOSE_REASON_TIMEOUT)
                 .await?;
         }
         Ok(if affected == 1 { Some(true) } else { None })

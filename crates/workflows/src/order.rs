@@ -14,9 +14,9 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AdminOrderFilter, CouponFacade, CustomerFacade, DocumentFacade, IdempotencyOutcome,
-    IdentityKind, InventoryFacade, OrderDetailView, OrderListFilter, OrderScope, OrderSummaryView,
-    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
+    AdminOrderFilter, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
+    IdempotencyOutcome, IdentityKind, InventoryFacade, OrderDetailView, OrderListFilter,
+    OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView, TradeFacade,
 };
 use chrono::{Months, Utc};
 use serde_json::{Value, json};
@@ -79,6 +79,7 @@ pub struct OrderWorkflow {
     payment: Arc<PaymentFacade>,
     customer: Arc<CustomerFacade>,
     documents: Arc<DocumentFacade>,
+    delivery: Arc<DeliveryFacade>,
 }
 
 impl OrderWorkflow {
@@ -94,6 +95,7 @@ impl OrderWorkflow {
         payment: Arc<PaymentFacade>,
         customer: Arc<CustomerFacade>,
         documents: Arc<DocumentFacade>,
+        delivery: Arc<DeliveryFacade>,
     ) -> Self {
         Self {
             uow,
@@ -105,6 +107,7 @@ impl OrderWorkflow {
             payment,
             customer,
             documents,
+            delivery,
         }
     }
 
@@ -320,6 +323,13 @@ impl OrderWorkflow {
                     allowed_actions: allowed_actions_for(&order.status),
                 });
             }
+
+            // 配送任务作废（M3-05 / D8）：订单已锁，非终态任务置 `cancelled`。
+            // 当前入口只允许取消 `pending_payment`（尚无任务），因此是幂等空操作；
+            // 出库后取消/关闭入口属 M3-08/M3-09，接入时复用同一方法。
+            self.delivery
+                .cancel_for_order(&mut *tx, &order.order_no, &request.reason)
+                .await?;
 
             let detail = self
                 .trade

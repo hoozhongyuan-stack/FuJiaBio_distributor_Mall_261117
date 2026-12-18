@@ -9,6 +9,7 @@ pub mod callbacks;
 pub mod cart;
 pub mod catalog;
 pub mod customer;
+pub mod delivery;
 pub mod documents;
 pub mod extract;
 pub mod fulfillment;

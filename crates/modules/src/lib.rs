@@ -13,6 +13,7 @@
 pub mod cart;
 pub mod catalog;
 pub mod customer;
+pub mod delivery;
 pub mod documents;
 pub mod fulfillment;
 pub mod identity;
@@ -36,6 +37,10 @@ pub use customer::{
     FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange,
     PaymentMethodSet, ReviewDecision, ReviewOutcome, SalespersonInvite, VisitInput, VisitRecord,
     effective_payment_methods,
+};
+pub use delivery::{
+    CourierRecord, CourierRepository, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, task_allowed_actions_for, weight_as_f64,
 };
 pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
