@@ -552,6 +552,45 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    fn mark_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'pending_assign',
+                       version = version + 1
+                 WHERE id = $1 AND status = 'pending_outbound'
+                "#,
+            )
+            .bind(order_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some("pending_outbound"),
+                    "pending_assign",
+                    "outbound_confirmed",
+                    operator_user_id.map(UserId::get),
+                    None,
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

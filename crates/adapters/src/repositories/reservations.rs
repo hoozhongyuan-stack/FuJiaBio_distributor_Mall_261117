@@ -12,11 +12,16 @@
 use std::collections::BTreeMap;
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, FieldError, OrderId, TransactionHandle, WarehouseId};
+use b2b_core::{AppError, FieldError, OrderId, SkuId, TransactionHandle, WarehouseId};
+use rust_decimal::Decimal;
 use sqlx::Row;
 
-use b2b_modules::{ReservationLine, ReservationRepository};
+use b2b_modules::{
+    ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan, ReservationLine,
+    ReservationRepository,
+};
 
+use crate::cost::allocate;
 use crate::pg::{downcast_tx, map_sqlx_error};
 
 /// 预留仓库（PostgreSQL）。
@@ -228,11 +233,205 @@ impl ReservationRepository for PgReservations {
         })
     }
 
+    fn plan_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<OutboundCostPlan, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            // 锁序（R3）：预留行 → 库存行，均按 sku_id 升序。
+            let rows = sqlx::query(
+                r#"
+                SELECT warehouse_id, sku_id, qty
+                  FROM reservations
+                 WHERE order_id = $1 AND status = 'active'
+                 ORDER BY sku_id
+                 FOR UPDATE
+                "#,
+            )
+            .bind(order_id.get())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            if rows.is_empty() {
+                // 待出库却没有锁定：账实异常，不能当「0 件出库」放过。
+                return Err(AppError::Internal(format!(
+                    "订单没有可消耗的锁定：order={}",
+                    order_id.get()
+                )));
+            }
+
+            let mut warehouse_id: Option<i64> = None;
+            let mut planned: Vec<OutboundCostLine> = Vec::with_capacity(rows.len());
+            let mut gaps: Vec<FieldError> = Vec::new();
+
+            for row in &rows {
+                let row_warehouse: i64 = row.try_get("warehouse_id").map_err(map_sqlx_error)?;
+                let sku_id: i64 = row.try_get("sku_id").map_err(map_sqlx_error)?;
+                let qty: i64 = row.try_get("qty").map_err(map_sqlx_error)?;
+                match warehouse_id {
+                    None => warehouse_id = Some(row_warehouse),
+                    Some(existing) if existing != row_warehouse => {
+                        // 一张订单只能一个仓出库（V1 不支持跨仓履约）。
+                        return Err(AppError::Internal(format!(
+                            "同一订单的锁定跨仓：{existing} / {row_warehouse}"
+                        )));
+                    }
+                    Some(_) => {}
+                }
+
+                let balance = sqlx::query(
+                    r#"
+                    SELECT on_hand, cost_value FROM stock_balances
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                     FOR UPDATE
+                    "#,
+                )
+                .bind(row_warehouse)
+                .bind(sku_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                let Some(balance) = balance else {
+                    gaps.push(FieldError::new(
+                        "sku_id",
+                        format!("缺 {qty} 件（基础单位）"),
+                    ));
+                    continue;
+                };
+                let on_hand: i64 = balance.try_get("on_hand").map_err(map_sqlx_error)?;
+                let cost_value: Decimal = balance.try_get("cost_value").map_err(map_sqlx_error)?;
+
+                // 成本只在出库时定价：移动加权平均，出清一次结平（U125）。
+                let Some(allocation) = allocate(qty, on_hand, cost_value) else {
+                    gaps.push(FieldError::new(
+                        "sku_id",
+                        format!("缺 {} 件（基础单位）", qty - on_hand.max(0)),
+                    ));
+                    continue;
+                };
+
+                planned.push(OutboundCostLine {
+                    sku_id: SkuId::new(sku_id),
+                    qty,
+                    unit_cost: allocation.unit_cost,
+                    amount: allocation.amount,
+                });
+            }
+
+            if !gaps.is_empty() {
+                return Err(AppError::StockInsufficient(gaps));
+            }
+
+            Ok(OutboundCostPlan {
+                warehouse_id: WarehouseId::new(warehouse_id.unwrap_or_default()),
+                lines: planned,
+            })
+        })
+    }
+
     fn consume<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _order_id: OrderId,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        warehouse_id: WarehouseId,
+        lines: &'a [ConsumedOutboundLine],
     ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async move { Err(AppError::NotImplemented("inventory::consume")) })
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            for line in lines {
+                // 条件更新：库存、锁定与金额三者都必须够扣，0 行即账实异常（不静默放过）。
+                // `on_hand = $3` 判断出清：此时金额一次结平，保证 CHECK 不变式；
+                // 锁定与在手量同步扣减，维持 `reserved <= on_hand`。
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE stock_balances
+                       SET on_hand = on_hand - $3,
+                           reserved = reserved - $3,
+                           cost_value = CASE WHEN on_hand = $3 THEN 0 ELSE cost_value - $4 END,
+                           version = version + 1,
+                           updated_at = now()
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                       AND on_hand >= $3 AND reserved >= $3 AND cost_value >= $4
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty)
+                .bind(line.amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if updated.rows_affected() != 1 {
+                    return Err(AppError::Internal(format!(
+                        "出库扣减失败（余额或成本不足）：warehouse={} sku={} qty={}",
+                        warehouse_id.get(),
+                        line.sku_id.get(),
+                        line.qty
+                    )));
+                }
+
+                let closed = sqlx::query(
+                    r#"
+                    UPDATE reservations
+                       SET status = 'consumed', closed_at = now()
+                     WHERE order_id = $1 AND sku_id = $2 AND status = 'active'
+                    "#,
+                )
+                .bind(order_id.get())
+                .bind(line.sku_id.get())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if closed.rows_affected() != 1 {
+                    return Err(AppError::Internal(format!(
+                        "出库时锁定状态异常：order={} sku={}",
+                        order_id.get(),
+                        line.sku_id.get()
+                    )));
+                }
+
+                // 两条流水：consume 解除锁定（ref=订单），sale_out 出库结转（ref=出库明细）。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, reserved_delta, ref_type, ref_id)
+                    VALUES ($1, $2, 'consume', 0, $3, 'order', $4)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(-line.qty)
+                .bind(order_id.get())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                // `ux_movements_outbound_item` 兜底：同一出库明细只能结转一次。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta, ref_type, ref_id)
+                    VALUES ($1, $2, 'sale_out', $3, $4, $5, 'outbound_item', $6)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(-line.qty)
+                .bind(line.unit_cost)
+                .bind(-line.amount)
+                .bind(line.outbound_item_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            Ok(())
+        })
     }
 }

@@ -9,6 +9,7 @@ pub mod cart;
 pub mod catalog_admin;
 pub mod catalog_view;
 pub mod close_orders;
+pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
 pub mod disable_identity;
@@ -40,6 +41,9 @@ pub use catalog_view::{
     ProductSummaryView, ProductUnitView,
 };
 pub use close_orders::{CLOSE_REASON_TIMEOUT, CloseOrdersWorkflow, CloseReport};
+pub use confirm_outbound::{
+    CONFIRM_OUTBOUND_SCOPE, ConfirmOutboundRequest, ConfirmOutboundResult, ConfirmOutboundWorkflow,
+};
 pub use customer_admin::{ApplicationOutcome, CustomerAdminWorkflow};
 pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
 pub use disable_identity::{

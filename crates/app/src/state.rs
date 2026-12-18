@@ -9,24 +9,25 @@ use std::time::Duration;
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCoupons, PgCustomers, PgDocumentSequence, PgIdempotency,
-    PgImports, PgNotifications, PgOpeningStock, PgOrders, PgOutbox, PgPayments, PgPricing,
-    PgQuotes, PgReservations, PgSessions,
+    PgImports, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPayments,
+    PgPricing, PgQuotes, PgReservations, PgSessions,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, IdentityFacade, ImportFacade,
-    InventoryFacade, NotificationFacade, PaymentFacade, PaymentRepository, PlatformFacade,
-    PricingFacade, QuoteFacade, TradeFacade,
+    InventoryFacade, NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository,
+    PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
 };
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
-    CustomerAdminWorkflow, CustomerPricingWorkflow, DisableIdentityWorkflow, ImportWorkflow,
-    InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
-    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
-    PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, QuoteWorkflow,
-    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow,
+    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
+    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
+    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow,
+    QuoteWorkflow, SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow,
+    VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -53,6 +54,7 @@ pub struct AppState {
     pub identity: Arc<IdentityFacade>,
     pub platform: Arc<PlatformFacade>,
     pub inventory: Arc<InventoryFacade>,
+    pub outbounds: Arc<OutboundFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -81,6 +83,7 @@ impl AppState {
             identity,
             platform,
             inventory,
+            outbounds,
             trade,
             customer,
             catalog,
@@ -106,6 +109,7 @@ impl AppState {
                     Arc::new(PgReservations),
                     Arc::new(PgOpeningStock),
                 )),
+                Arc::new(OutboundFacade::new(Arc::new(PgOutbounds))),
                 Arc::new(TradeFacade::new(Arc::new(PgOrders))),
                 Arc::new(CustomerFacade::new(Arc::new(PgCustomers))),
                 Arc::new(CatalogFacade::new(Arc::new(PgCatalog))),
@@ -130,6 +134,7 @@ impl AppState {
                         stub.clone(),
                     )),
                     Arc::new(InventoryFacade::new(stub.clone(), stub.clone())),
+                    Arc::new(OutboundFacade::new(stub.clone())),
                     Arc::new(TradeFacade::new(stub.clone())),
                     Arc::new(CustomerFacade::new(stub.clone())),
                     Arc::new(CatalogFacade::new(stub.clone())),
@@ -155,6 +160,7 @@ impl AppState {
             identity,
             platform,
             inventory,
+            outbounds,
             trade,
             customer,
             catalog,
@@ -435,6 +441,20 @@ impl AppState {
             Arc::clone(&self.inventory),
             self.payment_facade(),
             Arc::clone(&self.customer),
+        )
+    }
+
+    /// 组装确认出库用例（M3-02）。
+    #[must_use]
+    pub fn confirm_outbound_workflow(&self) -> ConfirmOutboundWorkflow {
+        ConfirmOutboundWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.outbounds),
         )
     }
 

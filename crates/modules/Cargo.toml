@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 b2b-core.workspace = true
 chrono.workspace = true
+rust_decimal.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

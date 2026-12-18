@@ -12,20 +12,20 @@ use serde_json::Value;
 
 use b2b_modules::{
     AddressInput, AdminOrderFilter, AuditEntry, AuditRepository, CartRepository, CartSnapshot,
-    CatalogRepository, CategoryNode, CustomerAddress, CustomerApplicationInput, CustomerFilter,
-    CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus,
-    DocumentSequenceRepository, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
-    IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind, ImportRepository,
-    ImportRowView, InviteResolution, NewNotification, NewOutboxEvent, NewPayment, NewSession,
-    NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
-    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
-    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboxEvent,
-    OutboxRepository, OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository,
-    PermissionGroupView, PricingRepository, ProductFilter, ProductInput, ProductStatus,
-    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    ReservationLine, ReservationRepository, ReviewDecision, SalespersonInvite, SessionRepository,
-    SessionView, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts,
-    VisitInput, VisitRecord,
+    CatalogRepository, CategoryNode, ConsumedOutboundLine, CreatedSaleOutbound, CustomerAddress,
+    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
+    CustomerRepository, CustomerStatus, DocumentSequenceRepository, FollowUpInput, FollowUpRecord,
+    IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
+    ImportRepository, ImportRowView, InviteResolution, NewNotification, NewOutboxEvent, NewPayment,
+    NewSaleOutbound, NewSession, NotificationDraft, NotificationRepository, NotificationResult,
+    NotificationView, OpeningBalanceInput, OpeningStockLine, OpeningStockRepository,
+    OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView,
+    OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange,
+    PaymentMethodSet, PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository,
+    ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository,
+    RateLimitOutcome, RateLimitRepository, ReservationLine, ReservationRepository, ReviewDecision,
+    SalespersonInvite, SessionRepository, SessionView, StaffLogin, StockBalanceView,
+    StockMovementView, SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -254,6 +254,16 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::mark_paid")) })
     }
 
+    fn mark_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::mark_outbound")) })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -291,12 +301,36 @@ impl ReservationRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("inventory::release")) })
     }
 
+    fn plan_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<OutboundCostPlan, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::plan_outbound")) })
+    }
+
     fn consume<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _order_id: OrderId,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [ConsumedOutboundLine],
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("inventory::consume")) })
+    }
+}
+
+impl OutboundRepository for StubRepositories {
+    fn create_sale_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewSaleOutbound,
+    ) -> BoxFuture<'a, Result<CreatedSaleOutbound, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::create_sale_outbound",
+            ))
+        })
     }
 }
 

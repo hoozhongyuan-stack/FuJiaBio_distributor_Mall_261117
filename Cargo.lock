@@ -124,6 +124,7 @@ dependencies = [
  "b2b-core",
  "b2b-modules",
  "chrono",
+ "rust_decimal",
  "serde_json",
  "sha2",
  "sqlx",
@@ -173,6 +174,7 @@ version = "0.1.0"
 dependencies = [
  "b2b-core",
  "chrono",
+ "rust_decimal",
  "serde_json",
  "thiserror",
  "tokio",
@@ -2201,6 +2203,7 @@ checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
  "rustversion",
+ "serde",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
 ]

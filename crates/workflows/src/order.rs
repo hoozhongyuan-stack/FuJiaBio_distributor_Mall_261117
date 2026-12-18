@@ -370,7 +370,9 @@ fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
 }
 
 /// 员工访问单条订单前的范围判定：授权项 + 仓库 + 客户归属 + 时间。
-fn ensure_staff_scope(
+///
+/// 出库（`confirm_outbound`）复用同一判定，避免两处口径漂移。
+pub(crate) fn ensure_staff_scope(
     session: &SessionView,
     permission: &str,
     warehouse_id: i64,
