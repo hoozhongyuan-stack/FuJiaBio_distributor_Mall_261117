@@ -10,6 +10,7 @@ pub mod cart;
 pub mod catalog_admin;
 pub mod catalog_view;
 pub mod close_orders;
+pub mod collection;
 pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
@@ -33,6 +34,7 @@ pub mod payment;
 pub mod price_quote;
 pub mod print;
 pub mod quote;
+pub mod receipt;
 pub mod return_accept;
 pub mod session_check;
 pub mod sign;
@@ -55,6 +57,10 @@ pub use catalog_view::{
     ProductSummaryView, ProductUnitView,
 };
 pub use close_orders::{CLOSE_REASON_TIMEOUT, CloseOrdersWorkflow, CloseReport};
+pub use collection::{
+    COLLECTION_CONFIRM_SCOPE, CollectionWorkflow, ConfirmCollectionRequest,
+    ListCashCollectionsRequest, collection_json, collection_summary_json,
+};
 pub use confirm_outbound::{
     CONFIRM_OUTBOUND_SCOPE, ConfirmOutboundRequest, ConfirmOutboundResult, ConfirmOutboundWorkflow,
 };
@@ -105,6 +111,10 @@ pub use print::{
     ListPrintJobsRequest, PrintJobResult, PrintWorkflow,
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
+pub use receipt::{
+    ListPaperReceiptsRequest, RECEIVE_RECEIPT_SCOPE, ReceiptWorkflow, ReceiveReceiptRequest,
+    page_json, summary_json,
+};
 pub use return_accept::{
     ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, CANCEL_MOVEMENT_KIND,
     REFUND_PREFIX, REJECTED_MOVEMENT_KIND, ReturnAcceptResult, ReturnAcceptWorkflow,

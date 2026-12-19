@@ -5,6 +5,7 @@
 
 mod cancellations;
 mod cart;
+mod cash_collections;
 mod catalog;
 mod coupons;
 mod customers;
@@ -16,6 +17,7 @@ mod notifications;
 mod opening_stock;
 mod orders;
 mod outbounds;
+mod paper_receipts;
 mod payments;
 mod platform;
 mod pricing;
@@ -30,6 +32,7 @@ mod transfer_requests;
 
 pub use cancellations::PgCancellations;
 pub use cart::PgCarts;
+pub use cash_collections::PgCashCollections;
 pub use catalog::PgCatalog;
 pub use coupons::PgCoupons;
 pub use customers::PgCustomers;
@@ -41,6 +44,7 @@ pub use notifications::PgNotifications;
 pub use opening_stock::PgOpeningStock;
 pub use orders::PgOrders;
 pub use outbounds::PgOutbounds;
+pub use paper_receipts::PgPaperReceipts;
 pub use payments::PgPayments;
 pub use platform::{PgAudit, PgIdempotency, PgOutbox, PgRateLimits};
 pub use pricing::PgPricing;

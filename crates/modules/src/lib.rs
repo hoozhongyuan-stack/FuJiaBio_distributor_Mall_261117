@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod customer;
 pub mod delivery;
 pub mod documents;
+pub mod finance_lite;
 pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
@@ -50,6 +51,12 @@ pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
     DeliveryNoteVersionRecord, DocumentFacade, NewDeliveryNote, NewPrintJob, PrintContext,
     PrintJobFilter, PrintJobRecord, PrintJobRepository, next_version_no, page_total_for,
+};
+pub use finance_lite::{
+    CashCollectionFilter, CashCollectionList, CashCollectionRecord, CashCollectionRepository,
+    FinanceFile, FinanceLiteFacade, FinanceTaskScope, MissingReceiptPage, PaperReceiptDetail,
+    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
+    PaperReceiptSummaryRecord,
 };
 pub use fulfillment::{
     AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewCancellationInbound,

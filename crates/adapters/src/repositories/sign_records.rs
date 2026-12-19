@@ -270,29 +270,6 @@ impl SignRepository for PgSigns {
         })
     }
 
-    fn create_cash_collection<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        task_id: i64,
-        receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            sqlx::query(
-                r#"
-                INSERT INTO cash_collections (task_id, receivable_cent, status)
-                VALUES ($1, $2, 'pending')
-                "#,
-            )
-            .bind(task_id)
-            .bind(receivable_cent)
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            Ok(())
-        })
-    }
-
     fn find_proof_file<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

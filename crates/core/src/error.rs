@@ -184,6 +184,14 @@ pub enum AppError {
     #[error("退货数量与退货入库单不一致")]
     ReturnQtyExceeds { details: Vec<FieldError> },
 
+    /// 累计上交超过应收（422）：`details[field=amount_cent]` 含应收与已确认（U98）。
+    #[error("累计上交超过应收")]
+    CollectionExceedsReceivable {
+        receivable_cent: i64,
+        confirmed_cent: i64,
+        amount_cent: i64,
+    },
+
     /// 送货单版本已作废（409）：打印任务或打印视图绑定的是 `void` 版本（M3 §4.4）。
     #[error("送货单版本已作废，请重新生成版本")]
     NoteVersionVoid {
@@ -229,7 +237,8 @@ impl AppError {
             | Self::RecoveryProductDisabled { .. }
             | Self::SignNoReceivedQty
             | Self::RecoveryNotAllowed { .. }
-            | Self::ReturnQtyExceeds { .. } => 422,
+            | Self::ReturnQtyExceeds { .. }
+            | Self::CollectionExceedsReceivable { .. } => 422,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
             | Self::LastAdmin
@@ -276,6 +285,7 @@ impl AppError {
             Self::SignNoReceivedQty => "SIGN_NO_RECEIVED_QTY",
             Self::RecoveryNotAllowed { .. } => "RECOVERY_NOT_ALLOWED",
             Self::ReturnQtyExceeds { .. } => "RETURN_QTY_EXCEEDS",
+            Self::CollectionExceedsReceivable { .. } => "COLLECTION_EXCEEDS_RECEIVABLE",
             Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
             Self::PrintJobInflight { .. } => "PRINT_JOB_INFLIGHT",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
@@ -345,6 +355,17 @@ impl AppError {
                 "在线支付或零元订单不得使用回收抵扣",
             )]),
             Self::ReturnQtyExceeds { details } => Some(details.clone()),
+            Self::CollectionExceedsReceivable {
+                receivable_cent,
+                confirmed_cent,
+                amount_cent,
+            } => Some(vec![FieldError::new(
+                "amount_cent",
+                format!(
+                    "应收 {receivable_cent} 分，已确认 {confirmed_cent} 分，本次 {amount_cent} 分超过待上交 {} 分",
+                    receivable_cent - confirmed_cent
+                ),
+            )]),
             _ => None,
         }
     }

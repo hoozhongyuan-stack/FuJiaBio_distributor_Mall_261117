@@ -232,7 +232,12 @@ fn funds_use_cases_never_open_plain_transactions() {
         );
     }
     // 资金写入只能经「只接受 FundsTx」的门面方法。
-    for required in ["mark_succeeded_in_funds", "mark_paid", "consume_in_funds"] {
+    for required in [
+        "mark_succeeded_in_funds",
+        "mark_paid",
+        "consume_in_funds",
+        "confirm_collection_in_funds",
+    ] {
         assert!(
             source.contains(required),
             "{} 必须经 {required} 写资金：普通事务句柄在类型上就写不了钱",
@@ -299,7 +304,12 @@ fn funds_writes_only_appear_in_funds_use_case() {
         if path == funds {
             continue;
         }
-        for forbidden in ["mark_paid", "mark_succeeded_in_funds", "consume_in_funds"] {
+        for forbidden in [
+            "mark_paid",
+            "mark_succeeded_in_funds",
+            "consume_in_funds",
+            "confirm_collection_in_funds",
+        ] {
             assert!(
                 !source.contains(forbidden),
                 "{} 出现 {forbidden}：资金写入只允许在 funds.rs（AGENTS.md R5 / L10）",

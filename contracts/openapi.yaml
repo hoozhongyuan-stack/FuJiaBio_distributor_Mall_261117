@@ -1688,6 +1688,12 @@ paths:
                     $ref: '#/components/schemas/PageMeta'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          description: 非法筛选参数（如 status 不在枚举内、日期格式错误或 from > to）返回 `VALIDATION_FAILED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /admin/paper-receipts:
     get:
@@ -1726,6 +1732,12 @@ paths:
                     $ref: '#/components/schemas/PageMeta'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          description: 非法筛选参数（status 不在枚举内）返回 `VALIDATION_FAILED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /paper-receipts/{note_no}:
     get:
@@ -1752,6 +1764,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/PaperReceiptPage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -2283,8 +2297,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CashCollection'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 任务无代收行（非 COD/零元单或未签收）或状态已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
-          description: 累计上交超过应收
+          description: 累计上交超过应收（`COLLECTION_EXCEEDS_RECEIVABLE`，`details[field=amount_cent]` 含应收与已确认）或参数非法
           content:
             application/json:
               schema:
@@ -2320,6 +2344,12 @@ paths:
                   $ref: '#/components/schemas/PaperReceiptSummary'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          description: 非法筛选参数（receipt_status 不在枚举内）返回 `VALIDATION_FAILED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /paper-receipts/{receipt_id}/receive:
     post:
@@ -2345,11 +2375,25 @@ paths:
                 remark: { type: string }
       responses:
         '200':
-          description: OK
+          description: OK（重复登记同一 receipt_id 返回首次结果，不覆盖 received_at）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaperReceiptSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            回单行状态既非 `pending` 也非 `received`（当前无生成 `missing` 的路径：
+            版本作废时旧未收行随新版本重建为 `pending`；本分支仅作历史/人工数据防御）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   # ---------------------------------------------------------------------------
   # M1：客户与定价（PRD §3/§4/§5、U01/U02/U04/U18/U19/U20/U24/U32/U39）
@@ -4756,7 +4800,7 @@ components:
       properties:
         task_no: { type: string }
         order_no: { type: string }
-        courier_name: { type: string }
+        courier_name: { type: [string, 'null'] }
         signed_at: { type: [string, 'null'], format: date-time }
         receivable_cent: { type: integer, format: int64 }
         confirmed_cent: { type: integer, format: int64 }
@@ -4924,7 +4968,10 @@ components:
       type: object
       description: |
         按送货单聚合的回单行（缺口 #11 / Q13）：应交页数只按**当前 active 版本**计算
-        （= 每联页数 × 2）；版本作废的旧行不计入应交，已收到的保留可查。
+        （每联应交页数 = active 版本 `page_total`；财务联与回单联各自按该页数核对，
+        客户联不计应交）。版本作废时旧未收行随新版本重建为 `pending`，已收到的旧行保留可查
+        但不计入应交。缺联清单与明细同口径：只有行状态 `missing` 或应交页无对应行才计入
+        `missing[]`，`pending` 行属于待交回、不计入缺联。
       properties:
         note_no: { type: string }
         order_no: { type: string }
@@ -4937,7 +4984,9 @@ components:
         returned_received_pages: { type: integer }
         missing:
           type: array
-          description: 缺联清单（联次 + 页码）
+          description: |
+            缺联清单（联次 + 页码）：仅包含行状态 `missing` 或应交页无对应行的页；
+            行状态 `pending` 不计入（与明细一致）
           items:
             type: object
             properties:
@@ -4955,7 +5004,12 @@ components:
           type: integer
           format: int64
           description: 差异 = 应收 − 已交（欠款为正）
-        status: { type: string, enum: [pending, partial, received, missing] }
+        status:
+          type: string
+          enum: [pending, partial, received, missing]
+          description: |
+            pending 待交回（无已收且无缺联；无有效版本时也为 0 页 pending）、partial 部分交回、
+            received 两联每页均 received、missing 存在缺联（`missing[]` 非空）
 
     PaperReceiptPage:
       type: object
@@ -4968,7 +5022,10 @@ components:
           description: 版本未知（M3 前的旧行）为 null，核对页需显式标注
         copy_kind: { type: string, enum: [finance, returned, customer] }
         page_no: { type: integer }
-        status: { type: string, enum: [pending, received, missing] }
+        status:
+          type: string
+          enum: [pending, received, missing]
+          description: pending 待交回、received 已交回、missing 缺联（当前无生成路径，仅历史/人工数据）
         received_at: { type: [string, 'null'], format: date-time }
         archived_location: { type: [string, 'null'] }
         remark: { type: [string, 'null'] }

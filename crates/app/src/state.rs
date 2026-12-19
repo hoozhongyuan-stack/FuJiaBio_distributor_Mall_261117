@@ -8,30 +8,31 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgCancellations, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers,
-    PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports,
-    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing,
-    PgPrintJobs, PgQuotes, PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSigns,
-    PgTransferRequests,
+    PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCatalog, PgCoupons, PgCouriers,
+    PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports,
+    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments,
+    PgPricing, PgPrintJobs, PgQuotes, PgRefunds, PgReservations, PgReturnInbounds, PgSessions,
+    PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
-    IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade, OutboundFacade,
-    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade,
+    FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade,
+    OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade,
     ReturnInboundFacade, SignFacade, TradeFacade,
 };
 use b2b_workflows::{
     CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow,
-    CloseOrdersWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow,
-    DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
-    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
-    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
-    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow,
-    PrintWorkflow, QuoteWorkflow, ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow,
-    SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow,
+    CustomerPricingWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow,
+    DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
+    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
+    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
+    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow, ReceiptWorkflow,
+    ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -86,6 +87,8 @@ pub struct AppState {
     pub signs: Arc<SignFacade>,
     /// 退货入库单门面（M3-08）：拒收退回单的创建与验收（M3-09 扩展其他来源）。
     pub returns: Arc<ReturnInboundFacade>,
+    /// 财务轻量门面（M3-10）：代收交款确认与纸质回单核对。
+    pub finance: Arc<FinanceLiteFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -132,6 +135,7 @@ impl AppState {
             delivery,
             signs,
             returns,
+            finance,
             notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -173,6 +177,10 @@ impl AppState {
                 )),
                 Arc::new(SignFacade::new(Arc::new(PgSigns))),
                 Arc::new(ReturnInboundFacade::new(Arc::new(PgReturnInbounds))),
+                Arc::new(FinanceLiteFacade::new(
+                    Arc::new(PgCashCollections),
+                    Arc::new(PgPaperReceipts),
+                )),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
@@ -206,6 +214,7 @@ impl AppState {
                     )),
                     Arc::new(SignFacade::new(stub.clone())),
                     Arc::new(ReturnInboundFacade::new(stub.clone())),
+                    Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -227,6 +236,7 @@ impl AppState {
             delivery,
             signs,
             returns,
+            finance,
             trade,
             customer,
             catalog,
@@ -635,6 +645,7 @@ impl AppState {
             Arc::clone(&self.coupons),
             Arc::clone(&self.signs),
             Arc::clone(&self.returns),
+            Arc::clone(&self.finance),
         )
     }
 
@@ -691,6 +702,30 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.trade),
             Arc::clone(&self.documents),
+            Arc::clone(&self.finance),
+        )
+    }
+
+    /// 组装代收交款用例（M3-10）。
+    #[must_use]
+    pub fn collection_workflow(&self) -> CollectionWorkflow {
+        CollectionWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.finance),
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装纸质回单用例（M3-10）。
+    #[must_use]
+    pub fn receipt_workflow(&self) -> ReceiptWorkflow {
+        ReceiptWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.finance),
+            Arc::clone(&self.platform),
         )
     }
 

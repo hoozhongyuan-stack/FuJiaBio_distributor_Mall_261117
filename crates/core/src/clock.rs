@@ -49,6 +49,18 @@ impl ShopTimeZone {
     pub fn business_date(&self, instant: DateTime<Utc>) -> NaiveDate {
         instant.with_timezone(&self.offset).date_naive()
     }
+
+    /// 某一业务日在店铺时区的起点（00:00:00）对应的 UTC 时刻。
+    ///
+    /// 用于把业务日筛选转成 `[from_start, to_next_start)` 的 UTC 区间，避免依赖
+    /// 数据库会话时区做 `timestamptz::date` 换算（评审 P2 #4）。
+    #[must_use]
+    pub fn business_day_start_utc(&self, date: NaiveDate) -> Option<DateTime<Utc>> {
+        let local_midnight = date.and_hms_opt(0, 0, 0)?;
+        let utc_midnight =
+            local_midnight - chrono::Duration::seconds(i64::from(self.offset.local_minus_utc()));
+        Some(DateTime::from_naive_utc_and_offset(utc_midnight, Utc))
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +94,16 @@ mod tests {
         assert!(ShopTimeZone::from_offset_minutes(25 * 60).is_none());
         assert!(ShopTimeZone::from_offset_minutes(-25 * 60).is_none());
         assert!(ShopTimeZone::from_offset_minutes(0).is_some());
+    }
+
+    #[test]
+    fn business_day_start_uses_shop_timezone() {
+        let tz = ShopTimeZone::default_cn();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        // 店铺时区 2026-12-18 00:00 = UTC 2026-12-17 16:00
+        assert_eq!(
+            tz.business_day_start_utc(day),
+            Some(utc("2026-12-17T16:00:00Z"))
+        );
     }
 }

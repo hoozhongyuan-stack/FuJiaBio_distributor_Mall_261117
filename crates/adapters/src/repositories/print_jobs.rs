@@ -250,8 +250,9 @@ impl PrintJobRepository for PgPrintJobs {
 
 /// 打印任务投影（含版本状态，用于确认前判定版本是否已作废）。
 const JOB_SELECT: &str = r#"
-SELECT j.id, n.note_no, o.order_no, j.note_version_id, j.status, j.pages, j.attempt_no,
-       j.is_reprint, j.reprint_reason, j.created_at, j.printed_at, v.status AS version_status
+SELECT j.id, n.note_no, o.order_no, j.note_version_id, j.status, j.pages, v.page_total,
+       j.attempt_no, j.is_reprint, j.reprint_reason, j.created_at, j.printed_at,
+       v.status AS version_status
   FROM print_jobs j
   JOIN delivery_note_versions v ON v.id = j.note_version_id
   JOIN delivery_notes n ON n.id = v.note_id
@@ -287,6 +288,7 @@ fn job_record(row: &sqlx::postgres::PgRow) -> Result<PrintJobRecord, AppError> {
         note_version_id: row.try_get("note_version_id").map_err(map_sqlx_error)?,
         status: row.try_get("status").map_err(map_sqlx_error)?,
         pages: row.try_get("pages").map_err(map_sqlx_error)?,
+        page_total: row.try_get("page_total").map_err(map_sqlx_error)?,
         attempt_no: row.try_get("attempt_no").map_err(map_sqlx_error)?,
         is_reprint: row.try_get("is_reprint").map_err(map_sqlx_error)?,
         reprint_reason: row.try_get("reprint_reason").map_err(map_sqlx_error)?,

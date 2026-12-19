@@ -176,6 +176,8 @@ pub struct PrintJobRecord {
     pub note_version_id: i64,
     pub status: String,
     pub pages: i32,
+    /// 所属版本的每联页数（回单应交页数来源，M3-10 PJ2）。
+    pub page_total: i32,
     pub attempt_no: i32,
     pub is_reprint: bool,
     pub reprint_reason: Option<String>,

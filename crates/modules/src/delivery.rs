@@ -522,14 +522,6 @@ pub trait SignRepository: Send + Sync + std::fmt::Debug {
         input: &'a NewShortageInbound,
     ) -> BoxFuture<'a, Result<String, AppError>>;
 
-    /// 创建代收行（`status='pending'`，`receivable_cent` 为实际代收额）。
-    fn create_cash_collection<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        task_id: i64,
-        receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>>;
-
     /// 取签收凭证文件（只读；不存在返回 `None`，归属由用例层判定）。
     fn find_proof_file<'a>(
         &'a self,
@@ -940,18 +932,6 @@ impl SignFacade {
         input: &NewShortageInbound,
     ) -> Result<String, AppError> {
         self.signs.create_shortage_inbound(tx, input).await
-    }
-
-    /// 创建代收行（`status='pending'`）。
-    pub async fn create_cash_collection(
-        &self,
-        tx: &mut dyn TransactionHandle,
-        task_id: i64,
-        receivable_cent: i64,
-    ) -> Result<(), AppError> {
-        self.signs
-            .create_cash_collection(tx, task_id, receivable_cent)
-            .await
     }
 
     /// 取签收凭证文件（存在性 + 归属校验在用例层）。

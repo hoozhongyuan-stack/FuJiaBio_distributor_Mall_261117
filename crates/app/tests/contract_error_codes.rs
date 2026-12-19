@@ -75,6 +75,12 @@ fn emitted_codes() -> Vec<&'static str> {
         }
         .code(),
         // M3 履约新错误码（契约 Error.code 必须同步收录）
+        AppError::CollectionExceedsReceivable {
+            receivable_cent: 28_000,
+            confirmed_cent: 10_000,
+            amount_cent: 20_000,
+        }
+        .code(),
         AppError::CourierUnavailable { courier_id: 1 }.code(),
         AppError::TransferNotAllowed {
             current_status: "delivering".to_owned(),

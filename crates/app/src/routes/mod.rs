@@ -12,6 +12,7 @@ pub mod customer;
 pub mod delivery;
 pub mod documents;
 pub mod extract;
+pub mod finance;
 pub mod fulfillment;
 pub mod health;
 pub mod marketing;

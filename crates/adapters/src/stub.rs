@@ -12,20 +12,23 @@ use serde_json::Value;
 
 use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AuditEntry, AuditRepository,
-    CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CatalogRepository,
+    CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
+    CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
     CategoryNode, ConsumedOutboundLine, CourierRecord, CourierRepository, CreatedSaleOutbound,
     CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput,
     CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
     DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
-    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FollowUpInput,
-    FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView,
-    ImportKind, ImportRepository, ImportRowView, InviteResolution, NewCancellation,
-    NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
-    NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound,
-    NewSignRecord, NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
-    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
-    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
-    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaymentMethodSet,
+    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile,
+    FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository,
+    IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView, InviteResolution,
+    NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent,
+    NewPayment, NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession,
+    NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
+    NotificationResult, NotificationView, OpeningBalanceInput, OpeningStockLine,
+    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
+    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
+    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
+    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
     PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
     PrintJobFilter, PrintJobRecord, PrintJobRepository, ProductFilter, ProductInput, ProductStatus,
     ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
@@ -424,6 +427,124 @@ impl RefundRepository for StubRepositories {
         _input: &'a NewPendingRefund,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::create_pending_refund")) })
+    }
+}
+
+impl CashCollectionRepository for StubRepositories {
+    fn create_pending<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+        _receivable_cent: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::create_cash_collection")) })
+    }
+
+    fn find_by_task_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CashCollectionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_collection")) })
+    }
+
+    fn lock_by_task_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CashCollectionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::lock_collection")) })
+    }
+
+    fn find_task_scope<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<FinanceTaskScope>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_task_scope")) })
+    }
+
+    fn confirm<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _collection_id: i64,
+        _amount_cent: i64,
+        _confirmed_by: i64,
+        _confirmed_at: chrono::DateTime<chrono::Utc>,
+        _from_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::confirm_collection")) })
+    }
+
+    fn list<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a CashCollectionFilter,
+    ) -> BoxFuture<'a, Result<CashCollectionList, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::list_collections")) })
+    }
+
+    fn find_voucher_file<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _file_id: i64,
+    ) -> BoxFuture<'a, Result<Option<FinanceFile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_voucher_file")) })
+    }
+}
+
+impl PaperReceiptRepository for StubRepositories {
+    fn generate<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_version_id: i64,
+        _page_total: i32,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::generate_receipts")) })
+    }
+
+    fn find_receipt<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _receipt_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PaperReceiptPageRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_receipt")) })
+    }
+
+    fn receive<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _receipt_id: i64,
+        _received_by: i64,
+        _received_at: chrono::DateTime<chrono::Utc>,
+        _archived_location: Option<&'a str>,
+        _remark: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::receive_receipt")) })
+    }
+
+    fn list_summaries<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a PaperReceiptFilter,
+    ) -> BoxFuture<'a, Result<PaperReceiptList, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::list_receipts")) })
+    }
+
+    fn find_summary_by_note_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PaperReceiptSummaryRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_receipt_summary")) })
+    }
+
+    fn find_detail<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _note_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PaperReceiptDetail>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::find_receipt_detail")) })
     }
 }
 
@@ -986,15 +1107,6 @@ impl SignRepository for StubRepositories {
         _input: &'a NewShortageInbound,
     ) -> BoxFuture<'a, Result<String, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("sign::create_shortage_inbound")) })
-    }
-
-    fn create_cash_collection<'a>(
-        &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _task_id: i64,
-        _receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("sign::create_cash_collection")) })
     }
 
     fn find_proof_file<'a>(

@@ -25,8 +25,9 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AuditEntry, AuditResult, DocumentFacade, IdempotencyOutcome, NewDeliveryNote, NewPrintJob,
-    PlatformFacade, PrintJobFilter, PrintJobRecord, SessionView, TradeFacade,
+    AuditEntry, AuditResult, DocumentFacade, FinanceLiteFacade, IdempotencyOutcome,
+    NewDeliveryNote, NewPrintJob, PlatformFacade, PrintJobFilter, PrintJobRecord, SessionView,
+    TradeFacade,
 };
 use chrono::{Months, Utc};
 use serde_json::{Value, json};
@@ -108,10 +109,12 @@ pub struct PrintWorkflow {
     platform: Arc<PlatformFacade>,
     trade: Arc<TradeFacade>,
     documents: Arc<DocumentFacade>,
+    finance: Arc<FinanceLiteFacade>,
 }
 
 impl PrintWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
@@ -119,6 +122,7 @@ impl PrintWorkflow {
         platform: Arc<PlatformFacade>,
         trade: Arc<TradeFacade>,
         documents: Arc<DocumentFacade>,
+        finance: Arc<FinanceLiteFacade>,
     ) -> Self {
         Self {
             uow,
@@ -127,6 +131,7 @@ impl PrintWorkflow {
             platform,
             trade,
             documents,
+            finance,
         }
     }
 
@@ -356,6 +361,12 @@ impl PrintWorkflow {
             let job = self
                 .documents
                 .confirm_job(&mut *tx, request.job_id, session.session.user_id.get(), now)
+                .await?;
+
+            // PJ2（M3-10）：确认出纸同事务按 active 版本页数幂等生成回单应交行
+            // （财务联 + 回单联，客户联不计应交；补打不增加应交页数）。
+            self.finance
+                .generate_receipts(&mut *tx, job.note_version_id, job.page_total)
                 .await?;
 
             // PJ2：只有订单还在待打印才推进；已推进（并发/补打确认）时保持原状。

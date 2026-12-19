@@ -14,12 +14,18 @@
 //! - 迟到到账（订单已 `closed`/`cancelled`）不写任何订单/券事实，只回 `Anomaly`。
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, ChannelNotification, FundsTx, PaymentId, UserId};
+use b2b_core::quote::quote_version_hash;
+use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, UserId};
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
-use b2b_modules::{CouponFacade, NewOutboxEvent, PaymentFacade, PlatformFacade, TradeFacade};
+use b2b_modules::{
+    AuditEntry, AuditResult, CouponFacade, FinanceLiteFacade, IdempotencyOutcome, NewOutboxEvent,
+    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
+};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use tracing::warn;
+
+use crate::collection::{COLLECTION_CONFIRM_SCOPE, collection_json, ensure_finance_scope};
 
 /// 资金用例需要的门面集合（避免逐个传参）。
 #[derive(Clone, Copy)]
@@ -28,6 +34,188 @@ pub(crate) struct FundsDeps<'a> {
     pub trade: &'a TradeFacade,
     pub coupons: &'a CouponFacade,
     pub platform: &'a PlatformFacade,
+}
+
+/// 代收交款资金用例依赖（M3-10）。
+#[derive(Clone, Copy)]
+pub(crate) struct CollectionDeps<'a> {
+    pub finance: &'a FinanceLiteFacade,
+    pub platform: &'a PlatformFacade,
+}
+
+/// 登记代收交款（M3-10，D-M3-06：必须走 `begin_funds()`）。
+///
+/// 锁序（AGENTS.md R3）：代收行（`FOR UPDATE`）→ 配送任务（读，随 join）→ 审计（INSERT）。
+/// 只更新 `cash_collections` 与审计/幂等响应，**不写 `orders`、不新增 `payments`**（U82/U123）。
+/// 返回 `(replayed, response)`；同键重放返回首次结果，不重复累加（U118）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn confirm_collection(
+    uow: &dyn UnitOfWork,
+    deps: CollectionDeps<'_>,
+    session: &SessionView,
+    task_no: &str,
+    amount_cent: i64,
+    voucher_file_id: Option<i64>,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({
+            "task_no": task_no,
+            "amount_cent": amount_cent,
+            "voucher_file_id": voucher_file_id,
+        }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                COLLECTION_CONFIRM_SCOPE,
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        if let Some(file_id) = voucher_file_id {
+            let file = deps
+                .finance
+                .find_voucher_file(tx.handle(), file_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::Validation(vec![FieldError::new(
+                        "voucher_file_id",
+                        format!("交款凭证文件 {file_id} 不存在"),
+                    )])
+                })?;
+            if file
+                .created_by
+                .is_some_and(|owner| owner != session.session.user_id.get())
+            {
+                return Err(AppError::Forbidden);
+            }
+        }
+
+        let locked = deps
+            .finance
+            .lock_collection_by_task_no(tx.handle(), task_no)
+            .await?;
+        let Some(locked) = locked else {
+            let Some(task_scope) = deps.finance.find_task_scope(tx.handle(), task_no).await? else {
+                return Err(AppError::NotFound);
+            };
+            ensure_finance_scope(
+                session,
+                "collection.confirm",
+                task_scope.warehouse_id,
+                task_scope.customer_salesperson_id,
+                Some(task_scope.placed_at),
+                now,
+            )?;
+            return Err(AppError::StateConflict {
+                current_status: task_scope.status,
+                allowed_actions: Vec::new(),
+            });
+        };
+        // 财务四维数据范围：仓库 / 客户归属 / 签收时间（近 N 月）；越权 403。
+        ensure_finance_scope(
+            session,
+            "collection.confirm",
+            locked.warehouse_id,
+            locked.customer_salesperson_id,
+            locked.signed_at,
+            now,
+        )?;
+        if amount_cent > locked.outstanding_cent() {
+            return Err(AppError::CollectionExceedsReceivable {
+                receivable_cent: locked.receivable_cent,
+                confirmed_cent: locked.confirmed_cent,
+                amount_cent,
+            });
+        }
+
+        let updated = deps
+            .finance
+            .confirm_collection_in_funds(
+                &mut tx,
+                locked.collection_id,
+                amount_cent,
+                session.session.user_id.get(),
+                now,
+                &locked.status,
+            )
+            .await?;
+        if !updated {
+            return Err(AppError::StateConflict {
+                current_status: locked.status.clone(),
+                allowed_actions: Vec::new(),
+            });
+        }
+        let record = deps
+            .finance
+            .find_collection_by_task_no(tx.handle(), task_no)
+            .await?
+            .ok_or_else(|| AppError::Internal("代收行更新后读不到".to_owned()))?;
+
+        let mut audit = AuditEntry::ok(
+            "collection.confirmed",
+            "cash_collection",
+            Some(locked.collection_id),
+        );
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "task_no": record.task_no,
+            "order_no": record.order_no,
+            "amount_cent": amount_cent,
+            "voucher_file_id": voucher_file_id,
+            "receivable_cent": record.receivable_cent,
+            "confirmed_cent": record.confirmed_cent,
+            "status": record.status,
+        }));
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &audit).await?;
+
+        let response = collection_json(&record);
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                COLLECTION_CONFIRM_SCOPE,
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "代收交款失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
 }
 
 /// 查单确认渠道已支付：在资金事务里锁支付单 → 校验金额 → 入账 → 回读最新支付单。

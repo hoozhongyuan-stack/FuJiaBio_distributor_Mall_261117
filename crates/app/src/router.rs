@@ -19,7 +19,7 @@ use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, auth, callbacks, cart, catalog, customer, delivery,
-    documents, fulfillment, health, marketing, orders, payments, platform, quotes, sales,
+    documents, finance, fulfillment, health, marketing, orders, payments, platform, quotes, sales,
 };
 use crate::state::AppState;
 
@@ -93,6 +93,25 @@ pub fn build_router(state: AppState) -> Router {
         .route("/print-jobs/{job_id}/fail", post(documents::fail_print_job))
         .route("/print-jobs/batch", post(documents::batch_print_jobs))
         .route("/admin/print-jobs", get(admin_m3::list_print_jobs))
+        // 财务（M3-10）：代收交款确认/列表、纸质回单聚合/明细/交回登记
+        .route(
+            "/admin/cash-collections",
+            get(finance::list_cash_collections),
+        )
+        .route(
+            "/cash-collections/{task_no}/confirm",
+            post(finance::confirm_collection),
+        )
+        .route("/admin/paper-receipts", get(finance::list_paper_receipts))
+        .route("/paper-receipts", get(finance::list_paper_receipts_legacy))
+        .route(
+            "/paper-receipts/{note_no}",
+            get(finance::paper_receipt_detail),
+        )
+        .route(
+            "/paper-receipts/{receipt_id}/receive",
+            post(finance::receive_paper_receipt),
+        )
         // 履约：配送任务（M3-05，幂等键必填）
         .route("/delivery-tasks/{task_no}/publish", post(delivery::publish))
         .route(

@@ -29,10 +29,11 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, OrderId, ShopTimeZone};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AuditEntry, AuditResult, CouponFacade, DeliveryFacade, DeliveryTaskRecord, IdempotencyOutcome,
-    NewOutboxEvent, NewRecoveryItem, NewShortageInbound, NewShortageInboundItem, NewSignItem,
-    NewSignRecord, PlatformFacade, RecoveryProductRecord, ReturnInboundFacade, SessionView,
-    SignFacade, SignOrderLine, SignRecord, TradeFacade, task_allowed_actions_for,
+    AuditEntry, AuditResult, CouponFacade, DeliveryFacade, DeliveryTaskRecord, FinanceLiteFacade,
+    IdempotencyOutcome, NewOutboxEvent, NewRecoveryItem, NewShortageInbound,
+    NewShortageInboundItem, NewSignItem, NewSignRecord, PlatformFacade, RecoveryProductRecord,
+    ReturnInboundFacade, SessionView, SignFacade, SignOrderLine, SignRecord, TradeFacade,
+    task_allowed_actions_for,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -112,6 +113,7 @@ pub struct SignWorkflow {
     coupons: Arc<CouponFacade>,
     signs: Arc<SignFacade>,
     returns: Arc<ReturnInboundFacade>,
+    finance: Arc<FinanceLiteFacade>,
 }
 
 impl SignWorkflow {
@@ -127,6 +129,7 @@ impl SignWorkflow {
         coupons: Arc<CouponFacade>,
         signs: Arc<SignFacade>,
         returns: Arc<ReturnInboundFacade>,
+        finance: Arc<FinanceLiteFacade>,
     ) -> Self {
         Self {
             uow,
@@ -138,6 +141,7 @@ impl SignWorkflow {
             coupons,
             signs,
             returns,
+            finance,
         }
     }
 
@@ -437,7 +441,7 @@ impl SignWorkflow {
             };
 
             if actual_collected_cent > 0 {
-                self.signs
+                self.finance
                     .create_cash_collection(&mut *tx, task.task_id, actual_collected_cent)
                     .await?;
             }
