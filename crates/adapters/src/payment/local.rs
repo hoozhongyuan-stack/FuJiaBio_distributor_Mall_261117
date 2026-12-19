@@ -122,6 +122,15 @@ impl PaymentGateway for LocalGateway {
         "wechat"
     }
 
+    fn adapter(&self) -> &'static str {
+        "local"
+    }
+
+    fn ensure_ready(&self) -> Result<(), AppError> {
+        // 本地网关不依赖外部凭据：进程起来了就就绪。
+        Ok(())
+    }
+
     fn merchant(&self) -> (&str, &str) {
         (&self.config.mchid, &self.config.appid)
     }
@@ -231,6 +240,17 @@ pub struct DisabledGateway;
 impl PaymentGateway for DisabledGateway {
     fn channel(&self) -> &'static str {
         "wechat"
+    }
+
+    fn adapter(&self) -> &'static str {
+        "disabled"
+    }
+
+    fn ensure_ready(&self) -> Result<(), AppError> {
+        // 422 短路口：用例层在建支付单之前就拿到「渠道未接入」。
+        Err(AppError::PaymentChannelDisabled {
+            payment_method: "online".to_owned(),
+        })
     }
 
     fn merchant(&self) -> (&str, &str) {
@@ -378,6 +398,7 @@ mod tests {
             out_trade_no: "B2BZF202612180001".to_owned(),
             amount_cent: 52000,
             description: "M2 订单".to_owned(),
+            notify_url: None,
         };
         let params = gateway.prepay(&request).await.expect("下单");
         assert_eq!(params.sign_type, "RSA");
@@ -404,6 +425,7 @@ mod tests {
                 out_trade_no: "B2BZF1".to_owned(),
                 amount_cent: 100,
                 description: String::new(),
+                notify_url: None,
             })
             .await
             .expect_err("未接入渠道必须拒绝发起支付");

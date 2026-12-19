@@ -17,8 +17,8 @@ use b2b_core::auth::request_digest;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{
-    AppError, ChannelNotificationHeaders, ChannelPaymentState, Clock, CustomerId, PrepayRequest,
-    ShopTimeZone, TransactionHandle,
+    AppError, ChannelNotificationHeaders, ChannelPaymentState, Clock, CustomerId, IdentityId,
+    PaymentId, PrepayRequest, ShopTimeZone, TransactionHandle,
 };
 use b2b_modules::payment::{NotificationResult, PaymentRecord};
 use b2b_modules::{
@@ -147,6 +147,9 @@ impl PaymentWorkflow {
             if order.payment_method == "cod" || order.payable_cent == 0 {
                 return Ok(Opened::NoPrepay);
             }
+            // V4-B 短路口：渠道未接入/凭据缺失时不建支付单、不占幂等，直接 422。
+            // 必须在落支付单之前判断，否则会留下一条永远调不起来的在途支付单。
+            self.payment.ensure_ready()?;
             if order.status != "pending_payment" {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
@@ -206,9 +209,13 @@ impl PaymentWorkflow {
                 });
             }
             Opened::NoPrepay => {
+                let response = json!({"payment": Value::Null, "prepay": Value::Null});
+                // 第一段已占位幂等：早返回前必须回填响应，否则同键重试撞上空响应 → 500。
+                self.save_early_response(session.session.identity_id, idempotency_key, &response)
+                    .await?;
                 return Ok(PaymentPrepayResult {
                     replayed: false,
-                    response: json!({"payment": Value::Null, "prepay": Value::Null}),
+                    response,
                 });
             }
             Opened::Ready(payment) => payment,
@@ -216,9 +223,13 @@ impl PaymentWorkflow {
 
         // `unknown` 禁止换键重付：前端显示「支付确认中」，不再向渠道要调起参数（P5）。
         if payment.status == "unknown" {
+            let response = json!({"payment": payment_json(&payment), "prepay": Value::Null});
+            // 同 `NoPrepay`：占位已提交，早返回前回填响应，同键重试才能重放而不是 500。
+            self.save_early_response(session.session.identity_id, idempotency_key, &response)
+                .await?;
             return Ok(PaymentPrepayResult {
                 replayed: false,
-                response: json!({"payment": payment_json(&payment), "prepay": Value::Null}),
+                response,
             });
         }
 
@@ -228,8 +239,31 @@ impl PaymentWorkflow {
             out_trade_no: payment.out_trade_no.clone(),
             amount_cent: payment.amount_cent,
             description: format!("订单 {}", payment.order_no),
+            // 回调地址由 `PaymentFacade` 用配置补齐（用例层不关心部署域名）。
+            notify_url: None,
         };
-        let prepay = self.payment.prepay(&prepay_request).await;
+        let prepay = match self.payment.prepay(&prepay_request).await {
+            // V4-B：渠道**明确拒绝**（4xx：参数/商户号/AppID/证书类）或渠道未接入，
+            // 都是「确定未支付」：支付单置 `failed`、释放幂等占位，再上抛 422。
+            // 不释放占位的话，同一 `Idempotency-Key` 重试会在 `claim` 读到空响应 → 500（P1）。
+            Err(err)
+                if matches!(
+                    err,
+                    AppError::PaymentChannelRejected { .. }
+                        | AppError::PaymentChannelDisabled { .. }
+                ) =>
+            {
+                warn!(error = %err, payment_no = %payment.payment_no, "渠道明确拒绝发起支付，支付单置 failed 并释放幂等占位");
+                self.mark_failed_and_release(
+                    payment.payment_id,
+                    session.session.identity_id,
+                    idempotency_key,
+                )
+                .await;
+                return Err(err);
+            }
+            other => other,
+        };
 
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -285,7 +319,111 @@ impl PaymentWorkflow {
                 if let Err(rollback_err) = tx.rollback().await {
                     warn!(error = %rollback_err, "回写支付状态失败后回滚也失败");
                 }
+                // 回滚已撤掉状态回写，但第一段提交的幂等占位仍无响应：
+                // 释放占位，避免同键重试撞上「占位缺少首次响应」→ 500。
+                self.release_idempotency_best_effort(session.session.identity_id, idempotency_key)
+                    .await;
                 Err(err)
+            }
+        }
+    }
+
+    /// 占位后的早返回（COD/零元、`unknown` 禁止重付）：回填 200 幂等响应。
+    ///
+    /// 第一段已提交幂等占位；不回填的话同键重试会在 `claim` 读到空响应 → 500（P1）。
+    async fn save_early_response(
+        &self,
+        identity_id: IdentityId,
+        idempotency_key: &str,
+        response: &Value,
+    ) -> Result<(), AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    identity_id,
+                    CREATE_PAYMENT_SCOPE,
+                    idempotency_key,
+                    200,
+                    response,
+                )
+                .await
+        }
+        .await;
+        match result {
+            Ok(()) => tx.commit().await,
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    warn!(error = %rollback_err, "回填幂等响应失败后回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 渠道明确拒绝后：支付单置 `failed`，并释放尚未回填响应的幂等占位。
+    ///
+    /// 两步各用独立事务提交：置 `failed` 必须先提交再上抛 422（否则回滚会撤掉 `failed`，
+    /// 留下一条永远调不起来的 `created` 在途单）；释放占位让同一 `Idempotency-Key`
+    /// 重试可以重新执行并再次得到 422，而不是 500。失败只告警，不覆盖原始 422。
+    async fn mark_failed_and_release(
+        &self,
+        payment_id: PaymentId,
+        identity_id: IdentityId,
+        idempotency_key: &str,
+    ) {
+        match self.uow.begin().await {
+            Ok(mut tx) => {
+                match self
+                    .payment
+                    .mark_failed(&mut *tx, payment_id, &["created", "pending"])
+                    .await
+                {
+                    Ok(_) => {
+                        if let Err(err) = tx.commit().await {
+                            warn!(error = %err, "支付单置 failed 提交失败");
+                        }
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "支付单置 failed 失败，保持原状态以便重试");
+                        if let Err(rollback_err) = tx.rollback().await {
+                            warn!(error = %rollback_err, "支付单置 failed 失败后回滚也失败");
+                        }
+                    }
+                }
+            }
+            Err(err) => warn!(error = %err, "渠道拒绝后开启事务失败，支付单状态未更新"),
+        }
+        self.release_idempotency_best_effort(identity_id, idempotency_key)
+            .await;
+    }
+
+    /// 尽力释放尚未回填响应的幂等占位（独立事务；失败只告警）。
+    async fn release_idempotency_best_effort(
+        &self,
+        identity_id: IdentityId,
+        idempotency_key: &str,
+    ) {
+        let Ok(mut tx) = self.uow.begin().await else {
+            warn!("释放幂等占位：开启事务失败");
+            return;
+        };
+        match self
+            .platform
+            .release_idempotency(&mut *tx, identity_id, CREATE_PAYMENT_SCOPE, idempotency_key)
+            .await
+        {
+            Ok(_) => {
+                if let Err(err) = tx.commit().await {
+                    warn!(error = %err, "释放幂等占位提交失败");
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "释放幂等占位失败，同键重试可能返回 500");
+                if let Err(rollback_err) = tx.rollback().await {
+                    warn!(error = %rollback_err, "释放幂等占位失败后回滚也失败");
+                }
             }
         }
     }
@@ -371,14 +509,29 @@ impl PaymentWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let result = async {
-            if channel.state == ChannelPaymentState::Closed {
-                self.payment
-                    .mark_closed(
-                        &mut *tx,
-                        payment.payment_id,
-                        &["created", "pending", "unknown"],
-                    )
-                    .await?;
+            match channel.state {
+                // 渠道侧已关闭/撤销。
+                ChannelPaymentState::Closed => {
+                    self.payment
+                        .mark_closed(
+                            &mut *tx,
+                            payment.payment_id,
+                            &["created", "pending", "unknown"],
+                        )
+                        .await?;
+                }
+                // 渠道明确失败（`PAYERROR`）：收敛成 `failed`，不再在途，客户可重新发起。
+                ChannelPaymentState::Failed => {
+                    self.payment
+                        .mark_failed(
+                            &mut *tx,
+                            payment.payment_id,
+                            &["created", "pending", "unknown"],
+                        )
+                        .await?;
+                }
+                // `Pending` 保持现状；`Success` 已在上面走资金事务。
+                ChannelPaymentState::Pending | ChannelPaymentState::Success => {}
             }
             let fresh = self
                 .payment

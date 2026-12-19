@@ -102,6 +102,16 @@ impl IdempotencyRepository for StubRepositories {
             ))
         })
     }
+
+    fn release<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
+        _scope: &'a str,
+        _key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::release_idempotency")) })
+    }
 }
 
 impl OutboxRepository for StubRepositories {

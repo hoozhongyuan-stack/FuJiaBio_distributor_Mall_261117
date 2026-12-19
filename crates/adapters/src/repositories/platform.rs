@@ -176,6 +176,34 @@ impl IdempotencyRepository for PgIdempotency {
             Ok(())
         })
     }
+
+    fn release<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 只释放「已占位但未回填响应」的行：已回填的首次结果不能被后续请求删掉。
+            let affected = sqlx::query(
+                r#"
+                DELETE FROM idempotency_keys
+                 WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
 }
 
 /// outbox 仓库。

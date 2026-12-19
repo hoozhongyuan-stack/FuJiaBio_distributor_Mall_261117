@@ -106,9 +106,16 @@ pub enum AppError {
         actual_cent: i64,
     },
 
-    /// 支付方式未开通或不适用于该客户（422）。
+    /// 支付方式未开通或不适用于该客户（422）：渠道未接入/未配置。
     #[error("支付方式不可用：{payment_method}")]
     PaymentChannelDisabled { payment_method: String },
+
+    /// 支付渠道明确拒绝本次请求（422）：渠道 4xx 拒绝，确定未支付、未扣款。
+    ///
+    /// 与 [`Self::PaymentChannelDisabled`]（渠道未接入/未配置）分开，前端可据此区分
+    /// 「暂不支持」与「本次被拒可重试」；只携带渠道类别，**不携带渠道原始报文或错误码**。
+    #[error("支付渠道拒绝了本次支付请求：{channel}")]
+    PaymentChannelRejected { channel: String },
 
     /// 报价已过期（409）：顶层 `current_status='expired'`，前端重新取价。
     #[error("报价已过期，请重新取价")]
@@ -215,6 +222,7 @@ impl AppError {
             | Self::CouponDuplicate { .. }
             | Self::PaymentAmountMismatch { .. }
             | Self::PaymentChannelDisabled { .. }
+            | Self::PaymentChannelRejected { .. }
             | Self::CourierUnavailable { .. }
             | Self::SignQtyMismatch { .. }
             | Self::RecoveryExceedsPayable { .. }
@@ -256,6 +264,7 @@ impl AppError {
             Self::CouponDuplicate { .. } => "COUPON_DUPLICATE",
             Self::PaymentAmountMismatch { .. } => "PAYMENT_AMOUNT_MISMATCH",
             Self::PaymentChannelDisabled { .. } => "PAYMENT_CHANNEL_DISABLED",
+            Self::PaymentChannelRejected { .. } => "PAYMENT_CHANNEL_REJECTED",
             Self::QuoteExpired { .. } => "QUOTE_EXPIRED",
             Self::QuoteChanged { .. } => "QUOTE_CHANGED",
             Self::CancellationNotAllowed { .. } => "CANCELLATION_NOT_ALLOWED",
@@ -300,6 +309,11 @@ impl AppError {
             Self::PaymentChannelDisabled { payment_method } => Some(vec![FieldError::new(
                 "payment_method",
                 format!("支付方式 {payment_method} 未开通或不适用于该客户"),
+            )]),
+            // 只在 details 标渠道类别，不回显渠道原始报文/错误码。
+            Self::PaymentChannelRejected { channel } => Some(vec![FieldError::new(
+                "channel",
+                format!("支付渠道 {channel} 拒绝了本次请求（未扣款，可稍后重试）"),
             )]),
             Self::CourierUnavailable { courier_id } => Some(vec![FieldError::new(
                 "courier_id",

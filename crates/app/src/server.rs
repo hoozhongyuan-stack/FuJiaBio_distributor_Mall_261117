@@ -10,10 +10,13 @@ use crate::config::{Config, PaymentConfig, PaymentGatewayKind};
 use crate::router::build_router;
 use crate::state::AppState;
 
-/// 按配置构造支付网关：本地网关只用于非生产环境。
-fn payment_gateway(config: &PaymentConfig) -> Arc<dyn b2b_core::PaymentGateway> {
-    match config.gateway {
-        // 生产 + 本地网关在 `Config::from_env` 已拒绝，能走到这里的一定是非生产。
+/// 按配置构造支付网关。
+///
+/// - `local`：只用于非生产（生产在配置阶段已拒绝）；
+/// - `disabled`：未接入渠道，发起支付 422；
+/// - `wechat`：真实 APIv3 网关，凭据在构造期校验并加载，任何缺项都在启动期失败。
+fn payment_gateway(config: &PaymentConfig) -> Result<Arc<dyn b2b_core::PaymentGateway>, String> {
+    let gateway: Arc<dyn b2b_core::PaymentGateway> = match config.gateway {
         PaymentGatewayKind::Local => {
             let local = b2b_adapters::payment::LocalGatewayConfig::new(
                 config.local_secret.clone(),
@@ -24,7 +27,37 @@ fn payment_gateway(config: &PaymentConfig) -> Arc<dyn b2b_core::PaymentGateway> 
             Arc::new(b2b_adapters::payment::LocalGateway::new(local))
         }
         PaymentGatewayKind::Disabled => Arc::new(b2b_adapters::payment::DisabledGateway),
-    }
+        PaymentGatewayKind::Wechat => {
+            let transport = b2b_adapters::payment::ReqwestTransport::new()
+                .map_err(|err| format!("支付 HTTP 客户端初始化失败：{err}"))?;
+            let wechat = b2b_adapters::payment::WechatpayConfig {
+                mchid: config.mchid.clone(),
+                appid: config.appid.clone(),
+                serial_no: config.mch_serial_no.clone(),
+                private_key_path: config.private_key_path.clone().into(),
+                apiv3_key: config.apiv3_key.clone(),
+                platform_public_key_id: config.platform_public_key_id.clone(),
+                platform_public_key_path: config.platform_public_key_path.clone().into(),
+                api_base: config.api_base.clone(),
+                callback_time_window_secs: config.callback_time_window_secs,
+            };
+            Arc::new(
+                b2b_adapters::payment::WechatGateway::new(
+                    wechat,
+                    Arc::new(transport),
+                    Arc::new(b2b_core::SystemClock),
+                )
+                .map_err(|err| format!("微信支付网关初始化失败：{err}"))?,
+            )
+        }
+    };
+    // 渠道可区分：本地假单与真实单在 `payments.channel` 上都是 `wechat`，靠 adapter 标识留痕。
+    info!(
+        adapter = gateway.adapter(),
+        channel = gateway.channel(),
+        "支付网关已装配"
+    );
+    Ok(gateway)
 }
 
 /// 启动 HTTP 服务，直到收到 Ctrl-C / SIGTERM。
@@ -52,8 +85,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     // L1：只有部署显式声明网关注入可信时才沿用入站 `X-Request-Id`。
     .with_trusted_gateway_request_id(config.trust_gateway_request_id)
-    // M2-08：开发用本地网关；生产只允许「未接入渠道」（装配本地网关在配置阶段已报错）。
-    .with_payment_gateway(payment_gateway(&config.payment));
+    // V4-B：回调地址是下单参数，由配置注入，用例层不各写一份。
+    .with_payment_notify_url(
+        Some(config.payment.notify_url.clone()).filter(|url| !url.trim().is_empty()),
+    )
+    // M2-08 / V4-B：按配置装配渠道；未接入渠道时发起支付 422，不谎称成功。
+    .with_payment_gateway(payment_gateway(&config.payment)?);
     // outbox 消费循环：认领与处理分离，事务内不发外部 IO。
     let _outbox = crate::worker::spawn(&state);
     // M2-10：超时关单循环（每 30 秒一批）。

@@ -137,6 +137,17 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         response_code: i32,
         response_body: &'a Value,
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 释放「已占位但未回填响应」的行：占位后确定失败（如渠道明确拒绝）时调用，
+    /// 让同一 `Idempotency-Key` 重试可以重新执行，而不是撞上「占位缺少首次响应」。
+    /// 返回受影响行数；已回填的首次结果不会被删除。
+    fn release<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
 }
 
 /// 待投递事件（写入侧）。
@@ -313,6 +324,17 @@ impl PlatformFacade {
         self.idempotency
             .save_response(tx, actor, scope, key, response_code, response_body)
             .await
+    }
+
+    /// 释放尚未回填响应的幂等占位（确定失败时调用，同键重试可重新执行）。
+    pub async fn release_idempotency(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+    ) -> Result<u64, AppError> {
+        self.idempotency.release(tx, actor, scope, key).await
     }
 
     /// 审计只追加（`audit_logs` 对运行账号只授予 INSERT/SELECT）。

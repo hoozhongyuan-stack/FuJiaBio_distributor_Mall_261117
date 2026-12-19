@@ -25,6 +25,11 @@ use b2b_adapters::payment::{LocalGateway, LocalGatewayConfig};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::hash_password;
+use b2b_core::ports::BoxFuture;
+use b2b_core::{
+    AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
+    ChannelQueryResult, PaymentGateway, PrepayParams, PrepayRequest,
+};
 use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -714,6 +719,289 @@ async fn fixture(phone: &str) -> Option<Fixture> {
         phone: phone.to_owned(),
         box_unit,
     })
+}
+
+/// 测试网关：`prepay` 固定返回「渠道明确拒绝」或「结果未知（超时）」。
+///
+/// 用于在真库端到端用例里覆盖 `WechatGateway` 之外的两条分支（4xx 拒绝 / 5xx 超时）。
+#[derive(Debug)]
+struct FixedPrepayGateway {
+    outcome: &'static str,
+}
+
+impl PaymentGateway for FixedPrepayGateway {
+    fn channel(&self) -> &'static str {
+        "wechat"
+    }
+
+    fn adapter(&self) -> &'static str {
+        "test-fixed"
+    }
+
+    fn ensure_ready(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn merchant(&self) -> (&str, &str) {
+        ("LOCALMCHID", "LOCALAPPID")
+    }
+
+    fn prepay<'a>(
+        &'a self,
+        _request: &'a PrepayRequest,
+    ) -> BoxFuture<'a, Result<PrepayParams, AppError>> {
+        let outcome = self.outcome;
+        Box::pin(async move {
+            match outcome {
+                "reject" => Err(AppError::PaymentChannelRejected {
+                    channel: "wechat".to_owned(),
+                }),
+                _ => Err(AppError::Internal("模拟渠道超时".to_owned())),
+            }
+        })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _out_trade_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelQueryResult, AppError>> {
+        Box::pin(async {
+            Ok(ChannelQueryResult {
+                state: ChannelPaymentState::Pending,
+                transaction_id: None,
+                amount_cent: None,
+                paid_at: None,
+            })
+        })
+    }
+
+    fn verify_and_decrypt<'a>(
+        &'a self,
+        _headers: &'a ChannelNotificationHeaders,
+        _raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelNotification, AppError>> {
+        Box::pin(async { Err(AppError::AuthRequired) })
+    }
+}
+
+/// P1：渠道明确拒绝（4xx）返回 422，且同一 `Idempotency-Key` 重试仍 422、不 500。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn m2_ops_payment_channel_rejected_releases_idempotency() {
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() % 100_000)
+        .unwrap_or(0);
+    let _settings = lock_settings().await;
+    let phone = format!("1396{run:07}");
+    let Some(f) = fixture(&phone).await else {
+        return;
+    };
+
+    let order_no = f.submit_online(&format!("m4-pay-rej-{run}")).await;
+    let (order_id, _, _, _) = f.order_row(&order_no).await;
+
+    let rejecting = f
+        .state
+        .clone()
+        .with_payment_gateway(Arc::new(FixedPrepayGateway { outcome: "reject" }));
+    let router = b2b_app::build_router(rejecting);
+    let key = format!("m4-pay-rej-key-{run}");
+
+    for attempt in 1..=2 {
+        let (status, _, body) = call_with_idem(
+            &router,
+            Method::POST,
+            &format!("/api/v1/orders/{order_no}/payments"),
+            &f.token,
+            &key,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "第 {attempt} 次（同 key）重试必须仍为 422、不得 500：{body}"
+        );
+        assert_eq!(body["code"], "PAYMENT_CHANNEL_REJECTED");
+        assert!(body["details"].is_array(), "422 必须带 details 数组");
+        assert_eq!(body["details"][0]["field"], "channel");
+        assert!(
+            body["details"][0]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("wechat")),
+            "details 只标渠道类别：{body}"
+        );
+        assert!(body.get("current_status").is_none());
+    }
+
+    let failed_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM payments WHERE order_id = $1 AND status = 'failed'",
+    )
+    .bind(order_id)
+    .fetch_one(&f.pool)
+    .await
+    .expect("读支付单");
+    assert_eq!(failed_rows, 2, "每次被拒的支付单都置 failed，不留在途单");
+
+    let placeholders: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys
+          WHERE scope = 'payment.create' AND key = $1 AND response_code IS NULL",
+    )
+    .bind(&key)
+    .fetch_one(&f.pool)
+    .await
+    .expect("读幂等占位");
+    assert_eq!(placeholders, 0, "拒绝后必须释放幂等占位");
+    restore_settings(&f.pool).await;
+}
+
+/// P1 同型：`unknown` 早返回（换 key 复用已 unknown 的支付单）必须回填幂等响应，同键重试不 500。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn m2_ops_payment_unknown_early_return_backfills_idempotency() {
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() % 100_000)
+        .unwrap_or(0);
+    let _settings = lock_settings().await;
+    let phone = format!("1397{run:07}");
+    let Some(f) = fixture(&phone).await else {
+        return;
+    };
+
+    let order_no = f.submit_online(&format!("m4-pay-unk-{run}")).await;
+    let (order_id, _, _, _) = f.order_row(&order_no).await;
+
+    let timing_out = f
+        .state
+        .clone()
+        .with_payment_gateway(Arc::new(FixedPrepayGateway { outcome: "timeout" }));
+    let router = b2b_app::build_router(timing_out);
+
+    // 第一次：渠道超时 → 200 + unknown（响应已回填）。
+    let key1 = format!("m4-pay-unk-1-{run}");
+    let (status, _, first) = call_with_idem(
+        &router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/payments"),
+        &f.token,
+        &key1,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "超时必须 200 + unknown：{first}");
+    assert_eq!(first["payment"]["status"], "unknown");
+    assert!(first["prepay"].is_null());
+    let payment_no = first["payment"]["payment_no"]
+        .as_str()
+        .expect("payment_no")
+        .to_owned();
+
+    // 换 key：命中已 unknown 的在途单 → 早返回（必须回填幂等响应）。
+    let key2 = format!("m4-pay-unk-2-{run}");
+    let (status, _, second) = call_with_idem(
+        &router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/payments"),
+        &f.token,
+        &key2,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unknown 早返回必须 200：{second}");
+    assert_eq!(second["payment"]["status"], "unknown");
+    assert_eq!(second["payment"]["payment_no"], payment_no);
+    assert!(second["prepay"].is_null());
+
+    // 同 key2 再试：必须重放 200，不能 500。
+    let (status, _, replay) = call_with_idem(
+        &router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/payments"),
+        &f.token,
+        &key2,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键重试不得 500：{replay}");
+    assert_eq!(replay["payment"]["payment_no"], payment_no);
+    assert_eq!(replay["payment"]["status"], "unknown");
+
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM payments WHERE order_id = $1")
+        .bind(order_id)
+        .fetch_one(&f.pool)
+        .await
+        .expect("读支付单");
+    assert_eq!(rows, 1, "unknown 仍在途，不得产生第二笔支付单");
+    restore_settings(&f.pool).await;
+}
+
+/// V4-B：渠道未就绪（`disabled`）时发起支付走 422 短路口。
+///
+/// 断言三件事：① 返回 422 `PAYMENT_CHANNEL_DISABLED`（不是 200 + `unknown`）；
+/// ② 不留下「永远调不起来」的在途支付单；③ 幂等占位随事务一并回滚。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn m2_ops_payment_channel_disabled_short_circuits() {
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() % 100_000)
+        .unwrap_or(0);
+    let _settings = lock_settings().await;
+    let phone = format!("1395{run:07}");
+    let Some(f) = fixture(&phone).await else {
+        return;
+    };
+
+    let order_no = f.submit_online(&format!("m4-pay-off-{run}")).await;
+    let (order_id, _, _, _) = f.order_row(&order_no).await;
+
+    // 同一份状态换一个网关：只有这里换成「未接入渠道」。
+    let disabled = f
+        .state
+        .clone()
+        .with_payment_gateway(Arc::new(b2b_adapters::payment::DisabledGateway));
+    let router = b2b_app::build_router(disabled);
+
+    let (status, _, body) = call_with_idem(
+        &router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/payments"),
+        &f.token,
+        &format!("m4-pay-off-1-{run}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "渠道未就绪必须 422 短路：{body}"
+    );
+    assert_eq!(body["code"], "PAYMENT_CHANNEL_DISABLED");
+    assert!(body["details"].is_array(), "422 必须带 details 数组");
+    assert!(
+        body.get("current_status").is_none(),
+        "422 不带 current_status"
+    );
+
+    let payment_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM payments WHERE order_id = $1")
+        .bind(order_id)
+        .fetch_one(&f.pool)
+        .await
+        .expect("读支付单");
+    assert_eq!(payment_rows, 0, "422 短路不得留下在途支付单");
+
+    // 幂等占位已回滚：换 key 重试同样 422，不会拿到上一次的 200 重放。
+    let (status, _, retry) = call_with_idem(
+        &router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/payments"),
+        &f.token,
+        &format!("m4-pay-off-2-{run}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{retry}");
+    assert_eq!(retry["code"], "PAYMENT_CHANNEL_DISABLED");
+    restore_settings(&f.pool).await;
 }
 
 /// U54/U55/U43/U64：发起支付 → 回调入账 → 通知，重复回调与金额不符的边界。

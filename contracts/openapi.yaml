@@ -918,6 +918,13 @@ paths:
         同一订单重复发起返回**同一笔**在途支付单（库层部分唯一索引兜底），
         换 `Idempotency-Key` 也不会产生第二笔。
         COD 或券后应付为 0 的订单不建支付单，`payment` 与 `prepay` 均为 `null`。
+        渠道未接入/未配置时返回 422 `PAYMENT_CHANNEL_DISABLED`（不建支付单、不占幂等）；
+        渠道明确拒绝（4xx，如参数/证书类错误）时返回 422 `PAYMENT_CHANNEL_REJECTED`，
+        支付单置 `failed`、释放幂等占位（同一 `Idempotency-Key` 重试仍为 422）；
+        `details` 只标渠道类别，不回显渠道原始报文或错误码。
+        渠道超时/5xx 等结果未知时返回 200 且 `payment.status=unknown`；
+        `unknown` 仅靠客户端 `POST /payments/{payment_no}/sync` 与渠道回调收敛，
+        无自动查单 worker（监控告警为部署前置）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -930,6 +937,8 @@ paths:
                 $ref: '#/components/schemas/PaymentPrepay'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /payments/{payment_no}:
     get:
@@ -3902,6 +3911,7 @@ components:
             - CUSTOMER_DISABLED
             - PAYMENT_AMOUNT_MISMATCH
             - PAYMENT_CHANNEL_DISABLED
+            - PAYMENT_CHANNEL_REJECTED
             - COLLECTION_EXCEEDS_RECEIVABLE
             - RECOVERY_EXCEEDS_PAYABLE
             - PRINT_JOB_INFLIGHT

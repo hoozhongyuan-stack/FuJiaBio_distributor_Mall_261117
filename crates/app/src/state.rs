@@ -98,6 +98,8 @@ pub struct AppState {
     payment_repo: Arc<dyn PaymentRepository>,
     /// 支付渠道：开发/测试用本地网关，生产装配会失败或被显式禁用。
     payment_gateway: Arc<dyn PaymentGateway>,
+    /// 渠道回调地址（真实渠道下单参数）；未配置时为空。
+    payment_notify_url: Option<String>,
     /// outbox 租约 owner：启动时生成的实例唯一 id（uuid + 主机名），不随 PID 复用。
     outbox_owner: String,
 }
@@ -232,25 +234,34 @@ impl AppState {
             payment_repo,
             // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
             // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
-            // （M2-08 生产禁用、V4-B 前真实渠道未接）。
+            // （M2-08 生产禁用、V4-B 真实渠道只能显式开启）。
             payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
+            payment_notify_url: None,
             outbox_owner: worker_owner_id(),
         }
     }
 
-    /// 显式装配支付网关（`Config` 决定本地网关还是「未接入渠道」）。
+    /// 显式装配支付网关（`Config` 决定本地网关、真实网关或「未接入渠道」）。
     #[must_use]
     pub fn with_payment_gateway(mut self, gateway: Arc<dyn PaymentGateway>) -> Self {
         self.payment_gateway = gateway;
         self
     }
 
-    /// 支付门面（仓库端口 + 渠道网关）。
+    /// 显式声明渠道回调地址（真实渠道下单时下发）。
+    #[must_use]
+    pub fn with_payment_notify_url(mut self, notify_url: Option<String>) -> Self {
+        self.payment_notify_url = notify_url;
+        self
+    }
+
+    /// 支付门面（仓库端口 + 渠道网关 + 回调地址）。
     #[must_use]
     pub fn payment_facade(&self) -> Arc<PaymentFacade> {
         Arc::new(PaymentFacade::new(
             Arc::clone(&self.payment_repo),
             Arc::clone(&self.payment_gateway),
+            self.payment_notify_url.clone(),
         ))
     }
 

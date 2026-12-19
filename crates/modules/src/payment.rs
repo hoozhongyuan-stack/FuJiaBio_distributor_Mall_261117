@@ -169,18 +169,39 @@ pub trait PaymentRepository: Send + Sync + std::fmt::Debug {
 pub struct PaymentFacade {
     repo: Arc<dyn PaymentRepository>,
     gateway: Arc<dyn PaymentGateway>,
+    /// 渠道回调地址（真实渠道下单参数）；由配置注入，门面负责补齐。
+    notify_url: Option<String>,
 }
 
 impl PaymentFacade {
     #[must_use]
-    pub fn new(repo: Arc<dyn PaymentRepository>, gateway: Arc<dyn PaymentGateway>) -> Self {
-        Self { repo, gateway }
+    pub fn new(
+        repo: Arc<dyn PaymentRepository>,
+        gateway: Arc<dyn PaymentGateway>,
+        notify_url: Option<String>,
+    ) -> Self {
+        Self {
+            repo,
+            gateway,
+            notify_url: notify_url.filter(|url| !url.trim().is_empty()),
+        }
     }
 
     /// 渠道标识（落 `payments.channel`）。
     #[must_use]
     pub fn channel(&self) -> &'static str {
         self.gateway.channel()
+    }
+
+    /// 适配器标识（`local` / `disabled` / `wechat`）：排障与「本地/真实可区分」。
+    #[must_use]
+    pub fn adapter(&self) -> &'static str {
+        self.gateway.adapter()
+    }
+
+    /// 渠道就绪自检：未接入/凭据缺失时返回 422，用例层据此短路。
+    pub fn ensure_ready(&self) -> Result<(), AppError> {
+        self.gateway.ensure_ready()
     }
 
     /// 期望的商户号与 AppID。
@@ -190,8 +211,17 @@ impl PaymentFacade {
     }
 
     /// 渠道下单（外部 IO，必须在资金事务之前完成）。
+    ///
+    /// 回调地址由门面用配置补齐：调用点只描述「这一单多少钱」，不关心部署域名。
     pub async fn prepay(&self, request: &PrepayRequest) -> Result<PrepayParams, AppError> {
-        self.gateway.prepay(request).await
+        let request = PrepayRequest {
+            notify_url: request
+                .notify_url
+                .clone()
+                .or_else(|| self.notify_url.clone()),
+            ..request.clone()
+        };
+        self.gateway.prepay(&request).await
     }
 
     /// 主动查单（外部 IO）。
@@ -275,6 +305,22 @@ impl PaymentFacade {
     ) -> Result<u64, AppError> {
         self.repo
             .transition(tx, payment_id, from, "closed", None, None)
+            .await
+    }
+
+    /// 非资金迁移：渠道明确失败（微信 `PAYERROR`、下单被 4xx 拒绝）→ `failed`。
+    ///
+    /// 与 `unknown` 的区别：`failed` 表示**确定未支付**，不再在途，客户可以重新发起；
+    /// `unknown` 表示结果未知，禁止换键重付（P5）。两者都不是资金事实，
+    /// 改 `succeeded` 仍然只能走 [`Self::mark_succeeded_in_funds`]。
+    pub async fn mark_failed(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        payment_id: PaymentId,
+        from: &[&str],
+    ) -> Result<u64, AppError> {
+        self.repo
+            .transition(tx, payment_id, from, "failed", None, None)
             .await
     }
 

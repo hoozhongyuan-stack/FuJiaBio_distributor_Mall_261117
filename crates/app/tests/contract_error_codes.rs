@@ -63,6 +63,10 @@ fn emitted_codes() -> Vec<&'static str> {
             payment_method: "online".to_owned(),
         }
         .code(),
+        AppError::PaymentChannelRejected {
+            channel: "wechat".to_owned(),
+        }
+        .code(),
         AppError::quote_expired().code(),
         AppError::quote_changed().code(),
         AppError::CancellationNotAllowed {

@@ -28,23 +28,61 @@ impl Environment {
     }
 }
 
-/// 支付渠道装配方式（M2-08）。
+/// 支付渠道装配方式（M2-08，真实渠道 V4-B）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaymentGatewayKind {
     /// 本地网关：只用于开发/测试，生产装配直接报错。
     Local,
     /// 未接入真实渠道：发起支付返回 422 `PAYMENT_CHANNEL_DISABLED`，不谎称成功。
     Disabled,
+    /// 微信支付 APIv3（公钥模式）：只有显式配置且凭据齐全才装配。
+    Wechat,
 }
 
 /// 支付配置（密钥只从环境注入，`Debug` 不出密钥，AGENTS.md R9）。
 #[derive(Clone, PartialEq, Eq)]
 pub struct PaymentConfig {
     pub gateway: PaymentGatewayKind,
-    /// 本地网关验签密钥；生产禁用本地网关时为空。
+    /// 本地网关验签密钥；非本地网关时为空。
     pub local_secret: String,
     pub mchid: String,
     pub appid: String,
+    /// 商户 API 证书序列号（`Authorization` 的 `serial_no`）。
+    pub mch_serial_no: String,
+    /// 商户 API 私钥 PEM 路径（只读挂载，不入仓）。
+    pub private_key_path: String,
+    /// APIv3 密钥（32 字节，回调解密用）。
+    pub apiv3_key: String,
+    /// 微信支付公钥 ID（`PUB_KEY_ID_...`）。
+    pub platform_public_key_id: String,
+    /// 微信支付公钥 PEM 路径。
+    pub platform_public_key_path: String,
+    /// 下单时下发给渠道的回调地址。
+    pub notify_url: String,
+    /// API 基地址（生产恒为官方域名）。
+    pub api_base: String,
+    /// 回调时间窗（秒）。
+    pub callback_time_window_secs: i64,
+}
+
+impl PaymentConfig {
+    /// 未接入渠道的默认形态（测试与开发默认值复用）。
+    fn disabled() -> Self {
+        Self {
+            gateway: PaymentGatewayKind::Disabled,
+            local_secret: String::new(),
+            mchid: String::new(),
+            appid: String::new(),
+            mch_serial_no: String::new(),
+            private_key_path: String::new(),
+            apiv3_key: String::new(),
+            platform_public_key_id: String::new(),
+            platform_public_key_path: String::new(),
+            notify_url: String::new(),
+            api_base: b2b_adapters::payment::DEFAULT_API_BASE.to_owned(),
+            callback_time_window_secs: b2b_adapters::payment::CALLBACK_TIME_WINDOW_SECS,
+        }
+    }
 }
 
 impl std::fmt::Debug for PaymentConfig {
@@ -54,6 +92,14 @@ impl std::fmt::Debug for PaymentConfig {
             .field("local_secret", &"<redacted>")
             .field("mchid", &self.mchid)
             .field("appid", &self.appid)
+            .field("mch_serial_no", &self.mch_serial_no)
+            .field("private_key_path", &self.private_key_path)
+            .field("apiv3_key", &"<redacted>")
+            .field("platform_public_key_id", &self.platform_public_key_id)
+            .field("platform_public_key_path", &self.platform_public_key_path)
+            .field("notify_url", &self.notify_url)
+            .field("api_base", &self.api_base)
+            .field("callback_time_window_secs", &self.callback_time_window_secs)
             .finish()
     }
 }
@@ -170,7 +216,8 @@ impl Config {
 
 /// 支付网关来源规则：
 /// - 开发默认 `local`（本地网关，假密钥）；
-/// - 生产默认 `disabled`，显式配置 `local` 直接启动失败（M2-08，真实渠道属 V4-B）。
+/// - 生产默认 `disabled`，显式配置 `local` 直接启动失败（M2-08）；
+/// - `wechat` 必须显式配置且凭据齐全（V4-B），缺一项即启动失败，不做「半配置降级」。
 fn resolve_payment_config(
     environment: Environment,
     read: impl Fn(&str) -> Option<String>,
@@ -179,10 +226,11 @@ fn resolve_payment_config(
     let gateway = match raw.as_deref() {
         Some("local") => PaymentGatewayKind::Local,
         Some("disabled") => PaymentGatewayKind::Disabled,
+        Some("wechat") => PaymentGatewayKind::Wechat,
         Some(other) => {
             return Err(ConfigError::Invalid(
                 "PAYMENT_GATEWAY",
-                format!("只接受 local / disabled，收到 {other}"),
+                format!("只接受 local / disabled / wechat，收到 {other}"),
             ));
         }
         None => {
@@ -197,7 +245,7 @@ fn resolve_payment_config(
     match (gateway, environment.is_production()) {
         (PaymentGatewayKind::Local, true) => Err(ConfigError::Invalid(
             "PAYMENT_GATEWAY",
-            "生产环境不允许装配本地支付网关（真实渠道属 V4-B）".to_owned(),
+            "生产环境不允许装配本地支付网关（真实渠道请用 wechat）".to_owned(),
         )),
         (PaymentGatewayKind::Local, false) => {
             let secret = read("PAYMENT_LOCAL_SECRET")
@@ -212,15 +260,86 @@ fn resolve_payment_config(
                 appid: read("PAYMENT_APP_ID")
                     .filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| "LOCALAPPID".to_owned()),
+                ..PaymentConfig::disabled()
             })
         }
         (PaymentGatewayKind::Disabled, _) => Ok(PaymentConfig {
-            gateway,
-            local_secret: String::new(),
             mchid: read("PAYMENT_MCH_ID").unwrap_or_default(),
             appid: read("PAYMENT_APP_ID").unwrap_or_default(),
+            ..PaymentConfig::disabled()
         }),
+        (PaymentGatewayKind::Wechat, _) => resolve_wechat_config(environment, &read),
     }
+}
+
+/// 真实微信支付配置：全部为必需项，缺一项就启动失败。
+///
+/// 宁可起不来，也不要「商户号空着跑起来」——`matches_channel` 在商户号/AppID 双空时
+/// 会跳过一致性比对，真实渠道下等于把金额校验也让掉（见 `workflows/src/funds.rs`）。
+fn resolve_wechat_config(
+    environment: Environment,
+    read: &impl Fn(&str) -> Option<String>,
+) -> Result<PaymentConfig, ConfigError> {
+    let required = |key: &'static str| -> Result<String, ConfigError> {
+        read(key)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or(ConfigError::Missing(key))
+    };
+
+    let mchid = required("PAYMENT_MCH_ID")?;
+    let appid = required("PAYMENT_APP_ID")?;
+    let mch_serial_no = required("PAYMENT_MCH_SERIAL_NO")?;
+    let private_key_path = required("PAYMENT_PRIVATE_KEY_PATH")?;
+    let apiv3_key = required("PAYMENT_APIV3_KEY")?;
+    let platform_public_key_id = required("PAYMENT_PLATFORM_PUBLIC_KEY_ID")?;
+    let platform_public_key_path = required("PAYMENT_PLATFORM_PUBLIC_KEY_PATH")?;
+    let notify_url = required("PAYMENT_NOTIFY_URL")?;
+
+    if apiv3_key.len() != 32 {
+        return Err(ConfigError::Invalid(
+            "PAYMENT_APIV3_KEY",
+            format!("必须是 32 字节，收到 {} 字节", apiv3_key.len()),
+        ));
+    }
+    if environment.is_production() && !notify_url.starts_with("https://") {
+        return Err(ConfigError::Invalid(
+            "PAYMENT_NOTIFY_URL",
+            "生产回调地址必须是 https://".to_owned(),
+        ));
+    }
+
+    // 联调期允许指向本地 mock 服务；生产只允许官方域名，避免流量被静默代理。
+    let api_base = match read("PAYMENT_API_BASE")
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        Some(base) => {
+            if environment.is_production() && base != b2b_adapters::payment::DEFAULT_API_BASE {
+                return Err(ConfigError::Invalid(
+                    "PAYMENT_API_BASE",
+                    "生产环境不允许改写微信支付 API 域名".to_owned(),
+                ));
+            }
+            base
+        }
+        None => b2b_adapters::payment::DEFAULT_API_BASE.to_owned(),
+    };
+
+    Ok(PaymentConfig {
+        gateway: PaymentGatewayKind::Wechat,
+        mchid,
+        appid,
+        mch_serial_no,
+        private_key_path,
+        apiv3_key,
+        platform_public_key_id,
+        platform_public_key_path,
+        notify_url,
+        api_base,
+        callback_time_window_secs: b2b_adapters::payment::CALLBACK_TIME_WINDOW_SECS,
+        ..PaymentConfig::disabled()
+    })
 }
 
 /// 配置错误。
@@ -283,6 +402,7 @@ mod tests {
             local_secret: "local-dev-payment-secret".to_owned(),
             mchid: "LOCALMCHID".to_owned(),
             appid: "LOCALAPPID".to_owned(),
+            ..PaymentConfig::disabled()
         }
     }
 
@@ -362,7 +482,7 @@ mod tests {
             error,
             ConfigError::Invalid(
                 "PAYMENT_GATEWAY",
-                "生产环境不允许装配本地支付网关（真实渠道属 V4-B）".to_owned()
+                "生产环境不允许装配本地支付网关（真实渠道请用 wechat）".to_owned()
             )
         );
 
@@ -374,6 +494,114 @@ mod tests {
         let config = resolve_payment_config(Environment::Development, |_| None).expect("开发默认");
         assert_eq!(config.gateway, PaymentGatewayKind::Local);
         assert!(!config.local_secret.is_empty());
+        // 本地网关不带真实凭据，回调地址也为空（绝不猜一个线上域名）。
+        assert!(config.notify_url.is_empty());
+        assert!(config.apiv3_key.is_empty());
+    }
+
+    /// 一份「凭据齐全」的微信支付环境变量（全部是占位值，不是真实凭据）。
+    fn wechat_env() -> std::collections::HashMap<&'static str, String> {
+        std::collections::HashMap::from([
+            ("PAYMENT_GATEWAY", "wechat".to_owned()),
+            ("PAYMENT_MCH_ID", "1900000001".to_owned()),
+            ("PAYMENT_APP_ID", "wxtest0000000001".to_owned()),
+            ("PAYMENT_MCH_SERIAL_NO", "SERIAL0001".to_owned()),
+            (
+                "PAYMENT_PRIVATE_KEY_PATH",
+                "/run/secrets/apiclient_key.pem".to_owned(),
+            ),
+            (
+                "PAYMENT_APIV3_KEY",
+                "0123456789abcdef0123456789abcdef".to_owned(),
+            ),
+            (
+                "PAYMENT_PLATFORM_PUBLIC_KEY_ID",
+                "PUB_KEY_ID_TEST".to_owned(),
+            ),
+            (
+                "PAYMENT_PLATFORM_PUBLIC_KEY_PATH",
+                "/run/secrets/wechatpay_pub_key.pem".to_owned(),
+            ),
+            (
+                "PAYMENT_NOTIFY_URL",
+                "https://mall.example.com/api/v1/callbacks/wechatpay/order".to_owned(),
+            ),
+        ])
+    }
+
+    fn read_map(
+        env: std::collections::HashMap<&'static str, String>,
+    ) -> impl Fn(&str) -> Option<String> {
+        move |key| env.get(key).cloned()
+    }
+
+    #[test]
+    fn wechat_gateway_requires_every_credential() {
+        let full = wechat_env();
+        let config = resolve_payment_config(Environment::Production, read_map(full.clone()))
+            .expect("齐全可启动");
+        assert_eq!(config.gateway, PaymentGatewayKind::Wechat);
+        assert_eq!(config.mchid, "1900000001");
+        assert_eq!(
+            config.notify_url,
+            "https://mall.example.com/api/v1/callbacks/wechatpay/order"
+        );
+        assert_eq!(config.api_base, b2b_adapters::payment::DEFAULT_API_BASE);
+        assert_eq!(config.callback_time_window_secs, 300);
+        // Debug 不得回显 APIv3 密钥
+        let rendered = format!("{config:?}");
+        assert!(!rendered.contains("0123456789abcdef0123456789abcdef"));
+
+        // 逐项缺失都必须启动失败（不做半配置降级）
+        for key in [
+            "PAYMENT_MCH_ID",
+            "PAYMENT_APP_ID",
+            "PAYMENT_MCH_SERIAL_NO",
+            "PAYMENT_PRIVATE_KEY_PATH",
+            "PAYMENT_APIV3_KEY",
+            "PAYMENT_PLATFORM_PUBLIC_KEY_ID",
+            "PAYMENT_PLATFORM_PUBLIC_KEY_PATH",
+            "PAYMENT_NOTIFY_URL",
+        ] {
+            let mut broken = wechat_env();
+            broken.remove(key);
+            assert_eq!(
+                resolve_payment_config(Environment::Production, read_map(broken)),
+                Err(ConfigError::Missing(key)),
+                "{key} 缺失必须在启动期失败"
+            );
+        }
+    }
+
+    #[test]
+    fn wechat_gateway_rejects_bad_key_and_plain_http_notify() {
+        let mut env = wechat_env();
+        env.insert("PAYMENT_APIV3_KEY", "too-short".to_owned());
+        assert!(matches!(
+            resolve_payment_config(Environment::Production, read_map(env)),
+            Err(ConfigError::Invalid("PAYMENT_APIV3_KEY", _))
+        ));
+
+        let mut env = wechat_env();
+        env.insert(
+            "PAYMENT_NOTIFY_URL",
+            "http://mall.example.com/api/v1/callbacks/wechatpay/order".to_owned(),
+        );
+        assert!(matches!(
+            resolve_payment_config(Environment::Production, read_map(env)),
+            Err(ConfigError::Invalid("PAYMENT_NOTIFY_URL", _))
+        ));
+
+        // 生产不允许把 API 域名改成代理；非生产允许（联调用本地 mock）。
+        let mut env = wechat_env();
+        env.insert("PAYMENT_API_BASE", "http://127.0.0.1:9099".to_owned());
+        assert!(matches!(
+            resolve_payment_config(Environment::Production, read_map(env.clone())),
+            Err(ConfigError::Invalid("PAYMENT_API_BASE", _))
+        ));
+        let config = resolve_payment_config(Environment::Development, read_map(env))
+            .expect("联调允许本地 mock");
+        assert_eq!(config.api_base, "http://127.0.0.1:9099");
     }
 
     #[test]

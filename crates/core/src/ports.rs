@@ -104,6 +104,11 @@ pub struct PrepayRequest {
     pub amount_cent: i64,
     /// 商品描述（渠道账单展示用），不得包含客户隐私。
     pub description: String,
+    /// 渠道回调地址（下单参数）；真实渠道必填，本地/未接入渠道忽略。
+    ///
+    /// 由用例层留空、`PaymentFacade` 用配置里的 `PAYMENT_NOTIFY_URL` 补齐，
+    /// 避免每个调用点各写一份回调地址。
+    pub notify_url: Option<String>,
 }
 
 /// 渠道返回的小程序调起参数。
@@ -124,6 +129,8 @@ pub enum ChannelPaymentState {
     Success,
     /// 仍未支付（含用户未完成支付）。
     Pending,
+    /// 渠道明确失败（微信 `PAYERROR`）：确定未支付，不是「结果未知」。
+    Failed,
     /// 渠道侧已关闭/撤销。
     Closed,
 }
@@ -163,16 +170,29 @@ pub struct ChannelNotification {
     pub paid_at: Option<DateTime<Utc>>,
 }
 
-/// 支付渠道端口（M2-08）。
+/// 支付渠道端口（M2-08，真实渠道 V4-B）。
 ///
-/// 实现由 `b2b-adapters` 提供：M2 只有本地网关（开发/测试，生产拒绝装配），
-/// 真实微信支付公钥模式属 V4-B，密钥与回调域名未闭环前不接线。
+/// 实现由 `b2b-adapters` 提供：本地网关（开发/测试，生产拒绝装配）、
+/// 未接入渠道的占位网关，以及 V4-B 的微信支付 APIv3 网关。
 ///
 /// 约束：本端口**不发业务事务**，也不得在调用方事务内做外部 IO——
 /// 用例层必须先完成 IO（下单/查单/验签），再开资金事务写库。
 pub trait PaymentGateway: Send + Sync + Debug {
-    /// 渠道标识（落 `payments.channel`）：`wechat` / `local`。
+    /// 渠道标识（落 `payments.channel`）：`wechat` / `cod`。
+    ///
+    /// 本地网关同样返回 `wechat`：`payments.channel` 的取值域由迁移约束
+    /// （`CHECK (channel IN ('wechat','cod'))`），「本地假单」与「真实单」靠
+    /// [`Self::adapter`] 区分，不占业务列。
     fn channel(&self) -> &'static str;
+
+    /// 适配器标识：`local` / `disabled` / `wechat`（排障与启动日志用，不落库）。
+    fn adapter(&self) -> &'static str;
+
+    /// 渠道就绪自检：凭据缺失或渠道未接入时返回 422 `PAYMENT_CHANNEL_DISABLED`。
+    ///
+    /// 用例层在**建支付单之前**调用：未就绪直接 422 短路，不落 `unknown`、
+    /// 不让客户拿到必然失败的调起参数。
+    fn ensure_ready(&self) -> Result<(), AppError>;
 
     /// 期望的商户号与 AppID（回调一致性校验的比对基准）；未配置时返回空串。
     fn merchant(&self) -> (&str, &str);
