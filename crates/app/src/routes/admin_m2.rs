@@ -28,6 +28,8 @@ pub struct AdminOrderQuery {
     pub warehouse_id: Option<i64>,
     pub payment_method: Option<String>,
     pub status: Option<String>,
+    /// 打印轴筛选（M3-13 待打印队列）。
+    pub print_status: Option<String>,
     pub cod_overdue: Option<bool>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
@@ -52,6 +54,7 @@ pub async fn list_orders(
         warehouse_id: query.warehouse_id,
         payment_method: query.payment_method,
         status: query.status,
+        print_status: query.print_status,
         cod_overdue: query.cod_overdue.unwrap_or(false),
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),

@@ -31,7 +31,24 @@ use crate::pg::{downcast_tx, map_sqlx_error};
 const SUMMARY_COLUMNS: &str = "o.id, o.order_no, o.status, o.channel, o.customer_id, \
      c.company_name, o.salesperson_id, o.warehouse_id, w.name AS warehouse_name, \
      o.payment_method, o.goods_amount_cent, o.discount_cent, o.payable_cent, o.paid_cent, \
-     o.pay_deadline_at, o.placed_at";
+     o.pay_deadline_at, o.placed_at, \
+     (SELECT count(*) FROM order_items oi WHERE oi.order_id = o.id)::bigint AS item_kind_count, \
+     COALESCE((SELECT sum(oi.qty) FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint AS total_qty, \
+     (SELECT n.note_no FROM delivery_notes n WHERE n.order_id = o.id) AS note_no, \
+     (SELECT v.version_no FROM delivery_note_versions v JOIN delivery_notes n ON n.id = v.note_id \
+       WHERE n.order_id = o.id AND v.status = 'active') AS version_no, \
+     COALESCE((SELECT count(*) FROM print_jobs pj \
+       JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+       JOIN delivery_notes n ON n.id = v.note_id \
+       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'printed'), 0)::bigint AS print_count, \
+     (SELECT max(pj.printed_at) FROM print_jobs pj \
+       JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+       JOIN delivery_notes n ON n.id = v.note_id \
+       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'printed') AS last_printed_at, \
+     EXISTS (SELECT 1 FROM print_jobs pj \
+       JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+       JOIN delivery_notes n ON n.id = v.note_id \
+       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'failed') AS has_failed_print";
 
 /// 订单仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -946,6 +963,59 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
             .push(" AND o.status = ")
             .push_bind(status.to_owned());
     }
+    if let Some(print_status) = filter.print_status.as_deref() {
+        match print_status {
+            "pending" => {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM delivery_notes n \
+                        JOIN delivery_note_versions v ON v.note_id = n.id AND v.status = 'active' \
+                       WHERE n.order_id = o.id) \
+                      AND NOT EXISTS (SELECT 1 FROM print_jobs pj \
+                        JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND v.status = 'active' \
+                         AND pj.status IN ('printed','failed'))",
+                );
+            }
+            "printed" => {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM print_jobs pj \
+                        JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'printed')",
+                );
+            }
+            "failed" => {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM print_jobs pj \
+                        JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'failed') \
+                      AND NOT EXISTS (SELECT 1 FROM print_jobs pj \
+                        JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND v.status = 'active' AND pj.status = 'printed')",
+                );
+            }
+            "reprint" => {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM print_jobs pj \
+                        JOIN delivery_note_versions v ON v.id = pj.note_version_id \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND pj.is_reprint)",
+                );
+            }
+            "void" => {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM delivery_notes n WHERE n.order_id = o.id) \
+                      AND NOT EXISTS (SELECT 1 FROM delivery_note_versions v \
+                        JOIN delivery_notes n ON n.id = v.note_id \
+                       WHERE n.order_id = o.id AND v.status = 'active')",
+                );
+            }
+            _ => {}
+        }
+    }
     if filter.cod_overdue {
         builder
             .push(
@@ -988,6 +1058,21 @@ fn map_summary(
             "pending_payment" | "completed" | "cancelled" | "closed"
         )
         && placed_at < cod_overdue_before;
+    let note_no: Option<String> = row.try_get("note_no").map_err(map_sqlx_error)?;
+    let version_no: Option<i32> = row.try_get("version_no").map_err(map_sqlx_error)?;
+    let print_count: i64 = row.try_get("print_count").map_err(map_sqlx_error)?;
+    let has_failed_print: bool = row.try_get("has_failed_print").map_err(map_sqlx_error)?;
+    let print_status = if note_no.is_none() {
+        None
+    } else if version_no.is_none() {
+        Some("void".to_owned())
+    } else if print_count > 0 {
+        Some("printed".to_owned())
+    } else if has_failed_print {
+        Some("failed".to_owned())
+    } else {
+        Some("pending".to_owned())
+    };
     Ok(OrderSummaryView {
         order_id: OrderId::new(row.try_get("id").map_err(map_sqlx_error)?),
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
@@ -1010,6 +1095,13 @@ fn map_summary(
         cod_overdue,
         pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
         placed_at,
+        item_kind_count: row.try_get("item_kind_count").map_err(map_sqlx_error)?,
+        total_qty: row.try_get("total_qty").map_err(map_sqlx_error)?,
+        print_status,
+        note_no,
+        version_no,
+        print_count,
+        last_printed_at: row.try_get("last_printed_at").map_err(map_sqlx_error)?,
     })
 }
 

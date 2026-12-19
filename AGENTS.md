@@ -69,6 +69,10 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - 回收商品启停 = `recovery_products` 单行条件更新（`WHERE id = $1 AND status = $2`），不与签收/订单/任务构成环；停用不改历史 `recovery_items` 快照；连续设置同一状态不写 `status_changed` 审计；
 - **R12 豁免记录**：配送员档案（§2.1.9）与回收商品档案（§2.1.10）数据范围定义为**全店基础档案**，无仓库/客户归属/时间维度可过滤；列表/新建/启停入口仍分别校验身份与授权项（`delivery.manage` / `catalog.edit`），未授权 403，不依赖前端隐藏；响应不含成本/费用字段。
 
+**M3-13 评审补充登记（2026-12-19，打印设置与 PC 页面）**：
+- **R12 豁免记录**：打印设置（`GET/PUT /admin/print-settings`、`POST /admin/print-settings/test`）读写**全店单行配置**（`shop_settings.id = 1`），无仓库/客户归属/时间维度可过滤；入口仍校验非客户身份与 `print.execute`，未授权 403；保存只影响下一次打印、不回溯修改已打印版本；样张不绑定订单、不落 `delivery_notes`/`print_jobs`；响应不含成本字段。
+- 本片全部新增查询为只读（订单详情履约派生段、任务详情、打印设置读取、打印轴筛选），不新增多行锁；后台订单列表的 `print_status` 子查询暂无专用索引，已记入交接说明作为后续性能优化项（不加迁移）。
+
 **M3-12 锁序登记（2026-12-19，履约通知节点 4/5/6）**：
 - 生产侧：`outbound.confirmed`（出库事务）、`delivery.assigned`（派单/抢单/转单生效）、`delivery.started`（开始配送）、`delivery.transfer_requested` / `delivery.transfer_decided`（转单申请/决定）、`order.signed` / `delivery.signed`（签收事务）均与各自业务状态更新**同事务**入 `outbox_events`，不新增业务行锁，沿用各动作既有锁序；转单**接受**仅只读订单客户（`find_order_detail`，不加订单锁，保持 M3-06「任务 → 配送员 → 申请」锁序）；**强制转单**沿用 M3-06 的「订单 → 任务 → 配送员 → 申请」锁序；
 - 消费侧：`OutboxWorker` 先在短事务内 `FOR UPDATE SKIP LOCKED` 认领并提交，事务外分发；通知用例另开事务写 `notifications` / `notification_untouched`，不读写订单/任务/库存业务行（仅 `shop_settings.after_sale_days` 只读），失败只回写 outbox 重试、不回滚业务事务；

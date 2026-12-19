@@ -412,6 +412,20 @@ pub async fn list(
     Ok(Json(body))
 }
 
+/// `GET /api/v1/admin/delivery-tasks/{task_no}`（后台任务详情 + 交接历史 + 三轴角标）
+pub async fn admin_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .delivery_task_workflow()
+        .admin_detail(Some(&view), &task_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
 /// `GET /api/v1/admin/delivery-tasks`
 pub async fn admin_list(
     State(state): State<AppState>,

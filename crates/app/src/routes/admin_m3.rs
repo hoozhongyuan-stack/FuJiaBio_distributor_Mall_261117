@@ -7,7 +7,10 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use b2b_workflows::{CreateCourierRequest, CreateRecoveryProductRequest, ListPrintJobsRequest};
+use b2b_workflows::{
+    CreateCourierRequest, CreateRecoveryProductRequest, ListPrintJobsRequest,
+    UpdatePrintSettingsRequest,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -45,6 +48,65 @@ pub async fn list_print_jobs(
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
+}
+
+/// 打印设置请求体（契约 `PrintSettings`）。
+#[derive(Debug, Deserialize)]
+pub struct PrintSettingsBody {
+    pub shop_name: String,
+    pub shop_phone: String,
+    pub lines_per_page: i32,
+    pub margin_mm: i32,
+    #[serde(default)]
+    pub footer_note: String,
+}
+
+/// `GET /api/v1/admin/print-settings`
+pub async fn get_print_settings(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .print_workflow()
+        .get_settings(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `PUT /api/v1/admin/print-settings`
+pub async fn update_print_settings(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<PrintSettingsBody>,
+) -> Result<Json<Value>, ApiError> {
+    let request = UpdatePrintSettingsRequest {
+        shop_name: body.shop_name,
+        shop_phone: body.shop_phone,
+        lines_per_page: body.lines_per_page,
+        margin_mm: body.margin_mm,
+        footer_note: body.footer_note,
+        request_id: request_id::current(),
+    };
+    let updated = state
+        .print_workflow()
+        .update_settings(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `POST /api/v1/admin/print-settings/test`
+pub async fn test_print_settings(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let sample = state
+        .print_workflow()
+        .test_print(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(sample))
 }
 
 /// 配送员档案列表查询（契约 `GET /admin/couriers`）。

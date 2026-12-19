@@ -31,13 +31,14 @@ use b2b_modules::{
     PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
     PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
     PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
-    PrintJobRepository, ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft,
-    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecoveryProductRecord,
-    RecoveryProductRepository, RefundRepository, ReservationLine, ReservationRepository,
-    ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine, ReviewDecision,
-    SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
-    SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
-    TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
+    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
+    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
+    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
+    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
+    SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView, StockMovementView,
+    SubmitOrderInput, TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput,
+    VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -751,6 +752,33 @@ impl DeliveryNoteRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("documents::load_print_context")) })
     }
 
+    fn find_print_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::find_print_settings")) })
+    }
+
+    fn update_print_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _shop_name: &'a str,
+        _shop_phone: &'a str,
+        _lines_per_page: i32,
+        _margin_mm: i32,
+        _footer_note: &'a str,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::update_print_settings")) })
+    }
+
+    fn has_failed_print_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("documents::has_failed_print_job")) })
+    }
+
     fn void_note_for_order<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -837,6 +865,14 @@ impl DeliveryTaskRepository for StubRepositories {
         _task_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("delivery::find_task")) })
+    }
+
+    fn find_task_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_task_by_order")) })
     }
 
     fn lock_task<'a>(
@@ -1114,6 +1150,14 @@ impl TransferRequestRepository for StubRepositories {
         _task_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("transfer::find_pending_for_task")) })
+    }
+
+    fn list_for_task<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<TransferRequestRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::list_for_task")) })
     }
 
     fn find_request<'a>(

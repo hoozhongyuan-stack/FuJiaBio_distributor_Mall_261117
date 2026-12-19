@@ -1380,6 +1380,29 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /admin/delivery-tasks/{task_no}:
+    get:
+      tags: [delivery]
+      summary: 后台配送任务详情（交接历史 / 签收明细 / 三轴角标，M3-13）
+      description: |
+        只读聚合：任务概要、转单/交接历史、签收明细与打印/回单/代收三轴角标；
+        三轴只展示，不在本接口改订单主状态。配送费字段仅成本双条件满足时返回（R12）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryTaskDetail'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /delivery-tasks/{task_no}/sign-preview:
     post:
       tags: [delivery]
@@ -3695,6 +3718,12 @@ paths:
             type: string
             enum: [pending_payment, pending_print, pending_outbound, pending_assign, pending_grab,
                    pending_delivery, delivering, completed, cancelled, closed]
+        - name: print_status
+          in: query
+          description: 打印轴筛选（M3-13 待打印队列）：pending 未打印 / printed 已打印 / failed 失败 / reprint 补打 / void 已作废
+          schema:
+            type: string
+            enum: [pending, printed, failed, reprint, void]
         - name: cod_overdue
           in: query
           description: true 时只返回 COD 且已过第 8 天提醒阈值的订单（U27 提醒清单）
@@ -4332,6 +4361,25 @@ components:
           description: COD 且已过第 8 天提醒阈值（U27 提醒清单）
         pay_deadline_at: { type: [string, 'null'], format: date-time }
         placed_at: { type: string, format: date-time }
+        item_kind_count:
+          type: integer
+          format: int64
+          description: 商品种数（订单行数，待打印队列列）
+        total_qty:
+          type: integer
+          format: int64
+          description: 总件数（Σ 行数量，销售单位）
+        print_status:
+          type: [string, 'null']
+          enum: [pending, printed, failed, void, null]
+          description: 打印轴只读状态（无送货单为 null；版本全部作废为 void）
+        note_no: { type: [string, 'null'] }
+        version_no: { type: [integer, 'null'] }
+        print_count:
+          type: integer
+          format: int64
+          description: 当前 active 版本已确认出纸次数（补打次数 = print_count - 1）
+        last_printed_at: { type: [string, 'null'], format: date-time }
         allowed_actions:
           type: array
           items: { type: string }
@@ -4419,6 +4467,9 @@ components:
             courier_name: { type: [string, 'null'] }
             courier_phone: { type: [string, 'null'] }
             signed_at: { type: [string, 'null'], format: date-time }
+            can_force_transfer:
+              type: boolean
+              description: 后台强制转单是否可用（仅待配送且未开始配送；前端不按状态推断）
         documents:
           type: object
           description: 打印 / 回单 / 代收三轴的只读摘要（缺口 #15）；三轴独立，不回写订单主状态
@@ -4777,7 +4828,14 @@ components:
     PrintSettings:
       type: object
       description: 打印设置（缺口 #12），保存后只影响下一次打印，不改已打印版本
+      required: [shop_name, shop_phone, lines_per_page, margin_mm, footer_note, paper_size]
       properties:
+        shop_name:
+          type: string
+          description: 抬头名称（门店名）
+        shop_phone:
+          type: string
+          description: 抬头联系电话
         lines_per_page:
           type: integer
           minimum: 1
@@ -4915,6 +4973,13 @@ components:
           type: [string, 'null']
           description: 最近一次异常/拒收登记原因
         version: { type: integer, format: int64 }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: 后台视图当前任务状态允许的动作（前端只渲染，不本地推断）
+        can_force_transfer:
+          type: boolean
+          description: 后台强制转单是否可用（仅待配送且未开始配送）
 
     TransferRequest:
       type: object
@@ -4925,6 +4990,121 @@ components:
         to_courier_id: { type: integer, format: int64 }
         status: { type: string, enum: [pending, accepted, rejected, withdrawn, expired] }
         reason: { type: string }
+
+    DeliveryTaskDetail:
+      type: object
+      description: 后台任务详情（M3-13）；三轴角标只读，不改订单主状态
+      properties:
+        task_no: { type: string }
+        order_no: { type: string }
+        status:
+          type: string
+          enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
+        warehouse_name: { type: string }
+        customer_company: { type: string }
+        receiver: { type: string }
+        receiver_phone: { type: string }
+        receiver_address: { type: string }
+        delivery_area: { type: [string, 'null'] }
+        expected_slot: { type: [string, 'null'], enum: [am, pm, null] }
+        box_count: { type: integer }
+        estimated_weight_kg: { type: [number, 'null'] }
+        distance_km: { type: [number, 'null'] }
+        eta_minutes: { type: [integer, 'null'] }
+        receivable_cent: { type: integer, format: int64 }
+        estimated_delivery_fee_cent:
+          type: integer
+          format: int64
+          description: 预估配送费；仅 can_view_cost 且 cost.view 同时满足才返回
+        delivery_fee_cent:
+          type: integer
+          format: int64
+          description: 签收后实际计提配送费；仅成本双条件满足才返回
+        recovery_cent: { type: integer, format: int64 }
+        collected_cent: { type: integer, format: int64 }
+        courier_id: { type: [integer, 'null'], format: int64 }
+        courier_name: { type: [string, 'null'] }
+        courier_phone: { type: [string, 'null'] }
+        abnormal_reason: { type: [string, 'null'] }
+        version: { type: integer, format: int64 }
+        grab_published_at: { type: [string, 'null'], format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        signed_at: { type: [string, 'null'], format: date-time }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: 当前任务状态允许的动作（与 409 顶层同源）
+        can_force_transfer:
+          type: boolean
+          description: 后台强制转单是否可用（仅待配送且未开始配送）
+        transfers:
+          type: array
+          description: 交接历史（转单申请按创建时间升序）
+          items:
+            type: object
+            properties:
+              request_id: { type: integer, format: int64 }
+              task_no: { type: string }
+              from_courier_id: { type: integer, format: int64 }
+              to_courier_id: { type: integer, format: int64 }
+              initiated_by: { type: string, enum: [courier, staff] }
+              status: { type: string, enum: [pending, accepted, rejected, withdrawn, expired] }
+              reason: { type: string }
+              created_at: { type: string, format: date-time }
+              decided_at: { type: [string, 'null'], format: date-time }
+        sign:
+          type: object
+          nullable: true
+          description: 签收明细；未签收为 null
+          properties:
+            signer_name: { type: string }
+            courier_id: { type: integer, format: int64 }
+            pay_channel: { type: [string, 'null'], enum: [cash, wechat, bank, null] }
+            actual_collected_cent: { type: integer, format: int64 }
+            proof_file_id: { type: [integer, 'null'], format: int64 }
+            signed_at: { type: string, format: date-time }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  order_item_id: { type: integer, format: int64 }
+                  qty_received: { type: integer, format: int64 }
+            recovery_items:
+              type: array
+              items:
+                type: object
+                properties:
+                  recovery_product_id: { type: integer, format: int64 }
+                  product_name: { type: string }
+                  unit_price_cent: { type: integer, format: int64 }
+                  qty: { type: integer, format: int64 }
+                  amount_cent: { type: integer, format: int64 }
+        documents:
+          type: object
+          description: 打印/回单/代收三轴只读角标
+          properties:
+            note_no: { type: [string, 'null'] }
+            version_no: { type: [integer, 'null'] }
+            print_status: { type: [string, 'null'], enum: [pending, printed, failed, void, null] }
+            print_count: { type: integer }
+            reprint_count: { type: integer }
+            receipt_status: { type: [string, 'null'], enum: [pending, partial, received, missing, null] }
+            receipt_expected_pages: { type: [integer, 'null'] }
+            receipt_finance_received_pages: { type: [integer, 'null'], format: int64 }
+            receipt_returned_received_pages: { type: [integer, 'null'], format: int64 }
+            receipt_missing:
+              type: array
+              nullable: true
+              items:
+                type: object
+                properties:
+                  copy_kind: { type: string, enum: [finance, returned, customer] }
+                  page_no: { type: integer }
+            collection_status: { type: [string, 'null'], enum: [pending, partial, cleared, null] }
+            collection_receivable_cent: { type: [integer, 'null'], format: int64 }
+            collection_confirmed_cent: { type: [integer, 'null'], format: int64 }
+            collection_outstanding_cent: { type: [integer, 'null'], format: int64 }
 
     SignRequest:
       type: object

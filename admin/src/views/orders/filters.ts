@@ -10,6 +10,9 @@ import type { AdminOrderQuery } from '@/api/types'
 /** 业务时区固定为北京时间（与后端 `ShopTimeZone` 一致）。 */
 const SHOP_OFFSET = '+08:00'
 
+/** 待打印队列的 tab 标识：查询/翻页/清空时必须保留，否则会掉回订单列表。 */
+export const PRINT_QUEUE_TAB = 'to_print'
+
 /** 列表筛选条件。 */
 export interface OrderFilters {
   orderNo: string
@@ -21,6 +24,8 @@ export interface OrderFilters {
   warehouseId: string
   paymentMethod: string
   status: string
+  /** M3-13：打印轴筛选（待打印队列）。 */
+  printStatus: string
   codOverdue: boolean
 }
 
@@ -35,8 +40,14 @@ export function emptyFilters(): OrderFilters {
     warehouseId: '',
     paymentMethod: '',
     status: '',
+    printStatus: '',
     codOverdue: false,
   }
+}
+
+/** 待打印队列默认筛选：主状态固定 `pending_print`，打印状态可选。 */
+export function defaultPrintQueueFilters(): OrderFilters {
+  return { ...emptyFilters(), status: 'pending_print' }
 }
 
 /** 当天 00:00:00.000（北京时间）对应的 UTC 时间串。 */
@@ -68,6 +79,7 @@ export function toQuery(filters: OrderFilters, page: number, pageSize = 20): Adm
     warehouse_id: positiveInt(filters.warehouseId),
     payment_method: filters.paymentMethod || undefined,
     status: filters.status || undefined,
+    print_status: filters.printStatus || undefined,
     cod_overdue: filters.codOverdue ? true : undefined,
     page,
     page_size: pageSize,
@@ -97,10 +109,19 @@ export function fromQuery(query: Record<string, string | string[] | null | undef
     warehouseId: pick('warehouse_id'),
     paymentMethod: pick('payment_method'),
     status: pick('status'),
+    printStatus: pick('print_status'),
     codOverdue: pick('cod_overdue') === 'true',
   }
   const page = Number(pick('page'))
   return { filters, page: Number.isInteger(page) && page > 0 ? page : 1 }
+}
+
+/** 待打印队列筛选 → URL query：保留 `tab=to_print`，避免查询/翻页/清空掉回订单列表。 */
+export function toQueueRouteQuery(
+  filters: OrderFilters,
+  page: number,
+): Record<string, string> {
+  return { tab: PRINT_QUEUE_TAB, ...toRouteQuery(filters, page) }
 }
 
 /** 筛选 → URL query（与 [`fromQuery`] 互逆，分页参数单独给）。 */
@@ -118,6 +139,7 @@ export function toRouteQuery(
     warehouse_id: filters.warehouseId.trim(),
     payment_method: filters.paymentMethod,
     status: filters.status,
+    print_status: filters.printStatus,
     cod_overdue: filters.codOverdue ? 'true' : '',
     page: String(page),
   }

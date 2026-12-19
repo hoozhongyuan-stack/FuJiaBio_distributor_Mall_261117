@@ -1,33 +1,84 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { cancelOrder, fetchOrderDetail } from '@/api/endpoints'
+import {
+  assignTask,
+  createTransferRequest,
+  fetchCouriers,
+  publishTask,
+} from '@/api/delivery'
+import {
+  cancelOrder,
+  confirmOutbound,
+  createCancellation,
+  fetchOrderDetail,
+} from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
-import type { OrderDetail } from '@/api/types'
+import type { Courier, OrderDetail } from '@/api/types'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
-import { hasPermission } from '@/stores/session'
+import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
+import { hasPermission, useSession } from '@/stores/session'
+import { canViewCost } from '@/utils/access'
 import { formatCent } from '@/utils/money'
 import {
   channelLabel,
+  collectionStatusLabel,
   paymentMethodLabel,
   priceSourceLabel,
+  receiptStatusLabel,
+  taskStatusLabel,
 } from '@/utils/status'
 
 const route = useRoute()
 const router = useRouter()
+const { state } = useSession()
 
 const orderNo = computed(() => String(route.params.orderNo ?? ''))
 const detail = ref<OrderDetail | null>(null)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
+const actionLoading = ref(false)
 
 /** 按钮渲染以接口返回的 `allowed_actions` 为准，前端不本地推断状态机。 */
-const canCancel = computed(
-  () => hasPermission('order.edit') && (detail.value?.allowed_actions ?? []).includes('cancel'),
+const allowed = computed(() => detail.value?.allowed_actions ?? [])
+const canCancel = computed(() => hasPermission('order.edit') && allowed.value.includes('cancel'))
+const canCreateCancellation = computed(
+  () => hasPermission('order.edit') && allowed.value.includes('create_cancellation'),
 )
+const canOutbound = computed(
+  () => hasPermission('outbound.confirm') && allowed.value.includes('outbound'),
+)
+const canPrint = computed(
+  () =>
+    hasPermission('print.execute') &&
+    (allowed.value.includes('confirm_print') || allowed.value.includes('print')),
+)
+const canAssign = computed(
+  () => hasPermission('delivery.manage') && allowed.value.includes('assign'),
+)
+const canPublish = computed(
+  () =>
+    hasPermission('delivery.manage') &&
+    (allowed.value.includes('publish') || allowed.value.includes('publish_grab')),
+)
+const canTransfer = computed(
+  () =>
+    hasPermission('delivery.manage') && detail.value?.delivery?.can_force_transfer === true,
+)
+const showCost = computed(() => canViewCost(state.me?.can_view_cost, hasPermission('cost.view')))
+
+const assignVisible = ref(false)
+const transferVisible = ref(false)
+const cancelCreateVisible = ref(false)
+const couriers = ref<Courier[]>([])
+const dialogForm = reactive({
+  courierId: undefined as number | undefined,
+  reason: '',
+  collectedHandling: 'none' as 'none' | 'refund_to_customer' | 'keep',
+})
 
 async function load(): Promise<void> {
   loading.value = true
@@ -82,7 +133,181 @@ async function onCancel(): Promise<void> {
   }
 }
 
-function formatTime(value: string | null): string {
+async function handleActionError(caught: unknown, fallback: string): Promise<void> {
+  if (caught instanceof ApiError) {
+    if (caught.status === 409) {
+      ElMessage.warning(`状态已变为「${caught.currentStatus ?? '未知'}」，已重新加载`)
+      await load()
+      return
+    }
+    if (caught.status === 422) {
+      const reason = caught.details[0]?.reason ?? caught.message
+      ElMessage.error(`${reason}（${caught.code}）`)
+      return
+    }
+    ElMessage.error(`${caught.message}（${caught.code}）`)
+    return
+  }
+  ElMessage.error(fallback)
+}
+
+function openPrint(): void {
+  void router.push({ name: 'print-workbench', query: { order_no: orderNo.value } })
+}
+
+async function onOutbound(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确认出库订单 ${orderNo.value}？将扣减库存并生成唯一销售出库单。`,
+      '确认出库',
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  actionLoading.value = true
+  try {
+    await confirmOutbound(orderNo.value, newIdempotencyKey('admin-outbound'))
+    ElMessage.success('已确认出库')
+    await load()
+  } catch (caught) {
+    await handleActionError(caught, '确认出库失败')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function loadCouriers(): Promise<void> {
+  try {
+    couriers.value = await fetchCouriers('active')
+  } catch (caught) {
+    if (caught instanceof ApiError && caught.status === 403) {
+      couriers.value = []
+      return
+    }
+    throw caught
+  }
+}
+
+async function openAssign(): Promise<void> {
+  dialogForm.courierId = undefined
+  await loadCouriers()
+  assignVisible.value = true
+}
+
+async function openTransfer(): Promise<void> {
+  dialogForm.courierId = undefined
+  dialogForm.reason = ''
+  await loadCouriers()
+  transferVisible.value = true
+}
+
+async function onPublish(): Promise<void> {
+  const taskNo = detail.value?.delivery?.task_no
+  if (!taskNo) return
+  actionLoading.value = true
+  try {
+    await publishTask(taskNo, newIdempotencyKey('admin-task-publish'))
+    ElMessage.success('已发布抢单')
+    await load()
+  } catch (caught) {
+    await handleActionError(caught, '发布抢单失败')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function submitAssign(): Promise<void> {
+  const taskNo = detail.value?.delivery?.task_no
+  if (!taskNo) return
+  if (!dialogForm.courierId) {
+    ElMessage.warning('请选择配送员')
+    return
+  }
+  actionLoading.value = true
+  try {
+    await assignTask(taskNo, dialogForm.courierId, newIdempotencyKey('admin-task-assign'))
+    ElMessage.success('派单成功')
+    assignVisible.value = false
+    await load()
+  } catch (caught) {
+    await handleActionError(caught, '派单失败')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function submitTransfer(): Promise<void> {
+  const taskNo = detail.value?.delivery?.task_no
+  if (!taskNo) return
+  if (!dialogForm.courierId) {
+    ElMessage.warning('请选择接收配送员')
+    return
+  }
+  if (!dialogForm.reason.trim()) {
+    ElMessage.warning('请填写强制转单原因')
+    return
+  }
+  actionLoading.value = true
+  try {
+    await createTransferRequest(
+      taskNo,
+      dialogForm.courierId,
+      dialogForm.reason.trim(),
+      true,
+      newIdempotencyKey('admin-task-transfer'),
+    )
+    ElMessage.success('强制转单已生效')
+    transferVisible.value = false
+    await load()
+  } catch (caught) {
+    await handleActionError(caught, '强制转单失败')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+function openCreateCancellation(): void {
+  dialogForm.reason = ''
+  dialogForm.collectedHandling = 'none'
+  cancelCreateVisible.value = true
+}
+
+async function submitCreateCancellation(): Promise<void> {
+  if (!detail.value) return
+  if (!dialogForm.reason.trim()) {
+    ElMessage.warning('请填写取消原因')
+    return
+  }
+  const items = detail.value.items
+    .filter((item) => typeof item.order_item_id === 'number')
+    .map((item) => ({ order_item_id: item.order_item_id as number, qty: item.qty }))
+  if (items.length === 0) {
+    ElMessage.warning('订单明细缺少行 id，无法创建取消单')
+    return
+  }
+  actionLoading.value = true
+  try {
+    await createCancellation(
+      orderNo.value,
+      {
+        reason: dialogForm.reason.trim(),
+        items,
+        collected_handling: dialogForm.collectedHandling,
+      },
+      newIdempotencyKey('admin-cancellation'),
+    )
+    ElMessage.success('取消单与退货入库单已创建（订单主状态不变，待仓库验收）')
+    cancelCreateVisible.value = false
+    await load()
+  } catch (caught) {
+    await handleActionError(caught, '创建取消单失败')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
@@ -143,9 +368,79 @@ onMounted(load)
           <el-descriptions-item label="版本">{{ detail.version }}</el-descriptions-item>
         </el-descriptions>
 
-        <div v-if="canCancel" class="actions">
-          <el-button type="danger" plain @click="onCancel">未出库取消</el-button>
-          <span class="hint">取消入口由后端 allowed_actions 决定；出库后取消走取消单流程。</span>
+      </el-card>
+
+      <el-card shadow="never" class="card">
+        <template #header>
+          <div class="card-header">
+            <span>履约</span>
+            <span class="hint">只读派生 + 操作入口（由后端 allowed_actions 决定）</span>
+          </div>
+        </template>
+
+        <el-descriptions :column="3" border>
+          <el-descriptions-item label="送货单号">
+            {{ detail.documents?.note_no ?? '尚未生成送货单' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="版次">
+            {{ detail.documents?.version_no ? `V${detail.documents.version_no}` : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="打印状态">
+            <PrintStatusTag :status="detail.documents?.print_status ?? null" />
+          </el-descriptions-item>
+          <el-descriptions-item label="回单状态">
+            {{ detail.documents?.receipt_status ? receiptStatusLabel(detail.documents.receipt_status) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="代收状态">
+            {{ detail.documents?.collection_status ? collectionStatusLabel(detail.documents.collection_status) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="配送任务">
+            <template v-if="detail.delivery">
+              {{ detail.delivery.task_no }}（{{ taskStatusLabel(detail.delivery.task_status) }}）
+            </template>
+            <span v-else>待出库</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="配送员">
+            <template v-if="detail.delivery?.courier_name">
+              {{ detail.delivery.courier_name }} {{ detail.delivery.courier_phone ?? '' }}
+            </template>
+            <span v-else>—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="签收时间">
+            {{ formatTime(detail.delivery?.signed_at) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="成本/费用">
+            <template v-if="showCost">成本字段按成本双条件可见（出库单/签收明细见对应单据）</template>
+            <span v-else class="hint">无成本查看权限</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.after_sale_deadline_at" label="售后截止日" :span="3">
+            {{ formatTime(detail.after_sale_deadline_at) }}
+            <el-button link type="info" size="small" disabled>申请售后（即将开放）</el-button>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <div class="actions">
+          <el-button v-if="canPrint" type="primary" plain @click="openPrint">打印（跳打印工作台）</el-button>
+          <el-button v-if="canOutbound" type="primary" :loading="actionLoading" @click="onOutbound">
+            确认出库
+          </el-button>
+          <el-button v-if="canAssign" type="primary" plain @click="openAssign">指定配送员</el-button>
+          <el-button v-if="canPublish" type="primary" plain :loading="actionLoading" @click="onPublish">
+            发布抢单
+          </el-button>
+          <el-button v-if="canTransfer" type="warning" plain @click="openTransfer">强制转单</el-button>
+          <el-button v-if="canCancel" type="danger" plain @click="onCancel">取消订单</el-button>
+          <el-button
+            v-if="canCreateCancellation"
+            type="danger"
+            plain
+            @click="openCreateCancellation"
+          >
+            取消并退货入库
+          </el-button>
+          <span class="hint">
+            未出库只显示「取消订单」；已出库只显示「取消并退货入库」，两者按 allowed_actions 互斥渲染。
+          </span>
         </div>
       </el-card>
 
@@ -237,6 +532,87 @@ onMounted(load)
         </el-timeline>
       </el-card>
     </template>
+
+    <el-dialog v-model="assignVisible" title="指定配送员" width="440px">
+      <el-form label-width="90px">
+        <el-form-item label="配送员" required>
+          <el-select v-model="dialogForm.courierId" placeholder="选择在用配送员" style="width: 100%">
+            <el-option
+              v-for="item in couriers"
+              :key="item.courier_id"
+              :label="`${item.name}（${item.phone}）`"
+              :value="item.courier_id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assignVisible = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading" @click="submitAssign">确认派单</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="transferVisible" title="强制转单" width="480px">
+      <el-form label-width="100px">
+        <el-form-item label="接收配送员" required>
+          <el-select v-model="dialogForm.courierId" placeholder="选择在用配送员" style="width: 100%">
+            <el-option
+              v-for="item in couriers"
+              :key="item.courier_id"
+              :label="`${item.name}（${item.phone}）`"
+              :value="item.courier_id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="原因" required>
+          <el-input
+            v-model="dialogForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="transferVisible = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading" @click="submitTransfer">确认强制转单</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="cancelCreateVisible" title="取消并退货入库" width="500px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="仅创建取消单与退货入库单，不改订单主状态、不动库存；仓库验收后才置 closed 并回补库存。"
+        class="dialog-alert"
+      />
+      <el-form label-width="110px">
+        <el-form-item label="取消原因" required>
+          <el-input
+            v-model="dialogForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+          />
+        </el-form-item>
+        <el-form-item label="已代收处置">
+          <el-select v-model="dialogForm.collectedHandling" style="width: 100%">
+            <el-option label="无代收" value="none" />
+            <el-option label="退款给客户" value="refund_to_customer" />
+            <el-option label="保留" value="keep" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="cancelCreateVisible = false">取消</el-button>
+        <el-button type="danger" :loading="actionLoading" @click="submitCreateCancellation">
+          确认创建取消单
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -293,6 +669,10 @@ onMounted(load)
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.dialog-alert {
+  margin-bottom: 12px;
 }
 
 .hint {

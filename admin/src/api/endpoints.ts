@@ -53,6 +53,71 @@ export function cancelOrder(
   })
 }
 
+/** 确认出库（必须带幂等键；成本字段按双条件返回）。 */
+export function confirmOutbound(orderNo: string, idempotencyKey: string): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>('POST', `/orders/${encodeURIComponent(orderNo)}/outbound`, {
+    idempotencyKey,
+  })
+}
+
+/** 出库后取消（生成取消单与退货入库单；必须整单，不改订单主状态）。 */
+export function createCancellation(
+  orderNo: string,
+  body: {
+    reason: string
+    items: { order_item_id: number; qty: number }[]
+    collected_handling?: 'none' | 'refund_to_customer' | 'keep' | null
+  },
+  idempotencyKey: string,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    'POST',
+    `/orders/${encodeURIComponent(orderNo)}/cancellations`,
+    { body, idempotencyKey },
+  )
+}
+
+/** 查询取消单（含退货入库单进度）。 */
+export function fetchCancellation(cancelNo: string): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>('GET', `/cancellations/${encodeURIComponent(cancelNo)}`)
+}
+
+/** 撤销取消（取消单与退货入库单均作废，订单/库存不变）。 */
+export function withdrawCancellation(
+  cancelNo: string,
+  idempotencyKey: string,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    'POST',
+    `/cancellations/${encodeURIComponent(cancelNo)}/withdraw`,
+    { idempotencyKey },
+  )
+}
+
+/** 查询退货入库单。 */
+export function fetchReturnInbound(inboundNo: string): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    'GET',
+    `/return-inbounds/${encodeURIComponent(inboundNo)}`,
+  )
+}
+
+/** 仓库验收退货入库单（唯一回补点）。 */
+export function acceptReturnInbound(
+  inboundNo: string,
+  body: {
+    items: { order_item_id: number; qty_received: number; qty_restock: number; qty_damaged: number }[]
+    remark?: string | null
+  },
+  idempotencyKey: string,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    'POST',
+    `/return-inbounds/${encodeURIComponent(inboundNo)}/accept`,
+    { body, idempotencyKey },
+  )
+}
+
 /** 券配置列表。 */
 export function fetchCoupons(status?: string, page = 1, pageSize = 20): Promise<Paged<CouponConfig>> {
   return request<Paged<CouponConfig>>('GET', '/admin/coupons', {

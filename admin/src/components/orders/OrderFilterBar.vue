@@ -30,6 +30,14 @@ const paymentOptions = [
   { value: 'cod', label: '货到付款' },
 ]
 
+const printStatusOptions = [
+  { value: 'pending', label: '未打印' },
+  { value: 'printed', label: '已打印' },
+  { value: 'failed', label: '失败' },
+  { value: 'reprint', label: '补打' },
+  { value: 'void', label: '已作废' },
+]
+
 const dateRange = computed<string[]>({
   get: () => model.value.dateRange,
   set: (value) => {
@@ -78,6 +86,16 @@ function onReset(): void {
     <el-form-item label="状态">
       <el-select v-model="model.status" clearable placeholder="全部" style="width: 120px">
         <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
+    </el-form-item>
+    <el-form-item label="打印状态">
+      <el-select v-model="model.printStatus" clearable placeholder="全部" style="width: 120px">
+        <el-option
+          v-for="item in printStatusOptions"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
       </el-select>
     </el-form-item>
     <el-form-item label="COD 超期">

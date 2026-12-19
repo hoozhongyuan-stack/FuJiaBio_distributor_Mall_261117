@@ -62,6 +62,7 @@ fn m3_contract_paths_are_present() {
         "/admin/print-settings",
         "/admin/print-settings/test",
         "/admin/delivery-tasks",
+        "/admin/delivery-tasks/{task_no}",
         "/delivery-tasks/{task_no}/sign-preview",
         "/delivery-tasks/{task_no}/reject",
         "/admin/couriers",

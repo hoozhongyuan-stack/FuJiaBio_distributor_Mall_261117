@@ -103,7 +103,7 @@ pub use notify::{NotificationWorkflow, UNTOUCHED_REASON};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};
 pub use order::{
     AdminOrderListRequest, CANCEL_ORDER_SCOPE, CancelOrderRequest, CancelOrderResult,
-    OrderListRequest, OrderWorkflow, order_detail_json,
+    OrderDetailExtra, OrderListRequest, OrderWorkflow, order_detail_json,
 };
 pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
 pub use payment::{
@@ -113,7 +113,7 @@ pub use price_quote::PriceQuoteWorkflow;
 pub use print::{
     BATCH_JOB_SCOPE, BatchPrintRequest, CONFIRM_JOB_SCOPE, CREATE_JOB_SCOPE,
     ConfirmPrintJobRequest, CreatePrintJobRequest, FAIL_JOB_SCOPE, FailPrintJobRequest,
-    ListPrintJobsRequest, PrintJobResult, PrintWorkflow,
+    ListPrintJobsRequest, PrintJobResult, PrintWorkflow, UpdatePrintSettingsRequest,
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use receipt::{

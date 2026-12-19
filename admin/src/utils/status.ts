@@ -125,3 +125,145 @@ export function couponKindLabel(kind: string): string {
   }
   return labels[kind] ?? kind
 }
+
+type TagType = 'success' | 'info' | 'warning' | 'danger' | 'primary'
+
+const TASK_STATUS_LABELS: Record<string, string> = {
+  pending_assign: '待分配',
+  pending_grab: '待抢单',
+  pending_delivery: '待配送',
+  delivering: '配送中',
+  completed: '已签收',
+  cancelled: '已取消',
+}
+
+const TASK_STATUS_TYPES: Record<string, TagType> = {
+  pending_assign: 'primary',
+  pending_grab: 'warning',
+  pending_delivery: 'primary',
+  delivering: 'primary',
+  completed: 'success',
+  cancelled: 'info',
+}
+
+export function taskStatusLabel(status: string): string {
+  return TASK_STATUS_LABELS[status] ?? status
+}
+
+export function taskStatusType(status: string): TagType {
+  return TASK_STATUS_TYPES[status] ?? 'info'
+}
+
+const PRINT_STATUS_LABELS: Record<string, string> = {
+  pending: '未打印',
+  printed: '已打印',
+  failed: '失败',
+  void: '已作废',
+  reprint: '补打',
+}
+
+const PRINT_STATUS_TYPES: Record<string, TagType> = {
+  pending: 'warning',
+  printed: 'success',
+  failed: 'danger',
+  void: 'info',
+  reprint: 'primary',
+}
+
+export function printStatusLabel(status: string): string {
+  return PRINT_STATUS_LABELS[status] ?? status
+}
+
+export function printStatusType(status: string): TagType {
+  return PRINT_STATUS_TYPES[status] ?? 'info'
+}
+
+const RECEIPT_STATUS_LABELS: Record<string, string> = {
+  pending: '待交回',
+  partial: '部分交回',
+  received: '已收齐',
+  missing: '缺联',
+}
+
+const RECEIPT_STATUS_TYPES: Record<string, TagType> = {
+  pending: 'warning',
+  partial: 'primary',
+  received: 'success',
+  missing: 'danger',
+}
+
+export function receiptStatusLabel(status: string): string {
+  return RECEIPT_STATUS_LABELS[status] ?? status
+}
+
+export function receiptStatusType(status: string): TagType {
+  return RECEIPT_STATUS_TYPES[status] ?? 'info'
+}
+
+const COLLECTION_STATUS_LABELS: Record<string, string> = {
+  pending: '待代收',
+  partial: '部分上交',
+  cleared: '已交清',
+}
+
+const COLLECTION_STATUS_TYPES: Record<string, TagType> = {
+  pending: 'warning',
+  partial: 'primary',
+  cleared: 'success',
+}
+
+export function collectionStatusLabel(status: string): string {
+  return COLLECTION_STATUS_LABELS[status] ?? status
+}
+
+export function collectionStatusType(status: string): TagType {
+  return COLLECTION_STATUS_TYPES[status] ?? 'info'
+}
+
+export function courierStatusLabel(status: string): string {
+  const labels: Record<string, string> = { active: '在用', disabled: '已停用' }
+  return labels[status] ?? status
+}
+
+export function recoveryStatusLabel(status: string): string {
+  const labels: Record<string, string> = { on: '启用', off: '停用' }
+  return labels[status] ?? status
+}
+
+export function copyKindLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    finance: '财务联',
+    returned: '回单联',
+    customer: '客户联',
+  }
+  return labels[kind] ?? kind
+}
+
+export function transferStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    pending: '待确认',
+    accepted: '已接受',
+    rejected: '已拒绝',
+    withdrawn: '已撤回',
+    expired: '已失效',
+  }
+  return labels[status] ?? status
+}
+
+export function initiatedByLabel(value: string | undefined): string {
+  if (value === 'staff') return '后台'
+  if (value === 'courier') return '配送员'
+  return value ?? '—'
+}
+
+export function payChannelLabel(channel: string | null | undefined): string {
+  if (!channel) return '—'
+  const labels: Record<string, string> = { cash: '现金', wechat: '微信', bank: '银行转账' }
+  return labels[channel] ?? channel
+}
+
+export function expectedSlotLabel(slot: string | null | undefined): string {
+  if (slot === 'am') return '上午'
+  if (slot === 'pm') return '下午'
+  return '不限'
+}

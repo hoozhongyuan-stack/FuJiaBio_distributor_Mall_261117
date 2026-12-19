@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  PRINT_QUEUE_TAB,
   dayEndIso,
   dayStartIso,
   emptyFilters,
   fromQuery,
   toQuery,
+  toQueueRouteQuery,
   toRouteQuery,
 } from './filters'
 
@@ -58,5 +60,29 @@ describe('order filters', () => {
   it('页码非法时回到第一页', () => {
     expect(fromQuery({ page: '0' }).page).toBe(1)
     expect(fromQuery({}).page).toBe(1)
+  })
+
+  it('待打印队列 URL 往返保留 tab=to_print（查询/翻页/清空不掉回订单列表）', () => {
+    const filters = {
+      ...emptyFilters(),
+      status: 'pending_print',
+      printStatus: 'failed',
+      orderNo: 'XS202612190001',
+    }
+    const routeQuery = toQueueRouteQuery(filters, 2)
+    expect(routeQuery.tab).toBe(PRINT_QUEUE_TAB)
+    expect(routeQuery.print_status).toBe('failed')
+    expect(routeQuery.page).toBe('2')
+    const restored = fromQuery(routeQuery)
+    expect(restored.filters).toEqual(filters)
+    expect(restored.page).toBe(2)
+    // 清空筛选后仍保留 tab 与默认主状态。
+    const cleared = toQueueRouteQuery(
+      { ...emptyFilters(), status: 'pending_print' },
+      1,
+    )
+    expect(cleared.tab).toBe(PRINT_QUEUE_TAB)
+    expect(cleared.status).toBe('pending_print')
+    expect(cleared.print_status).toBeUndefined()
   })
 })

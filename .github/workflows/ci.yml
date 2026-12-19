@@ -141,6 +141,13 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m3_12_notify -- --include-ignored --nocapture
 
+      # M3-13 PC 后台接口：打印设置 / 任务详情 / 订单详情履约段 / 订单打印轴筛选（真库）。
+      - name: M3-13 PC 后台接口（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_13_pc_views -- --include-ignored --nocapture
+
       # 升级路径：0005 → 0006 → 0007 → 0008，逐跳只新增一版，不重放历史迁移。
       # 每跳各自断言版本表闭集；0008 升级前先落一条旧节点通知，验证旧值兼容。
       - name: 0008 升级库：逐跳 0005→0006→0007→0008

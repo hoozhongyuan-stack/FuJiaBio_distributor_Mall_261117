@@ -6,8 +6,10 @@
 //!   `ux_note_version_active` 保证同一送货单任一时刻仅一版 `active`；
 //! - 打印次数与最后出纸时间从 `print_jobs`（只读）派生，不在版本表冗余存。
 //!
-//! `shop_settings` / `warehouses` 是门店与仓库主数据的**只读**投影，
-//! 用于生成快照里的店名/电话/仓名（打印必须能在断网后按快照重现）。
+//! `shop_settings` / `warehouses` 主数据投影用于生成快照里的店名/电话/仓名
+//! （打印必须能在断网后按快照重现，故已打印版本只认快照）；
+//! `shop_settings` 全店单行打印设置的读取与保存走本仓库的 print-settings 端口（M3-13），
+//! 保存只影响下一次打印，不回溯修改已打印版本。
 //! 本层不取号（C23）、不开事务。
 
 use b2b_core::ports::BoxFuture;
@@ -18,7 +20,7 @@ use sqlx::types::Json;
 
 use b2b_modules::{
     DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryNoteVersionRecord,
-    NewDeliveryNote, PrintContext,
+    NewDeliveryNote, PrintContext, PrintSettingsRecord,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -224,6 +226,73 @@ impl DeliveryNoteRepository for PgDeliveryNotes {
         })
     }
 
+    fn find_print_settings<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            load_print_settings(tx).await
+        })
+    }
+
+    fn update_print_settings<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        shop_name: &'a str,
+        shop_phone: &'a str,
+        lines_per_page: i32,
+        margin_mm: i32,
+        footer_note: &'a str,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "UPDATE shop_settings
+                    SET shop_name = $1, service_phone = $2, print_lines_per_page = $3,
+                        print_margin_mm = $4, print_footer_note = $5
+                  WHERE id = 1",
+            )
+            .bind(shop_name)
+            .bind(shop_phone)
+            .bind(lines_per_page)
+            .bind(margin_mm)
+            .bind(footer_note)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            load_print_settings(tx).await
+        })
+    }
+
+    fn has_failed_print_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS (
+                  SELECT 1
+                    FROM print_jobs pj
+                    JOIN delivery_note_versions v ON v.id = pj.note_version_id
+                    JOIN delivery_notes n ON n.id = v.note_id
+                    JOIN orders o ON o.id = n.order_id
+                   WHERE o.order_no = $1
+                     AND v.status = 'active'
+                     AND pj.status = 'failed')
+                "#,
+            )
+            .bind(order_no)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
+
     fn load_print_context<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -257,6 +326,28 @@ impl DeliveryNoteRepository for PgDeliveryNotes {
             })
         })
     }
+}
+
+async fn load_print_settings(
+    conn: &mut sqlx::PgConnection,
+) -> Result<PrintSettingsRecord, AppError> {
+    let row = sqlx::query(
+        "SELECT shop_name, service_phone, print_lines_per_page, print_margin_mm,
+                print_footer_note
+           FROM shop_settings WHERE id = 1",
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(PrintSettingsRecord {
+        shop_name: row.try_get("shop_name").map_err(map_sqlx_error)?,
+        shop_phone: row.try_get("service_phone").map_err(map_sqlx_error)?,
+        lines_per_page: row
+            .try_get("print_lines_per_page")
+            .map_err(map_sqlx_error)?,
+        margin_mm: row.try_get("print_margin_mm").map_err(map_sqlx_error)?,
+        footer_note: row.try_get("print_footer_note").map_err(map_sqlx_error)?,
+    })
 }
 
 /// 写入一版（建单与升版共用，状态一律 `active`）。

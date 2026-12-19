@@ -155,6 +155,16 @@ pub struct PrintContext {
     pub lines_per_page: i32,
 }
 
+/// 打印设置（M3-13 / 契约 `PrintSettings`）：全店单行配置（`shop_settings.id = 1`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintSettingsRecord {
+    pub shop_name: String,
+    pub shop_phone: String,
+    pub lines_per_page: i32,
+    pub margin_mm: i32,
+    pub footer_note: String,
+}
+
 /// 建单入参（首个版本的快照由用例层按订单事实组装）。
 #[derive(Debug, Clone)]
 pub struct NewDeliveryNote {
@@ -269,6 +279,31 @@ pub trait DeliveryNoteRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         warehouse_id: WarehouseId,
     ) -> BoxFuture<'a, Result<PrintContext, AppError>>;
+
+    /// 只读：打印设置（全店单行 `shop_settings`）。
+    fn find_print_settings<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>>;
+
+    /// 保存打印设置（下一次打印生效，不影响已打印版本）。
+    #[allow(clippy::too_many_arguments)]
+    fn update_print_settings<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        shop_name: &'a str,
+        shop_phone: &'a str,
+        lines_per_page: i32,
+        margin_mm: i32,
+        footer_note: &'a str,
+    ) -> BoxFuture<'a, Result<PrintSettingsRecord, AppError>>;
+
+    /// 该订单当前 active 版本是否存在失败打印任务（详情打印轴 `failed` 判定）。
+    fn has_failed_print_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 订单取消/关闭时整体作废送货单：`active` 单头 → `void`，当前有效版本置
     /// `void` 并写原因。返回被作废的送货单号（本就没有有效送货单时返回 `None`）。
@@ -394,6 +429,46 @@ impl DocumentFacade {
         warehouse_id: WarehouseId,
     ) -> Result<PrintContext, AppError> {
         self.notes.load_print_context(tx, warehouse_id).await
+    }
+
+    /// 打印设置（全店单行）。
+    pub async fn find_print_settings(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<PrintSettingsRecord, AppError> {
+        self.notes.find_print_settings(tx).await
+    }
+
+    /// 保存打印设置。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_print_settings(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        shop_name: &str,
+        shop_phone: &str,
+        lines_per_page: i32,
+        margin_mm: i32,
+        footer_note: &str,
+    ) -> Result<PrintSettingsRecord, AppError> {
+        self.notes
+            .update_print_settings(
+                tx,
+                shop_name,
+                shop_phone,
+                lines_per_page,
+                margin_mm,
+                footer_note,
+            )
+            .await
+    }
+
+    /// 该订单当前 active 版本是否存在失败打印任务。
+    pub async fn has_failed_print_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<bool, AppError> {
+        self.notes.has_failed_print_job(tx, order_no).await
     }
 
     /// 建单或取当前有效版本：已有 `active` 版直接返回（幂等），不重复建单也不升版次。

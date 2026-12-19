@@ -18,12 +18,27 @@ interface NavItem {
 /** 导航按 `GET /auth/me` 的 permissions 渲染；未授权页面直接 403，不做「隐藏但可直达」。 */
 const allNav: NavItem[] = [
   { path: '/orders', label: '订单管理', permission: 'order.view' },
+  { path: '/orders?tab=to_print', label: '待打印队列', permission: 'order.view' },
+  { path: '/print/workbench', label: '打印工作台', permission: 'print.execute' },
+  { path: '/print/settings', label: '打印设置', permission: 'print.execute' },
+  { path: '/delivery/tasks', label: '配送任务', permission: 'delivery.manage' },
+  { path: '/delivery/couriers', label: '配送员档案', permission: 'delivery.manage' },
+  { path: '/finance/cash-collections', label: '代收交款', permission: 'collection.confirm' },
+  { path: '/finance/paper-receipts', label: '纸质回单', permission: 'receipt.confirm' },
+  { path: '/products/recovery', label: '回收商品', permission: 'catalog.edit' },
   { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
+  { path: '/aftersales', label: '售后审核', permission: 'order.view' },
 ]
 
 const navItems = computed(() => allNav.filter((item) => hasPermission(item.permission)))
 
-const activePath = computed(() => (route.path.startsWith('/orders') ? '/orders' : route.path))
+const activePath = computed(() => {
+  if (route.path === '/orders') {
+    return route.query.tab === 'to_print' ? '/orders?tab=to_print' : '/orders'
+  }
+  if (route.path.startsWith('/delivery/tasks')) return '/delivery/tasks'
+  return route.path
+})
 
 async function onSignOut(): Promise<void> {
   try {

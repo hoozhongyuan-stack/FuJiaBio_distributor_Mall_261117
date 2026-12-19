@@ -115,6 +115,17 @@ pub struct OrderSummaryView {
     pub cod_overdue: bool,
     pub pay_deadline_at: Option<DateTime<Utc>>,
     pub placed_at: DateTime<Utc>,
+    /// 商品种数（订单行数）。
+    pub item_kind_count: i64,
+    /// 总件数（Σ 行数量，销售单位）。
+    pub total_qty: i64,
+    /// 打印轴只读状态（`pending`/`printed`/`failed`/`void`；无送货单为 `None`）。
+    pub print_status: Option<String>,
+    pub note_no: Option<String>,
+    pub version_no: Option<i32>,
+    /// 当前 active 版本已确认出纸次数（补打次数 = `print_count - 1`）。
+    pub print_count: i64,
+    pub last_printed_at: Option<DateTime<Utc>>,
 }
 
 /// 订单详情里的一行商品（契约 `Order.items[]`）。
@@ -304,6 +315,8 @@ pub struct AdminOrderFilter {
     pub warehouse_id: Option<WarehouseId>,
     pub payment_method: Option<String>,
     pub status: Option<String>,
+    /// 打印轴筛选（M3-13 待打印队列）：`pending`/`printed`/`failed`/`reprint`/`void`。
+    pub print_status: Option<String>,
     pub cod_overdue: bool,
     /// COD 超期阈值（业务日口径，同 [`OrderListFilter::cod_overdue_before`]）。
     pub cod_overdue_before: DateTime<Utc>,

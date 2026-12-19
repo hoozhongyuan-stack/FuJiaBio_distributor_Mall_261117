@@ -826,6 +826,200 @@ impl PrintWorkflow {
             }
         }
     }
+
+    /// 打印设置（`GET /admin/print-settings`）：全店只读，权限 `print.execute`。
+    pub async fn get_settings(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_print_permission(session)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let settings = self.documents.find_print_settings(&mut *tx).await?;
+            Ok(print_settings_json(&settings))
+        }
+        .await;
+        finish_value(tx, result).await
+    }
+
+    /// 保存打印设置（`PUT /admin/print-settings`）：下一次打印生效，不影响已打印版本。
+    pub async fn update_settings(
+        &self,
+        session: Option<&SessionView>,
+        request: &UpdatePrintSettingsRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_print_permission(session)?;
+        validate_settings(request)?;
+        let shop_name = request.shop_name.trim();
+        let shop_phone = request.shop_phone.trim();
+        let footer_note = request.footer_note.trim();
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let current = self.documents.find_print_settings(&mut *tx).await?;
+            // 连续保存同值：不改库、不写 `print.settings.updated` 审计（无变化不写）。
+            if current.shop_name.as_str() == shop_name
+                && current.shop_phone.as_str() == shop_phone
+                && current.lines_per_page == request.lines_per_page
+                && current.margin_mm == request.margin_mm
+                && current.footer_note.as_str() == footer_note
+            {
+                return Ok(print_settings_json(&current));
+            }
+            let settings = self
+                .documents
+                .update_print_settings(
+                    &mut *tx,
+                    shop_name,
+                    shop_phone,
+                    request.lines_per_page,
+                    request.margin_mm,
+                    footer_note,
+                )
+                .await?;
+            let mut audit = AuditEntry::ok("print.settings.updated", "print_settings", Some(1));
+            audit.actor_user_id = Some(session.session.user_id);
+            audit.actor_identity = Some(format!(
+                "{}:{}",
+                session.session.identity_kind.as_str(),
+                session.session.identity_code
+            ));
+            audit.after_data = Some(print_settings_json(&settings));
+            audit.result = AuditResult::Ok;
+            audit.request_id = request.request_id.clone();
+            self.platform.append_audit(&mut *tx, &audit).await?;
+            Ok(print_settings_json(&settings))
+        }
+        .await;
+        finish_value(tx, result).await
+    }
+
+    /// 版式校准样张（`POST /admin/print-settings/test`）：不落任何单据，不推进订单。
+    pub async fn test_print(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_print_permission(session)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let settings = self.documents.find_print_settings(&mut *tx).await?;
+            Ok(sample_print_view(&settings, self.clock.now()))
+        }
+        .await;
+        finish_value(tx, result).await
+    }
+}
+
+/// 保存打印设置请求（`PUT /admin/print-settings`）。
+#[derive(Debug, Clone)]
+pub struct UpdatePrintSettingsRequest {
+    pub shop_name: String,
+    pub shop_phone: String,
+    pub lines_per_page: i32,
+    pub margin_mm: i32,
+    pub footer_note: String,
+    pub request_id: Option<String>,
+}
+
+async fn finish_value<T>(
+    tx: Box<dyn b2b_core::TransactionHandle>,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "打印设置用例失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+fn print_settings_json(settings: &b2b_modules::PrintSettingsRecord) -> Value {
+    json!({
+        "shop_name": settings.shop_name,
+        "shop_phone": settings.shop_phone,
+        "lines_per_page": settings.lines_per_page,
+        "margin_mm": settings.margin_mm,
+        "footer_note": settings.footer_note,
+        "paper_size": "A4",
+    })
+}
+
+fn validate_settings(request: &UpdatePrintSettingsRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.shop_name.trim().is_empty() {
+        errors.push(FieldError::new("shop_name", "抬头名称不能为空"));
+    }
+    if request.shop_phone.trim().is_empty() {
+        errors.push(FieldError::new("shop_phone", "联系电话不能为空"));
+    }
+    if !(1..=40).contains(&request.lines_per_page) {
+        errors.push(FieldError::new(
+            "lines_per_page",
+            "单页明细行数必须在 1 到 40 之间",
+        ));
+    }
+    if !(0..=30).contains(&request.margin_mm) {
+        errors.push(FieldError::new(
+            "margin_mm",
+            "页边距必须在 0 到 30 毫米之间",
+        ));
+    }
+    if request.footer_note.chars().count() > 200 {
+        errors.push(FieldError::new("footer_note", "页脚说明不得超过 200 字"));
+    }
+    finish_validation(errors)
+}
+
+fn sample_print_view(
+    settings: &b2b_modules::PrintSettingsRecord,
+    now: chrono::DateTime<Utc>,
+) -> Value {
+    let lines = (1..=3)
+        .map(|index| {
+            json!({
+                "product_name": format!("版式校准样张商品 {index}"),
+                "spec_text": "500ml×12",
+                "packing_text": "12瓶/箱",
+                "unit_name": "箱",
+                "qty": 1,
+                "unit_price_cent": 4800,
+                "line_amount_cent": 4800,
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "note_no": "SH-TEST",
+        "order_no": "",
+        "outbound_no": Value::Null,
+        "version_no": 0,
+        "copies": [
+            {"copy_kind": "finance", "label": "财务联"},
+            {"copy_kind": "returned", "label": "回单联"},
+            {"copy_kind": "customer", "label": "客户联"},
+        ],
+        "page_no": 1,
+        "page_total": 1,
+        "lines_per_page": settings.lines_per_page,
+        "printed": false,
+        "shop_name": settings.shop_name,
+        "shop_phone": settings.shop_phone,
+        "warehouse_name": "版式校准样张",
+        "customer_company": "版式校准（不绑定订单）",
+        "receiver": "—",
+        "receiver_phone": "—",
+        "receiver_address": "—",
+        "printed_at": now,
+        "lines": lines,
+        "goods_amount_cent": 14400,
+        "discount_cent": 0,
+        "payable_cent": 14400,
+        "paid_cent": 0,
+        "receivable_cent": 14400,
+        "payment_method": "cod",
+        "continuation_note": "续页，不单独收款",
+    })
 }
 
 /// 统一的提交/回滚收尾。

@@ -18,6 +18,12 @@ export interface Paged<T> {
   page: PageMeta
 }
 
+/** 分页响应（M3 后台列表统一用 `meta`）。 */
+export interface MetaPaged<T> {
+  items: T[]
+  meta: PageMeta
+}
+
 /** `GET /auth/staff/login` 响应。 */
 export interface StaffLoginResponse {
   token: string
@@ -72,6 +78,14 @@ export interface OrderSummary {
   cod_overdue: boolean
   pay_deadline_at: string | null
   placed_at: string
+  /** M3-13：待打印队列列。 */
+  item_kind_count?: number
+  total_qty?: number
+  print_status?: PrintStatus | null
+  note_no?: string | null
+  version_no?: number | null
+  print_count?: number
+  last_printed_at?: string | null
   allowed_actions?: string[]
 }
 
@@ -132,8 +146,282 @@ export interface OrderDetail {
   expected_slot: string | null
   pay_deadline_at: string | null
   timeline: OrderTimelineEntry[]
+  /** M3-13：履约只读派生段（缺口 #15）。 */
+  delivery?: OrderDelivery | null
+  documents?: OrderDocuments
+  after_sale_deadline_at?: string | null
   allowed_actions?: string[]
   version: number
+}
+
+/** 订单详情履约只读段。 */
+export interface OrderDelivery {
+  task_no: string
+  task_status: string
+  courier_name: string | null
+  courier_phone: string | null
+  signed_at: string | null
+  /** 后端按 `pending_delivery && started_at IS NULL` 派生，前端不按状态推断。 */
+  can_force_transfer: boolean
+}
+
+/** 订单详情三轴只读摘要。 */
+export interface OrderDocuments {
+  note_no: string | null
+  version_no: number | null
+  print_status: PrintStatus | null
+  receipt_status: ReceiptStatus | null
+  collection_status: CollectionStatus | null
+}
+
+export type PrintStatus = 'pending' | 'printed' | 'failed' | 'void'
+export type ReceiptStatus = 'pending' | 'partial' | 'received' | 'missing'
+export type CollectionStatus = 'pending' | 'partial' | 'cleared'
+export type TaskStatus =
+  | 'pending_assign'
+  | 'pending_grab'
+  | 'pending_delivery'
+  | 'delivering'
+  | 'completed'
+  | 'cancelled'
+
+/** 打印设置（`GET/PUT /admin/print-settings`）。 */
+export interface PrintSettings {
+  shop_name: string
+  shop_phone: string
+  lines_per_page: number
+  margin_mm: number
+  footer_note: string
+  paper_size: 'A4'
+}
+
+/** 打印视图的一行。 */
+export interface PrintViewLine {
+  product_name: string
+  spec_text: string
+  packing_text: string
+  unit_name: string
+  qty: number
+  unit_price_cent: number
+  line_amount_cent: number
+}
+
+/** 三联打印视图（契约 `PrintView`）。 */
+export interface PrintView {
+  note_no: string
+  order_no: string
+  outbound_no: string | null
+  version_no: number
+  copies: { copy_kind: 'finance' | 'returned' | 'customer'; label: string }[]
+  page_no: number
+  page_total: number
+  lines_per_page: number
+  printed: boolean
+  shop_name: string
+  shop_phone: string
+  warehouse_name: string
+  customer_company: string
+  receiver: string
+  receiver_phone: string
+  receiver_address: string
+  printed_at: string
+  lines: PrintViewLine[]
+  goods_amount_cent?: number
+  discount_cent?: number
+  payable_cent?: number
+  paid_cent?: number
+  receivable_cent?: number
+  payment_method: 'online' | 'cod'
+  continuation_note: string | null
+}
+
+/** 打印任务（契约 `PrintJob`）。 */
+export interface PrintJob {
+  job_id: number
+  note_no: string
+  order_no: string
+  note_version_id: number
+  status: 'pending' | 'printed' | 'failed' | 'void'
+  pages: number
+  attempt_no: number
+  is_reprint: boolean
+  reprint_reason: string | null
+  created_at: string
+  printed_at: string | null
+}
+
+/** 批量打印逐单结果（契约 `PrintJobBatchResult`）。 */
+export interface PrintJobBatchResult {
+  results: {
+    order_no: string
+    note_no: string | null
+    job_id: number | null
+    skipped: boolean
+    error: string | null
+  }[]
+}
+
+/** 配送任务（契约 `DeliveryTask`）。 */
+export interface DeliveryTask {
+  task_no: string
+  order_no: string
+  status: TaskStatus
+  warehouse_name: string
+  customer_company: string
+  receiver: string
+  receiver_phone: string
+  receiver_address: string
+  delivery_area: string | null
+  expected_slot: string | null
+  box_count: number
+  estimated_weight_kg: number | null
+  distance_km: number | null
+  eta_minutes: number | null
+  receivable_cent: number
+  estimated_delivery_fee_cent?: number
+  courier_id: number | null
+  courier_name: string | null
+  courier_phone: string | null
+  abnormal_reason: string | null
+  version: number
+  /** M3-13：后台列表/详情返回的动作集（前端只渲染，不本地推断）。 */
+  allowed_actions?: string[]
+  /** 后台强制转单是否可用（仅待配送且未开始配送）。 */
+  can_force_transfer?: boolean
+}
+
+/** 转单申请（契约 `TransferRequest` + 交接历史时间）。 */
+export interface TransferRequest {
+  request_id: number
+  task_no: string
+  from_courier_id: number
+  to_courier_id: number
+  initiated_by?: 'courier' | 'staff'
+  status: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired'
+  reason: string
+  created_at?: string
+  decided_at?: string | null
+}
+
+/** 签收明细（任务详情）。 */
+export interface TaskSignDetail {
+  signer_name: string
+  courier_id: number
+  pay_channel: 'cash' | 'wechat' | 'bank' | null
+  actual_collected_cent: number
+  proof_file_id: number | null
+  signed_at: string
+  items: { order_item_id: number; qty_received: number }[]
+  recovery_items: {
+    recovery_product_id: number
+    product_name: string
+    unit_price_cent: number
+    qty: number
+    amount_cent: number
+  }[]
+}
+
+/** 任务详情三轴只读角标。 */
+export interface TaskDocuments {
+  note_no: string | null
+  version_no: number | null
+  print_status: PrintStatus | null
+  print_count: number
+  reprint_count: number
+  receipt_status: ReceiptStatus | null
+  receipt_expected_pages: number | null
+  receipt_finance_received_pages: number | null
+  receipt_returned_received_pages: number | null
+  receipt_missing: { copy_kind: 'finance' | 'returned' | 'customer'; page_no: number }[] | null
+  collection_status: CollectionStatus | null
+  collection_receivable_cent: number | null
+  collection_confirmed_cent: number | null
+  collection_outstanding_cent: number | null
+}
+
+/** 后台任务详情（契约 `DeliveryTaskDetail`）。 */
+export interface DeliveryTaskDetail extends DeliveryTask {
+  grab_published_at?: string | null
+  started_at?: string | null
+  signed_at?: string | null
+  recovery_cent?: number
+  collected_cent?: number
+  delivery_fee_cent?: number
+  allowed_actions: string[]
+  transfers: TransferRequest[]
+  sign: TaskSignDetail | null
+  documents: TaskDocuments
+}
+
+/** 配送员档案（契约 `Courier`）。 */
+export interface Courier {
+  courier_id: number
+  name: string
+  phone: string
+  identity_id: number | null
+  status: 'active' | 'disabled'
+  identity_status: 'active' | 'disabled'
+  active_task_count: number
+}
+
+/** 回收商品（契约 `RecoveryProduct`）。 */
+export interface RecoveryProduct {
+  recovery_product_id: number
+  name: string
+  unit_name: string
+  unit_price_cent: number
+  status: 'on' | 'off'
+}
+
+/** 代收交款行（契约 `CashCollectionSummary`）。 */
+export interface CashCollectionSummary {
+  task_no: string
+  order_no: string
+  courier_name: string | null
+  signed_at: string | null
+  receivable_cent: number
+  confirmed_cent: number
+  outstanding_cent: number
+  status: CollectionStatus
+}
+
+/** 代收交款列表响应。 */
+export interface CashCollectionListResponse extends MetaPaged<CashCollectionSummary> {
+  outstanding_total_cent: number
+}
+
+/** 纸质回单聚合行（契约 `PaperReceiptSummary`）。 */
+export interface PaperReceiptSummary {
+  note_no: string
+  order_no: string
+  courier_name: string | null
+  signed_at: string | null
+  expected_pages: number
+  finance_received_pages: number
+  returned_received_pages: number
+  missing: { copy_kind: 'finance' | 'returned' | 'customer'; page_no: number }[]
+  receivable_cent: number
+  confirmed_cent: number
+  diff_cent: number
+  status: ReceiptStatus
+}
+
+/** 回单逐页行（契约 `PaperReceiptPage`）。 */
+export interface PaperReceiptPage {
+  receipt_id: number
+  note_version_id: number | null
+  copy_kind: 'finance' | 'returned' | 'customer'
+  page_no: number
+  status: 'pending' | 'received' | 'missing'
+  received_at: string | null
+  archived_location: string | null
+  remark: string | null
+}
+
+/** 回单明细响应。 */
+export interface PaperReceiptDetail {
+  summary: PaperReceiptSummary
+  pages: PaperReceiptPage[]
 }
 
 /** 券配置（后台营销）。 */
@@ -177,7 +465,49 @@ export interface AdminOrderQuery {
   warehouse_id?: number
   payment_method?: string
   status?: string
+  /** M3-13：打印轴筛选（pending/printed/failed/reprint/void）。 */
+  print_status?: string
   cod_overdue?: boolean
+  page?: number
+  page_size?: number
+}
+
+/** 后台任务列表查询（`GET /admin/delivery-tasks`）。 */
+export interface AdminTaskQuery {
+  status?: string
+  courier_id?: number
+  warehouse_id?: number
+  delivery_area_id?: number
+  cod_only?: boolean
+  abnormal_only?: boolean
+  page?: number
+  page_size?: number
+}
+
+/** 后台打印任务查询（`GET /admin/print-jobs`）。 */
+export interface AdminPrintJobQuery {
+  status?: string
+  warehouse_id?: number
+  is_reprint?: boolean
+  page?: number
+  page_size?: number
+}
+
+/** 代收交款查询（`GET /admin/cash-collections`）。 */
+export interface CashCollectionQuery {
+  courier_id?: number
+  status?: string
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+/** 回单聚合查询（`GET /admin/paper-receipts`）。 */
+export interface PaperReceiptQuery {
+  status?: string
+  courier_id?: number
+  note_no?: string
   page?: number
   page_size?: number
 }

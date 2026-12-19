@@ -73,6 +73,22 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
         })
     }
 
+    fn find_task_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!("{TASK_SELECT} WHERE o.order_no = $1 LIMIT 1"))
+                .bind(order_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            row.map(|row| task_record(&row)).transpose()
+        })
+    }
+
     fn lock_task<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -538,7 +554,7 @@ SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse
        t.delivery_fee_cent, t.recovery_cent,
        t.collected_cent,
        t.courier_id, cr.name AS courier_name, cr.phone AS courier_phone,
-       t.abnormal_reason, t.version, t.grab_published_at, t.started_at
+       t.abnormal_reason, t.version, t.grab_published_at, t.started_at, t.signed_at
   FROM delivery_tasks t
   JOIN orders o ON o.id = t.order_id
   JOIN warehouses w ON w.id = t.warehouse_id
@@ -603,5 +619,6 @@ fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppErr
         version: row.try_get("version").map_err(map_sqlx_error)?,
         grab_published_at: row.try_get("grab_published_at").map_err(map_sqlx_error)?,
         started_at: row.try_get("started_at").map_err(map_sqlx_error)?,
+        signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
     })
 }

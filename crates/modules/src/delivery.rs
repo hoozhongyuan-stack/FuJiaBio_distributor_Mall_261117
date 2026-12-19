@@ -122,6 +122,8 @@ pub struct DeliveryTaskRecord {
     pub grab_published_at: Option<DateTime<Utc>>,
     /// 开始配送时间（M3-06 强制转单要求 `started_at IS NULL`）。
     pub started_at: Option<DateTime<Utc>>,
+    /// 签收时间（M3-13 订单详情 `delivery.signed_at` / 售后截止日来源）。
+    pub signed_at: Option<DateTime<Utc>>,
 }
 
 /// 转单申请（契约 `TransferRequest` + 交接历史所需的内部时间与操作方）。
@@ -182,6 +184,13 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>>;
+
+    /// 按订单号取任务视图（只读，不加锁；一单一任务）；不存在返回 `None`。
+    fn find_task_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<DeliveryTaskRecord>, AppError>>;
 
     /// 锁定任务行（`FOR UPDATE`），必须在订单行锁之后调用。
@@ -512,6 +521,13 @@ pub trait TransferRequestRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         task_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>>;
+
+    /// 同任务的全部转单申请（只读，按创建时间升序；交接历史用）。
+    fn list_for_task<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<TransferRequestRecord>, AppError>>;
 
     /// 按 id 只读申请；不存在返回 `None`。
     fn find_request<'a>(
@@ -903,6 +919,15 @@ impl DeliveryFacade {
         self.tasks.find_task(tx, task_no).await
     }
 
+    /// 按订单号只读任务视图（订单详情履约段用）。
+    pub async fn find_task_by_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<Option<DeliveryTaskRecord>, AppError> {
+        self.tasks.find_task_by_order(tx, order_no).await
+    }
+
     /// 锁定任务行（调用方必须已持订单锁）。
     pub async fn lock_task(
         &self,
@@ -1045,6 +1070,15 @@ impl DeliveryFacade {
         task_no: &str,
     ) -> Result<Option<TransferRequestRecord>, AppError> {
         self.transfers.find_pending_for_task(tx, task_no).await
+    }
+
+    /// 同任务的全部转单申请（只读，按创建时间升序）。
+    pub async fn list_transfers_for_task(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_no: &str,
+    ) -> Result<Vec<TransferRequestRecord>, AppError> {
+        self.transfers.list_for_task(tx, task_no).await
     }
 
     /// 按 id 只读转单申请。

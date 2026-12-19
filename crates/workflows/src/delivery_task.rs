@@ -24,8 +24,8 @@ use b2b_core::{AppError, Clock, FieldError, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
-    IdempotencyOutcome, IdentityKind, NewOutboxEvent, PlatformFacade, SessionView, TradeFacade,
-    task_allowed_actions_for, weight_as_f64,
+    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, NewOutboxEvent,
+    PlatformFacade, SessionView, SignFacade, TradeFacade, task_allowed_actions_for, weight_as_f64,
 };
 use chrono::{Months, Utc};
 use serde_json::{Value, json};
@@ -106,16 +106,23 @@ pub struct DeliveryTaskWorkflow {
     platform: Arc<PlatformFacade>,
     trade: Arc<TradeFacade>,
     delivery: Arc<DeliveryFacade>,
+    documents: Arc<DocumentFacade>,
+    signs: Arc<SignFacade>,
+    finance: Arc<FinanceLiteFacade>,
 }
 
 impl DeliveryTaskWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
         platform: Arc<PlatformFacade>,
         trade: Arc<TradeFacade>,
         delivery: Arc<DeliveryFacade>,
+        documents: Arc<DocumentFacade>,
+        signs: Arc<SignFacade>,
+        finance: Arc<FinanceLiteFacade>,
     ) -> Self {
         Self {
             uow,
@@ -123,6 +130,9 @@ impl DeliveryTaskWorkflow {
             platform,
             trade,
             delivery,
+            documents,
+            signs,
+            finance,
         }
     }
 
@@ -843,10 +853,146 @@ impl DeliveryTaskWorkflow {
         let mut tx = self.uow.begin().await?;
         let result = async {
             let (tasks, total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
+            let items = tasks
+                .iter()
+                .map(|task| {
+                    let mut item = task_json(task, include_fee);
+                    item["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
+                    item["can_force_transfer"] =
+                        json!(task.status == "pending_delivery" && task.started_at.is_none());
+                    item
+                })
+                .collect::<Vec<_>>();
             Ok(json!({
-                "items": tasks.iter().map(|task| task_json(task, include_fee)).collect::<Vec<_>>(),
+                "items": items,
                 "meta": {"page": page, "page_size": page_size, "total": total},
             }))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台任务详情（`GET /admin/delivery-tasks/{task_no}`）：概要 + 交接历史 + 签收 +
+    /// 打印/回单/代收三轴只读角标（只展示，不改订单主状态）。
+    pub async fn admin_detail(
+        &self,
+        session: Option<&SessionView>,
+        task_no: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        let now = self.clock.now();
+        let include_fee = session.group.cost_visible();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let task = self
+                .delivery
+                .find_task(&mut *tx, task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let order = self
+                .trade
+                .find_order_detail(&mut *tx, &task.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            ensure_staff_scope(
+                session,
+                "delivery.manage",
+                order.warehouse_id.get(),
+                order.customer_salesperson_id,
+                order.placed_at,
+                now,
+            )?;
+
+            let transfers = self
+                .delivery
+                .list_transfers_for_task(&mut *tx, task_no)
+                .await?;
+            let sign = self.signs.find_sign_by_task(&mut *tx, task.task_id).await?;
+            let note = self
+                .documents
+                .find_note_by_order(&mut *tx, &task.order_no)
+                .await?;
+            let (note_no, version_no, print_status, print_count) = match &note {
+                None => (None, None, None, 0),
+                Some(note) => match note.active_version() {
+                    Some(version) => {
+                        let status = if version.print_count > 0 {
+                            "printed"
+                        } else if self
+                            .documents
+                            .has_failed_print_job(&mut *tx, &task.order_no)
+                            .await?
+                        {
+                            "failed"
+                        } else {
+                            "pending"
+                        };
+                        (
+                            Some(note.note_no.clone()),
+                            Some(version.version_no),
+                            Some(status),
+                            version.print_count,
+                        )
+                    }
+                    None => (Some(note.note_no.clone()), None, Some("void"), 0),
+                },
+            };
+            let receipt = match note_no.as_deref() {
+                Some(note_no) => self.finance.find_receipt_summary(&mut *tx, note_no).await?,
+                None => None,
+            };
+            let collection = self
+                .finance
+                .find_collection_by_task_no(&mut *tx, task_no)
+                .await?;
+
+            let mut body = task_json(&task, include_fee);
+            if include_fee {
+                body["delivery_fee_cent"] = json!(task.delivery_fee_cent);
+            }
+            body["recovery_cent"] = json!(task.recovery_cent);
+            body["collected_cent"] = json!(task.collected_cent);
+            body["grab_published_at"] = json!(task.grab_published_at);
+            body["started_at"] = json!(task.started_at);
+            body["signed_at"] = json!(task.signed_at);
+            body["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
+            body["can_force_transfer"] =
+                json!(task.status == "pending_delivery" && task.started_at.is_none());
+            body["transfers"] =
+                Value::Array(transfers.iter().map(transfer_json).collect::<Vec<_>>());
+            body["sign"] = match &sign {
+                Some(record) => sign_json(record),
+                None => Value::Null,
+            };
+            body["documents"] = json!({
+                "note_no": note_no,
+                "version_no": version_no,
+                "print_status": print_status,
+                "print_count": print_count,
+                "reprint_count": print_count.saturating_sub(1),
+                "receipt_status": receipt.as_ref().map(|item| item.status.clone()),
+                "receipt_expected_pages": receipt.as_ref().map(|item| item.expected_pages),
+                "receipt_finance_received_pages": receipt
+                    .as_ref()
+                    .map(|item| item.finance_received_pages),
+                "receipt_returned_received_pages": receipt
+                    .as_ref()
+                    .map(|item| item.returned_received_pages),
+                "receipt_missing": receipt.as_ref().map(|item| item
+                    .missing
+                    .iter()
+                    .map(|page| json!({"copy_kind": page.copy_kind, "page_no": page.page_no}))
+                    .collect::<Vec<_>>()),
+                "collection_status": collection.as_ref().map(|item| item.status.clone()),
+                "collection_receivable_cent": collection.as_ref().map(|item| item.receivable_cent),
+                "collection_confirmed_cent": collection.as_ref().map(|item| item.confirmed_cent),
+                "collection_outstanding_cent": collection
+                    .as_ref()
+                    .map(b2b_modules::CashCollectionRecord::outstanding_cent),
+            });
+            Ok(body)
         }
         .await;
         finish(tx, result).await
@@ -1069,6 +1215,44 @@ pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool) -> Value {
         value["estimated_delivery_fee_cent"] = json!(task.estimated_delivery_fee_cent);
     }
     value
+}
+
+/// 交接历史的一条转单申请（契约 `DeliveryTaskDetail.transfers[]`）。
+fn transfer_json(item: &b2b_modules::TransferRequestRecord) -> Value {
+    json!({
+        "request_id": item.request_id,
+        "task_no": item.task_no,
+        "from_courier_id": item.from_courier_id,
+        "to_courier_id": item.to_courier_id,
+        "initiated_by": item.initiated_by,
+        "status": item.status,
+        "reason": item.reason,
+        "created_at": item.created_at,
+        "decided_at": item.decided_at,
+    })
+}
+
+/// 签收明细（任务详情「查看签收明细」只读展示）。
+fn sign_json(record: &b2b_modules::SignRecord) -> Value {
+    json!({
+        "signer_name": record.signer_name,
+        "courier_id": record.courier_id,
+        "pay_channel": record.pay_channel,
+        "actual_collected_cent": record.actual_collected_cent,
+        "proof_file_id": record.proof_file_id,
+        "signed_at": record.signed_at,
+        "items": record.items.iter().map(|item| json!({
+            "order_item_id": item.order_item_id,
+            "qty_received": item.qty_received,
+        })).collect::<Vec<_>>(),
+        "recovery_items": record.recovery_items.iter().map(|item| json!({
+            "recovery_product_id": item.recovery_product_id,
+            "product_name": item.product_name,
+            "unit_price_cent": item.unit_price_cent,
+            "qty": item.qty,
+            "amount_cent": item.amount_cent,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn task_conflict(status: &str) -> AppError {

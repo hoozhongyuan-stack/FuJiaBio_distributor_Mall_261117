@@ -51,7 +51,8 @@ pub use delivery::{
 pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
     DeliveryNoteVersionRecord, DocumentFacade, NewDeliveryNote, NewPrintJob, PrintContext,
-    PrintJobFilter, PrintJobRecord, PrintJobRepository, next_version_no, page_total_for,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, next_version_no,
+    page_total_for,
 };
 pub use finance_lite::{
     CashCollectionFilter, CashCollectionList, CashCollectionRecord, CashCollectionRepository,

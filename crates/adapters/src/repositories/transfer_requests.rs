@@ -40,6 +40,24 @@ impl TransferRequestRepository for PgTransferRequests {
         })
     }
 
+    fn list_for_task<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<TransferRequestRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!(
+                "{TRANSFER_SELECT} WHERE t.task_no = $1 ORDER BY r.created_at ASC, r.id ASC"
+            ))
+            .bind(task_no)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(transfer_record).collect()
+        })
+    }
+
     fn find_request<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

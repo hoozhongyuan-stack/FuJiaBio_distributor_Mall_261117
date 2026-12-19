@@ -15,10 +15,11 @@ use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone, Transactio
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AdminOrderFilter, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
-    IdempotencyOutcome, IdentityKind, InventoryFacade, OrderDetailView, OrderListFilter,
-    OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView, TradeFacade,
+    FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade, OrderDetailView,
+    OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView,
+    SignFacade, TradeFacade,
 };
-use chrono::{Days, Months, Utc};
+use chrono::{Days, Duration, Months, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -47,6 +48,8 @@ pub struct AdminOrderListRequest {
     pub warehouse_id: Option<i64>,
     pub payment_method: Option<String>,
     pub status: Option<String>,
+    /// 打印轴筛选（M3-13 待打印队列）：`pending`/`printed`/`failed`/`reprint`/`void`。
+    pub print_status: Option<String>,
     pub cod_overdue: bool,
     pub page: i64,
     pub page_size: i64,
@@ -81,6 +84,8 @@ pub struct OrderWorkflow {
     customer: Arc<CustomerFacade>,
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
+    signs: Arc<SignFacade>,
+    finance: Arc<FinanceLiteFacade>,
 }
 
 impl OrderWorkflow {
@@ -98,6 +103,8 @@ impl OrderWorkflow {
         customer: Arc<CustomerFacade>,
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
+        signs: Arc<SignFacade>,
+        finance: Arc<FinanceLiteFacade>,
     ) -> Self {
         Self {
             uow,
@@ -111,6 +118,8 @@ impl OrderWorkflow {
             customer,
             documents,
             delivery,
+            signs,
+            finance,
         }
     }
 
@@ -158,6 +167,9 @@ impl OrderWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         let scope = scope_of(session)?;
+        if let Some(print_status) = request.print_status.as_deref() {
+            validate_print_status(print_status)?;
+        }
         let cod_overdue_before = cod_overdue_before(self.shop_tz, self.clock.now())?;
         let filter = AdminOrderFilter {
             order_no: request.order_no.clone(),
@@ -169,6 +181,7 @@ impl OrderWorkflow {
             warehouse_id: request.warehouse_id.map(b2b_core::WarehouseId::new),
             payment_method: request.payment_method.clone(),
             status: request.status.clone(),
+            print_status: request.print_status.clone(),
             cod_overdue: request.cod_overdue,
             cod_overdue_before,
             scope,
@@ -219,10 +232,100 @@ impl OrderWorkflow {
                     )?;
                 }
             }
-            Ok(order_detail_json(&detail))
+            let extra = self.load_detail_extra(&mut *tx, &detail.order_no).await?;
+            Ok(order_detail_json(&detail, &extra))
         }
         .await;
         finish(tx, result).await
+    }
+
+    /// 履约只读派生段（缺口 #15）：配送任务、打印/回单/代收三轴与售后截止日。
+    async fn load_detail_extra(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<OrderDetailExtra, AppError> {
+        let task = self.delivery.find_task_by_order(&mut *tx, order_no).await?;
+        let note = self
+            .documents
+            .find_note_by_order(&mut *tx, order_no)
+            .await?;
+        let sign = match &task {
+            Some(task) => self.signs.find_sign_by_task(&mut *tx, task.task_id).await?,
+            None => None,
+        };
+        let receipt = match &note {
+            Some(note) => {
+                self.finance
+                    .find_receipt_summary(&mut *tx, &note.note_no)
+                    .await?
+            }
+            None => None,
+        };
+        let collection = match &task {
+            Some(task) => {
+                self.finance
+                    .find_collection_by_task_no(&mut *tx, &task.task_no)
+                    .await?
+            }
+            None => None,
+        };
+        let signed_at = task
+            .as_ref()
+            .and_then(|task| task.signed_at)
+            .or_else(|| sign.as_ref().map(|record| record.signed_at));
+        let after_sale_deadline_at = match signed_at {
+            Some(at) => {
+                let days = self.customer.shop_after_sale_days(&mut *tx).await?;
+                Some(at + Duration::days(days))
+            }
+            None => None,
+        };
+        let (note_no, version_no, print_status) = match &note {
+            None => (None, None, None),
+            Some(note) => match note.active_version() {
+                Some(version) => {
+                    let status = if version.print_count > 0 {
+                        "printed"
+                    } else if self
+                        .documents
+                        .has_failed_print_job(&mut *tx, order_no)
+                        .await?
+                    {
+                        "failed"
+                    } else {
+                        "pending"
+                    };
+                    (
+                        Some(note.note_no.clone()),
+                        Some(version.version_no),
+                        Some(status),
+                    )
+                }
+                None => (Some(note.note_no.clone()), None, Some("void")),
+            },
+        };
+        Ok(OrderDetailExtra {
+            delivery: task.as_ref().map(|task| {
+                json!({
+                    "task_no": task.task_no,
+                    "task_status": task.status,
+                    "courier_name": task.courier_name,
+                    "courier_phone": task.courier_phone,
+                    "signed_at": signed_at,
+                    "can_force_transfer":
+                        task.status == "pending_delivery" && task.started_at.is_none(),
+                })
+            }),
+            documents: json!({
+                "note_no": note_no,
+                "version_no": version_no,
+                "print_status": print_status,
+                "receipt_status": receipt.as_ref().map(|item| item.status.clone()),
+                "collection_status": collection.as_ref().map(|item| item.status.clone()),
+            }),
+            after_sale_deadline_at,
+        })
     }
 
     /// 取消未支付订单（O5）：释放券与预留、条件更新状态、写流水与审计、回填幂等响应。
@@ -350,7 +453,8 @@ impl OrderWorkflow {
                 .find_order_detail(&mut *tx, &request.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = order_detail_json(&detail);
+            let extra = self.load_detail_extra(&mut *tx, &request.order_no).await?;
+            let response = order_detail_json(&detail, &extra);
 
             self.platform
                 .save_idempotent_response(
@@ -455,9 +559,33 @@ pub(crate) fn ensure_staff_scope(
     Ok(())
 }
 
+/// 订单详情的履约只读派生段（契约 `Order.delivery` / `documents` / `after_sale_deadline_at`）。
+#[derive(Debug, Clone)]
+pub struct OrderDetailExtra {
+    pub delivery: Option<Value>,
+    pub documents: Value,
+    pub after_sale_deadline_at: Option<chrono::DateTime<Utc>>,
+}
+
+impl Default for OrderDetailExtra {
+    fn default() -> Self {
+        Self {
+            delivery: None,
+            documents: json!({
+                "note_no": Value::Null,
+                "version_no": Value::Null,
+                "print_status": Value::Null,
+                "receipt_status": Value::Null,
+                "collection_status": Value::Null,
+            }),
+            after_sale_deadline_at: None,
+        }
+    }
+}
+
 /// 详情 JSON（契约 `Order`）；取消响应用同一份，避免两套格式。
 #[must_use]
-pub fn order_detail_json(detail: &OrderDetailView) -> Value {
+pub fn order_detail_json(detail: &OrderDetailView, extra: &OrderDetailExtra) -> Value {
     json!({
         "order_no": detail.order_no,
         "status": detail.status,
@@ -512,6 +640,9 @@ pub fn order_detail_json(detail: &OrderDetailView) -> Value {
             "operator": entry.operator,
             "result": entry.result,
         })).collect::<Vec<_>>(),
+        "delivery": extra.delivery,
+        "documents": extra.documents,
+        "after_sale_deadline_at": extra.after_sale_deadline_at,
         "allowed_actions": allowed_actions_for(&detail.status),
         "version": detail.version,
     })
@@ -547,8 +678,27 @@ fn summary_json(item: &OrderSummaryView) -> Value {
         "cod_overdue": item.cod_overdue,
         "pay_deadline_at": item.pay_deadline_at,
         "placed_at": item.placed_at,
+        "item_kind_count": item.item_kind_count,
+        "total_qty": item.total_qty,
+        "print_status": item.print_status,
+        "note_no": item.note_no,
+        "version_no": item.version_no,
+        "print_count": item.print_count,
+        "last_printed_at": item.last_printed_at,
         "allowed_actions": allowed_actions_for(&item.status),
     })
+}
+
+fn validate_print_status(print_status: &str) -> Result<(), AppError> {
+    const VALUES: [&str; 5] = ["pending", "printed", "failed", "reprint", "void"];
+    if VALUES.contains(&print_status) {
+        Ok(())
+    } else {
+        Err(AppError::Validation(vec![FieldError::new(
+            "print_status",
+            "未知的打印状态筛选值",
+        )]))
+    }
 }
 
 fn clamp_page_size(page_size: i64) -> i64 {
