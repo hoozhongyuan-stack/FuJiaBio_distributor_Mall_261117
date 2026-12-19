@@ -1467,6 +1467,13 @@ impl CustomerRepository for StubRepositories {
         })
     }
 
+    fn shop_after_sale_days<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::shop_after_sale_days")) })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

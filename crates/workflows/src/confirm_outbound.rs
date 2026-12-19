@@ -230,7 +230,9 @@ impl ConfirmOutboundWorkflow {
                         aggregate_id: created.outbound_id,
                         payload: json!({
                             "outbound_no": created.outbound_no,
+                            "order_id": order.order_id.get(),
                             "order_no": order.order_no,
+                            "customer_id": order.customer_id.get(),
                             "warehouse_id": created.warehouse_id.get(),
                             "total_cost": created.total_cost.to_string(),
                         }),

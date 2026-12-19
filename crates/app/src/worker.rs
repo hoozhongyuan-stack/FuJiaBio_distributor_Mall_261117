@@ -1,9 +1,11 @@
 //! 后台任务装配：outbox 消费者（M2 通知）与超时关单循环（M2-10）。
 //!
 //! 分两类处理器：
-//! - `document.issued` / `identity.disabled` / `permission.changed`：只记录（M0 骨架）；
-//! - `order.submitted` / `payment.succeeded` / `outbound.confirmed`：写站内通知与未触达留痕
-//!   （M2-11），失败只让事件重试，不回滚业务事务。
+//! - `document.issued` / `identity.disabled` / `permission.changed` / `delivery.assigned` /
+//!   `delivery.transfer_requested` / `delivery.transfer_decided`：只记录（M0 骨架 + M3-12 履约事件）；
+//! - `order.submitted` / `payment.succeeded` / `outbound.confirmed` / `delivery.started` /
+//!   `order.signed` / `delivery.signed`：写站内通知与未触达留痕（M2-11 / M3-12），
+//!   失败只让事件重试，不回滚业务事务。
 //!
 //! 关单循环与 outbox 独立：即使通知积压，超时订单也会被关闭并释放库存与券。
 
@@ -19,20 +21,43 @@ use tokio::task::JoinHandle;
 use crate::state::AppState;
 
 /// 只记录的事件类型（与各用例入队时使用的 `event_type` 一致）。
-pub const LOGGED_EVENTS: [&str; 3] = ["document.issued", "identity.disabled", "permission.changed"];
-
-/// 通知类事件类型（M2-11）。
-pub const NOTIFICATION_EVENTS: [&str; 3] =
-    ["order.submitted", "payment.succeeded", "outbound.confirmed"];
-
-/// 已接入的全部事件类型。
-pub const HANDLED_EVENTS: [&str; 6] = [
+///
+/// M3-12 起履约类事件也在此登记：`delivery.assigned`（派单/抢单/转单生效）、
+/// `delivery.transfer_requested` / `delivery.transfer_decided`（转单申请与决定）
+/// 只落 outbox 供后续触达消费，不写站内通知（节点 4/5/6 之外无通知节点）。
+pub const LOGGED_EVENTS: [&str; 6] = [
     "document.issued",
     "identity.disabled",
     "permission.changed",
+    "delivery.assigned",
+    "delivery.transfer_requested",
+    "delivery.transfer_decided",
+];
+
+/// 通知类事件类型（M2-11 首批 + M3-12 履约节点 4/5/6）。
+pub const NOTIFICATION_EVENTS: [&str; 6] = [
     "order.submitted",
     "payment.succeeded",
     "outbound.confirmed",
+    "delivery.started",
+    "order.signed",
+    "delivery.signed",
+];
+
+/// 已接入的全部事件类型。
+pub const HANDLED_EVENTS: [&str; 12] = [
+    "document.issued",
+    "identity.disabled",
+    "permission.changed",
+    "delivery.assigned",
+    "delivery.transfer_requested",
+    "delivery.transfer_decided",
+    "order.submitted",
+    "payment.succeeded",
+    "outbound.confirmed",
+    "delivery.started",
+    "order.signed",
+    "delivery.signed",
 ];
 
 #[derive(Debug)]
@@ -141,5 +166,31 @@ pub async fn run_close_orders_once(workflow: &CloseOrdersWorkflow) {
         Err(error) => {
             tracing::warn!(error = %error, "超时关单批次失败，下一轮重试");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handled_events_match_dispatcher_registrations_one_to_one() {
+        let state = AppState::without_database();
+        let dispatcher = dispatcher(&state);
+        let mut registered = dispatcher.event_types();
+        registered.sort_unstable();
+
+        let mut handled = HANDLED_EVENTS.to_vec();
+        handled.sort_unstable();
+
+        assert_eq!(
+            registered, handled,
+            "HANDLED_EVENTS 必须与 dispatcher 注册的 event_type 一一对应（漏注册/多登记都会让 CI 失败）"
+        );
+        assert_eq!(
+            registered.len(),
+            LOGGED_EVENTS.len() + NOTIFICATION_EVENTS.len(),
+            "LOGGED_EVENTS 与 NOTIFICATION_EVENTS 不得重复登记同一事件类型"
+        );
     }
 }

@@ -13,8 +13,14 @@ use b2b_core::{AppError, BoxFuture, CustomerId, OrderId, TransactionHandle, User
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-/// 通知节点（与 `notifications.node` 的 CHECK 一致）。
-pub const NODES: [&str; 3] = ["order_submitted", "payment_succeeded", "outbound_created"];
+/// 通知节点（与 `notifications.node` 的 CHECK 一致，0008 迁移起含履约节点 5/6）。
+pub const NODES: [&str; 5] = [
+    "order_submitted",
+    "payment_succeeded",
+    "outbound_created",
+    "delivery_started",
+    "order_signed",
+];
 
 /// 一条待写通知。
 #[derive(Debug, Clone)]
@@ -135,7 +141,13 @@ mod tests {
     fn node_literals_match_migration_check() {
         assert_eq!(
             NODES,
-            ["order_submitted", "payment_succeeded", "outbound_created"]
+            [
+                "order_submitted",
+                "payment_succeeded",
+                "outbound_created",
+                "delivery_started",
+                "order_signed",
+            ]
         );
     }
 }

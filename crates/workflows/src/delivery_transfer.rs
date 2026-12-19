@@ -23,7 +23,7 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, TransactionHandle};
 use b2b_modules::{
     AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskRecord, IdempotencyOutcome,
-    OrderSnapshot, PlatformFacade, SessionView, TradeFacade, TransferRequestRecord,
+    NewOutboxEvent, OrderSnapshot, PlatformFacade, SessionView, TradeFacade, TransferRequestRecord,
     task_allowed_actions_for, transfer_blocked_actions_for,
 };
 use chrono::Utc;
@@ -240,6 +240,26 @@ impl DeliveryTransferWorkflow {
                 }),
             )
             .await?;
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, &updated.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.enqueue_assigned_event(&mut *tx, &updated, detail.customer_id.get(), now)
+                .await?;
+            self.enqueue_transfer_event(
+                &mut *tx,
+                "delivery.transfer_decided",
+                &request_row,
+                &updated,
+                json!({
+                    "status": "accepted",
+                    "from_courier_id": request_row.from_courier_id,
+                    "to_courier_id": request_row.to_courier_id,
+                    "reason": request_row.reason,
+                }),
+            )
+            .await?;
 
             let response = task_json(&updated, false);
             self.save_response(
@@ -341,6 +361,19 @@ impl DeliveryTransferWorkflow {
                 }),
             )
             .await?;
+            self.enqueue_transfer_event(
+                &mut *tx,
+                "delivery.transfer_decided",
+                &request_row,
+                &task,
+                json!({
+                    "status": to_status,
+                    "from_courier_id": request_row.from_courier_id,
+                    "to_courier_id": request_row.to_courier_id,
+                    "reason": request_row.reason,
+                }),
+            )
+            .await?;
 
             let decided = TransferRequestRecord {
                 status: to_status.to_owned(),
@@ -428,6 +461,18 @@ impl DeliveryTransferWorkflow {
             }),
         )
         .await?;
+        self.enqueue_transfer_event(
+            tx,
+            "delivery.transfer_requested",
+            &created,
+            &task,
+            json!({
+                "from_courier_id": created.from_courier_id,
+                "to_courier_id": created.to_courier_id,
+                "reason": created.reason,
+            }),
+        )
+        .await?;
 
         let response = transfer_json(&created);
         self.save_response(
@@ -453,7 +498,7 @@ impl DeliveryTransferWorkflow {
         request: &CreateTransferRequest,
         now: chrono::DateTime<Utc>,
     ) -> Result<TransferActionResult, AppError> {
-        let _order = self
+        let order = self
             .staff_task_order(tx, session, &request.task_no, now)
             .await?;
         let task = self
@@ -523,6 +568,27 @@ impl DeliveryTransferWorkflow {
                 "to_courier_id": decided.to_courier_id,
                 "reason": decided.reason,
                 "force": true,
+            }),
+        )
+        .await?;
+        let updated = self
+            .delivery
+            .find_task(tx, &request.task_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        self.enqueue_assigned_event(tx, &updated, order.customer_id.get(), now)
+            .await?;
+        self.enqueue_transfer_event(
+            tx,
+            "delivery.transfer_decided",
+            &decided,
+            &updated,
+            json!({
+                "status": "accepted",
+                "force": true,
+                "from_courier_id": decided.from_courier_id,
+                "to_courier_id": decided.to_courier_id,
+                "reason": decided.reason,
             }),
         )
         .await?;
@@ -623,6 +689,86 @@ impl DeliveryTransferWorkflow {
             IdempotencyOutcome::Conflict => Err(AppError::IdempotencyKeyReused),
             IdempotencyOutcome::Proceed => Ok(None),
         }
+    }
+
+    /// 履约事件入队：转单生效后新责任人（`delivery.assigned`）。
+    async fn enqueue_assigned_event(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task: &DeliveryTaskRecord,
+        customer_id: i64,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<(), AppError> {
+        let dedupe = format!(
+            "delivery.assigned:{}:{}:{}",
+            task.task_no,
+            task.courier_id.unwrap_or(0),
+            task.version
+        );
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type: "delivery.assigned",
+                    aggregate_type: "delivery_task",
+                    aggregate_id: task.task_id,
+                    payload: json!({
+                        "task_id": task.task_id,
+                        "task_no": task.task_no,
+                        "order_id": task.order_id,
+                        "order_no": task.order_no,
+                        "customer_id": customer_id,
+                        "courier_id": task.courier_id,
+                        "courier_name": task.courier_name,
+                        "courier_phone": task.courier_phone,
+                        "assigned_at": now,
+                    }),
+                    dedupe_key: Some(&dedupe),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// 转单事件入队（申请 / 决定）：只落 outbox 供后续触达，不写站内通知节点。
+    async fn enqueue_transfer_event(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        event_type: &str,
+        request: &TransferRequestRecord,
+        task: &DeliveryTaskRecord,
+        extra: Value,
+    ) -> Result<(), AppError> {
+        let mut payload = json!({
+            "request_id": request.request_id,
+            "task_id": task.task_id,
+            "task_no": task.task_no,
+            "order_id": task.order_id,
+            "order_no": task.order_no,
+            "from_courier_id": request.from_courier_id,
+            "to_courier_id": request.to_courier_id,
+            "initiated_by": request.initiated_by,
+            "reason": request.reason,
+        });
+        if let (Some(target), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra_obj {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        let dedupe = format!("{event_type}:{}", request.request_id);
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type,
+                    aggregate_type: "transfer_request",
+                    aggregate_id: request.request_id,
+                    payload,
+                    dedupe_key: Some(&dedupe),
+                },
+            )
+            .await?;
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

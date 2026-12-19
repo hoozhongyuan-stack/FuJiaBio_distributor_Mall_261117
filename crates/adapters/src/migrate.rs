@@ -36,7 +36,7 @@ use sqlx::{Postgres, Transaction};
 use crate::pg::{PgAdapter, map_sqlx_error};
 
 /// 期望的 schema 版本（readiness 用它判断是否迁移到位）。新增迁移时同步 +1。
-pub const EXPECTED_SCHEMA_VERSION: i64 = 6;
+pub const EXPECTED_SCHEMA_VERSION: i64 = 8;
 
 /// 迁移角色名。`SET ROLE` 不能参数化，SQL 里按此字面量拼接/书写。
 const MIGRATION_ROLE: &str = "b2b_migrator";
@@ -331,6 +331,25 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn expected_schema_version_matches_latest_migration_file() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("migrations");
+        let files = collect_migrations(&dir).expect("读取 migrations/ 失败");
+        let latest = files
+            .iter()
+            .map(|(version, _)| *version)
+            .max()
+            .expect("migrations/ 至少应有一个迁移文件");
+        assert_eq!(
+            EXPECTED_SCHEMA_VERSION, latest,
+            "新增迁移后必须同步 EXPECTED_SCHEMA_VERSION（当前常量 {}，目录最大序号 {latest}）",
+            EXPECTED_SCHEMA_VERSION
+        );
     }
 
     #[test]

@@ -361,6 +361,14 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<i64, AppError>>;
 
+    /// 售后自助天数（`shop_settings.after_sale_days`，默认 7）。
+    ///
+    /// 签收通知的「售后截止日」= `signed_at + after_sale_days`（M3-12 节点 6）。
+    fn shop_after_sale_days<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -585,6 +593,13 @@ impl CustomerFacade {
         tx: &mut dyn TransactionHandle,
     ) -> Result<i64, AppError> {
         self.repo.shop_pay_timeout_minutes(tx).await
+    }
+
+    pub async fn shop_after_sale_days(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<i64, AppError> {
+        self.repo.shop_after_sale_days(tx).await
     }
 
     pub async fn find_by_identity(

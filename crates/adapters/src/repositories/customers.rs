@@ -154,6 +154,21 @@ impl CustomerRepository for PgCustomers {
         })
     }
 
+    fn shop_after_sale_days<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let days: i32 =
+                sqlx::query_scalar("SELECT after_sale_days FROM shop_settings WHERE id = 1")
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(i64::from(days))
+        })
+    }
+
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

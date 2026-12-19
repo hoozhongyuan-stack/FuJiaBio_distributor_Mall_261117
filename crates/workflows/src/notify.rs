@@ -1,4 +1,4 @@
-//! 通知消费用例（M2-11）：outbox 事件 → 站内通知 + 未触达留痕。
+//! 通知消费用例（M2-11 首批 + M3-12 履约节点 4/5/6）：outbox 事件 → 站内通知 + 未触达留痕。
 //!
 //! 只从 outbox 消费，不在 HTTP 处理器里判断业务（事件与状态变更同源）。
 //! `dedupe_key` 唯一，重复投递不会多发；通知失败只让事件重试，不回滚业务事务
@@ -7,13 +7,19 @@
 //! 节点与生产者：
 //! - `order.submitted`（M2-06 提交订单）
 //! - `payment.succeeded`（M2-09 支付入账）
-//! - `outbound.confirmed`（M3 出库；M2 只注册处理器，暂无生产者）
+//! - `outbound.confirmed`（M3-02 出库；节点 4 `outbound_created`）
+//! - `delivery.started`（M3-05 开始配送；节点 5 `delivery_started`，内容含配送员姓名/电话）
+//! - `order.signed` / `delivery.signed`（M3-07 签收；节点 6 `order_signed`，内容含实收金额、
+//!   回收抵扣、售后截止日；两事件共用同一 `dedupe_key`，重复投递只落一条）
 
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, CustomerId, OrderId, TransactionHandle, UserId};
-use b2b_modules::{IdentityFacade, NotificationDraft, NotificationFacade, OutboxEvent};
+use b2b_core::{AppError, CustomerId, Money, OrderId, ShopTimeZone, TransactionHandle, UserId};
+use b2b_modules::{
+    CustomerFacade, IdentityFacade, NotificationDraft, NotificationFacade, OutboxEvent,
+};
+use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -26,6 +32,8 @@ pub struct NotificationWorkflow {
     uow: Arc<dyn UnitOfWork>,
     notify: Arc<NotificationFacade>,
     identity: Arc<IdentityFacade>,
+    customer: Arc<CustomerFacade>,
+    shop_tz: ShopTimeZone,
 }
 
 impl NotificationWorkflow {
@@ -34,20 +42,26 @@ impl NotificationWorkflow {
         uow: Arc<dyn UnitOfWork>,
         notify: Arc<NotificationFacade>,
         identity: Arc<IdentityFacade>,
+        customer: Arc<CustomerFacade>,
+        shop_tz: ShopTimeZone,
     ) -> Self {
         Self {
             uow,
             notify,
             identity,
+            customer,
+            shop_tz,
         }
     }
 
-    /// 按事件类型分发；未注册的事件类型直接忽略（M3 再补）。
+    /// 按事件类型分发；未注册的事件类型直接忽略（非通知类履约事件由 worker 仅记录）。
     pub async fn handle(&self, event: &OutboxEvent) -> Result<(), AppError> {
         match event.event_type.as_str() {
             "order.submitted" => self.order_submitted(event).await,
             "payment.succeeded" => self.payment_succeeded(event).await,
             "outbound.confirmed" => self.outbound_confirmed(event).await,
+            "delivery.started" => self.delivery_started(event).await,
+            "order.signed" | "delivery.signed" => self.order_signed(event).await,
             _ => Ok(()),
         }
     }
@@ -184,7 +198,7 @@ impl NotificationWorkflow {
         finish(tx, result).await
     }
 
-    /// 出库创建：M2 无生产者（出库属 M3），处理器先就位，M3 接入即生效。
+    /// 出库创建（节点 4）：M3-02 出库事务入队 `outbound.confirmed`。
     async fn outbound_confirmed(&self, event: &OutboxEvent) -> Result<(), AppError> {
         let Some(customer_id) = customer_of(&event.payload) else {
             return Err(AppError::Internal(
@@ -228,6 +242,151 @@ impl NotificationWorkflow {
         .await;
         finish(tx, result).await
     }
+
+    /// 开始配送（节点 5）：M3-05 开始配送事务入队 `delivery.started`。
+    async fn delivery_started(&self, event: &OutboxEvent) -> Result<(), AppError> {
+        let Some(customer_id) = customer_of(&event.payload) else {
+            return Err(AppError::Internal(
+                "delivery.started 事件缺少 customer_id".to_owned(),
+            ));
+        };
+        let Some(order_id) = event.payload["order_id"].as_i64().map(OrderId::new) else {
+            return Err(AppError::Internal(
+                "delivery.started 事件缺少 order_id".to_owned(),
+            ));
+        };
+        let order_no = event.payload["order_no"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let courier_name = event.payload["courier_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let courier_phone = event.payload["courier_phone"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let body = delivery_started_body(&order_no, &courier_name, &courier_phone);
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            self.notify
+                .append(
+                    &mut *tx,
+                    &NotificationDraft {
+                        customer_id,
+                        user_id: None,
+                        node: "delivery_started".to_owned(),
+                        order_id: Some(order_id),
+                        channel: "inapp".to_owned(),
+                        title: "订单开始配送".to_owned(),
+                        body,
+                        payload: event.payload.clone(),
+                        dedupe_key: format!(
+                            "order:{}:delivery_started:customer:{}",
+                            order_id.get(),
+                            customer_id.get()
+                        ),
+                    },
+                )
+                .await?;
+            self.notify
+                .record_untouched(
+                    &mut *tx,
+                    customer_id,
+                    "delivery_started",
+                    Some(order_id),
+                    UNTOUCHED_REASON,
+                )
+                .await
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 签收完成（节点 6）：`order.signed` / `delivery.signed` 共用同一节点与去重键。
+    async fn order_signed(&self, event: &OutboxEvent) -> Result<(), AppError> {
+        let Some(customer_id) = customer_of(&event.payload) else {
+            return Err(AppError::Internal("签收事件缺少 customer_id".to_owned()));
+        };
+        let Some(order_id) = event.payload["order_id"].as_i64().map(OrderId::new) else {
+            return Err(AppError::Internal("签收事件缺少 order_id".to_owned()));
+        };
+        let Some(signed_at) = event.payload["signed_at"]
+            .as_str()
+            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+            .map(|value| value.with_timezone(&Utc))
+        else {
+            return Err(AppError::Internal(
+                "签收事件缺少合法的 signed_at".to_owned(),
+            ));
+        };
+        let order_no = event.payload["order_no"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let collected_cent = event.payload["collected_cent"].as_i64().unwrap_or(0);
+        let recovery_cent = event.payload["recovery_cent"].as_i64().unwrap_or(0);
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let after_sale_days = self.customer.shop_after_sale_days(&mut *tx).await?;
+            let deadline = signed_at + Duration::days(after_sale_days);
+            let deadline_text = self.shop_tz.business_date(deadline).to_string();
+            let body = order_signed_body(&order_no, collected_cent, recovery_cent, &deadline_text);
+            self.notify
+                .append(
+                    &mut *tx,
+                    &NotificationDraft {
+                        customer_id,
+                        user_id: None,
+                        node: "order_signed".to_owned(),
+                        order_id: Some(order_id),
+                        channel: "inapp".to_owned(),
+                        title: "订单已签收".to_owned(),
+                        body,
+                        payload: event.payload.clone(),
+                        dedupe_key: format!(
+                            "order:{}:signed:customer:{}",
+                            order_id.get(),
+                            customer_id.get()
+                        ),
+                    },
+                )
+                .await?;
+            self.notify
+                .record_untouched(
+                    &mut *tx,
+                    customer_id,
+                    "order_signed",
+                    Some(order_id),
+                    UNTOUCHED_REASON,
+                )
+                .await
+        }
+        .await;
+        finish(tx, result).await
+    }
+}
+
+/// 节点 5 文案：含配送员姓名与电话（M3 §2.1.5 / 节点 5 内容）。
+fn delivery_started_body(order_no: &str, courier_name: &str, courier_phone: &str) -> String {
+    format!("订单 {order_no} 已开始配送，配送员 {courier_name}（{courier_phone}）")
+}
+
+/// 节点 6 文案：含实收金额、回收抵扣、售后截止日（M3 §6.2 M3-12）。
+fn order_signed_body(
+    order_no: &str,
+    collected_cent: i64,
+    recovery_cent: i64,
+    deadline: &str,
+) -> String {
+    format!(
+        "订单 {order_no} 已签收：实收 {} 元，回收抵扣 {} 元，售后截止 {deadline}",
+        Money::from_cent(collected_cent),
+        Money::from_cent(recovery_cent)
+    )
 }
 
 fn customer_of(payload: &Value) -> Option<CustomerId> {
@@ -278,5 +437,22 @@ mod tests {
         assert_eq!(customer_of(&payload), Some(CustomerId::new(9)));
         assert_eq!(customer_of(&json!({})), None);
         assert_eq!(user_of(&json!({"user_id": 3})), Some(UserId::new(3)));
+    }
+
+    #[test]
+    fn delivery_started_body_contains_courier_name_and_phone() {
+        let body = delivery_started_body("XS202612190001", "配送员甲", "13900001111");
+        assert!(body.contains("XS202612190001"));
+        assert!(body.contains("配送员甲"));
+        assert!(body.contains("13900001111"));
+    }
+
+    #[test]
+    fn order_signed_body_contains_amounts_and_deadline() {
+        let body = order_signed_body("XS202612190002", 28_000, 20_000, "2026-12-26");
+        assert!(body.contains("XS202612190002"));
+        assert!(body.contains("实收 280.00 元"));
+        assert!(body.contains("回收抵扣 200.00 元"));
+        assert!(body.contains("售后截止 2026-12-26"));
     }
 }

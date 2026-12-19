@@ -24,7 +24,7 @@ use b2b_core::{AppError, Clock, FieldError, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
-    IdempotencyOutcome, IdentityKind, PlatformFacade, SessionView, TradeFacade,
+    IdempotencyOutcome, IdentityKind, NewOutboxEvent, PlatformFacade, SessionView, TradeFacade,
     task_allowed_actions_for, weight_as_f64,
 };
 use chrono::{Months, Utc};
@@ -426,6 +426,28 @@ impl DeliveryTaskWorkflow {
                 }),
             )
             .await?;
+            let assigned_key = format!(
+                "delivery.assigned:{}:{}:{}",
+                updated.task_no, courier.courier_id, updated.version
+            );
+            self.enqueue_delivery_event(
+                &mut *tx,
+                "delivery.assigned",
+                &updated,
+                json!({
+                    "task_id": updated.task_id,
+                    "task_no": updated.task_no,
+                    "order_id": updated.order_id,
+                    "order_no": updated.order_no,
+                    "customer_id": order.customer_id.get(),
+                    "courier_id": updated.courier_id,
+                    "courier_name": updated.courier_name,
+                    "courier_phone": updated.courier_phone,
+                    "assigned_at": now,
+                }),
+                &assigned_key,
+            )
+            .await?;
             let response = task_json(&updated, false);
             self.save_response(
                 &mut *tx,
@@ -543,6 +565,28 @@ impl DeliveryTaskWorkflow {
                 }),
             )
             .await?;
+            let assigned_key = format!(
+                "delivery.assigned:{}:{}:{}",
+                updated.task_no, courier.courier_id, updated.version
+            );
+            self.enqueue_delivery_event(
+                &mut *tx,
+                "delivery.assigned",
+                &updated,
+                json!({
+                    "task_id": updated.task_id,
+                    "task_no": updated.task_no,
+                    "order_id": updated.order_id,
+                    "order_no": updated.order_no,
+                    "customer_id": order.customer_id.get(),
+                    "courier_id": updated.courier_id,
+                    "courier_name": updated.courier_name,
+                    "courier_phone": updated.courier_phone,
+                    "assigned_at": now,
+                }),
+                &assigned_key,
+            )
+            .await?;
             let response = task_json(&updated, false);
             self.save_response(
                 &mut *tx,
@@ -647,6 +691,25 @@ impl DeliveryTaskWorkflow {
                 "delivery.task.started",
                 &updated,
                 json!({"from": task.status, "to": updated.status}),
+            )
+            .await?;
+            let started_key = format!("delivery.started:{}", updated.task_no);
+            self.enqueue_delivery_event(
+                &mut *tx,
+                "delivery.started",
+                &updated,
+                json!({
+                    "task_id": updated.task_id,
+                    "task_no": updated.task_no,
+                    "order_id": updated.order_id,
+                    "order_no": updated.order_no,
+                    "customer_id": order.customer_id.get(),
+                    "courier_id": updated.courier_id,
+                    "courier_name": updated.courier_name,
+                    "courier_phone": updated.courier_phone,
+                    "started_at": updated.started_at.unwrap_or(now),
+                }),
+                &started_key,
             )
             .await?;
             let response = task_json(&updated, false);
@@ -896,6 +959,30 @@ impl DeliveryTaskWorkflow {
                 allowed_actions: allowed_actions_for(&order.status),
             });
         }
+        Ok(())
+    }
+
+    /// 履约事件入队（M3-12）：与业务状态同事务，`dedupe_key` 兜底重复入队。
+    async fn enqueue_delivery_event(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        event_type: &str,
+        task: &DeliveryTaskRecord,
+        payload: Value,
+        dedupe_key: &str,
+    ) -> Result<(), AppError> {
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type,
+                    aggregate_type: "delivery_task",
+                    aggregate_id: task.task_id,
+                    payload,
+                    dedupe_key: Some(dedupe_key),
+                },
+            )
+            .await?;
         Ok(())
     }
 

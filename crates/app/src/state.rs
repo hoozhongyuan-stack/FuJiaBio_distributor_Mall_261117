@@ -742,6 +742,8 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.notifications),
             Arc::clone(&self.identity),
+            Arc::clone(&self.customer),
+            self.shop_tz,
         )
     }
 

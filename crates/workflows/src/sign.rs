@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, Clock, FieldError, OrderId, ShopTimeZone};
+use b2b_core::{AppError, Clock, CustomerId, FieldError, OrderId, ShopTimeZone};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CouponFacade, DeliveryFacade, DeliveryTaskRecord, FinanceLiteFacade,
@@ -475,8 +475,10 @@ impl SignWorkflow {
                 &mut *tx,
                 &order.order_no,
                 order.order_id,
+                order.customer_id,
                 task.task_id,
                 &task.task_no,
+                now,
                 delivery_fee_cent,
                 actual_collected_cent,
                 recovery_cent,
@@ -646,13 +648,16 @@ impl SignWorkflow {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     async fn enqueue_signed_events(
         &self,
         tx: &mut dyn b2b_core::TransactionHandle,
         order_no: &str,
         order_id: OrderId,
+        customer_id: CustomerId,
         task_id: i64,
         task_no: &str,
+        signed_at: chrono::DateTime<chrono::Utc>,
         delivery_fee_cent: i64,
         collected_cent: i64,
         recovery_cent: i64,
@@ -667,7 +672,10 @@ impl SignWorkflow {
                     aggregate_type: "order",
                     aggregate_id: order_id.get(),
                     payload: json!({
+                        "order_id": order_id.get(),
                         "order_no": order_no,
+                        "customer_id": customer_id.get(),
+                        "signed_at": signed_at,
                         "delivery_fee_cent": delivery_fee_cent,
                         "collected_cent": collected_cent,
                         "recovery_cent": recovery_cent,
@@ -687,8 +695,13 @@ impl SignWorkflow {
                     aggregate_id: task_id,
                     payload: json!({
                         "task_no": task_no,
+                        "order_id": order_id.get(),
                         "order_no": order_no,
+                        "customer_id": customer_id.get(),
+                        "signed_at": signed_at,
                         "delivery_fee_cent": delivery_fee_cent,
+                        "collected_cent": collected_cent,
+                        "recovery_cent": recovery_cent,
                     }),
                     dedupe_key: Some(&task_dedupe),
                 },
