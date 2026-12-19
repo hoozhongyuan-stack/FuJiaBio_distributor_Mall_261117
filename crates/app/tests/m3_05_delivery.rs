@@ -70,17 +70,10 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// 种一张订单 + 一个配送任务（订单与任务状态保持一致）。
-    async fn seed_task(
-        &self,
-        suffix: &str,
-        status: &str,
-        courier_id: Option<i64>,
-    ) -> (String, String) {
+    /// 种一张订单（不建配送任务），返回 `(order_no, order_id)`。
+    async fn seed_order(&self, suffix: &str, status: &str) -> (String, i64) {
         let suffix = format!("{}{suffix}", self.tag);
         let order_no = format!("XS2026{suffix}");
-        let task_no = format!("PS2026{suffix}");
-        let order_status = status;
         let quote_id: i64 = sqlx::query_scalar(
             "INSERT INTO quotes
                (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
@@ -107,7 +100,7 @@ impl Fixture {
         .bind(self.customer_id)
         .bind(self.user_id)
         .bind(self.warehouse_id)
-        .bind(order_status)
+        .bind(status)
         .bind(self.area_id)
         .fetch_one(&self.pool)
         .await
@@ -127,6 +120,19 @@ impl Fixture {
         .execute(&self.pool)
         .await
         .expect("种订单行");
+
+        (order_no, order_id)
+    }
+
+    /// 种一张订单 + 一个配送任务（订单与任务状态保持一致）。
+    async fn seed_task(
+        &self,
+        suffix: &str,
+        status: &str,
+        courier_id: Option<i64>,
+    ) -> (String, String) {
+        let (order_no, order_id) = self.seed_order(suffix, status).await;
+        let task_no = format!("PS2026{}{suffix}", self.tag);
 
         sqlx::query(
             "INSERT INTO delivery_tasks
@@ -173,6 +179,90 @@ impl Fixture {
         .fetch_one(&self.pool)
         .await
         .expect("读审计")
+    }
+
+    async fn task_count_for_order(&self, order_no: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM delivery_tasks t
+               JOIN orders o ON o.id = t.order_id
+              WHERE o.order_no = $1",
+        )
+        .bind(order_no)
+        .fetch_one(&self.pool)
+        .await
+        .expect("读任务数")
+    }
+
+    async fn set_courier_status(&self, courier_id: i64, status: &str) {
+        sqlx::query("UPDATE couriers SET status = $2 WHERE id = $1")
+            .bind(courier_id)
+            .bind(status)
+            .execute(&self.pool)
+            .await
+            .expect("改配送员状态");
+    }
+
+    async fn set_identity_status(&self, identity_id: i64, status: &str) {
+        sqlx::query("UPDATE identities SET status = $2 WHERE id = $1")
+            .bind(identity_id)
+            .bind(status)
+            .execute(&self.pool)
+            .await
+            .expect("改身份状态");
+    }
+
+    /// 转单申请 `(status, from, to, reason, decided_at)`。
+    async fn transfer_row(
+        &self,
+        request_id: i64,
+    ) -> (
+        String,
+        i64,
+        i64,
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        sqlx::query_as(
+            "SELECT status, from_courier_id, to_courier_id, reason, decided_at
+               FROM transfer_requests WHERE id = $1",
+        )
+        .bind(request_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("读转单申请")
+    }
+
+    async fn pending_transfer_count(&self, task_no: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM transfer_requests r
+               JOIN delivery_tasks t ON t.id = r.task_id
+              WHERE t.task_no = $1 AND r.status = 'pending'",
+        )
+        .bind(task_no)
+        .fetch_one(&self.pool)
+        .await
+        .expect("读待确认转单数")
+    }
+
+    async fn transfer_audit_count(&self, request_id: i64, event: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs
+              WHERE object_type = 'transfer_request' AND object_id = $1 AND action = $2",
+        )
+        .bind(request_id)
+        .bind(event)
+        .fetch_one(&self.pool)
+        .await
+        .expect("读转单审计")
+    }
+
+    async fn set_collected(&self, task_no: &str, cent: i64) {
+        sqlx::query("UPDATE delivery_tasks SET collected_cent = $2 WHERE task_no = $1")
+            .bind(task_no)
+            .bind(cent)
+            .execute(&self.pool)
+            .await
+            .expect("改代收金额");
     }
 }
 
@@ -435,7 +525,11 @@ async fn fixture(tag: &str, courier_count: usize) -> Option<Fixture> {
         &pool,
         tag,
         "manage",
-        vec!["delivery.manage".to_owned(), "order.view".to_owned()],
+        vec![
+            "delivery.manage".to_owned(),
+            "order.edit".to_owned(),
+            "order.view".to_owned(),
+        ],
         false,
     )
     .await;
@@ -1168,4 +1262,1073 @@ async fn admin_list_hides_fee_without_cost_permission() {
         item["estimated_delivery_fee_cent"], 3000,
         "成本双条件满足时应下发预估配送费（3 元/箱 × 10 箱）"
     );
+}
+
+/// 前置 1/6（M1）：配送员档案停用、绑定身份停用都返回 422，任务与订单不变。
+#[tokio::test]
+async fn assign_rejects_disabled_courier_and_identity() {
+    let tag = format!("asg{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+
+    // 档案停用。
+    let (order_no, task_no) = fx.seed_task("a", "pending_assign", None).await;
+    fx.set_courier_status(e.courier_id, "disabled").await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/assign"),
+        &fx.staff,
+        &format!("m3-{tag}-assign-disabled"),
+        json!({"courier_id": e.courier_id}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "停用应 422：{body}"
+    );
+    assert_eq!(body["code"], "COURIER_UNAVAILABLE");
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_assign", "任务不得推进");
+    assert!(courier_id.is_none(), "不得写入责任人");
+    assert_eq!(fx.order_status(&order_no).await, "pending_assign");
+    fx.set_courier_status(e.courier_id, "active").await;
+
+    // 绑定身份停用。
+    let (order_no, task_no) = fx.seed_task("b", "pending_assign", None).await;
+    fx.set_identity_status(e.identity_id, "disabled").await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/assign"),
+        &fx.staff,
+        &format!("m3-{tag}-assign-identity-disabled"),
+        json!({"courier_id": e.courier_id}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "身份停用应 422：{body}"
+    );
+    assert_eq!(body["code"], "COURIER_UNAVAILABLE");
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_assign");
+    assert!(courier_id.is_none());
+    assert_eq!(fx.order_status(&order_no).await, "pending_assign");
+    fx.set_identity_status(e.identity_id, "active").await;
+}
+
+/// 前置 1/6（M1）：停用事务未提交时派单必须阻塞，提交后读到 `disabled` 返回 422。
+///
+/// 另一连接先 `UPDATE couriers`（持行锁并写入新版本）但不提交；派单在
+/// `FOR SHARE` 复读配送员时排队，提交后复读拿到 `disabled` → 422、任务不推进。
+/// 约束力：去掉同事务 `FOR SHARE` 复读（改回只读预检结果）后，派单不会等这条
+/// 未提交的更新，会直接 200 把任务推进到 `pending_delivery`，本用例立刻变红。
+#[tokio::test]
+async fn assign_waits_for_uncommitted_disable_then_fails() {
+    let tag = format!("race{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let (order_no, task_no) = fx.seed_task("a", "pending_assign", None).await;
+
+    let mut disable = fx.pool.begin().await.expect("开停用事务");
+    sqlx::query("UPDATE couriers SET status = 'disabled' WHERE id = $1")
+        .bind(e.courier_id)
+        .execute(&mut *disable)
+        .await
+        .expect("停用配送员（不提交）");
+
+    let assign_uri = format!("/api/v1/delivery-tasks/{task_no}/assign");
+    let assign_key = format!("m3-{tag}-race-assign");
+    let courier_id = e.courier_id;
+    let router = fx.router.clone();
+    let staff = fx.staff.clone();
+    let mut assign = tokio::spawn(async move {
+        post(
+            &router,
+            &assign_uri,
+            &staff,
+            &assign_key,
+            json!({"courier_id": courier_id}),
+        )
+        .await
+    });
+
+    // 停用事务持锁期间派单不得返回：它必须等 `couriers` 行锁。
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut assign).await;
+    assert!(
+        early.is_err(),
+        "停用事务未提交时派单必须阻塞在 couriers 行锁上，实际已返回"
+    );
+    let (task_status, courier) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_assign", "阻塞期间任务不得推进");
+    assert!(courier.is_none());
+
+    disable.commit().await.expect("提交停用事务");
+    let (status, body) = assign.await.expect("派单任务不得 panic");
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "停用先落地应 422：{body}"
+    );
+    assert_eq!(body["code"], "COURIER_UNAVAILABLE");
+    let (task_status, courier) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_assign", "派单失败不得推进任务");
+    assert!(courier.is_none(), "不得写入已停用的配送员");
+    assert_eq!(fx.order_status(&order_no).await, "pending_assign");
+
+    fx.set_courier_status(e.courier_id, "active").await;
+}
+
+/// 前置 2/6：撤销发布与抢单并发，恰一方成功且状态组合合法。
+#[tokio::test]
+async fn unpublish_and_grab_race_has_single_winner() {
+    let tag = format!("urg{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let (_, task_no) = fx.seed_task("a", "pending_grab", None).await;
+
+    let unpublish_uri = format!("/api/v1/delivery-tasks/{task_no}/unpublish");
+    let unpublish_key = format!("m3-{tag}-race-unpublish");
+    let grab_uri = format!("/api/v1/delivery-tasks/{task_no}/grab");
+    let grab_key = format!("m3-{tag}-race-grab");
+    let unpublish = post(
+        &fx.router,
+        &unpublish_uri,
+        &fx.staff,
+        &unpublish_key,
+        json!({"reason": "调度调整"}),
+    );
+    let grab = post(&fx.router, &grab_uri, &e.token, &grab_key, json!({}));
+    let ((unpublish_status, unpublish_body), (grab_status, grab_body)) =
+        tokio::join!(unpublish, grab);
+
+    let wins =
+        i32::from(unpublish_status == StatusCode::OK) + i32::from(grab_status == StatusCode::OK);
+    assert_eq!(wins, 1, "撤销与抢单只允许一方成功");
+    assert_eq!(wins, 1, "撤销与抢单只允许一方成功");
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    if grab_status == StatusCode::OK {
+        assert_eq!(unpublish_status, StatusCode::CONFLICT, "{unpublish_body}");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(courier_id, Some(e.courier_id));
+        assert_eq!(grab_body["status"], "pending_delivery");
+    } else {
+        assert_eq!(grab_status, StatusCode::CONFLICT, "{grab_body}");
+        assert_eq!(task_status, "pending_assign", "撤销赢后不得有责任人");
+        assert!(courier_id.is_none());
+        assert_eq!(unpublish_body["status"], "pending_assign");
+    }
+}
+
+/// 前置 3/6：已抢单/已派单后撤销发布返回 409，顶层带状态与动作集。
+#[tokio::test]
+async fn unpublish_rejects_after_grab_or_assign() {
+    let tag = format!("u409{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+
+    // 待分配直接撤销：409 且顶层允许发布/派单。
+    let (_, task_no) = fx.seed_task("a", "pending_assign", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/unpublish"),
+        &fx.staff,
+        &format!("m3-{tag}-unpublish-assign"),
+        json!({"reason": "尚未发布"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "未发布应 409：{body}");
+    assert_eq!(body["current_status"], "pending_assign");
+    let actions = body["allowed_actions"].as_array().expect("顶层动作集");
+    assert!(actions.iter().any(|action| action == "publish"));
+    assert!(actions.iter().any(|action| action == "assign"));
+
+    // 已抢单后撤销：409 pending_delivery。
+    let (_, task_no) = fx.seed_task("b", "pending_assign", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/publish"),
+        &fx.staff,
+        &format!("m3-{tag}-publish-b"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "发布失败：{body}");
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/grab"),
+        &e.token,
+        &format!("m3-{tag}-grab-b"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "抢单失败：{body}");
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/unpublish"),
+        &fx.staff,
+        &format!("m3-{tag}-unpublish-b"),
+        json!({"reason": "已有人抢单"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已抢单应 409：{body}");
+    assert_eq!(body["current_status"], "pending_delivery");
+    assert!(body.get("allowed_actions").is_some());
+
+    // 已派单后撤销：409 pending_delivery。
+    let (_, task_no) = fx.seed_task("c", "pending_assign", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/assign"),
+        &fx.staff,
+        &format!("m3-{tag}-assign-c"),
+        json!({"courier_id": e.courier_id}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "派单失败：{body}");
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/unpublish"),
+        &fx.staff,
+        &format!("m3-{tag}-unpublish-c"),
+        json!({"reason": "已派单"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已派单应 409：{body}");
+    assert_eq!(body["current_status"], "pending_delivery");
+}
+
+/// 前置 4/6：撤销原因超过 200 字返回 422。
+#[tokio::test]
+async fn unpublish_rejects_reason_over_200_chars() {
+    let tag = format!("long{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let (_, task_no) = fx.seed_task("a", "pending_grab", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/unpublish"),
+        &fx.staff,
+        &format!("m3-{tag}-long"),
+        json!({"reason": "调".repeat(201)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    let (task_status, _) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_grab", "校验失败不得改任务");
+}
+
+/// 前置 5/6：未知任务号在发布/撤销/派单/抢单/开始上均 404。
+#[tokio::test]
+async fn unknown_task_no_returns_404_for_all_actions() {
+    let tag = format!("nf{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let task_no = format!("PS-NOT-EXIST-{tag}");
+
+    let cases = [
+        (
+            "publish",
+            post(
+                &fx.router,
+                &format!("/api/v1/delivery-tasks/{task_no}/publish"),
+                &fx.staff,
+                &format!("m3-{tag}-nf-publish"),
+                json!({}),
+            )
+            .await,
+        ),
+        (
+            "unpublish",
+            post(
+                &fx.router,
+                &format!("/api/v1/delivery-tasks/{task_no}/unpublish"),
+                &fx.staff,
+                &format!("m3-{tag}-nf-unpublish"),
+                json!({"reason": "未知任务"}),
+            )
+            .await,
+        ),
+        (
+            "assign",
+            post(
+                &fx.router,
+                &format!("/api/v1/delivery-tasks/{task_no}/assign"),
+                &fx.staff,
+                &format!("m3-{tag}-nf-assign"),
+                json!({"courier_id": e.courier_id}),
+            )
+            .await,
+        ),
+        (
+            "grab",
+            post(
+                &fx.router,
+                &format!("/api/v1/delivery-tasks/{task_no}/grab"),
+                &e.token,
+                &format!("m3-{tag}-nf-grab"),
+                json!({}),
+            )
+            .await,
+        ),
+        (
+            "start",
+            post(
+                &fx.router,
+                &format!("/api/v1/delivery-tasks/{task_no}/start"),
+                &e.token,
+                &format!("m3-{tag}-nf-start"),
+                json!({}),
+            )
+            .await,
+        ),
+    ];
+    for (name, (status, body)) in cases {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name} 应 404：{body}");
+        assert_eq!(body["code"], "NOT_FOUND", "{name}");
+    }
+}
+
+/// 前置 6/6：D8 在待付款取消入口是幂等空操作；不允许取消时不碰任务。
+#[tokio::test]
+async fn d8_cancel_pending_payment_is_noop_for_tasks() {
+    let tag = format!("d8{}", run_suffix());
+    let Some(fx) = fixture(&tag, 1).await else {
+        return;
+    };
+
+    // 待付款订单没有配送任务：取消后仍为 0，且不报错。
+    let (order_no, _) = fx.seed_order("a", "pending_payment").await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{order_no}/cancel"),
+        &fx.staff,
+        &format!("m3-{tag}-cancel"),
+        json!({"reason": "客户取消"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "待付款取消失败：{body}");
+    assert_eq!(fx.order_status(&order_no).await, "cancelled");
+    assert_eq!(
+        fx.task_count_for_order(&order_no).await,
+        0,
+        "D8 在无任务时必须是空操作"
+    );
+
+    // 已出库订单调 cancel 被拒，任务同样不变。
+    let (order_no, task_no) = fx.seed_task("b", "pending_assign", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{order_no}/cancel"),
+        &fx.staff,
+        &format!("m3-{tag}-cancel-outbound"),
+        json!({"reason": "已出库"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已出库取消应 409：{body}");
+    assert_eq!(body["code"], "CANCELLATION_NOT_ALLOWED");
+    let (task_status, _) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_assign", "被拒的取消不得改任务");
+}
+
+/// U76：配送员申请 → 接收方接受，责任人换人，原责任人立即 403。
+#[tokio::test]
+async fn u76_transfer_apply_and_accept_moves_owner() {
+    let tag = format!("u76{}", run_suffix());
+    let Some(fx) = fixture(&tag, 2).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply"),
+        json!({"to_courier_id": f.courier_id, "reason": "临时有事"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "申请转单失败：{body}");
+    assert_eq!(body["status"], "pending");
+    let request_id = body["request_id"].as_i64().expect("申请 id");
+    let (row_status, from, to, reason, decided) = fx.transfer_row(request_id).await;
+    assert_eq!(row_status, "pending");
+    assert_eq!(from, e.courier_id);
+    assert_eq!(to, f.courier_id);
+    assert_eq!(reason, "临时有事");
+    assert!(decided.is_none(), "待确认申请不得有决定时间");
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 1);
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{request_id}/accept"),
+        &f.token,
+        &format!("m3-{tag}-accept"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "接受转单失败：{body}");
+    assert_eq!(body["status"], "pending_delivery");
+    assert_eq!(body["courier_id"], f.courier_id);
+    let (row_status, _, _, _, decided) = fx.transfer_row(request_id).await;
+    assert_eq!(row_status, "accepted");
+    assert!(decided.is_some(), "接受后必须有决定时间");
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 0);
+    assert_eq!(
+        fx.transfer_audit_count(request_id, "delivery.transfer.accepted")
+            .await,
+        1
+    );
+
+    // 原责任人立即失去开始配送权限（403，不返回任务摘要）。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        &e.token,
+        &format!("m3-{tag}-start-e"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "原责任人应 403：{body}");
+    assert!(body.get("task_no").is_none());
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        &f.token,
+        &format!("m3-{tag}-start-f"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "新责任人开始失败：{body}");
+    assert_eq!(body["status"], "delivering");
+}
+
+/// U77：后台强制转单立即生效，原 pending 申请置 `expired`，审计 1 条。
+#[tokio::test]
+async fn u77_staff_force_transfer_expires_pending_request() {
+    let tag = format!("u77{}", run_suffix());
+    let Some(fx) = fixture(&tag, 3).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let g = &fx.couriers[2];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply"),
+        json!({"to_courier_id": f.courier_id, "reason": "想让 F 送"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "申请失败：{body}");
+    let old_request = body["request_id"].as_i64().expect("申请 id");
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &fx.staff,
+        &format!("m3-{tag}-force"),
+        json!({"to_courier_id": g.courier_id, "reason": "调度调整", "force": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "强制转单失败：{body}");
+    assert_eq!(body["status"], "accepted");
+    let forced_request = body["request_id"].as_i64().expect("强制申请 id");
+    assert_ne!(forced_request, old_request);
+
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_delivery");
+    assert_eq!(courier_id, Some(g.courier_id), "强制转单必须立即换人");
+    let (old_status, _, _, _, old_decided) = fx.transfer_row(old_request).await;
+    assert_eq!(old_status, "expired", "原待确认申请必须失效");
+    assert!(old_decided.is_some());
+    let (new_status, _, _, _, new_decided) = fx.transfer_row(forced_request).await;
+    assert_eq!(new_status, "accepted");
+    assert!(new_decided.is_some());
+    assert_eq!(
+        fx.transfer_audit_count(forced_request, "delivery.transfer.forced")
+            .await,
+        1,
+        "强制转单审计必须恰好 1 条"
+    );
+
+    // 原责任人失去权限；新责任人可开始配送。
+    let (status, _) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        &e.token,
+        &format!("m3-{tag}-start-e"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        &g.token,
+        &format!("m3-{tag}-start-g"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "新责任人开始失败：{body}");
+
+    // 已开始配送后强制转单超范围：409。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &fx.staff,
+        &format!("m3-{tag}-force-started"),
+        json!({"to_courier_id": f.courier_id, "reason": "已出车", "force": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已开始不得强制转单：{body}");
+    assert_eq!(body["current_status"], "delivering");
+
+    // 无 delivery.manage 的后台账号不能强制转单。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &fx.staff_readonly,
+        &format!("m3-{tag}-force-forbidden"),
+        json!({"to_courier_id": f.courier_id, "reason": "越权", "force": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// T1 边界：状态不允许、已代收、接收方不可用、非责任人、转给自己、重复申请。
+#[tokio::test]
+async fn transfer_create_rules_are_enforced() {
+    let tag = format!("t1{}", run_suffix());
+    let Some(fx) = fixture(&tag, 2).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+
+    // 待分配不能强制转单：409 顶层状态与动作集（force 仅限待配送且未开始）。
+    let (_, task_no) = fx.seed_task("a", "pending_assign", None).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &fx.staff,
+        &format!("m3-{tag}-assign"),
+        json!({"to_courier_id": f.courier_id, "reason": "未派单", "force": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "待分配应 409：{body}");
+    assert_eq!(body["code"], "TRANSFER_NOT_ALLOWED");
+    assert_eq!(body["current_status"], "pending_assign");
+    assert!(body["allowed_actions"].is_array());
+
+    // 已代收不能转单。
+    let (_, task_no) = fx
+        .seed_task("b", "pending_delivery", Some(e.courier_id))
+        .await;
+    fx.set_collected(&task_no, 100).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-collected"),
+        json!({"to_courier_id": f.courier_id, "reason": "已代收"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已代收应 409：{body}");
+    assert_eq!(body["code"], "TRANSFER_NOT_ALLOWED");
+    fx.set_collected(&task_no, 0).await;
+
+    // 接收方停用：422。
+    fx.set_courier_status(f.courier_id, "disabled").await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-unavailable"),
+        json!({"to_courier_id": f.courier_id, "reason": "给停用的人"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "停用应 422：{body}"
+    );
+    assert_eq!(body["code"], "COURIER_UNAVAILABLE");
+    fx.set_courier_status(f.courier_id, "active").await;
+
+    // 转给自己：422。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-self"),
+        json!({"to_courier_id": e.courier_id, "reason": "给自己"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+
+    // 非责任人申请：403。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &f.token,
+        &format!("m3-{tag}-not-owner"),
+        json!({"to_courier_id": e.courier_id, "reason": "越权"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.get("task_no").is_none());
+
+    // 第一条申请成功；第二条（不同键）被 pending 挡住，仍只有 1 条 pending。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-first"),
+        json!({"to_courier_id": f.courier_id, "reason": "第一次"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-second"),
+        json!({"to_courier_id": f.courier_id, "reason": "第二次"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "重复申请应 409：{body}");
+    assert_eq!(body["code"], "TRANSFER_NOT_ALLOWED");
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 1);
+}
+
+/// U99 / T3–T4：非接收方接受 403；拒绝与撤回按操作者落终态；终态不能再接受。
+#[tokio::test]
+async fn u99_transfer_decisions_are_actor_scoped() {
+    let tag = format!("u99t{}", run_suffix());
+    let Some(fx) = fixture(&tag, 3).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let g = &fx.couriers[2];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    // 不存在的申请 404。
+    let (status, body) = post(
+        &fx.router,
+        "/api/v1/transfer-requests/999999999/accept",
+        &f.token,
+        &format!("m3-{tag}-missing"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply-1"),
+        json!({"to_courier_id": f.courier_id, "reason": "转给 F"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let first = body["request_id"].as_i64().expect("申请 id");
+
+    // 非接收方接受：403。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{first}/accept"),
+        &g.token,
+        &format!("m3-{tag}-accept-g"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 接收方拒绝：任务仍归 E。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{first}/reject"),
+        &f.token,
+        &format!("m3-{tag}-reject"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "拒绝失败：{body}");
+    assert_eq!(body["status"], "rejected");
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_delivery");
+    assert_eq!(courier_id, Some(e.courier_id));
+
+    // 终态再接受：409。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{first}/accept"),
+        &f.token,
+        &format!("m3-{tag}-accept-rejected"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["current_status"], "pending_delivery");
+
+    // 申请人撤回。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply-2"),
+        json!({"to_courier_id": f.courier_id, "reason": "撤回测试"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let second = body["request_id"].as_i64().expect("申请 id");
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{second}/reject"),
+        &e.token,
+        &format!("m3-{tag}-withdraw"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "撤回失败：{body}");
+    assert_eq!(body["status"], "withdrawn");
+    let (row_status, _, _, _, decided) = fx.transfer_row(second).await;
+    assert_eq!(row_status, "withdrawn");
+    assert!(decided.is_some());
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_delivery");
+    assert_eq!(courier_id, Some(e.courier_id));
+}
+
+/// U109：接受与撤回并发，恰一方成功，终态唯一且不外溢第二条 pending。
+#[tokio::test]
+async fn u109_accept_and_withdraw_race_has_single_winner() {
+    let tag = format!("u109{}", run_suffix());
+    let Some(fx) = fixture(&tag, 2).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply"),
+        json!({"to_courier_id": f.courier_id, "reason": "并发测试"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let request_id = body["request_id"].as_i64().expect("申请 id");
+
+    let accept_uri = format!("/api/v1/transfer-requests/{request_id}/accept");
+    let accept_key = format!("m3-{tag}-accept");
+    let withdraw_uri = format!("/api/v1/transfer-requests/{request_id}/reject");
+    let withdraw_key = format!("m3-{tag}-withdraw");
+    let accept = post(&fx.router, &accept_uri, &f.token, &accept_key, json!({}));
+    let withdraw = post(
+        &fx.router,
+        &withdraw_uri,
+        &e.token,
+        &withdraw_key,
+        json!({}),
+    );
+    let ((accept_status, accept_body), (withdraw_status, withdraw_body)) =
+        tokio::join!(accept, withdraw);
+
+    let wins =
+        i32::from(accept_status == StatusCode::OK) + i32::from(withdraw_status == StatusCode::OK);
+    assert_eq!(wins, 1, "接受与撤回只允许一方成功");
+    let (row_status, _, _, _, _) = fx.transfer_row(request_id).await;
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    if accept_status == StatusCode::OK {
+        assert_eq!(withdraw_status, StatusCode::CONFLICT, "{withdraw_body}");
+        assert_eq!(row_status, "accepted");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(courier_id, Some(f.courier_id));
+        assert_eq!(accept_body["courier_id"], f.courier_id);
+    } else {
+        assert_eq!(accept_status, StatusCode::CONFLICT, "{accept_body}");
+        assert_eq!(row_status, "withdrawn");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(courier_id, Some(e.courier_id));
+        assert_eq!(withdraw_body["status"], "withdrawn");
+    }
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 0);
+}
+
+/// 强制转单与开始配送并发：恰一方成功（开始赢则强制 409；强制赢则开始 403）。
+#[tokio::test]
+async fn force_transfer_and_start_race_has_single_winner() {
+    let tag = format!("fsr{}", run_suffix());
+    let Some(fx) = fixture(&tag, 2).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let force_uri = format!("/api/v1/delivery-tasks/{task_no}/transfer-requests");
+    let force_key = format!("m3-{tag}-force");
+    let start_uri = format!("/api/v1/delivery-tasks/{task_no}/start");
+    let start_key = format!("m3-{tag}-start");
+    let force = post(
+        &fx.router,
+        &force_uri,
+        &fx.staff,
+        &force_key,
+        json!({"to_courier_id": f.courier_id, "reason": "调度", "force": true}),
+    );
+    let start = post(&fx.router, &start_uri, &e.token, &start_key, json!({}));
+    let ((force_status, force_body), (start_status, start_body)) = tokio::join!(force, start);
+
+    let wins =
+        i32::from(force_status == StatusCode::CREATED) + i32::from(start_status == StatusCode::OK);
+    assert_eq!(wins, 1, "强制转单与开始配送只允许一方成功");
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    if force_status == StatusCode::CREATED {
+        assert_eq!(start_status, StatusCode::FORBIDDEN, "{start_body}");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(courier_id, Some(f.courier_id));
+        assert_eq!(force_body["status"], "accepted");
+    } else {
+        assert_eq!(force_status, StatusCode::CONFLICT, "{force_body}");
+        assert_eq!(task_status, "delivering");
+        assert_eq!(courier_id, Some(e.courier_id));
+        assert_eq!(start_body["status"], "delivering");
+    }
+}
+
+/// 幂等：同键同参重放首次结果；同键改参 409；接受重放不重复换人。
+#[tokio::test]
+async fn transfer_idempotency_is_actor_scoped() {
+    let tag = format!("tid{}", run_suffix());
+    let Some(fx) = fixture(&tag, 2).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+    let key = format!("m3-{tag}-create");
+
+    let (status, first) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &key,
+        json!({"to_courier_id": f.courier_id, "reason": "幂等"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let request_id = first["request_id"].as_i64().expect("申请 id");
+
+    let (status, replay) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &key,
+        json!({"to_courier_id": f.courier_id, "reason": "幂等"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "同键重放应 201：{replay}");
+    assert_eq!(replay["request_id"], first["request_id"]);
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &key,
+        json!({"to_courier_id": f.courier_id, "reason": "改参数"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "同键改参应 409：{body}");
+    assert_eq!(body["code"], "IDEMPOTENCY_KEY_REUSED");
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 1);
+
+    let accept_key = format!("m3-{tag}-accept");
+    let (status, accepted) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{request_id}/accept"),
+        &f.token,
+        &accept_key,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    let (status, replay) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{request_id}/accept"),
+        &f.token,
+        &accept_key,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "接受重放应 200：{replay}");
+    assert_eq!(replay, accepted);
+    let (_, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(courier_id, Some(f.courier_id), "重放不得再次换人");
+}
+
+/// 强制转单与接受并发：任务行锁串行化，强制恒成功；接受 200 或 409，
+/// 终态责任人恒为强制目标，且不留 pending 申请。
+#[tokio::test]
+async fn force_transfer_and_accept_race_has_single_owner() {
+    let tag = format!("fsa{}", run_suffix());
+    let Some(fx) = fixture(&tag, 3).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let g = &fx.couriers[2];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &e.token,
+        &format!("m3-{tag}-apply"),
+        json!({"to_courier_id": f.courier_id, "reason": "临时有事"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "申请失败：{body}");
+    let request_id = body["request_id"].as_i64().expect("申请 id");
+
+    let force_uri = format!("/api/v1/delivery-tasks/{task_no}/transfer-requests");
+    let force_key = format!("m3-{tag}-force");
+    let accept_uri = format!("/api/v1/transfer-requests/{request_id}/accept");
+    let accept_key = format!("m3-{tag}-accept");
+    let force = post(
+        &fx.router,
+        &force_uri,
+        &fx.staff,
+        &force_key,
+        json!({"to_courier_id": g.courier_id, "reason": "调度", "force": true}),
+    );
+    let accept = post(&fx.router, &accept_uri, &f.token, &accept_key, json!({}));
+    let ((force_status, force_body), (accept_status, accept_body)) = tokio::join!(force, accept);
+
+    assert_eq!(
+        force_status,
+        StatusCode::CREATED,
+        "强制转单在待配送且未开始时恒成功：{force_body}"
+    );
+    assert_eq!(force_body["status"], "accepted");
+    assert_eq!(force_body["to_courier_id"], g.courier_id);
+
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_delivery");
+    assert_eq!(courier_id, Some(g.courier_id), "终态责任人必须是强制目标");
+    assert_eq!(
+        fx.pending_transfer_count(&task_no).await,
+        0,
+        "不得残留待确认申请"
+    );
+
+    let (row_status, _, _, _, decided) = fx.transfer_row(request_id).await;
+    assert!(decided.is_some(), "旧申请必须落到终态时间");
+    match accept_status {
+        // 接受先赢：旧申请 accepted，随后强制把责任人换到 G。
+        StatusCode::OK => {
+            assert_eq!(row_status, "accepted");
+            assert_eq!(accept_body["courier_id"], f.courier_id);
+        }
+        // 强制先赢：旧申请被置 expired，接受读到非 pending → 409 平铺状态。
+        StatusCode::CONFLICT => {
+            assert_eq!(row_status, "expired");
+            assert_eq!(accept_body["code"], "STATE_CONFLICT");
+            assert_eq!(accept_body["current_status"], "pending_delivery");
+        }
+        other => {
+            panic!("强制与接受并发只允许 201+200 或 201+409，实际 {other}：{accept_body}")
+        }
+    }
+}
+
+/// 并发双申请：同一任务两条不同申请同时提交，恰一条 201、另一条 409，
+/// 库里只留一条 pending（任务行锁串行化 + `ux_transfer_pending` 兜底）。
+#[tokio::test]
+async fn concurrent_transfer_applies_leave_single_pending() {
+    let tag = format!("dap{}", run_suffix());
+    let Some(fx) = fixture(&tag, 3).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let g = &fx.couriers[2];
+    let (_, task_no) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+
+    let apply_uri = format!("/api/v1/delivery-tasks/{task_no}/transfer-requests");
+    let apply_f_key = format!("m3-{tag}-apply-f");
+    let apply_g_key = format!("m3-{tag}-apply-g");
+    let to_f = post(
+        &fx.router,
+        &apply_uri,
+        &e.token,
+        &apply_f_key,
+        json!({"to_courier_id": f.courier_id, "reason": "给 F"}),
+    );
+    let to_g = post(
+        &fx.router,
+        &apply_uri,
+        &e.token,
+        &apply_g_key,
+        json!({"to_courier_id": g.courier_id, "reason": "给 G"}),
+    );
+    let ((status_f, body_f), (status_g, body_g)) = tokio::join!(to_f, to_g);
+
+    let wins =
+        i32::from(status_f == StatusCode::CREATED) + i32::from(status_g == StatusCode::CREATED);
+    assert_eq!(wins, 1, "同一任务并发申请只允许一条 pending");
+    let (loser_status, loser_body) = if status_f == StatusCode::CREATED {
+        (status_g, &body_g)
+    } else {
+        (status_f, &body_f)
+    };
+    assert_eq!(loser_status, StatusCode::CONFLICT, "{loser_body}");
+    assert_eq!(loser_body["code"], "TRANSFER_NOT_ALLOWED");
+    assert_eq!(loser_body["current_status"], "pending_delivery");
+    assert_eq!(fx.pending_transfer_count(&task_no).await, 1);
+    let (task_status, courier_id) = fx.task_status(&task_no).await;
+    assert_eq!(task_status, "pending_delivery", "申请不换人");
+    assert_eq!(courier_id, Some(e.courier_id));
 }

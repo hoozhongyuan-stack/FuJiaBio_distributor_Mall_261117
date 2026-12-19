@@ -28,7 +28,8 @@ use b2b_modules::{
     PrintJobRepository, ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft,
     QuoteRepository, RateLimitOutcome, RateLimitRepository, ReservationLine, ReservationRepository,
     ReviewDecision, SalespersonInvite, SessionRepository, SessionView, StaffLogin,
-    StockBalanceView, StockMovementView, SubmitOrderInput, UnitPriceFacts, VisitInput, VisitRecord,
+    StockBalanceView, StockMovementView, SubmitOrderInput, TransferRequestRecord,
+    TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -568,6 +569,26 @@ impl DeliveryTaskRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("delivery::start")) })
     }
 
+    fn transfer_to<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _from_courier_id: i64,
+        _to_courier_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::transfer_to")) })
+    }
+
+    fn force_transfer_to<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _from_courier_id: i64,
+        _to_courier_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::force_transfer_to")) })
+    }
+
     fn cancel_for_order<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -605,6 +626,75 @@ impl CourierRepository for StubRepositories {
         _courier_id: i64,
     ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("delivery::find_available_courier")) })
+    }
+
+    fn lock_available<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::lock_available_courier")) })
+    }
+}
+
+impl TransferRequestRepository for StubRepositories {
+    fn find_pending_for_task<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::find_pending_for_task")) })
+    }
+
+    fn find_request<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _request_id: i64,
+    ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::find_request")) })
+    }
+
+    fn lock_request<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _request_id: i64,
+    ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::lock_request")) })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_pending<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+        _task_no: &'a str,
+        _from_courier_id: i64,
+        _to_courier_id: i64,
+        _initiated_by: &'a str,
+        _reason: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::create_pending")) })
+    }
+
+    fn mark_decided<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _request_id: i64,
+        _from_status: &'a str,
+        _to_status: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::mark_decided")) })
+    }
+
+    fn expire_pending<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::expire_pending")) })
     }
 }
 

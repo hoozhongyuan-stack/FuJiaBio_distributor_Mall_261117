@@ -36,8 +36,6 @@ const ADMIN_PASSWORD: &str = "M2-admin-pass";
 const SALES_A_LOGIN: &str = "m2_sales_a";
 const SALES_B_LOGIN: &str = "m2_sales_b";
 const SALES_PASSWORD: &str = "M2-sales-pass";
-const PHONE_A: &str = "13900020001";
-const PHONE_B: &str = "13900020002";
 
 fn database_url() -> Option<String> {
     match std::env::var("B2B_TEST_DATABASE_URL") {
@@ -410,12 +408,22 @@ async fn m2_cart_and_quote() {
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库"));
     let pool = PgPool::connect(&url).await.expect("测试用连接池");
-    cleanup(&pool, "1390002%", "m2_", "M2").await;
 
     let run = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() % 1_000_000)
         .unwrap_or(0);
+    // 追加型表（订单/流水/审计）对运行账号禁止 DELETE，固定手机号会撞上同一 job
+    // 上一次执行留下的已审核客户（CI 的 `--tests` 步骤会再跑一遍本文件），
+    // 于是「提交申请」只能 upsert 到 approved，后续审核必 409。
+    // 与 `m2_submit_order` 同口径：手机号按本次运行生成，cleanup 只扫本次前缀。
+    // 前缀取 `1399` + 6 位 run：`m2_submit_order` 的号段是 `139` + 8 位（恒以
+    // `13900` 开头），m0/m1 用 1390001/1390004/1390005，均与本前缀不重叠。
+    let phone_prefix = format!("1399{run:06}");
+    let phone_a = format!("{phone_prefix}1");
+    let phone_b = format!("{phone_prefix}2");
+    cleanup(&pool, &format!("{phone_prefix}%"), "m2_", "M2").await;
+
     let product_code = format!("M2PT{run}");
     let sku_code = format!("M2SKU{run}");
     let category_name = format!("M2饮料{run}");
@@ -564,7 +572,7 @@ async fn m2_cart_and_quote() {
         .expect("箱");
 
     // ---------- 客户甲：申请 → 通过 → 归属业务员 A + 支付方式 ----------
-    let token_a = mini_login(&router, PHONE_A).await;
+    let token_a = mini_login(&router, &phone_a).await;
     let (status, _, body) = call(
         &router,
         Method::POST,
@@ -576,7 +584,7 @@ async fn m2_cart_and_quote() {
             "store_short_name": "甲店",
             "group_name": "M2甲集团",
             "contact_name": "甲老板",
-            "phone": PHONE_A
+            "phone": phone_a
         })),
     )
     .await;
@@ -602,7 +610,7 @@ async fn m2_cart_and_quote() {
     // 支付方式随审核落库；报价的 payment_methods 取「店铺启用 ∩ 客户获准」。
 
     // 客户乙：用于越权读取甲的报价。
-    let token_b = mini_login(&router, PHONE_B).await;
+    let token_b = mini_login(&router, &phone_b).await;
     let (status, _, body) = call(
         &router,
         Method::POST,
@@ -612,7 +620,7 @@ async fn m2_cart_and_quote() {
         Some(json!({
             "company_name": "M2乙商贸",
             "contact_name": "乙老板",
-            "phone": PHONE_B
+            "phone": phone_b
         })),
     )
     .await;

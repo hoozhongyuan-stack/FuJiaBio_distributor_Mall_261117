@@ -11,7 +11,7 @@ use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes,
     PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports, PgNotifications, PgOpeningStock,
     PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations,
-    PgSessions,
+    PgSessions, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -24,11 +24,11 @@ use b2b_modules::{
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
     ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow,
-    DeliveryTaskWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
-    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
-    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
-    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow, SessionAuthenticator,
-    SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow,
+    InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
+    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
+    PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow,
+    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -154,6 +154,7 @@ impl AppState {
                 Arc::new(DeliveryFacade::new(
                     Arc::new(PgDeliveryTasks),
                     Arc::new(PgCouriers),
+                    Arc::new(PgTransferRequests),
                 )),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
@@ -181,7 +182,11 @@ impl AppState {
                     Arc::new(ImportFacade::new(stub.clone())),
                     stub.clone() as Arc<dyn PaymentRepository>,
                     Arc::new(DocumentFacade::new(stub.clone(), stub.clone())),
-                    Arc::new(DeliveryFacade::new(stub.clone(), stub.clone())),
+                    Arc::new(DeliveryFacade::new(
+                        stub.clone(),
+                        stub.clone(),
+                        stub.clone(),
+                    )),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -567,6 +572,18 @@ impl AppState {
     #[must_use]
     pub fn delivery_task_workflow(&self) -> DeliveryTaskWorkflow {
         DeliveryTaskWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.delivery),
+        )
+    }
+
+    /// 组装转单用例（M3-06）。
+    #[must_use]
+    pub fn delivery_transfer_workflow(&self) -> DeliveryTransferWorkflow {
+        DeliveryTransferWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
             Arc::clone(&self.platform),

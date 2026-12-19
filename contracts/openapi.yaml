@@ -2000,8 +2000,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferRequest'
+        '403':
+          description: 非责任人申请转单、无 `delivery.manage` 强制转单，或接收方不是当前配送员（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任务或转单申请不存在（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          description: |
+            参数非法；接收方不可用返回 `COURIER_UNAVAILABLE`（`details[].field=courier_id`
+            或 `to_courier_id`），原因为空/超 200 字返回 `VALIDATION_FAILED`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /transfer-requests/{request_id}/accept:
     post:
@@ -2020,8 +2040,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeliveryTask'
+        '403':
+          description: 接受方不是申请指定的接收配送员，或配送身份/档案已停用（`FORBIDDEN`/`IDENTITY_DISABLED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 转单申请不存在（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          description: |
+            参数非法返回 `VALIDATION_FAILED`（`request_id` 非正数、缺 `Idempotency-Key`）；
+            接收配送员或其绑定身份已停用返回 `COURIER_UNAVAILABLE`（`details[].field=courier_id`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /transfer-requests/{request_id}/reject:
     post:
@@ -2040,6 +2080,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransferRequest'
+        '403':
+          description: 操作者既不是接收方也不是申请人（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 转单申请不存在（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          description: |
+            参数非法返回 `VALIDATION_FAILED`（`request_id` 非正数、缺 `Idempotency-Key`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /delivery-tasks/{task_no}/start:
     post:
@@ -3850,7 +3911,7 @@ components:
           description: |
             409 类错误返回，前端直接渲染，不由前端推断。取值集合（M3 补齐后为闭集）：
             `pay`、`cancel`、`requote`、`submit`、`print`、`confirm_print`、`outbound`、
-            `reissue`、`republish`、`assign`、`grab`、`start`、`sign`、
+            `reissue`、`republish`、`publish`、`unpublish`、`assign`、`grab`、`start`、`sign`、
             `reject`、`transfer`、`receive`、`collect`。新增取值必须先改本处再实现。
         details:
           type: array

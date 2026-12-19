@@ -40,7 +40,8 @@ pub use customer::{
 };
 pub use delivery::{
     CourierRecord, CourierRepository, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader,
-    DeliveryTaskRecord, DeliveryTaskRepository, task_allowed_actions_for, weight_as_f64,
+    DeliveryTaskRecord, DeliveryTaskRepository, TransferRequestRecord, TransferRequestRepository,
+    task_allowed_actions_for, transfer_blocked_actions_for, weight_as_f64,
 };
 pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,

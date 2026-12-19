@@ -66,6 +66,28 @@ impl CourierRepository for PgCouriers {
             row.map(|row| courier_record(&row)).transpose()
         })
     }
+
+    fn lock_available<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 锁序（AGENTS.md R3）：订单 → 任务 → couriers → identities。
+            // `FOR SHARE OF c, i` 与停用事务的 UPDATE 互斥，校验后到提交前状态稳定。
+            let row = sqlx::query(&format!(
+                "{COURIER_SELECT}
+                 WHERE c.id = $1 AND c.status = 'active' AND i.status = 'active'
+                 FOR SHARE OF c, i"
+            ))
+            .bind(courier_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.map(|row| courier_record(&row)).transpose()
+        })
+    }
 }
 
 impl DeliveryTaskRepository for PgDeliveryTasks {
@@ -301,6 +323,70 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
         })
     }
 
+    fn transfer_to<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        from_courier_id: i64,
+        to_courier_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE delivery_tasks
+                   SET courier_id = $3,
+                       version = version + 1
+                 WHERE task_no = $1
+                   AND courier_id = $2
+                   AND status IN ('pending_delivery', 'delivering')
+                   AND collected_cent = 0
+                "#,
+            )
+            .bind(task_no)
+            .bind(from_courier_id)
+            .bind(to_courier_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn force_transfer_to<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        from_courier_id: i64,
+        to_courier_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 强制转单只允许「待配送且未开始」；条件更新兜底并发。
+            let affected = sqlx::query(
+                r#"
+                UPDATE delivery_tasks
+                   SET courier_id = $3,
+                       version = version + 1
+                 WHERE task_no = $1
+                   AND courier_id = $2
+                   AND status = 'pending_delivery'
+                   AND started_at IS NULL
+                   AND collected_cent = 0
+                "#,
+            )
+            .bind(task_no)
+            .bind(from_courier_id)
+            .bind(to_courier_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
     fn cancel_for_order<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -414,8 +500,9 @@ SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse
        COALESCE((SELECT sum(oi.delivery_fee_cent * oi.qty)
                    FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint
          AS estimated_delivery_fee_cent,
+       t.collected_cent,
        t.courier_id, cr.name AS courier_name, cr.phone AS courier_phone,
-       t.abnormal_reason, t.version, t.grab_published_at
+       t.abnormal_reason, t.version, t.grab_published_at, t.started_at
   FROM delivery_tasks t
   JOIN orders o ON o.id = t.order_id
   JOIN warehouses w ON w.id = t.warehouse_id
@@ -481,11 +568,13 @@ fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppErr
         estimated_delivery_fee_cent: row
             .try_get("estimated_delivery_fee_cent")
             .map_err(map_sqlx_error)?,
+        collected_cent: row.try_get("collected_cent").map_err(map_sqlx_error)?,
         courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
         courier_name: row.try_get("courier_name").map_err(map_sqlx_error)?,
         courier_phone: row.try_get("courier_phone").map_err(map_sqlx_error)?,
         abnormal_reason: row.try_get("abnormal_reason").map_err(map_sqlx_error)?,
         version: row.try_get("version").map_err(map_sqlx_error)?,
         grab_published_at: row.try_get("grab_published_at").map_err(map_sqlx_error)?,
+        started_at: row.try_get("started_at").map_err(map_sqlx_error)?,
     })
 }

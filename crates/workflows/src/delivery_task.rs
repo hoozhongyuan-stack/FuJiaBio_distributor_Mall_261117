@@ -173,9 +173,11 @@ impl DeliveryTaskWorkflow {
                 .await?
             {
                 // 仍待分配却发布失败：只可能是存在待确认转单（D2 前置）。
-                return Err(AppError::StateConflict {
-                    current_status: task.status,
-                    allowed_actions: Vec::new(),
+                // 明确错误码 + 顶层动作集（M2）：此时发布被挡住，能推进的是派单
+                // （派单会让待确认申请失效）。
+                return Err(AppError::TransferNotAllowed {
+                    current_status: task.status.clone(),
+                    allowed_actions: vec!["assign".to_owned()],
                 });
             }
             self.move_order(
@@ -349,7 +351,8 @@ impl DeliveryTaskWorkflow {
             }
 
             // 先判配送员可用（只读、不加锁），不可用不占订单行锁。
-            let courier = self
+            // 真正的 TOCTOU 防护在锁订单/任务之后的 `lock_available_courier`（M1）。
+            let _courier = self
                 .delivery
                 .find_available_courier(&mut *tx, request.courier_id)
                 .await?
@@ -371,6 +374,16 @@ impl DeliveryTaskWorkflow {
             if order.status != "pending_assign" {
                 return Err(order_conflict(&order.status));
             }
+            // M1：锁订单与任务后，以 `FOR SHARE` 复读配送员与身份（R3：订单 → 任务 →
+            // couriers → identities）。共享锁持有到提交，停用事务无法在校验后插队，
+            // 消除「校验通过→被停用→仍派单」的 TOCTOU。
+            let courier = self
+                .delivery
+                .lock_available_courier(&mut *tx, request.courier_id)
+                .await?
+                .ok_or(AppError::CourierUnavailable {
+                    courier_id: request.courier_id,
+                })?;
             if !self
                 .delivery
                 .assign(
