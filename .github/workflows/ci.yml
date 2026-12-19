@@ -114,6 +114,44 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_return_rejection_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_notification_nodes_assert.sql
 
+      # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
+      - name: M3-15 端到端与账实核对（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_fulfillment -- --include-ignored --nocapture
+
+      # M3-15 配送与售后边界端到端（真库，默认 #[ignore]）。
+      - name: M3-15 配送与售后边界（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_delivery -- --include-ignored --nocapture
+
+      # M3-15 并发正确性（真库，默认 #[ignore]；--test-threads=1 串行，避免多夹具并行互相干扰）。
+      - name: M3-15 并发正确性（真库，串行）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_concurrency -- --include-ignored --nocapture --test-threads=1
+
+      # M3-15 §5.10 延迟门禁：独立二进制、顺序采样、只统计 2xx 服务延迟（409/422 单列）。
+      - name: M3-15 §5.10 延迟门禁（真库，独立二进制）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_perf_gates -- --include-ignored --nocapture
+
+      # M3-15 §5.9 全库账实核对（DO 块不平即 RAISE EXCEPTION，psql 退出码非 0）。
+      # 位置：M3-15 套件置于本 job 最前（紧接迁移与行为断言），使全库核对面对的是
+      # 干净的 M3-15 数据；历史分片夹具受 append-only 权限影响会留残留数据，排在其后。
+      - name: M3-15 §5.9 全库账实核对（psql 断言）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: |
+          psql "$B2B_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/m3/账实核对-§5.9.sql
+
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
         env:
