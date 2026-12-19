@@ -40,9 +40,10 @@ pub use customer::{
     effective_payment_methods,
 };
 pub use delivery::{
-    CourierRecord, CourierRepository, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader,
-    DeliveryTaskRecord, DeliveryTaskRepository, NewRecoveryItem, NewShortageInbound,
-    NewShortageInboundItem, NewSignItem, NewSignRecord, RecoveryProductRecord, SignFacade,
+    CourierAdminView, CourierIdentityBinding, CourierRecord, CourierRepository, DeliveryFacade,
+    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
+    NewRecoveryItem, NewShortageInbound, NewShortageInboundItem, NewSignItem, NewSignRecord,
+    RecoveryProductFacade, RecoveryProductRecord, RecoveryProductRepository, SignFacade,
     SignOrderLine, SignProofFile, SignRecord, SignRepository, TransferRequestRecord,
     TransferRequestRepository, task_allowed_actions_for, transfer_blocked_actions_for,
     weight_as_f64,

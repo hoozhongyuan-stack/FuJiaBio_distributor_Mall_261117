@@ -1,15 +1,18 @@
-//! 后台打印路由（M3-04）：打印队列。
+//! 后台打印路由（M3-04）与基础档案路由（M3-11）。
 //!
-//! 授权与数据范围：`print.execute` + 会话注入的仓库/归属/时间范围（AGENTS.md R12）。
+//! 授权与数据范围：打印队列 `print.execute` + 会话注入的仓库/归属/时间范围（AGENTS.md R12）；
+//! 配送员档案 `delivery.manage`、回收商品档案 `catalog.edit`（全店，复用现有授权项）。
 //! 权限在用例层先判（未授权不查库），前端传的 `warehouse_id` 只作筛选、不放宽范围。
 
 use axum::Json;
-use axum::extract::{Query, State};
-use b2b_workflows::ListPrintJobsRequest;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use b2b_workflows::{CreateCourierRequest, CreateRecoveryProductRequest, ListPrintJobsRequest};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::ApiError;
+use crate::request_id;
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -42,4 +45,144 @@ pub async fn list_print_jobs(
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
+}
+
+/// 配送员档案列表查询（契约 `GET /admin/couriers`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminCouriersQuery {
+    pub status: Option<String>,
+}
+
+/// 新建配送员档案请求体（契约 `POST /admin/couriers`）。
+#[derive(Debug, Deserialize)]
+pub struct CreateCourierBody {
+    pub name: String,
+    pub phone: String,
+    pub identity_id: Option<i64>,
+}
+
+/// 启停配送员请求体（契约 `PUT /admin/couriers/{courier_id}/status`）。
+#[derive(Debug, Deserialize)]
+pub struct CourierStatusBody {
+    pub status: String,
+}
+
+/// 回收商品档案列表查询（契约 `GET /admin/recovery-products`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminRecoveryProductsQuery {
+    pub status: Option<String>,
+}
+
+/// 新建回收商品请求体（契约 `POST /admin/recovery-products`）。
+#[derive(Debug, Deserialize)]
+pub struct CreateRecoveryProductBody {
+    pub name: String,
+    pub unit_name: String,
+    pub unit_price_cent: i64,
+}
+
+/// 启停回收商品请求体（契约 `PUT /admin/recovery-products/{product_id}/status`）。
+#[derive(Debug, Deserialize)]
+pub struct RecoveryProductStatusBody {
+    pub status: String,
+}
+
+/// `GET /api/v1/admin/couriers`
+pub async fn list_couriers(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminCouriersQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .archive_workflow()
+        .list_couriers(Some(&view), query.status.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/couriers`
+pub async fn create_courier(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CreateCourierBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let request = CreateCourierRequest {
+        name: body.name,
+        phone: body.phone,
+        identity_id: body.identity_id,
+        request_id: request_id::current(),
+    };
+    let created = state
+        .archive_workflow()
+        .create_courier(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// `PUT /api/v1/admin/couriers/{courier_id}/status`
+pub async fn set_courier_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(courier_id): Path<i64>,
+    Json(body): Json<CourierStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    let request_id = request_id::current();
+    let updated = state
+        .archive_workflow()
+        .set_courier_status(Some(&view), courier_id, &body.status, request_id.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `GET /api/v1/admin/recovery-products`
+pub async fn list_recovery_products(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminRecoveryProductsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .archive_workflow()
+        .list_recovery_products(Some(&view), query.status.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/recovery-products`
+pub async fn create_recovery_product(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CreateRecoveryProductBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let request = CreateRecoveryProductRequest {
+        name: body.name,
+        unit_name: body.unit_name,
+        unit_price_cent: body.unit_price_cent,
+        request_id: request_id::current(),
+    };
+    let created = state
+        .archive_workflow()
+        .create_recovery_product(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// `PUT /api/v1/admin/recovery-products/{product_id}/status`
+pub async fn set_recovery_product_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(product_id): Path<i64>,
+    Json(body): Json<RecoveryProductStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    let request_id = request_id::current();
+    let updated = state
+        .archive_workflow()
+        .set_recovery_product_status(Some(&view), product_id, &body.status, request_id.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
 }

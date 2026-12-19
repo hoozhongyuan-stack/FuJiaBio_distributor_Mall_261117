@@ -6,8 +6,9 @@
 //!   开始/转单/取消），不再另建任务；
 //! - `transfer_requests` 只由本模块写入（T1–T5，`ux_transfer_pending` 保证同任务
 //!   最多一条待确认申请）；
-//! - `couriers` 只读：派单/转单前校验「配送员在用 + 绑定身份启用」；配送员档案维护
-//!   属 M3-05 之后的档案切片（§4.2 #32/#33），本模块不写该表。
+//! - `couriers` 的写入主权在本模块（M3-11 档案：新建档案、启停状态）；派单/转单前校验
+//!   「配送员在用 + 绑定身份启用」。`users`/`identities` 的写入归 `identity` 模块，
+//!   按手机号建配送员身份走 `IdentityFacade::ensure_courier_identity`，本模块只写 `couriers`。
 //!
 //! 状态机（M3 §3.3.1）：
 //! - D1 出库 → `pending_assign`（已由出库事务落库）；
@@ -51,6 +52,33 @@ impl CourierRecord {
     pub fn is_available(&self) -> bool {
         self.status == "active" && self.identity_status == "active"
     }
+}
+
+/// 配送员档案视图（契约 `Courier`，M3-11）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CourierAdminView {
+    pub courier_id: i64,
+    pub name: String,
+    pub phone: String,
+    pub identity_id: IdentityId,
+    /// `active` / `disabled`。
+    pub status: String,
+    /// 绑定身份状态 `active` / `disabled`（与档案 `status` 分开，便于运维区分）。
+    pub identity_status: String,
+    /// 在途任务数：`pending_delivery` / `delivering` 且责任人为本配送员。
+    pub active_task_count: i64,
+}
+
+/// 配送员绑定身份（建档案前校验：必须存在、是 `courier`、身份启用且未被档案占用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CourierIdentityBinding {
+    pub identity_id: IdentityId,
+    /// `identities.kind`。
+    pub kind: String,
+    /// `identities.status`：`active` / `disabled`。
+    pub status: String,
+    /// 已绑定的配送员档案 id；未绑定为 `None`。
+    pub courier_id: Option<i64>,
 }
 
 /// 配送任务视图（契约 `DeliveryTask`）。
@@ -277,7 +305,7 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<(Vec<DeliveryTaskRecord>, i64), AppError>>;
 }
 
-/// 配送员仓库端口（`couriers` 只读）。
+/// 配送员仓库端口（`couriers` 写入主权，M3-05 可用性 + M3-11 档案）。
 pub trait CourierRepository: Send + Sync + std::fmt::Debug {
     /// 按绑定身份取配送员；不存在返回 `None`（该身份不是配送员）。
     fn find_by_identity<'a>(
@@ -301,6 +329,176 @@ pub trait CourierRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         courier_id: i64,
     ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>>;
+
+    /// 档案列表（可按 `active`/`disabled` 过滤），带在途任务数。
+    fn list_couriers<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        status: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<CourierAdminView>, AppError>>;
+
+    /// 按 id 只读档案视图。
+    fn find_courier<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>>;
+
+    /// 锁定配送员行（`FOR UPDATE`）并返回当前档案视图（停用校验用）。
+    fn lock_courier<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>>;
+
+    /// 按身份 id 读绑定信息（含 `identities.kind`、状态与已绑定档案 id）。
+    fn find_identity_binding<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierIdentityBinding>, AppError>>;
+
+    /// 按手机号查配送员档案（`couriers.phone` 唯一冲突预检；本表暂无 DB 唯一约束）。
+    fn find_courier_by_phone<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>>;
+
+    /// 建配送员档案（`couriers.identity_id` 唯一，冲突由用例层预检）。
+    fn create_courier<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+        name: &'a str,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<CourierAdminView, AppError>>;
+
+    /// 该配送员在途任务数（`pending_delivery` / `delivering`）。
+    fn count_active_tasks<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 条件改状态：`WHERE id=$1 AND status=$2`，返回是否命中（R6）。
+    fn set_courier_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+        from_status: &'a str,
+        to_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+}
+
+/// 回收商品档案仓库端口（`recovery_products` 写入主权，M3-11）。
+///
+/// 签收候选只读仍由 [`SignRepository`] 提供；本端口负责后台档案的增/查/启停。
+pub trait RecoveryProductRepository: Send + Sync + std::fmt::Debug {
+    /// 档案列表（可按 `on`/`off` 过滤），含停用行。
+    fn list_products<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        status: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>>;
+
+    /// 按 id 只读。
+    fn find_product<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        product_id: i64,
+    ) -> BoxFuture<'a, Result<Option<RecoveryProductRecord>, AppError>>;
+
+    /// 按名称只读（名称唯一预检）。
+    fn find_product_by_name<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<RecoveryProductRecord>, AppError>>;
+
+    /// 新增回收商品（默认 `on`；名称唯一冲突翻译为 422 `field=name`）。
+    fn create_product<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        name: &'a str,
+        unit_name: &'a str,
+        unit_price_cent: i64,
+    ) -> BoxFuture<'a, Result<RecoveryProductRecord, AppError>>;
+
+    /// 条件改状态：`WHERE id=$1 AND status=$2`，返回是否命中（R6）。
+    fn set_product_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        product_id: i64,
+        from_status: &'a str,
+        to_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+}
+
+/// 回收商品档案门面（M3-11）。
+#[derive(Debug, Clone)]
+pub struct RecoveryProductFacade {
+    products: Arc<dyn RecoveryProductRepository>,
+}
+
+impl RecoveryProductFacade {
+    #[must_use]
+    pub fn new(products: Arc<dyn RecoveryProductRepository>) -> Self {
+        Self { products }
+    }
+
+    /// 档案列表。
+    pub async fn list_products(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        status: Option<&str>,
+    ) -> Result<Vec<RecoveryProductRecord>, AppError> {
+        self.products.list_products(tx, status).await
+    }
+
+    /// 按 id 只读。
+    pub async fn find_product(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        product_id: i64,
+    ) -> Result<Option<RecoveryProductRecord>, AppError> {
+        self.products.find_product(tx, product_id).await
+    }
+
+    /// 按名称只读。
+    pub async fn find_product_by_name(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        name: &str,
+    ) -> Result<Option<RecoveryProductRecord>, AppError> {
+        self.products.find_product_by_name(tx, name).await
+    }
+
+    /// 新增回收商品。
+    pub async fn create_product(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        name: &str,
+        unit_name: &str,
+        unit_price_cent: i64,
+    ) -> Result<RecoveryProductRecord, AppError> {
+        self.products
+            .create_product(tx, name, unit_name, unit_price_cent)
+            .await
+    }
+
+    /// 条件改状态。
+    pub async fn set_product_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        product_id: i64,
+        from_status: &str,
+        to_status: &str,
+    ) -> Result<bool, AppError> {
+        self.products
+            .set_product_status(tx, product_id, from_status, to_status)
+            .await
+    }
 }
 
 /// 转单申请仓库端口（`transfer_requests` 的唯一写出口，M3-06）。
@@ -605,6 +803,86 @@ impl DeliveryFacade {
         courier_id: i64,
     ) -> Result<Option<CourierRecord>, AppError> {
         self.couriers.lock_available(tx, courier_id).await
+    }
+
+    /// 配送员档案列表（M3-11）。
+    pub async fn list_couriers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        status: Option<&str>,
+    ) -> Result<Vec<CourierAdminView>, AppError> {
+        self.couriers.list_couriers(tx, status).await
+    }
+
+    /// 按 id 读配送员档案视图。
+    pub async fn find_courier(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<Option<CourierAdminView>, AppError> {
+        self.couriers.find_courier(tx, courier_id).await
+    }
+
+    /// 锁定配送员行并返回档案视图（停用校验用）。
+    pub async fn lock_courier(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<Option<CourierAdminView>, AppError> {
+        self.couriers.lock_courier(tx, courier_id).await
+    }
+
+    /// 按身份 id 读绑定信息。
+    pub async fn find_identity_binding(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: i64,
+    ) -> Result<Option<CourierIdentityBinding>, AppError> {
+        self.couriers.find_identity_binding(tx, identity_id).await
+    }
+
+    /// 按手机号查配送员档案（唯一冲突预检）。
+    pub async fn find_courier_by_phone(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<Option<CourierAdminView>, AppError> {
+        self.couriers.find_courier_by_phone(tx, phone).await
+    }
+
+    /// 新建配送员档案。
+    pub async fn create_courier(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+        name: &str,
+        phone: &str,
+    ) -> Result<CourierAdminView, AppError> {
+        self.couriers
+            .create_courier(tx, identity_id, name, phone)
+            .await
+    }
+
+    /// 在途任务数。
+    pub async fn count_active_tasks(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<i64, AppError> {
+        self.couriers.count_active_tasks(tx, courier_id).await
+    }
+
+    /// 条件改配送员状态。
+    pub async fn set_courier_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+        from_status: &str,
+        to_status: &str,
+    ) -> Result<bool, AppError> {
+        self.couriers
+            .set_courier_status(tx, courier_id, from_status, to_status)
+            .await
     }
 
     /// 只读单头（定位订单号，不锁任务）。

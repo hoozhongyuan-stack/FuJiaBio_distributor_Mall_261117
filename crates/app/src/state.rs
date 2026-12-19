@@ -11,8 +11,8 @@ use b2b_adapters::repositories::{
     PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCatalog, PgCoupons, PgCouriers,
     PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports,
     PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments,
-    PgPricing, PgPrintJobs, PgQuotes, PgRefunds, PgReservations, PgReturnInbounds, PgSessions,
-    PgSigns, PgTransferRequests,
+    PgPricing, PgPrintJobs, PgQuotes, PgRecoveryProducts, PgRefunds, PgReservations,
+    PgReturnInbounds, PgSessions, PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -21,17 +21,17 @@ use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
     FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade,
     OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade,
-    ReturnInboundFacade, SignFacade, TradeFacade,
+    RecoveryProductFacade, ReturnInboundFacade, SignFacade, TradeFacade,
 };
 use b2b_workflows::{
-    CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow,
-    CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow,
-    CustomerPricingWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow,
-    DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow,
-    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
-    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
-    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow, ReceiptWorkflow,
-    ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
+    ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
+    CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow,
+    CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow,
+    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow,
+    InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
+    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
+    PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow,
+    ReceiptWorkflow, ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
     UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
@@ -89,6 +89,8 @@ pub struct AppState {
     pub returns: Arc<ReturnInboundFacade>,
     /// 财务轻量门面（M3-10）：代收交款确认与纸质回单核对。
     pub finance: Arc<FinanceLiteFacade>,
+    /// 回收商品档案门面（M3-11）。
+    pub recovery_products: Arc<RecoveryProductFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -136,6 +138,7 @@ impl AppState {
             signs,
             returns,
             finance,
+            recovery_products,
             notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -181,6 +184,7 @@ impl AppState {
                     Arc::new(PgCashCollections),
                     Arc::new(PgPaperReceipts),
                 )),
+                Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
@@ -215,6 +219,7 @@ impl AppState {
                     Arc::new(SignFacade::new(stub.clone())),
                     Arc::new(ReturnInboundFacade::new(stub.clone())),
                     Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
+                    Arc::new(RecoveryProductFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -237,6 +242,7 @@ impl AppState {
             signs,
             returns,
             finance,
+            recovery_products,
             trade,
             customer,
             catalog,
@@ -736,6 +742,18 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.notifications),
             Arc::clone(&self.identity),
+        )
+    }
+
+    /// 组装基础档案用例（M3-11：配送员档案、回收商品档案）。
+    #[must_use]
+    pub fn archive_workflow(&self) -> ArchiveWorkflow {
+        ArchiveWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.recovery_products),
         )
     }
 

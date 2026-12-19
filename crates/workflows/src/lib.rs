@@ -5,6 +5,7 @@
 
 pub mod access_denied;
 pub mod actor;
+pub mod archive;
 pub mod cancellation;
 pub mod cart;
 pub mod catalog_admin;
@@ -45,6 +46,10 @@ pub mod visit_followup;
 
 pub use access_denied::AccessDeniedWorkflow;
 pub use actor::AuditActor;
+pub use archive::{
+    ArchiveWorkflow, CreateCourierRequest, CreateRecoveryProductRequest, courier_json,
+    recovery_product_json,
+};
 pub use cancellation::{
     CANCELLATION_INBOUND_PREFIX, CANCELLATION_PREFIX, CREATE_CANCELLATION_SCOPE,
     CancellationItemInput, CancellationResult, CancellationWorkflow, CreateCancellationRequest,

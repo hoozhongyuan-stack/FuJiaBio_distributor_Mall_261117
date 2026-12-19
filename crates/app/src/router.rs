@@ -93,6 +93,23 @@ pub fn build_router(state: AppState) -> Router {
         .route("/print-jobs/{job_id}/fail", post(documents::fail_print_job))
         .route("/print-jobs/batch", post(documents::batch_print_jobs))
         .route("/admin/print-jobs", get(admin_m3::list_print_jobs))
+        // 基础档案（M3-11）：配送员档案、回收商品档案
+        .route(
+            "/admin/couriers",
+            get(admin_m3::list_couriers).post(admin_m3::create_courier),
+        )
+        .route(
+            "/admin/couriers/{courier_id}/status",
+            put(admin_m3::set_courier_status),
+        )
+        .route(
+            "/admin/recovery-products",
+            get(admin_m3::list_recovery_products).post(admin_m3::create_recovery_product),
+        )
+        .route(
+            "/admin/recovery-products/{product_id}/status",
+            put(admin_m3::set_recovery_product_status),
+        )
         // 财务（M3-10）：代收交款确认/列表、纸质回单聚合/明细/交回登记
         .route(
             "/admin/cash-collections",

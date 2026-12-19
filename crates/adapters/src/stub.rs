@@ -14,25 +14,26 @@ use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AuditEntry, AuditRepository,
     CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
     CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
-    CategoryNode, ConsumedOutboundLine, CourierRecord, CourierRepository, CreatedSaleOutbound,
-    CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput,
-    CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
-    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
-    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile,
-    FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository,
-    IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView, InviteResolution,
-    NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent,
-    NewPayment, NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession,
-    NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
-    NotificationResult, NotificationView, OpeningBalanceInput, OpeningStockLine,
-    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
-    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
-    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
-    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
-    PrintJobFilter, PrintJobRecord, PrintJobRepository, ProductFilter, ProductInput, ProductStatus,
-    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    RecoveryProductRecord, RefundRepository, ReservationLine, ReservationRepository,
+    CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierIdentityBinding, CourierRecord,
+    CourierRepository, CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput,
+    CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerRepository,
+    CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
+    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
+    DocumentSequenceRepository, FinanceFile, FinanceTaskScope, FollowUpInput, FollowUpRecord,
+    IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
+    ImportRepository, ImportRowView, InviteResolution, NewCancellation, NewCancellationInbound,
+    NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment, NewPendingRefund,
+    NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord,
+    NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
+    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
+    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
+    PrintJobRepository, ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft,
+    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecoveryProductRecord,
+    RecoveryProductRepository, RefundRepository, ReservationLine, ReservationRepository,
     ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine, ReviewDecision,
     SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
     SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
@@ -990,6 +991,120 @@ impl CourierRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("delivery::lock_available_courier")) })
     }
+
+    fn list_couriers<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _status: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<CourierAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::list_couriers")) })
+    }
+
+    fn find_courier<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_courier")) })
+    }
+
+    fn lock_courier<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::lock_courier")) })
+    }
+
+    fn find_identity_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: i64,
+    ) -> BoxFuture<'a, Result<Option<CourierIdentityBinding>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_identity_binding")) })
+    }
+
+    fn find_courier_by_phone<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CourierAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::find_courier_by_phone")) })
+    }
+
+    fn create_courier<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+        _name: &'a str,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<CourierAdminView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::create_courier")) })
+    }
+
+    fn count_active_tasks<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::count_active_tasks")) })
+    }
+
+    fn set_courier_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+        _from_status: &'a str,
+        _to_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::set_courier_status")) })
+    }
+}
+
+impl RecoveryProductRepository for StubRepositories {
+    fn list_products<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _status: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("recovery::list_products")) })
+    }
+
+    fn find_product<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _product_id: i64,
+    ) -> BoxFuture<'a, Result<Option<RecoveryProductRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("recovery::find_product")) })
+    }
+
+    fn find_product_by_name<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<RecoveryProductRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("recovery::find_product_by_name")) })
+    }
+
+    fn create_product<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+        _unit_name: &'a str,
+        _unit_price_cent: i64,
+    ) -> BoxFuture<'a, Result<RecoveryProductRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("recovery::create_product")) })
+    }
+
+    fn set_product_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _product_id: i64,
+        _from_status: &'a str,
+        _to_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("recovery::set_product_status")) })
+    }
 }
 
 impl TransferRequestRepository for StubRepositories {
@@ -1258,6 +1373,18 @@ impl SessionRepository for StubRepositories {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "identity::ensure_customer_identity",
+            ))
+        })
+    }
+
+    fn ensure_courier_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::ensure_courier_identity",
             ))
         })
     }

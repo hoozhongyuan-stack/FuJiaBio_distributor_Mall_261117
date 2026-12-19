@@ -766,6 +766,18 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         phone: &'a str,
     ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
+
+    /// 配送员档案按手机号确保「账号 + `courier` 身份」存在（M3-11）。
+    ///
+    /// 角色授予守卫：手机号命中既有用户时，若该用户已有任何非 `courier` 身份则拒绝
+    /// （422，提示改用显式 `identity_id`）；只有无任何身份或仅已有 `courier` 身份时才复用/补建。
+    /// 已有 `courier` 身份停用同样拒绝（422，需先启用身份）。
+    /// 返回 `(user_id, identity_id, created)`（`created` 表示本次新建了 `courier` 身份）。
+    fn ensure_courier_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
 }
 
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
@@ -934,6 +946,15 @@ impl IdentityFacade {
         phone: &str,
     ) -> Result<(UserId, IdentityId, bool), AppError> {
         self.sessions.ensure_customer_identity(tx, phone).await
+    }
+
+    /// 配送员档案：按手机号确保账号与 `courier` 身份存在（角色守卫见端口说明）。
+    pub async fn ensure_courier_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<(UserId, IdentityId, bool), AppError> {
+        self.sessions.ensure_courier_identity(tx, phone).await
     }
 }
 

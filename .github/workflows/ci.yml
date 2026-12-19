@@ -126,6 +126,13 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m3_02_fulfillment -- --nocapture
 
+      # M3-11 档案：默认 #[ignore]（无库时不静默假通过），此处显式带库运行。
+      - name: M3-11 配送员与回收商品档案（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_11_archive -- --include-ignored --nocapture
+
       # 升级路径：0005 → 0006 → 0007，逐跳只新增一版，不重放历史迁移。
       # 0006 是既有主链基线，本切片只允许新增 0007；两跳各自断言版本表闭集。
       - name: 0006 升级库：只应用 0007（0005→0006→0007 两跳）

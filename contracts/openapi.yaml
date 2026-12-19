@@ -1470,14 +1470,18 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Courier'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [delivery]
       summary: 新增配送员档案
+      description: |
+        权限 `delivery.manage`。`identity_id` 为空时按手机号复用/新建用户并创建 `courier` 身份再绑定；
+        指定 `identity_id` 时必须是未绑定档案的 `courier` 身份。档案端点按 §4.2 不做请求级幂等。
       security:
         - pcSession: []
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1499,6 +1503,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Courier'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -1506,7 +1512,9 @@ paths:
     put:
       tags: [delivery]
       summary: 启停配送员（缺口 #8）
-      description: 停用只拦新派单与进厅，不影响其在途任务；仍有在途任务时返回 409。
+      description: |
+        停用只拦新派单与进厅，不影响其在途任务；仍有在途任务（`pending_delivery`/`delivering`）
+        时返回 409 `STATE_CONFLICT`（顶层 `current_status` 为当前档案状态，`allowed_actions` 为空）。
       security:
         - pcSession: []
       parameters:
@@ -1515,7 +1523,6 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1532,8 +1539,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Courier'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /couriers/me/delivery-fees:
     get:
@@ -1586,14 +1599,16 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RecoveryProduct'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [delivery]
       summary: 新增回收商品
+      description: 权限 `catalog.edit`。名称唯一、单价 > 0；档案端点按 §4.2 不做请求级幂等。
       security:
         - pcSession: []
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1612,6 +1627,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecoveryProduct'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -1619,6 +1636,7 @@ paths:
     put:
       tags: [delivery]
       summary: 启停回收商品（停用后签收不得再选）
+      description: 权限 `catalog.edit`；停用不影响历史 `recovery_items` 快照。
       security:
         - pcSession: []
       parameters:
@@ -1627,7 +1645,6 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1644,8 +1661,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecoveryProduct'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /admin/cash-collections:
     get:
@@ -4781,6 +4804,10 @@ components:
         phone: { type: string }
         identity_id: { type: [integer, 'null'], format: int64 }
         status: { type: string, enum: [active, disabled] }
+        identity_status:
+          type: string
+          enum: [active, disabled]
+          description: 绑定身份的状态（`identities.status`）；与档案 `status` 分开，便于区分档案停用与身份停用
         active_task_count:
           type: integer
           description: 在途任务数；停用前用于判断是否需要先转单

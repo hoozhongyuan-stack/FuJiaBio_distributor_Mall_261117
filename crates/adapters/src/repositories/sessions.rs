@@ -8,7 +8,7 @@
 //! SQL 只出现在本层（AGENTS.md R1/R2）；端口形状见 `b2b_modules::identity`。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, IdentityId, SessionId, TransactionHandle, UserId};
+use b2b_core::{AppError, FieldError, IdentityId, SessionId, TransactionHandle, UserId};
 use chrono::{DateTime, Utc};
 use sqlx::FromRow;
 
@@ -642,6 +642,86 @@ impl SessionRepository for PgSessions {
                 .map_err(map_sqlx_error)?;
 
             Ok((UserId::new(user_id), IdentityId::new(identity_id), true))
+        })
+    }
+
+    fn ensure_courier_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 手机号是账号维度唯一键（C01）：按手机号复用或新建账号。
+            // `ON CONFLICT (phone)` 复用既有账号行并返回 id，并发同手机号不会撞唯一键。
+            let user_id: i64 = sqlx::query_scalar(
+                "INSERT INTO users (openid, phone)
+                 VALUES ('courier:' || gen_random_uuid()::text, $1)
+                 ON CONFLICT (phone) DO UPDATE SET phone = EXCLUDED.phone
+                 RETURNING id",
+            )
+            .bind(phone)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            // 角色授予守卫：命中既有用户时检查其全部身份。
+            // - 已有任何非 `courier` 身份 → 422，要求改用显式 `identity_id`（避免把客户/员工账号静默扩成配送员）；
+            // - 仅有 `courier` 身份 → 复用（停用则 422，需先启用身份）；
+            // - 无任何身份 → 新建 `courier` 身份。
+            let rows = sqlx::query(
+                "SELECT id, kind, status FROM identities WHERE user_id = $1 ORDER BY id",
+            )
+            .bind(user_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut courier_identity: Option<(i64, String)> = None;
+            for row in &rows {
+                let kind: String = sqlx::Row::try_get(row, "kind").map_err(map_sqlx_error)?;
+                if kind != "courier" {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "phone",
+                        "该手机号已关联其他身份，请改用 identity_id 显式绑定配送员身份",
+                    )]));
+                }
+                let id: i64 = sqlx::Row::try_get(row, "id").map_err(map_sqlx_error)?;
+                let status: String = sqlx::Row::try_get(row, "status").map_err(map_sqlx_error)?;
+                courier_identity = Some((id, status));
+            }
+            if let Some((identity_id, status)) = courier_identity {
+                if status != "active" {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "identity_id",
+                        "该配送员身份已停用，请先启用身份",
+                    )]));
+                }
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), false));
+            }
+
+            // 并发下同账号补建 `courier` 身份由 `(user_id, kind)` 唯一约束收敛：
+            // 输家 `ON CONFLICT DO NOTHING` 后回读既有身份，不抛 23505。
+            let inserted: Option<i64> = sqlx::query_scalar(
+                "INSERT INTO identities (user_id, kind)
+                 VALUES ($1, 'courier')
+                 ON CONFLICT (user_id, kind) DO NOTHING
+                 RETURNING id",
+            )
+            .bind(user_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if let Some(identity_id) = inserted {
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), true));
+            }
+            let identity_id: i64 = sqlx::query_scalar(
+                "SELECT id FROM identities WHERE user_id = $1 AND kind = 'courier'",
+            )
+            .bind(user_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok((UserId::new(user_id), IdentityId::new(identity_id), false))
         })
     }
 }

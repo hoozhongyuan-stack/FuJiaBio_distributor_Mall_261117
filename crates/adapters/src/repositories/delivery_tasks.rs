@@ -11,14 +11,13 @@
 //! - 本层不取号、不开事务。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, IdentityId, TransactionHandle, UserId, WarehouseId};
+use b2b_core::{AppError, TransactionHandle, UserId, WarehouseId};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_modules::{
-    CourierRecord, CourierRepository, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
-    DeliveryTaskRepository,
+    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -26,69 +25,6 @@ use crate::pg::{downcast_tx, map_sqlx_error};
 /// 配送任务仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgDeliveryTasks;
-
-/// 配送员仓库（PostgreSQL，只读）。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct PgCouriers;
-
-impl CourierRepository for PgCouriers {
-    fn find_by_identity<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        identity_id: IdentityId,
-    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let row = sqlx::query(&format!("{COURIER_SELECT} WHERE c.identity_id = $1"))
-                .bind(identity_id.get())
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
-            row.map(|row| courier_record(&row)).transpose()
-        })
-    }
-
-    fn find_available<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        courier_id: i64,
-    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let row = sqlx::query(&format!(
-                "{COURIER_SELECT}
-                 WHERE c.id = $1 AND c.status = 'active' AND i.status = 'active'"
-            ))
-            .bind(courier_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            row.map(|row| courier_record(&row)).transpose()
-        })
-    }
-
-    fn lock_available<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        courier_id: i64,
-    ) -> BoxFuture<'a, Result<Option<CourierRecord>, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            // 锁序（AGENTS.md R3）：订单 → 任务 → couriers → identities。
-            // `FOR SHARE OF c, i` 与停用事务的 UPDATE 互斥，校验后到提交前状态稳定。
-            let row = sqlx::query(&format!(
-                "{COURIER_SELECT}
-                 WHERE c.id = $1 AND c.status = 'active' AND i.status = 'active'
-                 FOR SHARE OF c, i"
-            ))
-            .bind(courier_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            row.map(|row| courier_record(&row)).transpose()
-        })
-    }
-}
 
 impl DeliveryTaskRepository for PgDeliveryTasks {
     fn find_task_header<'a>(
@@ -581,13 +517,6 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
     }
 }
 
-/// 配送员投影（名字/电话/两种状态）。
-const COURIER_SELECT: &str = r#"
-SELECT c.id, c.identity_id, c.name, c.phone, c.status, i.status AS identity_status
-  FROM couriers c
-  JOIN identities i ON i.id = c.identity_id
-"#;
-
 /// 任务投影（大厅/我的/后台共用；不含成本与提成）。
 const TASK_SELECT: &str = r#"
 SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse_id,
@@ -641,17 +570,6 @@ AND ($7::bigint[] IS NULL OR o.warehouse_id = ANY($7))
 AND ($8::bigint IS NULL OR c.salesperson_id = $8)
 AND ($9::timestamptz IS NULL OR o.placed_at >= $9)
 "#;
-
-fn courier_record(row: &sqlx::postgres::PgRow) -> Result<CourierRecord, AppError> {
-    Ok(CourierRecord {
-        courier_id: row.try_get("id").map_err(map_sqlx_error)?,
-        identity_id: IdentityId::new(row.try_get("identity_id").map_err(map_sqlx_error)?),
-        name: row.try_get("name").map_err(map_sqlx_error)?,
-        phone: row.try_get("phone").map_err(map_sqlx_error)?,
-        status: row.try_get("status").map_err(map_sqlx_error)?,
-        identity_status: row.try_get("identity_status").map_err(map_sqlx_error)?,
-    })
-}
 
 fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppError> {
     let weight: Option<Decimal> = row.try_get("estimated_weight_kg").map_err(map_sqlx_error)?;
