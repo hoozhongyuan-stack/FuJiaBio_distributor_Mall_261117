@@ -1,0 +1,79 @@
+<view class="page-plain">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{result}}">
+    <view class="card-title">{{result.title}}</view>
+    <view class="row-line">
+      <view class="muted">任务状态</view>
+      <view>{{result.status_text}}</view>
+    </view>
+    <view class="row-line" wx:if="{{result.return_inbound_no}}">
+      <view class="muted">退货入库单</view>
+      <view>{{result.return_inbound_no}}</view>
+    </view>
+    <view class="btn btn-primary result-btn" bindtap="goBack">返回任务列表</view>
+  </view>
+
+  <block wx:if="{{!result}}">
+    <view class="card">
+      <view class="row-line">
+        <view class="muted">任务号</view>
+        <view>{{taskNo}}</view>
+      </view>
+      <view class="row-line" wx:if="{{taskStatusText}}">
+        <view class="muted">当前状态</view>
+        <view>{{taskStatusText}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">处理方式</view>
+      <view
+        class="action-item {{action === 'retry' ? 'action-active' : ''}}"
+        data-action="retry"
+        bindtap="onAction"
+      >
+        <view class="strong">重新配送</view>
+        <view class="muted">异常重派：任务回到待配送，责任人保留</view>
+      </view>
+      <view
+        class="action-item {{action === 'return' ? 'action-active' : ''}}"
+        data-action="return"
+        bindtap="onAction"
+      >
+        <view class="strong">退回仓库</view>
+        <view class="muted">整单拒收：生成退货入库单，仓库验收后关单，配送费为 0</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">原因（必填）</view>
+      <textarea
+        class="textarea"
+        placeholder="请填写拒收或无法送达原因（最多 200 字）"
+        maxlength="200"
+        value="{{reason}}"
+        bindinput="onReasonInput"
+      />
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="muted" wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+
+    <view
+      class="btn btn-primary submit-btn {{submitting ? 'btn-disabled' : ''}}"
+      bindtap="onSubmit"
+    >
+      {{submitting ? '提交中…' : '提交登记'}}
+    </view>
+  </block>
+</view>

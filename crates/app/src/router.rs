@@ -176,6 +176,12 @@ pub fn build_router(state: AppState) -> Router {
             post(delivery::reject_transfer),
         )
         .route("/delivery-tasks", get(delivery::list))
+        .route("/delivery-tasks/{task_no}", get(delivery::detail))
+        .route("/couriers/me/delivery-fees", get(delivery::delivery_fees))
+        .route(
+            "/couriers/me/transfer-requests",
+            get(delivery::incoming_transfers),
+        )
         .route("/admin/delivery-tasks", get(delivery::admin_list))
         .route(
             "/admin/delivery-tasks/{task_no}",

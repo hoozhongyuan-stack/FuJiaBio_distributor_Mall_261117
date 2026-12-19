@@ -1,0 +1,43 @@
+.month-title {
+  margin-bottom: 0;
+}
+
+.picker-value {
+  color: #1677ff;
+  font-size: 28rpx;
+}
+
+.summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 20rpx;
+}
+
+.summary-cell {
+  width: 25%;
+  text-align: center;
+  padding: 8rpx 0;
+}
+
+.summary-num {
+  font-size: 34rpx;
+  font-weight: 700;
+  margin-bottom: 6rpx;
+}
+
+.settle-tip {
+  margin: 16rpx 0;
+  line-height: 1.5;
+}
+
+.list-title {
+  margin: 8rpx 4rpx 16rpx;
+}
+
+.fee-cell {
+  display: block;
+}
+
+.fee-line {
+  margin-top: 8rpx;
+}

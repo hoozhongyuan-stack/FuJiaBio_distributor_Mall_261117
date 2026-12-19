@@ -28,6 +28,18 @@ pub struct ImportRowFailure {
     pub payload: Value,
 }
 
+/// 导入行错误文案：`AppError::Validation` 把字段级原因展开，避免只落「参数校验失败」。
+fn import_error_text(err: AppError) -> String {
+    match err {
+        AppError::Validation(fields) if !fields.is_empty() => fields
+            .iter()
+            .map(|field| format!("{}：{}", field.field, field.reason))
+            .collect::<Vec<_>>()
+            .join("；"),
+        other => other.to_string(),
+    }
+}
+
 /// 导入结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportOutcome {
@@ -370,7 +382,7 @@ impl ImportWorkflow {
             .identity
             .ensure_customer_identity(tx, phone)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(import_error_text)?;
 
         self.customer
             .upsert_imported_customer(

@@ -40,13 +40,13 @@ pub use customer::{
     effective_payment_methods,
 };
 pub use delivery::{
-    CourierAdminView, CourierIdentityBinding, CourierRecord, CourierRepository, DeliveryFacade,
-    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
-    NewRecoveryItem, NewShortageInbound, NewShortageInboundItem, NewSignItem, NewSignRecord,
-    RecoveryProductFacade, RecoveryProductRecord, RecoveryProductRepository, SignFacade,
-    SignOrderLine, SignProofFile, SignRecord, SignRepository, TransferRequestRecord,
-    TransferRequestRepository, task_allowed_actions_for, transfer_blocked_actions_for,
-    weight_as_f64,
+    CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,
+    DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
+    DeliveryTaskRepository, IncomingTransferRecord, NewRecoveryItem, NewShortageInbound,
+    NewShortageInboundItem, NewSignItem, NewSignRecord, RecoveryProductFacade,
+    RecoveryProductRecord, RecoveryProductRepository, SignFacade, SignOrderLine, SignProofFile,
+    SignRecord, SignRepository, TransferRequestRecord, TransferRequestRepository,
+    task_allowed_actions_for, transfer_blocked_actions_for, weight_as_f64,
 };
 pub use documents::{
     DeliveryNoteLine, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
@@ -69,8 +69,9 @@ pub use fulfillment::{
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
     DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
-    PERMISSION_CODES, PermissionGroupView, SalespersonScope, SalespersonTarget, SessionChannel,
-    SessionRepository, SessionSnapshot, SessionView, StaffLogin, WarehouseTarget,
+    PERMISSION_CODES, PermissionGroupView, PhoneIdentityRecord, SalespersonScope,
+    SalespersonTarget, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+    WarehouseTarget,
 };
 pub use inventory::{
     ConsumedOutboundLine, InventoryFacade, OpeningStockLine, OpeningStockRepository,

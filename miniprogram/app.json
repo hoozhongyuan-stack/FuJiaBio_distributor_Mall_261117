@@ -21,7 +21,16 @@
     {
       "root": "packages/delivery",
       "name": "delivery",
-      "pages": ["pages/home/index"]
+      "pages": [
+        "pages/home/index",
+        "pages/pool/index",
+        "pages/tasks/index",
+        "pages/task/detail/index",
+        "pages/sign/index",
+        "pages/transfer/index",
+        "pages/reject/index",
+        "pages/fees/index"
+      ]
     },
     {
       "root": "packages/aftersale",

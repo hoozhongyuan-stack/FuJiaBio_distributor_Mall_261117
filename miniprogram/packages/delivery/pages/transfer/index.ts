@@ -1,0 +1,288 @@
+/**
+ * 转单页：
+ * - 申请转单：从任务详情带入 `task_no`，可选对象来自任务详情 `transfer_candidates`
+ *   （无可选配送员提示「暂无可转单对象」），提交 `POST /delivery-tasks/{task_no}/transfer-requests`；
+ * - 待我确认：`GET /couriers/me/transfer-requests`，接受/拒绝走
+ *   `POST /transfer-requests/{id}/accept|reject`。
+ * 幂等键在同一次重试中复用；409 读顶层 `current_status` / `allowed_actions` 后刷新。
+ */
+
+import {
+  acceptTransfer,
+  createTransfer,
+  fetchCourierTask,
+  fetchIncomingTransfers,
+  rejectTransfer,
+} from '../../../../utils/api'
+import { DatasetEvent, InputEvent } from '../../../../utils/events'
+import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
+import {
+  describeError,
+  isApiError,
+  isSessionTerminated,
+  newIdempotencyKey,
+} from '../../../../utils/request'
+
+interface CandidateView {
+  courier_id: number
+  name: string
+}
+
+interface IncomingView {
+  request_id: number
+  task_no: string
+  from_courier_name: string
+  reason: string
+  time_text: string
+}
+
+interface TransferData {
+  taskNo: string
+  loading: boolean
+  detailLoaded: boolean
+  loadError: string
+  requestId: string
+  candidates: CandidateView[]
+  candidateIndex: number
+  candidateLabel: string
+  reason: string
+  submitting: boolean
+  transferKey: string
+  incoming: IncomingView[]
+  incomingLoading: boolean
+  incomingLoaded: boolean
+  decidingRequestId: number
+  decisionKey: string
+  decisionKeyRequestId: number
+  errorMessage: string
+}
+
+Page({
+  data: {
+    taskNo: '',
+    loading: false,
+    detailLoaded: false,
+    loadError: '',
+    requestId: '',
+    candidates: [],
+    candidateIndex: 0,
+    candidateLabel: '',
+    reason: '',
+    submitting: false,
+    transferKey: '',
+    incoming: [],
+    incomingLoading: false,
+    incomingLoaded: false,
+    decidingRequestId: 0,
+    decisionKey: '',
+    decisionKeyRequestId: 0,
+    errorMessage: '',
+  } as TransferData,
+
+  onLoad(query: Record<string, string | undefined>) {
+    const taskNo = query.task_no === undefined ? '' : decodeURIComponent(query.task_no)
+    this.setData({ taskNo })
+    void this.load()
+  },
+
+  onPullDownRefresh() {
+    void this.load().then(() => wx.stopPullDownRefresh())
+  },
+
+  async load(keepError = false) {
+    this.setData(
+      keepError
+        ? { loadError: '', loading: this.data.taskNo !== '' }
+        : { loadError: '', errorMessage: '', requestId: '', loading: this.data.taskNo !== '' },
+    )
+    if (this.data.taskNo !== '') {
+      try {
+        const detail = await fetchCourierTask(this.data.taskNo)
+        const candidates: CandidateView[] = detail.transfer_candidates.map((item) => ({
+          courier_id: item.courier_id,
+          name: item.name,
+        }))
+        const first = candidates[0]
+        this.setData({
+          loading: false,
+          detailLoaded: true,
+          candidates,
+          candidateIndex: 0,
+          candidateLabel: first === undefined ? '' : first.name,
+        })
+      } catch (error) {
+        if (isSessionTerminated(error)) return
+        const view = describeError(error)
+        this.setData({
+          loading: false,
+          detailLoaded: false,
+          loadError: view.message,
+          requestId: view.request_id,
+        })
+      }
+    }
+    await this.loadIncoming()
+  },
+
+  async loadIncoming() {
+    this.setData({ incomingLoading: true })
+    try {
+      const rows = await fetchIncomingTransfers()
+      this.setData({
+        incomingLoading: false,
+        incomingLoaded: true,
+        incoming: rows.map((item) => ({
+          request_id: item.request_id,
+          task_no: item.task_no,
+          from_courier_name: item.from_courier_name,
+          reason: item.reason,
+          time_text: formatDateTime(item.created_at),
+        })),
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      this.setData({
+        incomingLoading: false,
+        incomingLoaded: false,
+        errorMessage: view.message,
+        requestId: view.request_id,
+      })
+    }
+  },
+
+  onCandidateChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    const index = Number(event.detail.value)
+    const candidate = this.data.candidates[index]
+    if (candidate === undefined) return
+    this.setData({ candidateIndex: index, candidateLabel: candidate.name })
+  },
+
+  onReasonInput(event: InputEvent) {
+    this.setData({ reason: event.detail.value })
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  retry() {
+    void this.load()
+  },
+
+  async onSubmitApply() {
+    if (this.data.submitting) return
+    if (this.data.taskNo === '') {
+      wx.showToast({ title: '请从任务详情发起转单', icon: 'none' })
+      return
+    }
+    const candidate = this.data.candidates[this.data.candidateIndex]
+    if (candidate === undefined) {
+      wx.showToast({ title: '暂无可转单对象', icon: 'none' })
+      return
+    }
+    const reason = this.data.reason.trim()
+    if (reason === '') {
+      this.setData({ errorMessage: '请填写转单原因' })
+      return
+    }
+    if (reason.length > 200) {
+      this.setData({ errorMessage: '转单原因不得超过 200 字' })
+      return
+    }
+    const key = this.data.transferKey !== '' ? this.data.transferKey : newIdempotencyKey('transfer')
+    this.setData({ submitting: true, transferKey: key, errorMessage: '', requestId: '' })
+    try {
+      await createTransfer(this.data.taskNo, candidate.courier_id, reason, key)
+      this.setData({ submitting: false, transferKey: '', reason: '' })
+      wx.showToast({ title: '转单申请已提交', icon: 'success' })
+      await this.load()
+    } catch (error) {
+      if (isApiError(error) && error.status === 409) {
+        const current = error.current_status === undefined ? '' : error.current_status
+        const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
+        const retryable = allowed.indexOf('transfer') >= 0
+        const title = retryable
+          ? '状态已刷新，请重试'
+          : current === ''
+            ? error.message
+            : `任务状态已变为「${deliveryTaskStatusText(current)}」`
+        this.setData({ submitting: false, transferKey: '' })
+        wx.showToast({ title, icon: 'none' })
+        await this.load()
+        return
+      }
+      if (isSessionTerminated(error)) return
+      if (isApiError(error) && error.status === 422) {
+        this.setData({ submitting: false, transferKey: '' })
+      } else {
+        this.setData({ submitting: false })
+      }
+      const view = describeError(error)
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      if (isApiError(error) && error.status === 403) {
+        this.setData({ transferKey: '' })
+        void this.load(true)
+      }
+    }
+  },
+
+  onAccept(event: DatasetEvent<{ requestId: number }>) {
+    void this.decide(event.currentTarget.dataset.requestId, true)
+  },
+
+  onReject(event: DatasetEvent<{ requestId: number }>) {
+    void this.decide(event.currentTarget.dataset.requestId, false)
+  },
+
+  async decide(requestId: number, accept: boolean) {
+    if (this.data.decidingRequestId !== 0) return
+    const key =
+      this.data.decisionKey !== '' && this.data.decisionKeyRequestId === requestId
+        ? this.data.decisionKey
+        : newIdempotencyKey(accept ? 'transfer-accept' : 'transfer-reject')
+    this.setData({
+      decidingRequestId: requestId,
+      decisionKey: key,
+      decisionKeyRequestId: requestId,
+      errorMessage: '',
+      requestId: '',
+    })
+    try {
+      if (accept) {
+        await acceptTransfer(requestId, key)
+      } else {
+        await rejectTransfer(requestId, key)
+      }
+      this.setData({ decidingRequestId: 0, decisionKey: '', decisionKeyRequestId: 0 })
+      wx.showToast({ title: accept ? '已接受转单' : '已拒绝转单', icon: 'success' })
+      await this.load()
+    } catch (error) {
+      if (isApiError(error) && error.status === 409) {
+        const current = error.current_status === undefined ? '' : error.current_status
+        const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
+        const actionText = allowed.length > 0 ? allowed.join('/') : '无'
+        this.setData({ decidingRequestId: 0, decisionKey: '', decisionKeyRequestId: 0 })
+        wx.showToast({ title: '转单状态已变更，请刷新', icon: 'none' })
+        this.setData({
+          errorMessage: `当前状态「${deliveryTaskStatusText(current)}」，可执行：${actionText}`,
+        })
+        await this.load()
+        return
+      }
+      if (isSessionTerminated(error)) return
+      if (isApiError(error) && error.status === 422) {
+        this.setData({ decidingRequestId: 0, decisionKey: '', decisionKeyRequestId: 0 })
+      } else {
+        this.setData({ decidingRequestId: 0 })
+      }
+      const view = describeError(error)
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      if (isApiError(error) && error.status === 403) {
+        this.setData({ decisionKey: '', decisionKeyRequestId: 0 })
+        void this.load(true)
+      }
+    }
+  },
+})

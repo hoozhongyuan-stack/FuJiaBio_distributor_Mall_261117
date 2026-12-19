@@ -2,6 +2,8 @@
 //!
 //! 微信 `code2Session` 换取 openid 属 V4 登录集成，M1 验收需要可复现的客户会话，
 //! 因此这里先按**手机号**建立账号 + 客户身份并签发小程序会话：
+//! - 若该手机号仅绑定 `courier` 身份（M3-14 配送员端），激活该身份签发会话，
+//!   身份停用返回 403 `IDENTITY_DISABLED`（与后台登录同口径）；
 //! - 只在小程序渠道（Bearer 不透明令牌）使用；
 //! - 生产环境由接口层拒绝（`Environment::Production` 返回 403），不会成为登录旁路；
 //! - 令牌只落摘要，明文只在响应里出现一次（与后台登录同口径）。
@@ -10,7 +12,7 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, IdentityId, UserId, auth};
-use b2b_modules::{IdentityFacade, SessionChannel};
+use b2b_modules::{DeliveryFacade, IdentityFacade, SessionChannel};
 use chrono::Duration;
 
 /// 小程序会话时长（与后台登录保持一致的 12 小时）。
@@ -44,6 +46,7 @@ impl std::fmt::Debug for MiniLoginResult {
 pub struct MiniLoginWorkflow {
     uow: Arc<dyn UnitOfWork>,
     identity: Arc<IdentityFacade>,
+    delivery: Arc<DeliveryFacade>,
     clock: Arc<dyn Clock>,
 }
 
@@ -52,11 +55,13 @@ impl MiniLoginWorkflow {
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         identity: Arc<IdentityFacade>,
+        delivery: Arc<DeliveryFacade>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             uow,
             identity,
+            delivery,
             clock,
         }
     }
@@ -76,10 +81,37 @@ impl MiniLoginWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let (user_id, identity_id, _) = self
+            let existing = self
                 .identity
-                .ensure_customer_identity(&mut *tx, phone)
+                .find_identities_by_phone(&mut *tx, phone)
                 .await?;
+            // 仅绑定 courier 身份的手机号（配送员端）激活该身份；其他情况沿用客户身份。
+            let (user_id, identity_id) =
+                if !existing.is_empty() && existing.iter().all(|row| row.kind == "courier") {
+                    let row = &existing[0];
+                    if row.status != "active" {
+                        return Err(AppError::IdentityDisabled);
+                    }
+                    // 档案停用同样按停用身份拒绝登录（与 `current_courier` 的可用性口径一致）。
+                    let archive_available = match self
+                        .delivery
+                        .find_courier_by_identity(&mut *tx, row.identity_id)
+                        .await?
+                    {
+                        Some(courier) => courier.is_available(),
+                        None => true,
+                    };
+                    if !archive_available {
+                        return Err(AppError::IdentityDisabled);
+                    }
+                    (row.user_id, row.identity_id)
+                } else {
+                    let (user_id, identity_id, _) = self
+                        .identity
+                        .ensure_customer_identity(&mut *tx, phone)
+                        .await?;
+                    (user_id, identity_id)
+                };
             let auth_version = self.identity.auth_version(&mut *tx, identity_id).await?;
             self.identity
                 .create_session(

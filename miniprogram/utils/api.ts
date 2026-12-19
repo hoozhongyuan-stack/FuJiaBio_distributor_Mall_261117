@@ -193,6 +193,7 @@ export interface OrderSummary {
 }
 
 export interface OrderItem {
+  order_item_id: number
   product_name: string
   spec_text: string
   unit_name: string
@@ -203,6 +204,10 @@ export interface OrderItem {
   line_amount_cent: number
   discount_share_cent: number
   net_amount_cent: number
+  delivery_fee_cent: number
+  returned_qty: number
+  /** 签收实收数量；未签收为 null（M3-14 客户侧差异标记）。 */
+  qty_received: number | null
 }
 
 export interface OrderCouponItem {
@@ -228,6 +233,23 @@ export interface OrderTimelineEntry {
   result: string
 }
 
+export interface OrderDelivery {
+  task_no: string
+  task_status: string
+  courier_name: string | null
+  courier_phone: string | null
+  signed_at: string | null
+  can_force_transfer: boolean
+}
+
+export interface OrderDocuments {
+  note_no: string | null
+  version_no: number | null
+  print_status: string | null
+  receipt_status: string | null
+  collection_status: string | null
+}
+
 export interface Order {
   order_no: string
   status: string
@@ -240,12 +262,16 @@ export interface Order {
   payable_cent: number
   paid_cent: number
   refunded_cent: number
+  recovery_cent: number
   items: OrderItem[]
   coupons: OrderCouponItem[]
   receiver: OrderReceiver
   expected_slot: string | null
   pay_deadline_at: string | null
   timeline: OrderTimelineEntry[]
+  delivery: OrderDelivery | null
+  documents: OrderDocuments
+  after_sale_deadline_at: string | null
   allowed_actions?: string[]
 }
 
@@ -388,4 +414,277 @@ export function fetchCustomers(query: {
   if (query.page !== undefined) data.page = query.page
   if (query.page_size !== undefined) data.page_size = query.page_size
   return get<PageMeta<CustomerSummary>>('/admin/customers', data)
+}
+
+// ---------- 配送员端（M3-14） ----------
+
+export type DeliveryTaskStatus =
+  | 'pending_assign'
+  | 'pending_grab'
+  | 'pending_delivery'
+  | 'delivering'
+  | 'completed'
+  | 'cancelled'
+
+export interface DeliveryTask {
+  task_no: string
+  order_no: string
+  status: DeliveryTaskStatus
+  warehouse_name: string
+  customer_company: string
+  receiver: string
+  receiver_phone: string
+  receiver_address: string
+  delivery_area: string | null
+  expected_slot: ExpectedSlot | null
+  box_count: number
+  estimated_weight_kg: number | null
+  distance_km: number | null
+  eta_minutes: number | null
+  receivable_cent: number
+  courier_id: number | null
+  courier_name: string | null
+  courier_phone: string | null
+  abnormal_reason: string | null
+  version: number
+  allowed_actions?: string[]
+}
+
+export interface CourierTaskItem {
+  order_item_id: number
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+}
+
+export interface TransferRecord {
+  request_id: number
+  task_no: string
+  from_courier_id: number
+  to_courier_id: number
+  initiated_by: string
+  status: string
+  reason: string
+  created_at: string
+  decided_at: string | null
+}
+
+export interface SignRecordSummary {
+  signer_name: string
+  courier_id: number
+  pay_channel: string | null
+  actual_collected_cent: number
+  proof_file_id: number | null
+  signed_at: string
+  items: { order_item_id: number; qty_received: number }[]
+  recovery_items: {
+    recovery_product_id: number
+    product_name: string
+    unit_price_cent: number
+    qty: number
+    amount_cent: number
+  }[]
+}
+
+export interface TransferCandidate {
+  courier_id: number
+  name: string
+}
+
+export interface CourierTaskDetail extends DeliveryTask {
+  recovery_cent: number
+  collected_cent: number
+  grab_published_at: string | null
+  started_at: string | null
+  signed_at: string | null
+  allowed_actions: string[]
+  items: CourierTaskItem[]
+  transfers: TransferRecord[]
+  sign: SignRecordSummary | null
+  transfer_candidates: TransferCandidate[]
+}
+
+export interface IncomingTransferRequest {
+  request_id: number
+  task_no: string
+  from_courier_id: number
+  from_courier_name: string
+  reason: string
+  status: string
+  created_at: string
+}
+
+export interface RecoveryProduct {
+  recovery_product_id: number
+  name: string
+  unit_name: string
+  unit_price_cent: number
+  status: string
+}
+
+export interface SignPreviewItem {
+  order_item_id: number
+  qty_received: number
+}
+
+export interface SignPreview {
+  task_no: string
+  order_no: string
+  receivable_cent: number
+  recovery_candidates: RecoveryProduct[]
+  billable_qty: {
+    order_item_id: number
+    qty: number
+    unit_delivery_fee_cent: number
+    delivery_fee_configured: boolean
+    delivery_fee_cent: number
+  }[]
+  delivery_fee_cent: number
+}
+
+export interface SignRecoveryInput {
+  recovery_product_id: number
+  qty: number
+}
+
+export interface SignInput {
+  signer_name: string
+  items: SignPreviewItem[]
+  recovery_items: SignRecoveryInput[]
+  actual_collected_cent: number
+  pay_channel: string | null
+}
+
+export interface SignResult {
+  order_no: string
+  order_status: string
+  recovery_cent: number
+  actual_collected_cent: number
+  delivery_fee_cent: number
+  billable_qty: { order_item_id: number; qty: number }[]
+  shortage_inbound_no: string | null
+}
+
+export interface RejectResult {
+  task: DeliveryTask
+  return_inbound_no: string | null
+}
+
+export interface TransferRequest {
+  request_id: number
+  task_no: string
+  from_courier_id: number
+  to_courier_id: number
+  status: string
+  reason: string
+}
+
+export interface DeliveryFeeItem {
+  task_no: string
+  order_no: string
+  signed_at: string | null
+  delivery_fee_cent: number
+}
+
+export interface DeliveryFees {
+  month: string
+  total_cent: number
+  settled_cent: number
+  items: DeliveryFeeItem[]
+}
+
+export function fetchDeliveryTasks(query: {
+  scope: 'pool' | 'mine'
+  status?: DeliveryTaskStatus
+}): Promise<DeliveryTask[]> {
+  const data: Record<string, unknown> = { scope: query.scope }
+  if (query.status !== undefined) data.status = query.status
+  return get<DeliveryTask[]>('/delivery-tasks', data)
+}
+
+export function fetchCourierTask(taskNo: string): Promise<CourierTaskDetail> {
+  return get<CourierTaskDetail>(`/delivery-tasks/${encodeURIComponent(taskNo)}`)
+}
+
+export function grabTask(taskNo: string, idempotencyKey: string): Promise<DeliveryTask> {
+  return post<DeliveryTask>(
+    `/delivery-tasks/${encodeURIComponent(taskNo)}/grab`,
+    undefined,
+    { idempotencyKey },
+  )
+}
+
+export function startTask(taskNo: string, idempotencyKey: string): Promise<DeliveryTask> {
+  return post<DeliveryTask>(
+    `/delivery-tasks/${encodeURIComponent(taskNo)}/start`,
+    undefined,
+    { idempotencyKey },
+  )
+}
+
+export function fetchSignPreview(taskNo: string, items: SignPreviewItem[]): Promise<SignPreview> {
+  return post<SignPreview>(`/delivery-tasks/${encodeURIComponent(taskNo)}/sign-preview`, { items })
+}
+
+export function signTask(
+  taskNo: string,
+  input: SignInput,
+  idempotencyKey: string,
+): Promise<SignResult> {
+  return post<SignResult>(
+    `/delivery-tasks/${encodeURIComponent(taskNo)}/sign`,
+    {
+      signer_name: input.signer_name,
+      items: input.items,
+      recovery_items: input.recovery_items,
+      actual_collected_cent: input.actual_collected_cent,
+      pay_channel: input.pay_channel,
+    },
+    { idempotencyKey },
+  )
+}
+
+export function rejectTask(
+  taskNo: string,
+  reason: string,
+  action: 'retry' | 'return',
+  idempotencyKey: string,
+): Promise<RejectResult> {
+  return post<RejectResult>(
+    `/delivery-tasks/${encodeURIComponent(taskNo)}/reject`,
+    { reason, action },
+    { idempotencyKey },
+  )
+}
+
+export function createTransfer(
+  taskNo: string,
+  toCourierId: number,
+  reason: string,
+  idempotencyKey: string,
+): Promise<TransferRequest> {
+  return post<TransferRequest>(
+    `/delivery-tasks/${encodeURIComponent(taskNo)}/transfer-requests`,
+    { to_courier_id: toCourierId, reason, force: false },
+    { idempotencyKey },
+  )
+}
+
+export function fetchIncomingTransfers(): Promise<IncomingTransferRequest[]> {
+  return get<IncomingTransferRequest[]>('/couriers/me/transfer-requests')
+}
+
+export function acceptTransfer(requestId: number, idempotencyKey: string): Promise<DeliveryTask> {
+  return post<DeliveryTask>(`/transfer-requests/${requestId}/accept`, undefined, { idempotencyKey })
+}
+
+export function rejectTransfer(requestId: number, idempotencyKey: string): Promise<TransferRequest> {
+  return post<TransferRequest>(`/transfer-requests/${requestId}/reject`, undefined, {
+    idempotencyKey,
+  })
+}
+
+export function fetchDeliveryFees(month: string): Promise<DeliveryFees> {
+  return get<DeliveryFees>('/couriers/me/delivery-fees', { month })
 }

@@ -14,31 +14,31 @@ use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AuditEntry, AuditRepository,
     CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
     CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
-    CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierIdentityBinding, CourierRecord,
-    CourierRepository, CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput,
-    CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerRepository,
-    CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot,
-    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
-    DocumentSequenceRepository, FinanceFile, FinanceTaskScope, FollowUpInput, FollowUpRecord,
-    IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
-    ImportRepository, ImportRowView, InviteResolution, NewCancellation, NewCancellationInbound,
-    NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment, NewPendingRefund,
-    NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord,
-    NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
-    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
-    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
-    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
-    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
-    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
-    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
-    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
-    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
-    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
-    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
-    SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView, StockMovementView,
-    SubmitOrderInput, TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput,
-    VisitRecord,
+    CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierFeeRecord, CourierIdentityBinding,
+    CourierRecord, CourierRepository, CreatedSaleOutbound, CustomerAddress,
+    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
+    CustomerRepository, CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository,
+    DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
+    DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile, FinanceTaskScope,
+    FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus,
+    ImportBatchView, ImportKind, ImportRepository, ImportRowView, IncomingTransferRecord,
+    InviteResolution, NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification,
+    NewOutboxEvent, NewPayment, NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession,
+    NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
+    NotificationResult, NotificationView, OpeningBalanceInput, OpeningStockLine,
+    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
+    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
+    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
+    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
+    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
+    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
+    RateLimitRepository, RecoveryProductRecord, RecoveryProductRepository, RefundRepository,
+    ReservationLine, ReservationRepository, ReturnInboundRecord, ReturnInboundRepository,
+    ReturnRestockLine, ReviewDecision, SalespersonInvite, SessionRepository, SessionView,
+    SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
+    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
+    UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -997,6 +997,16 @@ impl DeliveryTaskRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<(Vec<DeliveryTaskRecord>, i64), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("delivery::list_tasks")) })
     }
+
+    fn list_courier_fees<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+        _from: chrono::DateTime<chrono::Utc>,
+        _to: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<CourierFeeRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::list_courier_fees")) })
+    }
 }
 
 impl CourierRepository for StubRepositories {
@@ -1210,6 +1220,14 @@ impl TransferRequestRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("transfer::expire_pending")) })
     }
+
+    fn list_pending_incoming<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<IncomingTransferRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("transfer::list_pending_incoming")) })
+    }
 }
 
 impl SignRepository for StubRepositories {
@@ -1407,6 +1425,18 @@ impl SessionRepository for StubRepositories {
         _group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("identity::identities_in_group")) })
+    }
+
+    fn find_identities_by_phone<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::PhoneIdentityRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::find_identities_by_phone",
+            ))
+        })
     }
 
     fn ensure_customer_identity<'a>(

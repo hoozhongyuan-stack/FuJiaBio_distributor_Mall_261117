@@ -14,7 +14,8 @@ use sqlx::FromRow;
 
 use b2b_modules::{
     CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupView,
-    SalespersonScope, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
+    PhoneIdentityRecord, SalespersonScope, SessionRepository, SessionSnapshot, SessionView,
+    StaffLogin,
 };
 
 /// 权限组行（9 列），供 `load_permission_group` / `group_by_id` 共用。
@@ -573,6 +574,41 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn find_identities_by_phone<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<PhoneIdentityRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                "SELECT u.id AS user_id, i.id AS identity_id, i.kind, i.status
+                   FROM users u
+                   JOIN identities i ON i.user_id = u.id
+                  WHERE u.phone = $1
+                  ORDER BY i.id",
+            )
+            .bind(phone)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(PhoneIdentityRecord {
+                        user_id: UserId::new(
+                            sqlx::Row::try_get(row, "user_id").map_err(map_sqlx_error)?,
+                        ),
+                        identity_id: IdentityId::new(
+                            sqlx::Row::try_get(row, "identity_id").map_err(map_sqlx_error)?,
+                        ),
+                        kind: sqlx::Row::try_get(row, "kind").map_err(map_sqlx_error)?,
+                        status: sqlx::Row::try_get(row, "status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn ensure_customer_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -608,18 +644,34 @@ impl SessionRepository for PgSessions {
                 }
             };
 
-            let identity_row = sqlx::query(
-                r#"
-                SELECT id FROM identities WHERE user_id = $1 AND kind = 'customer'
-                "#,
+            // 角色守卫（与 `ensure_courier_identity` 对称）：命中既有用户时检查其全部身份。
+            // - 已有任何非 `customer` 身份 → 422，禁止静默给配送员/员工/业务员补建客户身份；
+            // - 仅有 `customer` 身份 → 复用（停用则 403 `IDENTITY_DISABLED`）；
+            // - 无任何身份 → 新建 `customer` 身份。
+            let rows = sqlx::query(
+                "SELECT id, kind, status FROM identities WHERE user_id = $1 ORDER BY id",
             )
             .bind(user_id)
-            .fetch_optional(&mut **tx)
+            .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-
-            if let Some(row) = identity_row {
-                let identity_id: i64 = sqlx::Row::try_get(&row, "id").map_err(map_sqlx_error)?;
+            let mut customer_identity: Option<(i64, String)> = None;
+            for row in &rows {
+                let kind: String = sqlx::Row::try_get(row, "kind").map_err(map_sqlx_error)?;
+                if kind != "customer" {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "phone",
+                        "该手机号已关联其他身份，不能创建或登录客户身份",
+                    )]));
+                }
+                let id: i64 = sqlx::Row::try_get(row, "id").map_err(map_sqlx_error)?;
+                let status: String = sqlx::Row::try_get(row, "status").map_err(map_sqlx_error)?;
+                customer_identity = Some((id, status));
+            }
+            if let Some((identity_id, status)) = customer_identity {
+                if status != "active" {
+                    return Err(AppError::IdentityDisabled);
+                }
                 return Ok((UserId::new(user_id), IdentityId::new(identity_id), false));
             }
 

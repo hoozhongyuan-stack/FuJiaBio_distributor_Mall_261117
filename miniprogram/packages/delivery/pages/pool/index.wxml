@@ -1,0 +1,44 @@
+<view class="page-plain">
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- 5 行骨架 -->
+  <block wx:if="{{loading && items.length === 0}}">
+    <view class="cell" wx:for="{{[1, 2, 3, 4, 5]}}" wx:key="*this">
+      <view class="skeleton-line"></view>
+      <view class="skeleton-line short"></view>
+    </view>
+  </block>
+
+  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
+    <view class="empty-icon">抢</view>
+    <view>暂无可抢任务</view>
+    <view class="muted empty-tip">下拉可刷新</view>
+  </view>
+
+  <view class="cell task-cell" wx:for="{{items}}" wx:key="task_no">
+    <view class="row">
+      <view class="company">{{item.customer_company}}</view>
+      <view class="tag" wx:if="{{item.is_cod}}">货到付款 {{item.receivable_text}}</view>
+      <view class="tag tag-grey" wx:else>{{item.receivable_text}}</view>
+    </view>
+    <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
+    <view class="muted task-line">{{item.receiver_address}}</view>
+    <view class="muted task-line" wx:if="{{item.delivery_area}}">区域：{{item.delivery_area}}</view>
+    <view class="row task-meta">
+      <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
+      <view
+        class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
+        data-task-no="{{item.task_no}}"
+        bindtap="onGrab"
+      >
+        {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
+      </view>
+    </view>
+  </view>
+</view>

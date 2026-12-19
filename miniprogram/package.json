@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "description": "微信小程序原生骨架（TypeScript + 业务分包）",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "miniprogram-api-typings": "^4.0.0",

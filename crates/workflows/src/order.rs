@@ -305,7 +305,18 @@ impl OrderWorkflow {
                 None => (Some(note.note_no.clone()), None, Some("void")),
             },
         };
+        let received_qty = sign
+            .as_ref()
+            .map(|record| {
+                record
+                    .items
+                    .iter()
+                    .map(|item| (item.order_item_id, item.qty_received))
+                    .collect::<std::collections::HashMap<_, _>>()
+            })
+            .unwrap_or_default();
         Ok(OrderDetailExtra {
+            received_qty,
             delivery: task.as_ref().map(|task| {
                 json!({
                     "task_no": task.task_no,
@@ -565,6 +576,8 @@ pub struct OrderDetailExtra {
     pub delivery: Option<Value>,
     pub documents: Value,
     pub after_sale_deadline_at: Option<chrono::DateTime<Utc>>,
+    /// 签收实收数量（`order_item_id → qty_received`）；未签收为空（M3-14 差异标记）。
+    pub received_qty: std::collections::HashMap<i64, i64>,
 }
 
 impl Default for OrderDetailExtra {
@@ -579,6 +592,7 @@ impl Default for OrderDetailExtra {
                 "collection_status": Value::Null,
             }),
             after_sale_deadline_at: None,
+            received_qty: std::collections::HashMap::new(),
         }
     }
 }
@@ -615,6 +629,7 @@ pub fn order_detail_json(detail: &OrderDetailView, extra: &OrderDetailExtra) -> 
             "net_amount_cent": item.net_amount_cent,
             "delivery_fee_cent": item.delivery_fee_cent,
             "returned_qty": item.returned_qty,
+            "qty_received": extra.received_qty.get(&item.order_item_id).copied(),
         })).collect::<Vec<_>>(),
         "coupons": detail.coupons.iter().map(|coupon| json!({
             "coupon_instance_id": coupon.coupon_instance_id,

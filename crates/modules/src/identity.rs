@@ -545,6 +545,17 @@ impl From<AccessDenied> for AppError {
     }
 }
 
+/// 手机号命中的账号与身份行（M3-14 小程序登录激活 `courier` 身份用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneIdentityRecord {
+    pub user_id: UserId,
+    pub identity_id: IdentityId,
+    /// `identities.kind`：`customer` / `courier` / `salesperson` / `staff`。
+    pub kind: String,
+    /// `identities.status`：`active` / `disabled`。
+    pub status: String,
+}
+
 /// 会话快照：缓存内容的形态，权限判定必须配 `auth_version` 使用。
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
@@ -758,6 +769,15 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>>;
 
+    /// 按手机号读取该账号已有的全部身份行（只读；不存在返回空数组）。
+    ///
+    /// 小程序登录（M3-14）据此判断该手机号是否仅绑定 `courier` 身份。
+    fn find_identities_by_phone<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<PhoneIdentityRecord>, AppError>>;
+
     /// 期初导入客户时按手机号确保「账号 + 客户身份」存在（C29）。
     ///
     /// 返回 `(user_id, identity_id, created)`；已存在则复用，不覆盖手机号以外的资料。
@@ -937,6 +957,15 @@ impl IdentityFacade {
         group_id: i64,
     ) -> Result<Vec<IdentityId>, AppError> {
         self.sessions.identities_in_group(tx, group_id).await
+    }
+
+    /// 按手机号读取账号已有身份行（小程序登录选激活身份用，M3-14）。
+    pub async fn find_identities_by_phone(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<Vec<PhoneIdentityRecord>, AppError> {
+        self.sessions.find_identities_by_phone(tx, phone).await
     }
 
     /// 期初导入客户：按手机号确保账号与客户身份存在。

@@ -1,0 +1,83 @@
+<view class="page-plain">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- 待我确认的转单申请 -->
+  <view class="card">
+    <view class="card-title">待我确认的转单</view>
+    <view class="empty-inline" wx:if="{{incomingLoading}}">加载中…</view>
+    <view class="empty-inline" wx:elif="{{incomingLoaded && incoming.length === 0}}">暂无待确认的转单申请</view>
+    <view class="incoming-row" wx:for="{{incoming}}" wx:key="request_id">
+      <view class="row">
+        <view class="strong">{{item.from_courier_name}} 申请转单</view>
+        <view class="muted">{{item.time_text}}</view>
+      </view>
+      <view class="muted incoming-line">任务号 {{item.task_no}}</view>
+      <view class="muted incoming-line">原因：{{item.reason}}</view>
+      <view class="row-gap incoming-actions">
+        <view
+          class="btn btn-plain btn-small {{decidingRequestId === item.request_id ? 'btn-disabled' : ''}}"
+          data-request-id="{{item.request_id}}"
+          bindtap="onReject"
+        >
+          拒绝
+        </view>
+        <view
+          class="btn btn-primary btn-small {{decidingRequestId === item.request_id ? 'btn-disabled' : ''}}"
+          data-request-id="{{item.request_id}}"
+          bindtap="onAccept"
+        >
+          接受
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 申请转单 -->
+  <view class="card" wx:if="{{taskNo && detailLoaded}}">
+    <view class="card-title">申请转单</view>
+    <view class="muted incoming-line">任务号 {{taskNo}}</view>
+    <view wx:if="{{loading}}">
+      <view class="skeleton-line"></view>
+      <view class="skeleton-line short"></view>
+    </view>
+    <view class="empty-inline" wx:elif="{{candidates.length === 0}}">暂无可转单对象</view>
+    <block wx:else>
+      <view class="row-line">
+        <view class="muted">接收人</view>
+        <picker
+          mode="selector"
+          range="{{candidates}}"
+          range-key="name"
+          value="{{candidateIndex}}"
+          bindchange="onCandidateChange"
+        >
+          <view class="picker-value">{{candidateLabel}} ›</view>
+        </picker>
+      </view>
+      <textarea
+        class="textarea reason-input"
+        placeholder="请填写转单原因（必填，最多 200 字）"
+        maxlength="200"
+        value="{{reason}}"
+        bindinput="onReasonInput"
+      />
+      <view
+        class="btn btn-primary apply-btn {{submitting ? 'btn-disabled' : ''}}"
+        bindtap="onSubmitApply"
+      >
+        {{submitting ? '提交中…' : '提交转单申请'}}
+      </view>
+    </block>
+  </view>
+</view>

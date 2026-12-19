@@ -135,6 +135,48 @@ export function customerProfileStatusText(status: string): string {
   return pick(CUSTOMER_PROFILE_STATUS_TEXT, status)
 }
 
+const DELIVERY_TASK_STATUS_TEXT: Record<string, string> = {
+  pending_assign: '待分配',
+  pending_grab: '待抢单',
+  pending_delivery: '待配送',
+  delivering: '配送中',
+  completed: '已签收',
+  cancelled: '已取消',
+}
+
+const TRANSFER_STATUS_TEXT: Record<string, string> = {
+  pending: '待确认',
+  accepted: '已接受',
+  rejected: '已拒绝',
+  withdrawn: '已撤回',
+  expired: '已失效',
+}
+
+const PAY_CHANNEL_TEXT: Record<string, string> = {
+  cash: '现金',
+  wechat: '微信',
+  bank: '银行转账',
+}
+
+export function deliveryTaskStatusText(status: string): string {
+  return pick(DELIVERY_TASK_STATUS_TEXT, status)
+}
+
+export function transferStatusText(status: string): string {
+  return pick(TRANSFER_STATUS_TEXT, status)
+}
+
+export function payChannelText(channel: string | null | undefined): string {
+  if (channel === null || channel === undefined || channel === '') return '—'
+  return pick(PAY_CHANNEL_TEXT, channel)
+}
+
+/** 配送员端计费说明：未配置单位配送费时明确显示 0 元，不按箱折算（C14）。 */
+export function deliveryFeeText(cent: number, configured: boolean): string {
+  if (!configured) return '未配置（0.00）'
+  return fenToYuan(cent)
+}
+
 function pad2(value: number): string {
   return value.toString().padStart(2, '0')
 }

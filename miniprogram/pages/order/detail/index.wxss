@@ -48,6 +48,10 @@
   line-height: 1.5;
 }
 
+.after-sale-btn {
+  margin-top: 16rpx;
+}
+
 .timeline-row {
   display: flex;
   gap: 16rpx;

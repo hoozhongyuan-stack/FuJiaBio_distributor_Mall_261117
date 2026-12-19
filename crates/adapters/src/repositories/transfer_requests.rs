@@ -13,7 +13,7 @@ use b2b_core::{AppError, TransactionHandle};
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
-use b2b_modules::{TransferRequestRecord, TransferRequestRepository};
+use b2b_modules::{IncomingTransferRecord, TransferRequestRecord, TransferRequestRepository};
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
@@ -198,6 +198,47 @@ impl TransferRequestRepository for PgTransferRequests {
             .map_err(map_sqlx_error)?
             .rows_affected();
             Ok(affected)
+        })
+    }
+
+    fn list_pending_incoming<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<IncomingTransferRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT r.id AS request_id, t.task_no, r.from_courier_id, fc.name AS from_courier_name,
+                       r.reason, r.status, r.created_at
+                  FROM transfer_requests r
+                  JOIN delivery_tasks t ON t.id = r.task_id
+                  JOIN couriers fc ON fc.id = r.from_courier_id
+                 WHERE r.to_courier_id = $1
+                   AND r.status = 'pending'
+                 ORDER BY r.created_at ASC, r.id ASC
+                "#,
+            )
+            .bind(courier_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(IncomingTransferRecord {
+                        request_id: row.try_get("request_id").map_err(map_sqlx_error)?,
+                        task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
+                        from_courier_id: row.try_get("from_courier_id").map_err(map_sqlx_error)?,
+                        from_courier_name: row
+                            .try_get("from_courier_name")
+                            .map_err(map_sqlx_error)?,
+                        reason: row.try_get("reason").map_err(map_sqlx_error)?,
+                        status: row.try_get("status").map_err(map_sqlx_error)?,
+                        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 }

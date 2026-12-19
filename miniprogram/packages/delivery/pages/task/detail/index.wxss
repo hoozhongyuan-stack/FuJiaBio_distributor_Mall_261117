@@ -1,0 +1,50 @@
+.status {
+  font-size: 34rpx;
+  font-weight: 700;
+}
+
+.abnormal-line {
+  margin-top: 12rpx;
+  color: #d46b08;
+}
+
+.address-line {
+  margin-top: 8rpx;
+  line-height: 1.5;
+}
+
+.sign-value {
+  max-width: 65%;
+  text-align: right;
+  line-height: 1.5;
+}
+
+.empty-inline {
+  color: #8a919f;
+  font-size: 26rpx;
+  padding: 12rpx 0;
+}
+
+.history-row {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+}
+
+.history-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  background: #1677ff;
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.history-main {
+  flex: 1;
+}
+
+.bar-actions {
+  width: 100%;
+  justify-content: flex-end;
+}

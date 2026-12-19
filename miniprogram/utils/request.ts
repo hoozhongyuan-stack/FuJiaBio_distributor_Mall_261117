@@ -242,12 +242,29 @@ function send(options: RequestOptions): Promise<RawResponse> {
   })
 }
 
-/** 401/403：清令牌并回登录页；403 先把后端文案提示出来，不静默吞掉。 */
+/**
+ * 会话终止：`401`（未登录/旧会话失效）或 `403 IDENTITY_DISABLED`（身份停用）。
+ *
+ * 其余 `403 FORBIDDEN` 属业务拒绝（非责任人/无权限等），必须留在页面内提示并刷新数据，
+ * 不能清令牌或回登录页（M3-14 评审 B1）。
+ */
+export function isSessionTerminated(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    (error.status === 401 || (error.status === 403 && error.code === 'IDENTITY_DISABLED'))
+  )
+}
+
+/**
+ * 仅 401 或 `IDENTITY_DISABLED`：清令牌并回入口页；停用身份统一用明确文案
+ * 「配送身份已停用」并退出任务页（M3-14 §2.2.3），不留在任何任务页面。
+ */
 function handleAuthFailure(error: ApiError, options: RequestOptions): void {
   if (options.skipAuthRedirect === true) return
-  if (error.status !== 401 && error.status !== 403) return
+  if (!isSessionTerminated(error)) return
   clearToken()
-  wx.showToast({ title: error.message, icon: 'none', duration: 2500 })
+  const message = error.code === 'IDENTITY_DISABLED' ? '配送身份已停用' : error.message
+  wx.showToast({ title: message, icon: 'none', duration: 2500 })
   wx.reLaunch({ url: '/pages/index/index' })
 }
 

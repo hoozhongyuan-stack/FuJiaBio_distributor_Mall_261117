@@ -62,6 +62,8 @@ paths:
       summary: 小程序客户登录（M1 开发期：手机号）
       description: |
         M1 验收需要可复现的客户会话，开发/测试环境用手机号建立账号 + 客户身份并签发令牌；
+        若该手机号已绑定且仅绑定 `courier` 身份（M3-14 配送员端），则激活该 `courier` 身份
+        签发会话（身份停用返回 403 `IDENTITY_DISABLED`）。
         **生产环境由接口层直接 403**，等 V4 接入微信 `code2Session` 后改为 `code` 换 openid，
         响应形状不变（令牌 + 激活身份）。
       security: []
@@ -89,7 +91,7 @@ paths:
                   identity_id: { type: integer, format: int64 }
                   expires_in_seconds: { type: integer, format: int64 }
         '403':
-          description: 生产环境未开放手机号直登（`FORBIDDEN`）
+          description: 生产环境未开放手机号直登（`FORBIDDEN`），或绑定的配送员身份已停用（`IDENTITY_DISABLED`）
           content:
             application/json:
               schema:
@@ -1574,7 +1576,11 @@ paths:
   /couriers/me/delivery-fees:
     get:
       tags: [delivery]
-      summary: 我的配送费（月汇总 + 逐单）
+      summary: 我的配送费（月汇总 + 逐单，M3-14）
+      description: |
+        按店铺时区自然月统计当前配送员已签收（`completed`）任务的计提配送费；
+        `month` 必填 `YYYY-MM`，缺失或非法返回 422 `VALIDATION_FAILED`（`field=month`）。
+        M3 只计提不结算：`settled_cent` 恒为 0，待结 = `total_cent - settled_cent`（结算归 M4）。
       parameters:
         - name: month
           in: query
@@ -1590,7 +1596,10 @@ paths:
                 properties:
                   month: { type: string }
                   total_cent: { type: integer, format: int64 }
-                  settled_cent: { type: integer, format: int64 }
+                  settled_cent:
+                    type: integer
+                    format: int64
+                    description: 已结金额；M3 无结算单，恒为 0
                   items:
                     type: array
                     items:
@@ -1600,6 +1609,27 @@ paths:
                         order_no: { type: string }
                         signed_at: { type: [string, 'null'], format: date-time }
                         delivery_fee_cent: { type: integer, format: int64 }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /couriers/me/transfer-requests:
+    get:
+      tags: [delivery]
+      summary: 待我确认的转单申请（M3-14）
+      description: |
+        当前配送员作为接收方（`to_courier_id`）的 `pending` 转单申请，按创建时间升序；
+        只读，不返回客户/金额字段。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IncomingTransferRequest'
         '403':
           $ref: '#/components/responses/Forbidden'
 
@@ -2026,6 +2056,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /delivery-tasks/{task_no}:
+    get:
+      tags: [delivery]
+      summary: 配送员任务详情（M3-14）
+      description: |
+        当前责任人（`courier` 身份且档案启用）查看本人任务：任务概要、订单行（签收页录入）、
+        交接历史（转单记录）、签收明细（已签收时）与可转单对象；不含成本与预估配送费。
+        非责任人返回 403（U104），任务不存在返回 404。
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourierTaskDetail'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /delivery-tasks:
     get:
@@ -4432,6 +4484,10 @@ components:
                   与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
+              qty_received:
+                type: [integer, 'null']
+                format: int64
+                description: 签收实收数量（销售单位）；未签收为 null（M3-14 客户侧差异标记）
         coupons:
           type: array
           description: 与 `order_coupons` 一一对应；`discount_cent` 之和等于订单顶层 `discount_cent`
@@ -5105,6 +5161,116 @@ components:
             collection_receivable_cent: { type: [integer, 'null'], format: int64 }
             collection_confirmed_cent: { type: [integer, 'null'], format: int64 }
             collection_outstanding_cent: { type: [integer, 'null'], format: int64 }
+
+    CourierTaskDetail:
+      type: object
+      description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏
+      properties:
+        task_no: { type: string }
+        order_no: { type: string }
+        status:
+          type: string
+          enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
+        warehouse_name: { type: string }
+        customer_company: { type: string }
+        receiver: { type: string }
+        receiver_phone: { type: string }
+        receiver_address: { type: string }
+        delivery_area: { type: [string, 'null'] }
+        expected_slot: { type: [string, 'null'], enum: [am, pm, null] }
+        box_count: { type: integer }
+        estimated_weight_kg: { type: [number, 'null'] }
+        distance_km: { type: [number, 'null'] }
+        eta_minutes: { type: [integer, 'null'] }
+        receivable_cent: { type: integer, format: int64 }
+        recovery_cent: { type: integer, format: int64 }
+        collected_cent: { type: integer, format: int64 }
+        courier_id: { type: [integer, 'null'], format: int64 }
+        courier_name: { type: [string, 'null'] }
+        courier_phone: { type: [string, 'null'] }
+        abnormal_reason: { type: [string, 'null'] }
+        version: { type: integer, format: int64 }
+        grab_published_at: { type: [string, 'null'], format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        signed_at: { type: [string, 'null'], format: date-time }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: 当前任务状态允许的动作（与 409 顶层同源）
+        items:
+          type: array
+          description: 订单明细（签收页实收数量录入用；不含单价/成本）
+          items:
+            type: object
+            properties:
+              order_item_id: { type: integer, format: int64 }
+              product_name: { type: string }
+              spec_text: { type: string }
+              unit_name: { type: string }
+              qty: { type: integer, format: int64 }
+        transfers:
+          type: array
+          description: 交接历史（转单申请按创建时间升序；无记录为空数组）
+          items:
+            type: object
+            properties:
+              request_id: { type: integer, format: int64 }
+              task_no: { type: string }
+              from_courier_id: { type: integer, format: int64 }
+              to_courier_id: { type: integer, format: int64 }
+              initiated_by: { type: string, enum: [courier, staff] }
+              status: { type: string, enum: [pending, accepted, rejected, withdrawn, expired] }
+              reason: { type: string }
+              created_at: { type: string, format: date-time }
+              decided_at: { type: [string, 'null'], format: date-time }
+        sign:
+          type: object
+          nullable: true
+          description: 签收明细；未签收为 null
+          properties:
+            signer_name: { type: string }
+            courier_id: { type: integer, format: int64 }
+            pay_channel: { type: [string, 'null'], enum: [cash, wechat, bank, null] }
+            actual_collected_cent: { type: integer, format: int64 }
+            proof_file_id: { type: [integer, 'null'], format: int64 }
+            signed_at: { type: string, format: date-time }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  order_item_id: { type: integer, format: int64 }
+                  qty_received: { type: integer, format: int64 }
+            recovery_items:
+              type: array
+              items:
+                type: object
+                properties:
+                  recovery_product_id: { type: integer, format: int64 }
+                  product_name: { type: string }
+                  unit_price_cent: { type: integer, format: int64 }
+                  qty: { type: integer, format: int64 }
+                  amount_cent: { type: integer, format: int64 }
+        transfer_candidates:
+          type: array
+          description: 可转单对象（在用配送员，排除当前责任人；仅 id 与姓名，不含手机号）
+          items:
+            type: object
+            properties:
+              courier_id: { type: integer, format: int64 }
+              name: { type: string }
+
+    IncomingTransferRequest:
+      type: object
+      description: 待我确认的转单申请（接收方视角，M3-14）
+      properties:
+        request_id: { type: integer, format: int64 }
+        task_no: { type: string }
+        from_courier_id: { type: integer, format: int64 }
+        from_courier_name: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [pending] }
+        created_at: { type: string, format: date-time }
 
     SignRequest:
       type: object

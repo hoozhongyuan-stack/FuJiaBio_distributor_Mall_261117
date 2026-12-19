@@ -1,0 +1,60 @@
+<view class="page-plain">
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <view class="card-title month-title">配送费月汇总</view>
+      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
+        <view class="picker-value">{{month}} ›</view>
+      </picker>
+    </view>
+    <view class="summary-grid">
+      <view class="summary-cell">
+        <view class="summary-num">{{count}}</view>
+        <view class="muted">本月签收单量</view>
+      </view>
+      <view class="summary-cell">
+        <view class="summary-num price">{{totalText}}</view>
+        <view class="muted">本月配送费</view>
+      </view>
+      <view class="summary-cell">
+        <view class="summary-num">{{settledText}}</view>
+        <view class="muted">已结</view>
+      </view>
+      <view class="summary-cell">
+        <view class="summary-num">{{unsettledText}}</view>
+        <view class="muted">待结</view>
+      </view>
+    </view>
+    <view class="muted settle-tip">M3 只计提配送费，结算单与提成结算归 M4；已结恒为 0。</view>
+    <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
+  </view>
+
+  <view class="card" wx:if="{{loading}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
+    <view class="empty-icon">费</view>
+    <view>本月还没有签收单</view>
+  </view>
+
+  <block wx:elif="{{loaded && items.length > 0}}">
+    <view class="card-title list-title">逐单计费依据</view>
+    <view class="cell fee-cell" wx:for="{{items}}" wx:key="task_no">
+      <view class="row">
+        <view class="strong">{{item.task_no}}</view>
+        <view class="price">{{item.fee_text}}</view>
+      </view>
+      <view class="muted fee-line">订单号 {{item.order_no}}</view>
+      <view class="muted fee-line">签收时间 {{item.signed_at_text}}</view>
+    </view>
+  </block>
+</view>

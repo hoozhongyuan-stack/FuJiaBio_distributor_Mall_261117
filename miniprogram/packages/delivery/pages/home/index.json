@@ -1,3 +1,4 @@
 {
-  "navigationBarTitleText": "配送"
+  "navigationBarTitleText": "配送工作台",
+  "enablePullDownRefresh": true
 }

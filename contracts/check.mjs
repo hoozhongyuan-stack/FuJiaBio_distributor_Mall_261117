@@ -236,6 +236,8 @@ const M3_PATHS = [
   '/admin/cash-collections',
   '/admin/paper-receipts',
   '/paper-receipts/{note_no}',
+  '/delivery-tasks/{task_no}',
+  '/couriers/me/transfer-requests',
 ]
 for (const path of M3_PATHS) {
   check(raw.includes(`\n  ${path}:\n`), `缺少 M3 端点 ${path}（R10 契约先行）`)
@@ -296,4 +298,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、18 个缺口端点、PrintView 四字段与回单聚合口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全，$ref 无悬空')

@@ -10,6 +10,7 @@ import {
   channelText,
   customerStatusText,
   formatDateTime,
+  orderStatusText,
   paymentMethodText,
   paymentStatusText,
   priceSourceText,
@@ -30,6 +31,8 @@ interface OrderItemView {
   discount_text: string
   net_text: string
   price_source_text: string
+  /** 已完成订单的实收差异标记（实收 < 应订时显示）。 */
+  received_tag: string
 }
 
 interface OrderCouponView {
@@ -67,6 +70,13 @@ type DetailData = {
   receiverName: string
   receiverPhone: string
   receiverAddress: string
+  deliveryVisible: boolean
+  courierName: string
+  courierPhone: string
+  deliveryStatusText: string
+  signedAtText: string
+  afterSaleDeadlineText: string
+  canApplyAfterSale: boolean
   timeline: TimelineView[]
   canPay: boolean
   canCancel: boolean
@@ -100,6 +110,13 @@ Page({
     receiverName: '',
     receiverPhone: '',
     receiverAddress: '',
+    deliveryVisible: false,
+    courierName: '',
+    courierPhone: '',
+    deliveryStatusText: '',
+    signedAtText: '—',
+    afterSaleDeadlineText: '—',
+    canApplyAfterSale: false,
     timeline: [],
     canPay: false,
     canCancel: false,
@@ -147,6 +164,9 @@ Page({
       }))
       .reverse()
 
+    const delivery = order.delivery === null || order.delivery === undefined ? null : order.delivery
+    const hasCourier = delivery !== null && delivery.courier_name !== null && delivery.courier_name !== ''
+    const completed = delivery !== null && delivery.task_status === 'completed'
     this.setData({
       order,
       statusText: customerStatusText(order.customer_status),
@@ -169,6 +189,10 @@ Page({
         discount_text: fenTextOrDash(item.discount_share_cent),
         net_text: fenTextOrDash(item.net_amount_cent),
         price_source_text: priceSourceText(item.price_source),
+        received_tag:
+          item.qty_received === null || item.qty_received === undefined || item.qty_received >= item.qty
+            ? ''
+            : `实收 ${item.qty_received}/${item.qty}`,
       })),
       coupons: order.coupons.map((coupon) => ({
         name: coupon.name,
@@ -178,6 +202,15 @@ Page({
       receiverName: order.receiver === undefined ? '' : order.receiver.name,
       receiverPhone: order.receiver === undefined ? '' : order.receiver.phone,
       receiverAddress: order.receiver === undefined ? '' : order.receiver.address,
+      deliveryVisible: hasCourier || completed,
+      courierName: delivery === null || delivery.courier_name === null ? '' : delivery.courier_name,
+      courierPhone: delivery === null || delivery.courier_phone === null ? '' : delivery.courier_phone,
+      deliveryStatusText:
+        delivery === null ? '' : orderStatusText(delivery.task_status),
+      signedAtText:
+        delivery === null ? '—' : formatDateTime(delivery.signed_at),
+      afterSaleDeadlineText: formatDateTime(order.after_sale_deadline_at),
+      canApplyAfterSale: completed && order.after_sale_deadline_at !== null,
       timeline,
       canPay: order.payment_method === 'online' && (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
       canCancel: actions.indexOf('cancel') >= 0 || order.status === 'pending_payment',
@@ -197,6 +230,11 @@ Page({
 
   retry() {
     void this.load()
+  },
+
+  onApplyAfterSale() {
+    if (!this.data.canApplyAfterSale) return
+    wx.showToast({ title: '申请售后即将开放', icon: 'none' })
   },
 
   /** 取消订单：弹窗收集原因；同一次取消重试复用同一把幂等键。 */

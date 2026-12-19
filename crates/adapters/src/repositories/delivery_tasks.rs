@@ -17,7 +17,8 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_modules::{
-    DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository,
+    CourierFeeRecord, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
+    DeliveryTaskRepository,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -529,6 +530,48 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
                 items.push(task_record(&row)?);
             }
             Ok((items, total))
+        })
+    }
+
+    fn list_courier_fees<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<CourierFeeRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT t.task_no, o.order_no, t.signed_at, t.delivery_fee_cent
+                  FROM delivery_tasks t
+                  JOIN orders o ON o.id = t.order_id
+                 WHERE t.courier_id = $1
+                   AND t.status = 'completed'
+                   AND t.signed_at >= $2
+                   AND t.signed_at < $3
+                 ORDER BY t.signed_at DESC, t.id DESC
+                "#,
+            )
+            .bind(courier_id)
+            .bind(from)
+            .bind(to)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(CourierFeeRecord {
+                        task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
+                        delivery_fee_cent: row
+                            .try_get("delivery_fee_cent")
+                            .map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 }

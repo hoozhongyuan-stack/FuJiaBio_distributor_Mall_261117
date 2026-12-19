@@ -1,0 +1,74 @@
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid #f2f4f8;
+}
+
+.item-row:last-child {
+  border-bottom: none;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.item-name {
+  font-size: 28rpx;
+  margin-bottom: 6rpx;
+}
+
+.qty-input {
+  width: 140rpx;
+  text-align: center;
+  padding: 16rpx 12rpx;
+}
+
+.amount-input {
+  width: 200rpx;
+  text-align: right;
+  padding: 12rpx 16rpx;
+}
+
+.input-error {
+  border: 1rpx solid #d4380d;
+}
+
+.row-error {
+  color: #d4380d;
+  font-size: 24rpx;
+  margin-top: 6rpx;
+}
+
+.empty-inline {
+  color: #8a919f;
+  font-size: 26rpx;
+  padding: 12rpx 0;
+}
+
+.preview-error {
+  margin-top: 12rpx;
+  color: #d46b08;
+  font-size: 26rpx;
+}
+
+.picker-value {
+  color: #1677ff;
+}
+
+.right-value {
+  max-width: 65%;
+  text-align: right;
+}
+
+.result-actions {
+  margin-top: 24rpx;
+  justify-content: flex-end;
+}
+
+.total {
+  font-size: 32rpx;
+}

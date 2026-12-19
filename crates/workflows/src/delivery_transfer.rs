@@ -94,6 +94,37 @@ impl DeliveryTransferWorkflow {
         }
     }
 
+    /// 待我确认的转单申请（`GET /couriers/me/transfer-requests`，M3-14，只读）。
+    pub async fn incoming(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let rows = self
+                .delivery
+                .list_pending_incoming_transfers(&mut *tx, courier.courier_id)
+                .await?;
+            Ok(Value::Array(
+                rows.iter()
+                    .map(|item| {
+                        json!({
+                            "request_id": item.request_id,
+                            "task_no": item.task_no,
+                            "from_courier_id": item.from_courier_id,
+                            "from_courier_name": item.from_courier_name,
+                            "reason": item.reason,
+                            "status": item.status,
+                            "created_at": item.created_at,
+                        })
+                    })
+                    .collect(),
+            ))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     /// T1 / D9：配送员申请转单；`force=true` 时由后台立即生效。
     pub async fn create(
         &self,

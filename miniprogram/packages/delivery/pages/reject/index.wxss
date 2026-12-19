@@ -1,0 +1,19 @@
+.action-item {
+  padding: 18rpx 20rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid #e5e8ef;
+  margin-bottom: 16rpx;
+}
+
+.action-active {
+  border-color: #1677ff;
+  background: #f0f6ff;
+}
+
+.submit-btn {
+  margin-top: 12rpx;
+}
+
+.result-btn {
+  margin-top: 24rpx;
+}

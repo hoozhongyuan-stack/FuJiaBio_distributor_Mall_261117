@@ -1,0 +1,13 @@
+.task-cell {
+  display: block;
+}
+
+.company {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.task-line {
+  margin-top: 8rpx;
+  line-height: 1.5;
+}

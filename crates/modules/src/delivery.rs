@@ -143,6 +143,27 @@ pub struct TransferRequestRecord {
     pub decided_at: Option<DateTime<Utc>>,
 }
 
+/// 待我确认的转单申请（接收方视角，M3-14）：申请本体 + 申请方姓名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingTransferRecord {
+    pub request_id: i64,
+    pub task_no: String,
+    pub from_courier_id: i64,
+    pub from_courier_name: String,
+    pub reason: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 配送员月度配送费逐单行（M3-14，`GET /couriers/me/delivery-fees`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CourierFeeRecord {
+    pub task_no: String,
+    pub order_no: String,
+    pub signed_at: Option<DateTime<Utc>>,
+    pub delivery_fee_cent: i64,
+}
+
 /// 任务单头（只读定位用）：先拿订单号，再按「订单 → 任务」加锁（AGENTS.md R3）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeliveryTaskHeader {
@@ -312,6 +333,15 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         filter: &'a DeliveryTaskFilter,
     ) -> BoxFuture<'a, Result<(Vec<DeliveryTaskRecord>, i64), AppError>>;
+
+    /// 配送员月度计提配送费（M3-14）：仅 `completed` 且 `signed_at ∈ [from, to)`，按签收时间倒序。
+    fn list_courier_fees<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<CourierFeeRecord>, AppError>>;
 }
 
 /// 配送员仓库端口（`couriers` 写入主权，M3-05 可用性 + M3-11 档案）。
@@ -574,6 +604,13 @@ pub trait TransferRequestRepository: Send + Sync + std::fmt::Debug {
         task_id: i64,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 接收方待确认的转单申请（M3-14，只读，按创建时间升序）。
+    fn list_pending_incoming<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<IncomingTransferRecord>, AppError>>;
 }
 
 /// 签收计价需要的一条订单明细（单位配送费快照，D-M3-07：行合计 = 单位 × 数量）。
@@ -1167,6 +1204,26 @@ impl DeliveryFacade {
         filter: &DeliveryTaskFilter,
     ) -> Result<(Vec<DeliveryTaskRecord>, i64), AppError> {
         self.tasks.list_tasks(tx, filter).await
+    }
+
+    /// 配送员月度计提配送费（M3-14）。
+    pub async fn list_courier_fees(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<Vec<CourierFeeRecord>, AppError> {
+        self.tasks.list_courier_fees(tx, courier_id, from, to).await
+    }
+
+    /// 接收方待确认的转单申请（M3-14）。
+    pub async fn list_pending_incoming_transfers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<Vec<IncomingTransferRecord>, AppError> {
+        self.transfers.list_pending_incoming(tx, courier_id).await
     }
 }
 

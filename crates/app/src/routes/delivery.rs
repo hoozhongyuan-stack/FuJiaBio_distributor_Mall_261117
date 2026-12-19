@@ -109,6 +109,12 @@ pub struct RejectBody {
     pub action: String,
 }
 
+/// 我的配送费查询（契约 `GET /couriers/me/delivery-fees`）。
+#[derive(Debug, Deserialize)]
+pub struct DeliveryFeesQuery {
+    pub month: Option<String>,
+}
+
 /// `POST /api/v1/delivery-tasks/{task_no}/publish`（D2）
 pub async fn publish(
     State(state): State<AppState>,
@@ -392,6 +398,48 @@ pub async fn reject_transfer(
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))
+}
+
+/// `GET /api/v1/delivery-tasks/{task_no}`（配送员任务详情，M3-14）
+pub async fn detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .delivery_task_workflow()
+        .detail(Some(&view), &task_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/couriers/me/delivery-fees?month=YYYY-MM`（M3-14）
+pub async fn delivery_fees(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<DeliveryFeesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let month = query.month.unwrap_or_default();
+    let body = state
+        .delivery_task_workflow()
+        .delivery_fees(Some(&view), &month)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/couriers/me/transfer-requests`（待我确认的转单申请，M3-14）
+pub async fn incoming_transfers(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .delivery_transfer_workflow()
+        .incoming(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
 }
 
 /// `GET /api/v1/delivery-tasks?scope=pool|mine`

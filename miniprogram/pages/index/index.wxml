@@ -62,6 +62,10 @@
         <view class="entry-icon">客</view>
         <view class="entry-name">代客下单</view>
       </view>
+      <view class="entry" wx:if="{{isCourier}}" bindtap="goDelivery">
+        <view class="entry-icon">配</view>
+        <view class="entry-name">配送工作台</view>
+      </view>
     </view>
 
     <view class="logout" bindtap="onLogout">退出登录</view>

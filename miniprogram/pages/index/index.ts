@@ -27,6 +27,7 @@ Page({
     identityText: '',
     groupName: '',
     canAssist: false,
+    isCourier: false,
     actingCompany: '',
     errorMessage: '',
     requestId: '',
@@ -47,6 +48,7 @@ Page({
         identityText: '',
         groupName: '',
         canAssist: false,
+        isCourier: false,
         actingCompany: profile === null ? '' : profile.company_name,
       })
       return
@@ -61,7 +63,8 @@ Page({
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
         groupName: me.group_name === undefined ? '' : me.group_name,
-        canAssist: me.identity_kind !== 'customer',
+        canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
+        isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
       })
     } catch (error) {
@@ -98,7 +101,8 @@ Page({
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
         groupName: me.group_name === undefined ? '' : me.group_name,
-        canAssist: me.identity_kind !== 'customer',
+        canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
+        isCourier: me.identity_kind === 'courier',
         actingCompany: '',
       })
       wx.showToast({ title: '登录成功', icon: 'success' })
@@ -117,6 +121,7 @@ Page({
       identityText: '',
       groupName: '',
       canAssist: false,
+      isCourier: false,
       actingCompany: '',
       errorMessage: '',
       requestId: '',
@@ -143,6 +148,10 @@ Page({
 
   goSalesman() {
     wx.navigateTo({ url: '/packages/salesman/pages/home/index' })
+  },
+
+  goDelivery() {
+    wx.navigateTo({ url: '/packages/delivery/pages/home/index' })
   },
 })
 

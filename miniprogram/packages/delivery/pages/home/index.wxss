@@ -1,14 +1,28 @@
-.page {
-  padding: 48rpx 32rpx;
+.summary-grid {
+  display: flex;
+  flex-wrap: wrap;
 }
 
-.title {
+.summary-cell {
+  width: 25%;
+  text-align: center;
+  padding: 8rpx 0;
+}
+
+.summary-num {
+  font-size: 40rpx;
+  font-weight: 700;
+  margin-bottom: 6rpx;
+}
+
+.entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 0;
+}
+
+.arrow {
+  color: #b6bdc9;
   font-size: 36rpx;
-  font-weight: 600;
-  margin-bottom: 16rpx;
-}
-
-.hint {
-  color: #8a919f;
-  font-size: 26rpx;
 }

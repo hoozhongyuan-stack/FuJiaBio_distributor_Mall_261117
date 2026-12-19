@@ -1,0 +1,57 @@
+<view class="page-plain">
+  <view class="tabs">
+    <view
+      class="tab {{activeTab === item.key ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-tab="{{item.key}}"
+      bindtap="onTab"
+    >
+      {{item.label}}
+    </view>
+  </view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <block wx:if="{{loading && items.length === 0}}">
+    <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="skeleton-line"></view>
+      <view class="skeleton-line short"></view>
+    </view>
+  </block>
+
+  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
+    <view class="empty-icon">单</view>
+    <view>{{emptyText}}</view>
+  </view>
+
+  <view
+    class="cell task-cell"
+    wx:for="{{items}}"
+    wx:key="task_no"
+    data-task-no="{{item.task_no}}"
+    bindtap="onOpen"
+  >
+    <view class="row">
+      <view class="company">{{item.customer_company}}</view>
+      <view class="tag">{{item.status_text}}</view>
+    </view>
+    <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
+    <view class="muted task-line">{{item.receiver_address}}</view>
+    <view class="muted task-line">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
+    <view class="task-line" wx:if="{{item.abnormal_reason}}">
+      <text class="tag tag-warn">异常：{{item.abnormal_reason}}</text>
+    </view>
+    <view class="row task-line">
+      <view class="muted">任务号 {{item.task_no}}</view>
+      <view class="price" wx:if="{{item.is_cod}}">{{item.receivable_text}}</view>
+      <view class="muted" wx:else>{{item.receivable_text}}</view>
+    </view>
+  </view>
+</view>

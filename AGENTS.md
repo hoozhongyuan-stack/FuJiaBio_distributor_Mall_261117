@@ -73,6 +73,11 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - **R12 豁免记录**：打印设置（`GET/PUT /admin/print-settings`、`POST /admin/print-settings/test`）读写**全店单行配置**（`shop_settings.id = 1`），无仓库/客户归属/时间维度可过滤；入口仍校验非客户身份与 `print.execute`，未授权 403；保存只影响下一次打印、不回溯修改已打印版本；样张不绑定订单、不落 `delivery_notes`/`print_jobs`；响应不含成本字段。
 - 本片全部新增查询为只读（订单详情履约派生段、任务详情、打印设置读取、打印轴筛选），不新增多行锁；后台订单列表的 `print_status` 子查询暂无专用索引，已记入交接说明作为后续性能优化项（不加迁移）。
 
+**M3-14 登记（2026-12-19，小程序配送端）**：
+- 本片后端新增均为只读或会话签发，不新增多行锁：`GET /delivery-tasks/{task_no}`（责任人校验，订单行/交接历史/可转单对象）、`GET /couriers/me/transfer-requests`（接收方待确认）、`GET /couriers/me/delivery-fees?month=`（店铺时区自然月，`settled_cent` 恒 0，结算归 M4）、订单详情 `items[].qty_received` 只读派生；
+- 小程序登录 `POST /auth/mini/login`：手机号仅绑定 `courier` 身份时激活该 `courier` 身份签发会话（身份或配送员档案停用 403 `IDENTITY_DISABLED`），其余沿用客户身份；`ensure_customer_identity` 与 `ensure_courier_identity` 对称加角色守卫（已有非 customer 身份时拒绝创建/登录，不静默补建或降级）；只读 `users`/`identities`（经 `IdentityFacade`）并写 `sessions`，不触碰业务表；
+- 配送员端 `IDENTITY_DISABLED` 统一由 `miniprogram/utils/request.ts` 提示「配送身份已停用」并清令牌回入口页；其余 403（`FORBIDDEN` 等业务拒绝）只清令牌之外留在页面提示并刷新数据，不 `reLaunch` 登录页；抢单/开始配送/签收/转单/拒收的幂等键在同一次重试中复用。
+
 **M3-12 锁序登记（2026-12-19，履约通知节点 4/5/6）**：
 - 生产侧：`outbound.confirmed`（出库事务）、`delivery.assigned`（派单/抢单/转单生效）、`delivery.started`（开始配送）、`delivery.transfer_requested` / `delivery.transfer_decided`（转单申请/决定）、`order.signed` / `delivery.signed`（签收事务）均与各自业务状态更新**同事务**入 `outbox_events`，不新增业务行锁，沿用各动作既有锁序；转单**接受**仅只读订单客户（`find_order_detail`，不加订单锁，保持 M3-06「任务 → 配送员 → 申请」锁序）；**强制转单**沿用 M3-06 的「订单 → 任务 → 配送员 → 申请」锁序；
 - 消费侧：`OutboxWorker` 先在短事务内 `FOR UPDATE SKIP LOCKED` 认领并提交，事务外分发；通知用例另开事务写 `notifications` / `notification_untouched`，不读写订单/任务/库存业务行（仅 `shop_settings.after_sale_days` 只读），失败只回写 outbox 重试、不回滚业务事务；

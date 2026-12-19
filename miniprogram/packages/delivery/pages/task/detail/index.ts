@@ -1,0 +1,245 @@
+/**
+ * 配送任务详情（`GET /delivery-tasks/{task_no}`）。
+ *
+ * 展示任务概要、收货信息、交接历史（空态「等待派单」）与签收明细；
+ * 操作按钮按后端 `allowed_actions` 渲染（开始配送 / 转单 / 异常 / 签收）。
+ * 开始配送带幂等键（重试复用同一把），409 读顶层 `current_status` / `allowed_actions` 刷新。
+ */
+
+import { CourierTaskDetail, fetchCourierTask, startTask } from '../../../../../utils/api'
+import { deliveryTaskStatusText, formatDateTime, slotText, transferStatusText } from '../../../../../utils/format'
+import { fenToYuan } from '../../../../../utils/money'
+import {
+  describeError,
+  isApiError,
+  isSessionTerminated,
+  newIdempotencyKey,
+} from '../../../../../utils/request'
+
+interface TransferView {
+  request_id: number
+  text: string
+  time_text: string
+}
+
+interface SignView {
+  signer_name: string
+  signed_at_text: string
+  actual_collected_text: string
+  recovery_text: string
+  items_text: string
+}
+
+interface DetailView {
+  task_no: string
+  order_no: string
+  status_text: string
+  warehouse_name: string
+  customer_company: string
+  receiver: string
+  receiver_phone: string
+  receiver_address: string
+  delivery_area: string
+  slot_text: string
+  box_text: string
+  weight_text: string
+  receivable_text: string
+  is_cod: boolean
+  abnormal_reason: string
+  started_text: string
+  signed_text: string
+  transfers: TransferView[]
+  sign: SignView | null
+  can_start: boolean
+  can_transfer: boolean
+  can_reject: boolean
+  can_sign: boolean
+}
+
+interface DetailData {
+  taskNo: string
+  loading: boolean
+  detail: DetailView | null
+  starting: boolean
+  startKey: string
+  errorMessage: string
+  requestId: string
+}
+
+function toView(task: CourierTaskDetail): DetailView {
+  const actions = task.allowed_actions
+  const productNames: Record<number, string> = {}
+  task.items.forEach((item) => {
+    productNames[item.order_item_id] = item.product_name
+  })
+  const sign: SignView | null =
+    task.sign === null
+      ? null
+      : {
+          signer_name: task.sign.signer_name,
+          signed_at_text: formatDateTime(task.sign.signed_at),
+          actual_collected_text: `¥${fenToYuan(task.sign.actual_collected_cent)}`,
+          recovery_text:
+            task.sign.recovery_items.length === 0
+              ? '无'
+              : task.sign.recovery_items
+                  .map(
+                    (item) =>
+                      `${item.product_name} × ${item.qty}（¥${fenToYuan(item.amount_cent)}）`,
+                  )
+                  .join('、'),
+          items_text:
+            task.sign.items.length === 0
+              ? '—'
+              : task.sign.items
+                  .map(
+                    (item) =>
+                      `${productNames[item.order_item_id] ?? `#${item.order_item_id}`} 实收 ${item.qty_received}`,
+                  )
+                  .join('、'),
+        }
+  return {
+    task_no: task.task_no,
+    order_no: task.order_no,
+    status_text: deliveryTaskStatusText(task.status),
+    warehouse_name: task.warehouse_name,
+    customer_company: task.customer_company,
+    receiver: task.receiver,
+    receiver_phone: task.receiver_phone,
+    receiver_address: task.receiver_address,
+    delivery_area: task.delivery_area === null ? '—' : task.delivery_area,
+    slot_text: slotText(task.expected_slot),
+    box_text: `${task.box_count} 件`,
+    weight_text: task.estimated_weight_kg === null ? '暂无' : `${task.estimated_weight_kg} kg`,
+    receivable_text:
+      task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
+    is_cod: task.receivable_cent > 0,
+    abnormal_reason: task.abnormal_reason === null ? '' : task.abnormal_reason,
+    started_text: formatDateTime(task.started_at),
+    signed_text: formatDateTime(task.signed_at),
+    transfers: task.transfers.map((item) => ({
+      request_id: item.request_id,
+      text: `${item.initiated_by === 'staff' ? '后台强制' : '配送员申请'} · ${transferStatusText(item.status)} · ${item.reason}`,
+      time_text: `创建 ${formatDateTime(item.created_at)}${
+        item.decided_at === null ? '' : ` · 决定 ${formatDateTime(item.decided_at)}`
+      }`,
+    })),
+    sign,
+    can_start: actions.indexOf('start') >= 0,
+    can_transfer: actions.indexOf('transfer') >= 0,
+    can_reject: actions.indexOf('reject') >= 0,
+    can_sign: actions.indexOf('sign') >= 0,
+  }
+}
+
+Page({
+  data: {
+    taskNo: '',
+    loading: true,
+    detail: null,
+    starting: false,
+    startKey: '',
+    errorMessage: '',
+    requestId: '',
+  } as DetailData,
+
+  onLoad(query: Record<string, string | undefined>) {
+    const taskNo = query.task_no === undefined ? '' : decodeURIComponent(query.task_no)
+    this.setData({ taskNo })
+    if (taskNo === '') {
+      this.setData({ loading: false, errorMessage: '缺少任务号' })
+      return
+    }
+    void this.load()
+  },
+
+  onShow() {
+    if (this.data.taskNo !== '' && this.data.detail !== null) {
+      void this.load()
+    }
+  },
+
+  onPullDownRefresh() {
+    void this.load().then(() => wx.stopPullDownRefresh())
+  },
+
+  async load(keepError = false) {
+    this.setData(keepError ? { loading: true } : { loading: true, errorMessage: '', requestId: '' })
+    try {
+      const task = await fetchCourierTask(this.data.taskNo)
+      this.setData({ loading: false, detail: toView(task) })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+    }
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  retry() {
+    void this.load()
+  },
+
+  async onStart() {
+    if (this.data.starting || this.data.taskNo === '') return
+    const key = this.data.startKey !== '' ? this.data.startKey : newIdempotencyKey('start')
+    this.setData({ starting: true, startKey: key, errorMessage: '', requestId: '' })
+    try {
+      await startTask(this.data.taskNo, key)
+      this.setData({ starting: false, startKey: '' })
+      wx.showToast({ title: '已开始配送', icon: 'success' })
+      await this.load()
+    } catch (error) {
+      if (isApiError(error) && error.status === 409) {
+        const current = error.current_status === undefined ? '' : error.current_status
+        const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
+        const retryable = allowed.indexOf('start') >= 0
+        this.setData({ starting: false, startKey: '' })
+        wx.showToast({
+          title: retryable
+            ? '状态已刷新，请重试'
+            : `任务状态已变为「${deliveryTaskStatusText(current)}」`,
+          icon: 'none',
+        })
+        await this.load()
+        return
+      }
+      if (isSessionTerminated(error)) return
+      if (isApiError(error) && error.status === 422) {
+        this.setData({ starting: false, startKey: '' })
+      } else {
+        // 网络/5xx 保留幂等键，重试复用同一把键。
+        this.setData({ starting: false })
+      }
+      const view = describeError(error)
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      if (isApiError(error) && error.status === 403) {
+        // 业务 403 留在页面提示并刷新任务（不登出）。
+        this.setData({ startKey: '' })
+        void this.load(true)
+      }
+    }
+  },
+
+  goTransfer() {
+    wx.navigateTo({
+      url: `/packages/delivery/pages/transfer/index?task_no=${encodeURIComponent(this.data.taskNo)}`,
+    })
+  },
+
+  goReject() {
+    wx.navigateTo({
+      url: `/packages/delivery/pages/reject/index?task_no=${encodeURIComponent(this.data.taskNo)}`,
+    })
+  },
+
+  goSign() {
+    wx.navigateTo({
+      url: `/packages/delivery/pages/sign/index?task_no=${encodeURIComponent(this.data.taskNo)}`,
+    })
+  },
+})

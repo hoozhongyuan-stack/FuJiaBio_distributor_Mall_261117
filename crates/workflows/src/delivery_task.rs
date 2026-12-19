@@ -20,14 +20,14 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, Clock, FieldError, TransactionHandle};
+use b2b_core::{AppError, Clock, FieldError, ShopTimeZone, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
     DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, NewOutboxEvent,
     PlatformFacade, SessionView, SignFacade, TradeFacade, task_allowed_actions_for, weight_as_f64,
 };
-use chrono::{Months, Utc};
+use chrono::{Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -103,6 +103,7 @@ pub struct TaskActionResult {
 pub struct DeliveryTaskWorkflow {
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     platform: Arc<PlatformFacade>,
     trade: Arc<TradeFacade>,
     delivery: Arc<DeliveryFacade>,
@@ -117,6 +118,7 @@ impl DeliveryTaskWorkflow {
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
         platform: Arc<PlatformFacade>,
         trade: Arc<TradeFacade>,
         delivery: Arc<DeliveryFacade>,
@@ -127,6 +129,7 @@ impl DeliveryTaskWorkflow {
         Self {
             uow,
             clock,
+            shop_tz,
             platform,
             trade,
             delivery,
@@ -797,6 +800,141 @@ impl DeliveryTaskWorkflow {
         finish(tx, result).await
     }
 
+    /// 配送员任务详情（`GET /delivery-tasks/{task_no}`，M3-14）。
+    ///
+    /// 只读：当前责任人（`courier` 身份 + 档案启用）查看本人任务概要、订单行、
+    /// 交接历史、签收明细与可转单对象；不含成本与预估配送费，非责任人 403（U104）。
+    pub async fn detail(
+        &self,
+        session: Option<&SessionView>,
+        task_no: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        if task_no.trim().is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "task_no",
+                "任务号不能为空",
+            )]));
+        }
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let task = self
+                .delivery
+                .find_task(&mut *tx, task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.courier_id != Some(courier.courier_id) {
+                // 非责任人 403，不返回任务摘要（U104）。
+                return Err(AppError::Forbidden);
+            }
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, &task.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let transfers = self
+                .delivery
+                .list_transfers_for_task(&mut *tx, task_no)
+                .await?;
+            let sign = self.signs.find_sign_by_task(&mut *tx, task.task_id).await?;
+            let couriers = self
+                .delivery
+                .list_couriers(&mut *tx, Some("active"))
+                .await?;
+            let transfer_candidates = couriers
+                .iter()
+                .filter(|item| {
+                    item.identity_status == "active" && item.courier_id != courier.courier_id
+                })
+                .map(|item| json!({"courier_id": item.courier_id, "name": item.name}))
+                .collect::<Vec<_>>();
+
+            let mut body = task_json(&task, false);
+            body["recovery_cent"] = json!(task.recovery_cent);
+            body["collected_cent"] = json!(task.collected_cent);
+            body["grab_published_at"] = json!(task.grab_published_at);
+            body["started_at"] = json!(task.started_at);
+            body["signed_at"] = json!(task.signed_at);
+            body["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
+            body["items"] = Value::Array(
+                detail
+                    .items
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "order_item_id": item.order_item_id,
+                            "product_name": item.product_name,
+                            "spec_text": item.spec_text,
+                            "unit_name": item.unit_name,
+                            "qty": item.qty,
+                        })
+                    })
+                    .collect(),
+            );
+            body["transfers"] = Value::Array(transfers.iter().map(transfer_json).collect());
+            body["sign"] = match &sign {
+                Some(record) => sign_json(record),
+                None => Value::Null,
+            };
+            body["transfer_candidates"] = Value::Array(transfer_candidates);
+            Ok(body)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 我的配送费（`GET /couriers/me/delivery-fees?month=YYYY-MM`，M3-14）。
+    ///
+    /// 按店铺时区自然月统计本人已签收任务的计提配送费；M3 只计提不结算，
+    /// `settled_cent` 恒为 0（结算归 M4）。
+    pub async fn delivery_fees(
+        &self,
+        session: Option<&SessionView>,
+        month: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        let (start_date, end_date) = parse_month_range(month)?;
+        let from = self
+            .shop_tz
+            .business_day_start_utc(start_date)
+            .ok_or_else(|| AppError::Internal("月份起始日非法".to_owned()))?;
+        let to = self
+            .shop_tz
+            .business_day_start_utc(end_date)
+            .ok_or_else(|| AppError::Internal("月份结束日非法".to_owned()))?;
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let records = self
+                .delivery
+                .list_courier_fees(&mut *tx, courier.courier_id, from, to)
+                .await?;
+            let total_cent: i64 = records.iter().map(|record| record.delivery_fee_cent).sum();
+            let settled_cent = 0_i64;
+            Ok(json!({
+                "month": month,
+                "total_cent": total_cent,
+                "settled_cent": settled_cent,
+                "items": records
+                    .iter()
+                    .map(|record| json!({
+                        "task_no": record.task_no,
+                        "order_no": record.order_no,
+                        "signed_at": record.signed_at,
+                        "delivery_fee_cent": record.delivery_fee_cent,
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     /// 后台任务列表（`GET /admin/delivery-tasks`）：授权 + 四维范围 + 分页。
     pub async fn admin_list(
         &self,
@@ -1300,6 +1438,31 @@ fn validate_reason(reason: &str) -> Result<(), AppError> {
     } else {
         Err(AppError::Validation(errors))
     }
+}
+
+/// 解析 `YYYY-MM` 为店铺时区自然月的 `[start, next_start)` 日期区间（M3-14 配送费）。
+fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
+    let invalid =
+        || AppError::Validation(vec![FieldError::new("month", "month 必须是 YYYY-MM 格式")]);
+    let mut parts = month.split('-');
+    let year = parts.next().ok_or_else(invalid)?;
+    let mon = parts.next().ok_or_else(invalid)?;
+    if parts.next().is_some() || year.len() != 4 || mon.len() != 2 {
+        return Err(invalid());
+    }
+    let year: i32 = year.parse().map_err(|_| invalid())?;
+    let mon: u32 = mon.parse().map_err(|_| invalid())?;
+    if !(1..=12).contains(&mon) {
+        return Err(invalid());
+    }
+    let start = NaiveDate::from_ymd_opt(year, mon, 1).ok_or_else(invalid)?;
+    let (end_year, end_mon) = if mon == 12 {
+        (year + 1, 1)
+    } else {
+        (year, mon + 1)
+    };
+    let end = NaiveDate::from_ymd_opt(end_year, end_mon, 1).ok_or_else(invalid)?;
+    Ok((start, end))
 }
 
 fn validate_task_status(status: &str) -> Result<(), AppError> {

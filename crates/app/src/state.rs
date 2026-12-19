@@ -349,6 +349,7 @@ impl AppState {
         b2b_workflows::MiniLoginWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.identity),
+            Arc::clone(&self.delivery),
             Arc::clone(&self.clock),
         )
     }
@@ -624,6 +625,7 @@ impl AppState {
         DeliveryTaskWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
+            self.shop_tz,
             Arc::clone(&self.platform),
             Arc::clone(&self.trade),
             Arc::clone(&self.delivery),
