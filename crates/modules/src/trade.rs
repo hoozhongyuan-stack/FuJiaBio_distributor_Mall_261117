@@ -274,6 +274,9 @@ pub struct NewCancellation {
 #[derive(Debug, Clone)]
 pub struct OrderListFilter {
     pub customer_status: Option<String>,
+    /// COD 超期阈值：店铺业务日下「今天 − 6 天」的 00:00 对应 UTC（第 8 天命中）；
+    /// `placed_at` 早于该时刻才标记 `cod_overdue`。
+    pub cod_overdue_before: DateTime<Utc>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -302,6 +305,8 @@ pub struct AdminOrderFilter {
     pub payment_method: Option<String>,
     pub status: Option<String>,
     pub cod_overdue: bool,
+    /// COD 超期阈值（业务日口径，同 [`OrderListFilter::cod_overdue_before`]）。
+    pub cod_overdue_before: DateTime<Utc>,
     pub scope: OrderScope,
     pub page: i64,
     pub page_size: i64,

@@ -37,6 +37,17 @@ const SALES_A_LOGIN: &str = "m2_sales_a";
 const SALES_B_LOGIN: &str = "m2_sales_b";
 const SALES_PASSWORD: &str = "M2-sales-pass";
 
+/// 店铺设置是全局单行：本二进制里的用例会临时打开在线支付，
+/// 必须进程内串行执行并在结束时还原，避免并发用例互相看到中间态。
+static SETTINGS_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
 fn database_url() -> Option<String> {
     match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => Some(url),
@@ -402,6 +413,7 @@ async fn m2_cart_and_quote() {
     let Some(url) = database_url() else {
         return;
     };
+    let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)
         .try_init();
@@ -1115,6 +1127,7 @@ async fn m2_submit_order() {
     let Some(url) = database_url() else {
         return;
     };
+    let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)
         .try_init();
@@ -2239,6 +2252,292 @@ async fn m2_submit_order() {
         created,
         "预留增量必须等于成交数量（每单 1 件）"
     );
+
+    // ---------- 多 SKU 混合并发：下单预留与出库并行，部分不足必须整单回滚 ----------
+    // 两个新 SKU（A/B）初始在手 12 / 8；先种 4 张待出库双 SKU 订单占住各 4 件预留，
+    // 于是提交侧可用量 A=8、B=4。随后并发执行 4 次出库 + 10 次双 SKU 下单：
+    // - 出库只消耗各自订单的预留（on_hand 与 reserved 同减），不改变可用量；
+    // - 下单侧最多 4 单成功（受 B 可用量限制），其余 6 单在 B 行不足时整单回滚，
+    //   先锁住的 A 行预留不得残留（sku 升序保证 A 先写、B 后失败）。
+    // 上方券端点段把 `admin` 切到了 marketing 账号；建商品仍用原管理员（catalog.edit）。
+    let catalog_admin = staff_login(&router, ORDER_ADMIN_LOGIN, ORDER_PASSWORD).await;
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&catalog_admin),
+        None,
+        Some(json!({
+            "code": format!("M3PTA{run}"),
+            "name": "M3并发甲",
+            "category_id": category_id,
+            "status": "on",
+            "skus": [{
+                "code": format!("M3SKUA{run}"),
+                "spec_text": "1L",
+                "base_unit": "瓶",
+                "weight_kg": 0.5,
+                "units": [{"unit_name": "件", "factor_to_base": 1, "base_price_cent": 1000, "min_order_qty": 1}]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建混合并发 SKU A 失败：{body}");
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&catalog_admin),
+        None,
+        Some(json!({
+            "code": format!("M3PTB{run}"),
+            "name": "M3并发乙",
+            "category_id": category_id,
+            "status": "on",
+            "skus": [{
+                "code": format!("M3SKUB{run}"),
+                "spec_text": "2L",
+                "base_unit": "瓶",
+                "weight_kg": 1.0,
+                "units": [{"unit_name": "件", "factor_to_base": 1, "base_price_cent": 2000, "min_order_qty": 1}]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建混合并发 SKU B 失败：{body}");
+    let (sku_a, unit_a): (i64, i64) = sqlx::query_as(
+        "SELECT s.id, u.id FROM skus s JOIN sku_units u ON u.sku_id = s.id WHERE s.code = $1",
+    )
+    .bind(format!("M3SKUA{run}"))
+    .fetch_one(&pool)
+    .await
+    .expect("读 SKU A");
+    let (sku_b, unit_b): (i64, i64) = sqlx::query_as(
+        "SELECT s.id, u.id FROM skus s JOIN sku_units u ON u.sku_id = s.id WHERE s.code = $1",
+    )
+    .bind(format!("M3SKUB{run}"))
+    .fetch_one(&pool)
+    .await
+    .expect("读 SKU B");
+    assert!(
+        sku_a < sku_b,
+        "A 必须先于 B 加锁，才能覆盖「先写 A、B 不足后整单回滚」路径"
+    );
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
+         VALUES ($1, $2, 12, 0, 12.0, 1), ($1, $3, 8, 0, 8.0, 1)
+         ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+           SET on_hand = EXCLUDED.on_hand, reserved = 0, cost_value = EXCLUDED.cost_value",
+    )
+    .bind(warehouse_id)
+    .bind(sku_a)
+    .bind(sku_b)
+    .execute(&pool)
+    .await
+    .expect("种混合并发库存");
+
+    let mixed_group = seed_group(
+        &pool,
+        "M3-mixed-outbound-group",
+        &["outbound.confirm", "order.view"],
+        "all",
+    )
+    .await;
+    let mixed_login = format!("m3_mixed_{run}");
+    seed_login(
+        &pool,
+        &mixed_login,
+        &format!("M3MX{run}"),
+        "staff",
+        &mixed_login,
+        ADMIN_PASSWORD,
+        mixed_group,
+    )
+    .await;
+    let mixed_admin = staff_login(&router, &mixed_login, ADMIN_PASSWORD).await;
+
+    let mut outbound_orders = Vec::new();
+    for index in 0..4 {
+        let (status, _, quote) = call(
+            &router,
+            Method::POST,
+            "/api/v1/quotes",
+            Some(&token),
+            None,
+            Some(json!({
+                "warehouse_id": warehouse_id,
+                "address_id": address_id,
+                "items": [
+                    {"sku_unit_id": unit_a, "qty": 1},
+                    {"sku_unit_id": unit_b, "qty": 1}
+                ]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "混合并发种子报价失败：{quote}");
+        let quote_id = quote["quote_id"].as_i64().expect("quote_id");
+        let (status, _, order) = call_with_idem(
+            &router,
+            "/api/v1/orders",
+            &token,
+            None,
+            &format!("m3-mix-out-{run}-{index}"),
+            Some(json!({"quote_id": quote_id, "payment_method": "cod"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "混合并发种子订单失败：{order}");
+        let order_no = order["order_no"].as_str().expect("order_no").to_owned();
+        sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE order_no = $1")
+            .bind(&order_no)
+            .execute(&pool)
+            .await
+            .expect("置待出库");
+        outbound_orders.push(order_no);
+    }
+
+    let mut outbound_tasks = Vec::new();
+    for (index, order_no) in outbound_orders.into_iter().enumerate() {
+        let router = router.clone();
+        let mixed_admin = mixed_admin.clone();
+        let key = format!("m3-mix-ob-{run}-{index}");
+        outbound_tasks.push(tokio::spawn(async move {
+            let (status, _, body) = call_with_idem(
+                &router,
+                &format!("/api/v1/orders/{order_no}/outbound"),
+                &mixed_admin,
+                None,
+                &key,
+                None,
+            )
+            .await;
+            (status, body)
+        }));
+    }
+    let mut submit_tasks = Vec::new();
+    for index in 0..10 {
+        let router = router.clone();
+        let token = token.clone();
+        let key = format!("m3-mix-sub-{run}-{index}");
+        submit_tasks.push(tokio::spawn(async move {
+            let (status, _, quote) = call(
+                &router,
+                Method::POST,
+                "/api/v1/quotes",
+                Some(&token),
+                None,
+                Some(json!({
+                    "warehouse_id": warehouse_id,
+                    "address_id": address_id,
+                    "items": [
+                        {"sku_unit_id": unit_a, "qty": 1},
+                        {"sku_unit_id": unit_b, "qty": 1}
+                    ]
+                })),
+            )
+            .await;
+            if status != StatusCode::OK {
+                return (status, quote);
+            }
+            let quote_id = quote["quote_id"].as_i64().unwrap_or_default();
+            let (status, _, body) = call_with_idem(
+                &router,
+                "/api/v1/orders",
+                &token,
+                None,
+                &key,
+                Some(json!({"quote_id": quote_id, "payment_method": "cod"})),
+            )
+            .await;
+            (status, body)
+        }));
+    }
+
+    for task in outbound_tasks {
+        let (status, body) = task.await.expect("并发出库任务不得 panic");
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "混合并发中的出库必须成功（出现 40P01/500 说明锁序异常）：{body}"
+        );
+    }
+    let mut mixed_created = 0_i64;
+    let mut mixed_rejected = 0_i64;
+    for task in submit_tasks {
+        let (status, body) = task.await.expect("并发下单任务不得 panic");
+        if status == StatusCode::CREATED {
+            mixed_created += 1;
+        } else {
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "并发下单失败只允许库存不足 422：{body}"
+            );
+            assert_eq!(
+                body["code"].as_str(),
+                Some("STOCK_INSUFFICIENT"),
+                "部分 SKU 不足必须整单拒绝：{body}"
+            );
+            mixed_rejected += 1;
+        }
+    }
+    assert_eq!(
+        mixed_created, 4,
+        "B 可用量只有 4，必须恰好成交 4 单（不超卖也不漏卖）"
+    );
+    assert_eq!(mixed_rejected, 6, "其余 6 单必须整单失败");
+
+    for (label, sku_id, expected_on_hand, expected_reserved) in
+        [("A", sku_a, 8_i64, 4_i64), ("B", sku_b, 4_i64, 4_i64)]
+    {
+        let (on_hand, reserved): (i64, i64) = sqlx::query_as(
+            "SELECT on_hand, reserved FROM stock_balances
+              WHERE warehouse_id = $1 AND sku_id = $2",
+        )
+        .bind(warehouse_id)
+        .bind(sku_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读混合并发库存");
+        assert_eq!(
+            (on_hand, reserved),
+            (expected_on_hand, expected_reserved),
+            "SKU {label} 出库与预留结算不符"
+        );
+        assert!(on_hand - reserved >= 0, "SKU {label} 不得出现负可用");
+        let active: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM reservations
+              WHERE warehouse_id = $1 AND sku_id = $2 AND status = 'active'",
+        )
+        .bind(warehouse_id)
+        .bind(sku_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读 active 预留");
+        assert_eq!(
+            active, 4,
+            "SKU {label} 只应留下 4 单成功预留；失败订单必须先写的另一行也不得残留"
+        );
+        let (reserved_moved, qty_moved): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(reserved_delta), 0)::bigint,
+                    COALESCE(SUM(qty_delta), 0)::bigint
+               FROM stock_movements
+              WHERE warehouse_id = $1 AND sku_id = $2",
+        )
+        .bind(warehouse_id)
+        .bind(sku_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读混合并发流水");
+        assert_eq!(
+            reserved_moved, expected_reserved,
+            "SKU {label} 锁定流水合计必须等于余额预留"
+        );
+        assert_eq!(
+            qty_moved,
+            expected_on_hand - if label == "A" { 12 } else { 8 },
+            "SKU {label} 出库流水必须与在手变化一致"
+        );
+    }
 
     // 还原店铺开关，避免影响其它用例（默认 online 关闭）。
     sqlx::query("UPDATE shop_settings SET online_pay_enabled = false WHERE id = 1")

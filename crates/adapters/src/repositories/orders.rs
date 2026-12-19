@@ -27,14 +27,11 @@ use b2b_modules::{
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
-/// 订单一行的公共列（列表用）。
+/// 订单一行的公共列（列表用）。`cod_overdue` 由用例层按业务日阈值在 [`map_summary`] 计算。
 const SUMMARY_COLUMNS: &str = "o.id, o.order_no, o.status, o.channel, o.customer_id, \
      c.company_name, o.salesperson_id, o.warehouse_id, w.name AS warehouse_name, \
      o.payment_method, o.goods_amount_cent, o.discount_cent, o.payable_cent, o.paid_cent, \
-     o.pay_deadline_at, o.placed_at, \
-     (o.payment_method = 'cod' \
-      AND o.status NOT IN ('pending_payment','completed','cancelled','closed') \
-      AND o.placed_at < now() - interval '7 days') AS cod_overdue";
+     o.pay_deadline_at, o.placed_at";
 
 /// 订单仓库（PostgreSQL）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -236,7 +233,7 @@ impl OrderRepository for PgOrders {
                 .map_err(map_sqlx_error)?;
             let items = rows
                 .iter()
-                .map(map_summary)
+                .map(|row| map_summary(row, filter.cod_overdue_before))
                 .collect::<Result<Vec<_>, AppError>>()?;
             Ok((items, total))
         })
@@ -286,7 +283,7 @@ impl OrderRepository for PgOrders {
                 .map_err(map_sqlx_error)?;
             let items = rows
                 .iter()
-                .map(map_summary)
+                .map(|row| map_summary(row, filter.cod_overdue_before))
                 .collect::<Result<Vec<_>, AppError>>()?;
             Ok((items, total))
         })
@@ -950,11 +947,13 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
             .push_bind(status.to_owned());
     }
     if filter.cod_overdue {
-        builder.push(
-            " AND o.payment_method = 'cod' \
-              AND o.status NOT IN ('pending_payment','completed','cancelled','closed') \
-              AND o.placed_at < now() - interval '7 days'",
-        );
+        builder
+            .push(
+                " AND o.payment_method = 'cod' \
+                  AND o.status NOT IN ('pending_payment','completed','cancelled','closed') \
+                  AND o.placed_at < ",
+            )
+            .push_bind(filter.cod_overdue_before);
     }
     // 四维范围：仓库集合与客户归属由后端注入（AGENTS.md R12）。
     if let Some(warehouse_ids) = &filter.scope.warehouse_ids {
@@ -976,8 +975,19 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
     }
 }
 
-fn map_summary(row: &sqlx::postgres::PgRow) -> Result<OrderSummaryView, AppError> {
+fn map_summary(
+    row: &sqlx::postgres::PgRow,
+    cod_overdue_before: DateTime<Utc>,
+) -> Result<OrderSummaryView, AppError> {
     let status: String = row.try_get("status").map_err(map_sqlx_error)?;
+    let payment_method: String = row.try_get("payment_method").map_err(map_sqlx_error)?;
+    let placed_at: DateTime<Utc> = row.try_get("placed_at").map_err(map_sqlx_error)?;
+    let cod_overdue = payment_method == "cod"
+        && !matches!(
+            status.as_str(),
+            "pending_payment" | "completed" | "cancelled" | "closed"
+        )
+        && placed_at < cod_overdue_before;
     Ok(OrderSummaryView {
         order_id: OrderId::new(row.try_get("id").map_err(map_sqlx_error)?),
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
@@ -992,14 +1002,14 @@ fn map_summary(row: &sqlx::postgres::PgRow) -> Result<OrderSummaryView, AppError
             .map(IdentityId::new),
         warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
         warehouse_name: row.try_get("warehouse_name").map_err(map_sqlx_error)?,
-        payment_method: row.try_get("payment_method").map_err(map_sqlx_error)?,
+        payment_method,
         goods_amount_cent: row.try_get("goods_amount_cent").map_err(map_sqlx_error)?,
         discount_cent: row.try_get("discount_cent").map_err(map_sqlx_error)?,
         payable_cent: row.try_get("payable_cent").map_err(map_sqlx_error)?,
         paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
-        cod_overdue: row.try_get("cod_overdue").map_err(map_sqlx_error)?,
+        cod_overdue,
         pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
-        placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
+        placed_at,
     })
 }
 

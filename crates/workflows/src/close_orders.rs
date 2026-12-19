@@ -14,8 +14,10 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, TransactionHandle};
 use b2b_modules::{
-    CouponFacade, DeliveryFacade, DocumentFacade, InventoryFacade, PaymentFacade, TradeFacade,
+    AuditEntry, CouponFacade, DeliveryFacade, DocumentFacade, InventoryFacade, PaymentFacade,
+    PlatformFacade, TradeFacade,
 };
+use serde_json::json;
 use tracing::warn;
 
 /// 一次关单扫描的结果。
@@ -34,6 +36,9 @@ pub struct CloseReport {
 /// 关单理由（落 `orders.closed_reason`，前端按此标注）。
 pub const CLOSE_REASON_TIMEOUT: &str = "pay_timeout";
 
+/// 超时关单审计动作（`audit_logs.action`）。
+pub const CLOSE_AUDIT_ACTION: &str = "order.timeout_closed";
+
 /// 关单用例。
 #[derive(Clone)]
 pub struct CloseOrdersWorkflow {
@@ -45,6 +50,7 @@ pub struct CloseOrdersWorkflow {
     payment: Arc<PaymentFacade>,
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
+    platform: Arc<PlatformFacade>,
 }
 
 impl CloseOrdersWorkflow {
@@ -59,6 +65,7 @@ impl CloseOrdersWorkflow {
         payment: Arc<PaymentFacade>,
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
+        platform: Arc<PlatformFacade>,
     ) -> Self {
         Self {
             uow,
@@ -69,6 +76,7 @@ impl CloseOrdersWorkflow {
             payment,
             documents,
             delivery,
+            platform,
         }
     }
 
@@ -155,6 +163,16 @@ impl CloseOrdersWorkflow {
             self.delivery
                 .cancel_for_order(tx, &order.order_no, CLOSE_REASON_TIMEOUT)
                 .await?;
+            // 批次关单审计：每关一单写一条，和订单状态迁移同事务（R4 只追加）。
+            let mut audit = AuditEntry::ok(CLOSE_AUDIT_ACTION, "order", Some(order_id.get()));
+            audit.actor_identity = Some("system:close_orders".to_owned());
+            audit.before_data = Some(json!({"status": "pending_payment"}));
+            audit.after_data = Some(json!({
+                "status": "closed",
+                "closed_reason": CLOSE_REASON_TIMEOUT,
+            }));
+            audit.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(tx, &audit).await?;
         }
         Ok(if affected == 1 { Some(true) } else { None })
     }
@@ -177,5 +195,6 @@ mod tests {
             }
         );
         assert_eq!(CLOSE_REASON_TIMEOUT, "pay_timeout");
+        assert_eq!(CLOSE_AUDIT_ACTION, "order.timeout_closed");
     }
 }

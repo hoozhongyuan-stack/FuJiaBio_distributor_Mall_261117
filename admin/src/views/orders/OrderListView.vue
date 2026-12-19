@@ -26,7 +26,6 @@ const total = ref(0)
 const items = ref<OrderSummary[]>([])
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
-const forbidden = ref(false)
 
 const canCancel = hasPermission('order.edit')
 
@@ -34,15 +33,20 @@ const canCancel = hasPermission('order.edit')
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
-  forbidden.value = false
   try {
     const data = await fetchAdminOrders(toQuery(filters.value, page.value, PAGE_SIZE))
     items.value = data.items
     total.value = data.page.total
   } catch (caught) {
     if (caught instanceof ApiError) {
+      if (caught.status === 403) {
+        await router.replace({
+          name: 'forbidden',
+          query: caught.requestId ? { request_id: caught.requestId } : {},
+        })
+        return
+      }
       error.value = caught
-      forbidden.value = caught.status === 403
       items.value = []
       total.value = 0
     } else {
@@ -159,11 +163,8 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty
-        v-else-if="items.length === 0"
-        :description="forbidden ? '当前身份无权查看订单' : '当前条件下没有订单'"
-      >
-        <el-button v-if="!forbidden" @click="resetFilters">清空筛选</el-button>
+      <el-empty v-else-if="items.length === 0" description="当前条件下没有订单">
+        <el-button @click="resetFilters">清空筛选</el-button>
       </el-empty>
 
       <template v-else>

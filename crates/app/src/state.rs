@@ -533,6 +533,7 @@ impl AppState {
         OrderWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
+            self.shop_tz,
             Arc::clone(&self.platform),
             Arc::clone(&self.trade),
             Arc::clone(&self.coupons),
@@ -611,6 +612,7 @@ impl AppState {
             self.payment_facade(),
             Arc::clone(&self.documents),
             Arc::clone(&self.delivery),
+            Arc::clone(&self.platform),
         )
     }
 

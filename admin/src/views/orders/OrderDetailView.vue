@@ -36,6 +36,13 @@ async function load(): Promise<void> {
     detail.value = await fetchOrderDetail(orderNo.value)
   } catch (caught) {
     if (caught instanceof ApiError) {
+      if (caught.status === 403) {
+        await router.replace({
+          name: 'forbidden',
+          query: caught.requestId ? { request_id: caught.requestId } : {},
+        })
+        return
+      }
       error.value = caught
       detail.value = null
     } else {

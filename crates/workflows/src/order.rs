@@ -11,14 +11,14 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, Clock, CustomerId, FieldError, TransactionHandle};
+use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AdminOrderFilter, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
     IdempotencyOutcome, IdentityKind, InventoryFacade, OrderDetailView, OrderListFilter,
     OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView, TradeFacade,
 };
-use chrono::{Months, Utc};
+use chrono::{Days, Months, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -72,6 +72,7 @@ pub struct CancelOrderResult {
 pub struct OrderWorkflow {
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     platform: Arc<PlatformFacade>,
     trade: Arc<TradeFacade>,
     coupons: Arc<CouponFacade>,
@@ -88,6 +89,7 @@ impl OrderWorkflow {
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
         platform: Arc<PlatformFacade>,
         trade: Arc<TradeFacade>,
         coupons: Arc<CouponFacade>,
@@ -100,6 +102,7 @@ impl OrderWorkflow {
         Self {
             uow,
             clock,
+            shop_tz,
             platform,
             trade,
             coupons,
@@ -122,6 +125,7 @@ impl OrderWorkflow {
         acting_customer_id: Option<CustomerId>,
         request: &OrderListRequest,
     ) -> Result<Value, AppError> {
+        let cod_overdue_before = cod_overdue_before(self.shop_tz, self.clock.now())?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let session = session.ok_or(AppError::AuthRequired)?;
@@ -132,6 +136,7 @@ impl OrderWorkflow {
             let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
             let filter = OrderListFilter {
                 customer_status: request.customer_status.clone(),
+                cod_overdue_before,
                 page: request.page.max(1),
                 page_size: clamp_page_size(request.page_size),
             };
@@ -153,6 +158,7 @@ impl OrderWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         let scope = scope_of(session)?;
+        let cod_overdue_before = cod_overdue_before(self.shop_tz, self.clock.now())?;
         let filter = AdminOrderFilter {
             order_no: request.order_no.clone(),
             placed_from: request.placed_from,
@@ -164,6 +170,7 @@ impl OrderWorkflow {
             payment_method: request.payment_method.clone(),
             status: request.status.clone(),
             cod_overdue: request.cod_overdue,
+            cod_overdue_before,
             scope,
             page: request.page.max(1),
             page_size: clamp_page_size(request.page_size),
@@ -552,6 +559,24 @@ fn clamp_page_size(page_size: i64) -> i64 {
     }
 }
 
+/// COD 超期阈值：按店铺时区（Asia/Shanghai）业务日计算「今天 − 6 天」的 00:00，
+/// 再换算成 UTC 供 SQL 与读模型比较（复用 M3-10 的 `business_day_start_utc`）。
+///
+/// 口径（D-11 / U27）：下单日算第 1 天，第 7 天不命中、第 8 天命中；
+/// 即业务日 D 的阈值是 `D − 6` 的 00:00，早于该时刻下单的 COD 单才标记超期。
+fn cod_overdue_before(
+    shop_tz: ShopTimeZone,
+    now: chrono::DateTime<Utc>,
+) -> Result<chrono::DateTime<Utc>, AppError> {
+    let today = shop_tz.business_date(now);
+    let threshold = today
+        .checked_sub_days(Days::new(6))
+        .ok_or_else(|| AppError::Internal("COD 超期业务日下溢".to_owned()))?;
+    shop_tz
+        .business_day_start_utc(threshold)
+        .ok_or_else(|| AppError::Internal("COD 超期业务日无法换算为 UTC".to_owned()))
+}
+
 fn validate_cancel(request: &CancelOrderRequest) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if request.order_no.trim().is_empty() {
@@ -589,5 +614,83 @@ async fn finish<T>(
             }
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    fn utc(raw: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(raw)
+            .expect("合法时间")
+            .with_timezone(&Utc)
+    }
+
+    /// 固定时钟：边界用例不依赖真实时间。
+    #[derive(Debug)]
+    struct FixedClock(DateTime<Utc>);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> DateTime<Utc> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn cod_overdue_cutoff_uses_shop_business_day() {
+        let tz = ShopTimeZone::default_cn();
+        // UTC 2026-12-18 16:30 = 上海 2026-12-19 00:30：阈值 = 上海 12-13 00:00 = UTC 12-12 16:00。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2026-12-18T16:30:00Z")).unwrap(),
+            utc("2026-12-12T16:00:00Z")
+        );
+        // UTC 2026-12-19 15:59 = 上海 2026-12-19 23:59：仍是同一业务日，阈值不变。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2026-12-19T15:59:00Z")).unwrap(),
+            utc("2026-12-12T16:00:00Z")
+        );
+        // UTC 2026-12-19 16:00 = 上海 2026-12-20 00:00：业务日推进，阈值 = UTC 12-13 16:00。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2026-12-19T16:00:00Z")).unwrap(),
+            utc("2026-12-13T16:00:00Z")
+        );
+    }
+
+    #[test]
+    fn cod_overdue_boundary_day7_misses_and_day8_hits() {
+        let tz = ShopTimeZone::default_cn();
+        // 固定时钟：上海 2026-12-19 10:00。
+        let now = FixedClock(utc("2026-12-19T02:00:00Z")).now();
+        let cutoff = cod_overdue_before(tz, now).unwrap();
+
+        // 第 8 天（下单日 12-12 算第 1 天）：上海 12-12 23:59:59 < 阈值 → 命中。
+        let day8 = utc("2026-12-12T15:59:59Z");
+        assert!(day8 < cutoff, "第 8 天必须命中");
+
+        // 第 7 天（下单日 12-13 算第 1 天）：上海 12-13 00:00 不早于阈值 → 不命中。
+        let day7 = utc("2026-12-12T16:00:00Z");
+        assert!(day7 >= cutoff, "第 7 天不得命中");
+    }
+
+    #[test]
+    fn cod_overdue_cutoff_handles_month_end_year_cross_and_leap_february() {
+        let tz = ShopTimeZone::default_cn();
+        // 月末：上海 2026-03-01 00:30 → 阈值 = 上海 2026-02-23 00:00 = UTC 02-22 16:00。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2026-02-28T16:30:00Z")).unwrap(),
+            utc("2026-02-22T16:00:00Z")
+        );
+        // 跨年：上海 2026-01-01 00:30 → 阈值 = 上海 2025-12-26 00:00 = UTC 12-25 16:00。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2025-12-31T16:30:00Z")).unwrap(),
+            utc("2025-12-25T16:00:00Z")
+        );
+        // 闰年 2 月：上海 2024-03-01 00:30 → 阈值 = 上海 2024-02-24 00:00 = UTC 02-23 16:00。
+        assert_eq!(
+            cod_overdue_before(tz, utc("2024-02-29T16:30:00Z")).unwrap(),
+            utc("2024-02-23T16:00:00Z")
+        );
     }
 }

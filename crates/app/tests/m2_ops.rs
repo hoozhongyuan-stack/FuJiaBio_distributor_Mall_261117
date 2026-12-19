@@ -482,12 +482,15 @@ impl Fixture {
         let worker = self
             .state
             .outbox_worker(Arc::new(b2b_app::worker::dispatcher(&self.state)));
-        for _ in 0..5 {
+        // 同一 CI 数据库会被前序测试/步骤留下待消费事件，必须一直排到空，
+        // 不能固定只拉几批（否则本用例自己的通知事件可能排在积压之后）。
+        for _ in 0..200 {
             let handled = worker.run_once().await.expect("outbox 消费");
             if handled == 0 {
                 return;
             }
         }
+        panic!("outbox 积压超过 200 批仍未排空");
     }
 
     async fn order_row(&self, order_no: &str) -> (i64, String, i64, i64) {
@@ -1502,6 +1505,36 @@ async fn m2_ops_close_orders_and_late_payment() {
     .await
     .expect("读流水");
     assert_eq!(close_logs, 1);
+    let close_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'order.timeout_closed' AND object_type = 'order' AND object_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&f.pool)
+    .await
+    .expect("读关单审计");
+    assert_eq!(
+        close_audits, 1,
+        "关单必须落一条批次审计，且重复扫描不重复写"
+    );
+    let (before_data, after_data): (Value, Value) = sqlx::query_as(
+        "SELECT before_data, after_data FROM audit_logs
+          WHERE action = 'order.timeout_closed' AND object_type = 'order' AND object_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&f.pool)
+    .await
+    .expect("读关单审计字段");
+    assert_eq!(
+        before_data,
+        json!({"status": "pending_payment"}),
+        "关单审计 before_data 只放旧状态"
+    );
+    assert_eq!(
+        after_data,
+        json!({"status": "closed", "closed_reason": "pay_timeout"}),
+        "关单审计 after_data 放新状态与关单原因"
+    );
 
     // U09/U56：关单后支付成功回调 → 只记 anomaly，不重开订单、不恢复库存。
     let key = format!("ntf-late-{run}");
@@ -1547,7 +1580,7 @@ async fn m2_ops_cod_overdue_list() {
     let order_no = f.submit_cod(&format!("m4-cod-{run}")).await;
     let (order_id, _, _, _) = f.order_row(&order_no).await;
 
-    // 第 7 天内（6 天）：不命中。
+    // 第 7 天（下单日算第 1 天，6 天前）：不命中。
     sqlx::query("UPDATE orders SET placed_at = now() - interval '6 days' WHERE id = $1")
         .bind(order_id)
         .execute(&f.pool)
@@ -1568,8 +1601,8 @@ async fn m2_ops_cod_overdue_list() {
         "第 7 天内还不提醒：{body}"
     );
 
-    // 第 8 天：命中，且行上 `cod_overdue=true`。
-    sqlx::query("UPDATE orders SET placed_at = now() - interval '8 days' WHERE id = $1")
+    // 第 8 天（下单日算第 1 天，7 天前）：命中，且行上 `cod_overdue=true`。
+    sqlx::query("UPDATE orders SET placed_at = now() - interval '7 days' WHERE id = $1")
         .bind(order_id)
         .execute(&f.pool)
         .await

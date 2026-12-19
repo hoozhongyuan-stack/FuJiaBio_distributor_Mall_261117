@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 
@@ -10,6 +11,8 @@ import { formatCent, yuanToFen } from '@/utils/money'
 import { couponKindLabel, couponStatusLabel } from '@/utils/status'
 
 const PAGE_SIZE = 20
+
+const router = useRouter()
 
 const items = ref<CouponConfig[]>([])
 const total = ref(0)
@@ -107,6 +110,13 @@ async function load(): Promise<void> {
     total.value = data.page.total
   } catch (caught) {
     if (caught instanceof ApiError) {
+      if (caught.status === 403) {
+        await router.replace({
+          name: 'forbidden',
+          query: caught.requestId ? { request_id: caught.requestId } : {},
+        })
+        return
+      }
       error.value = caught
       items.value = []
       total.value = 0
