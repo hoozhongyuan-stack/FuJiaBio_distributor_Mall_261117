@@ -1038,6 +1038,113 @@ async fn delivery_full_lifecycle_with_transfer_sign_collection_and_receipts() {
     cleanup(&fx.pool, &tag).await;
 }
 
+/// 抢单快速失败增量评审：仅已分配（他人）/终态快速 409；`pending_assign` 必须回到加锁路径；
+/// 快速与锁内 409 的顶层 `current_status`/`allowed_actions` 口径一致；按场景构造覆盖快/慢路径各 1 例。
+#[tokio::test]
+#[ignore]
+async fn grab_fast_fail_only_assigned_or_terminal_and_conflict_shape() {
+    let tag = format!("15e6{}", run_suffix());
+    let fx = fixture(&tag).await;
+
+    // 1) pending_delivery（他人）：快速失败 409，顶层平铺状态与可执行动作。
+    let order_fast = fx
+        .seed_order_base("fast", "pending_delivery", "cod", 48_000, 0)
+        .await;
+    let fast_task = fx
+        .seed_task(
+            order_fast.order_id,
+            "fast",
+            "pending_delivery",
+            Some(fx.courier_e.courier_id),
+        )
+        .await;
+    let (status, fast_body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{fast_task}/grab"),
+        &fx.courier_f.token,
+        &format!("m3-{tag}-fast"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "快速失败应为 409：{fast_body}"
+    );
+    assert_eq!(fast_body["code"], "STATE_CONFLICT");
+    assert_eq!(fast_body["current_status"], "pending_delivery");
+    assert_eq!(fast_body["allowed_actions"], json!(["start", "transfer"]));
+    assert!(
+        fast_body.get("details").is_none(),
+        "409 的 current_status/allowed_actions 必须平铺顶层：{fast_body}"
+    );
+
+    // 2) pending_assign：不得快速失败，回到「订单 → 任务」加锁路径后在锁内判定 409。
+    let order_slow = fx
+        .seed_order_base("slow", "pending_assign", "cod", 48_000, 0)
+        .await;
+    let slow_task = fx
+        .seed_task(order_slow.order_id, "slow", "pending_assign", None)
+        .await;
+    let (status, slow_body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{slow_task}/grab"),
+        &fx.courier_f.token,
+        &format!("m3-{tag}-slow"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "慢路径应为 409：{slow_body}");
+    assert_eq!(slow_body["code"], "STATE_CONFLICT");
+    assert_eq!(slow_body["current_status"], "pending_assign");
+    assert_eq!(slow_body["allowed_actions"], json!(["publish", "assign"]));
+    assert!(
+        slow_body.get("details").is_none(),
+        "锁内 409 也必须平铺顶层：{slow_body}"
+    );
+
+    // 3) 两条路径响应结构一致（同一 task_conflict 渲染，仅状态与动作随快照/锁内状态）。
+    for body in [&fast_body, &slow_body] {
+        assert!(body.get("request_id").is_some(), "响应应含 request_id");
+        assert!(body["current_status"].is_string());
+        assert!(body["allowed_actions"].is_array());
+    }
+
+    // 4) 快/慢路径均不修改任务与订单。
+    let (fast_status, fast_courier): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE task_no = $1")
+            .bind(&fast_task)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读快速失败任务");
+    assert_eq!(fast_status, "pending_delivery");
+    assert_eq!(fast_courier, Some(fx.courier_e.courier_id));
+    assert_eq!(
+        fx.order_status(&order_fast.order_no).await,
+        "pending_delivery"
+    );
+    let (slow_status, slow_courier): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE task_no = $1")
+            .bind(&slow_task)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读慢路径任务");
+    assert_eq!(slow_status, "pending_assign");
+    assert_eq!(slow_courier, None);
+    assert_eq!(
+        fx.order_status(&order_slow.order_no).await,
+        "pending_assign"
+    );
+
+    println!(
+        "场景构造：fast_fail 路径 1 例（pending_delivery 他人）/ slow_path 路径 1 例（pending_assign）；两条路径响应结构一致（非观测计数）"
+    );
+
+    let order_like = format!("XS2026%{tag}%");
+    assert_reconciliation_clean(&fx.pool, fx.warehouse_id, &order_like, "grab-fast-fail").await;
+    cleanup(&fx.pool, &tag).await;
+}
+
 /// 发布 → 抢单 → 开始 → 整单拒收 → 验收回补一次；重复验收不再回补。
 #[tokio::test]
 #[ignore]

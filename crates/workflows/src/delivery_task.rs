@@ -507,13 +507,22 @@ impl DeliveryTaskWorkflow {
                 return Ok(replayed);
             }
 
-            // 快速失败：任务已被他人抢走/已进入后续状态时，不再排队等订单与任务行锁，
-            // 直接返回 409（U107 99 个并发失败者不再串行阻塞在行锁上）；本人重复抢单
-            // 仍走下面的加锁路径返回 200 首次结果。真正抢单成功仍以行锁内条件更新为准。
+            // 快速失败：仅对已分配/终态任务（pending_delivery 他人、delivering、completed、
+            // cancelled）提前返回 409，避免 U107 的 99 个失败请求串行排队在「订单 → 任务」行锁上。
+            // pending_assign 可能已被并发发布成 pending_grab 或已派给本人，必须回到原加锁路径
+            // 在锁内重读后再判定；本人重复抢单（U120）也仍走加锁路径返回 200 首次结果。
             if let Some(snapshot) = self.delivery.find_task(&mut *tx, &request.task_no).await? {
-                let own_repeat = snapshot.status == "pending_delivery"
-                    && snapshot.courier_id == Some(courier.courier_id);
-                if snapshot.status != "pending_grab" && !own_repeat {
+                if grab_fast_fail(
+                    snapshot.status.as_str(),
+                    snapshot.courier_id,
+                    courier.courier_id,
+                ) {
+                    tracing::debug!(
+                        task_no = %request.task_no,
+                        status = %snapshot.status,
+                        path = "fast_fail",
+                        "抢单 409 快速失败"
+                    );
                     return Err(task_conflict(&snapshot.status));
                 }
             }
@@ -542,6 +551,12 @@ impl DeliveryTaskWorkflow {
                 });
             }
             if task.status != "pending_grab" {
+                tracing::debug!(
+                    task_no = %request.task_no,
+                    status = %task.status,
+                    path = "slow_path",
+                    "抢单 409 锁内判定"
+                );
                 return Err(task_conflict(&task.status));
             }
             if order.status != "pending_grab" && order.status != "pending_assign" {
@@ -1418,6 +1433,19 @@ fn order_conflict(status: &str) -> AppError {
     }
 }
 
+/// 抢单快速失败谓词：仅已分配给他人的待配送、配送中与终态任务可跳过加锁直接 409。
+///
+/// - `pending_delivery` 且责任人是本人：返回 `false`（走加锁路径返回 U120 的 200 首次结果）；
+/// - `pending_assign` / `pending_grab`：返回 `false`（并发下可能已发布或派给本人，必须锁内重读）；
+/// - `delivering` / `completed` / `cancelled`：返回 `true`。
+fn grab_fast_fail(status: &str, task_courier_id: Option<i64>, courier_id: i64) -> bool {
+    match status {
+        "pending_delivery" => task_courier_id != Some(courier_id),
+        "delivering" | "completed" | "cancelled" => true,
+        _ => false,
+    }
+}
+
 fn validate_task_action(task_no: &str, idempotency_key: &str) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if task_no.trim().is_empty() {
@@ -1510,5 +1538,30 @@ async fn finish<T>(
             }
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grab_fast_fail;
+
+    /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
+    /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。
+    #[test]
+    fn grab_fast_fail_state_matrix() {
+        let me = 7;
+        let other = 8;
+        assert!(!grab_fast_fail("pending_assign", None, me));
+        assert!(!grab_fast_fail("pending_assign", Some(other), me));
+        assert!(!grab_fast_fail("pending_assign", Some(me), me));
+        assert!(!grab_fast_fail("pending_grab", None, me));
+        assert!(grab_fast_fail("pending_delivery", Some(other), me));
+        assert!(grab_fast_fail("pending_delivery", None, me));
+        assert!(!grab_fast_fail("pending_delivery", Some(me), me));
+        assert!(grab_fast_fail("delivering", Some(other), me));
+        assert!(grab_fast_fail("delivering", Some(me), me));
+        assert!(grab_fast_fail("completed", Some(me), me));
+        assert!(grab_fast_fail("cancelled", None, me));
+        assert!(!grab_fast_fail("unknown_status", Some(other), me));
     }
 }
