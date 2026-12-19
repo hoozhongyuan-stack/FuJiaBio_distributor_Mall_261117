@@ -11,7 +11,7 @@ use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes,
     PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports, PgNotifications, PgOpeningStock,
     PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations,
-    PgSessions, PgTransferRequests,
+    PgSessions, PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -19,7 +19,8 @@ use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
     IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade, OutboundFacade,
-    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade, TradeFacade,
+    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade, SignFacade,
+    TradeFacade,
 };
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
@@ -28,7 +29,8 @@ use b2b_workflows::{
     InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
     MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
     PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow,
-    SessionAuthenticator, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow,
+    VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -79,6 +81,8 @@ pub struct AppState {
     pub documents: Arc<DocumentFacade>,
     /// 配送任务门面（M3-05）：`delivery_tasks` 状态迁移与配送员可用性判定。
     pub delivery: Arc<DeliveryFacade>,
+    /// 签收门面（M3-07）：签收记录、回收明细、少货入库单与代收行。
+    pub signs: Arc<SignFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -121,6 +125,7 @@ impl AppState {
             payment_repo,
             documents,
             delivery,
+            signs,
             notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -156,6 +161,7 @@ impl AppState {
                     Arc::new(PgCouriers),
                     Arc::new(PgTransferRequests),
                 )),
+                Arc::new(SignFacade::new(Arc::new(PgSigns))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
@@ -187,6 +193,7 @@ impl AppState {
                         stub.clone(),
                         stub.clone(),
                     )),
+                    Arc::new(SignFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -206,6 +213,7 @@ impl AppState {
             outbounds,
             documents,
             delivery,
+            signs,
             trade,
             customer,
             catalog,
@@ -589,6 +597,21 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.trade),
             Arc::clone(&self.delivery),
+        )
+    }
+
+    /// 组装签收用例（M3-07）。
+    #[must_use]
+    pub fn sign_workflow(&self) -> SignWorkflow {
+        SignWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.signs),
         )
     }
 

@@ -32,6 +32,7 @@ pub mod price_quote;
 pub mod print;
 pub mod quote;
 pub mod session_check;
+pub mod sign;
 pub mod submit_order;
 pub mod update_permissions;
 pub mod viewer;
@@ -93,6 +94,11 @@ pub use print::{
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use session_check::SessionAuthenticator;
+pub use sign::{
+    RecoveryItemInput, SHORTAGE_INBOUND_PREFIX, SIGN_TASK_SCOPE, SignItemInput, SignLinePlan,
+    SignPreviewRequest, SignRequest, SignResult, SignWorkflow, delivery_fee_total, plan_sign_lines,
+    receivable_cent, settle_amounts,
+};
 pub use submit_order::{
     SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,
 };

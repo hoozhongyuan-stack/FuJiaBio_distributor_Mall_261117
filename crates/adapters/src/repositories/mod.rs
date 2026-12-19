@@ -22,6 +22,7 @@ mod print_jobs;
 mod quotes;
 mod reservations;
 mod sessions;
+mod sign_records;
 mod transfer_requests;
 
 pub use cart::PgCarts;
@@ -43,4 +44,5 @@ pub use print_jobs::PgPrintJobs;
 pub use quotes::PgQuotes;
 pub use reservations::PgReservations;
 pub use sessions::PgSessions;
+pub use sign_records::PgSigns;
 pub use transfer_requests::PgTransferRequests;

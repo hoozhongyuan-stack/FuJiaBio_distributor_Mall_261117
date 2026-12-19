@@ -1346,14 +1346,23 @@ paths:
           $ref: '#/components/responses/Forbidden'
 
   /delivery-tasks/{task_no}/sign-preview:
-    get:
+    post:
       tags: [delivery]
       summary: 签收试算（缺口 #7）
       description: |
         与正式签收**共用同一计提函数**（§1.5 第 5 条），不得两份算法；
         只读，不落任何单据。
+        支持按行上报「拟实收数量」：配送员在签收页调整数量后按实时数量试算。
+        整体不传 `items` 时按订单全量签收；传了则缺行按 0 处理，
+        与正式签收「缺行按 0 / 传行按传入值」口径完全一致。
       parameters:
         - $ref: '#/components/parameters/TaskNo'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignPreviewRequest'
       responses:
         '200':
           description: OK
@@ -2152,10 +2161,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SignResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StateConflict'
         '422':
-          description: 回收合计超原应收 / 代收金额不符 / 计费数量与实收不一致
+          description: |
+            回收合计超原应收（`RECOVERY_EXCEEDS_PAYABLE`）/ 回收商品停用
+            （`RECOVERY_PRODUCT_DISABLED`）/ 在线或零元订单携带回收（`RECOVERY_NOT_ALLOWED`）/
+            计费数量与实收不一致（`SIGN_QTY_MISMATCH`）/ 全部行实收均为 0
+            （`SIGN_NO_RECEIVED_QTY`，整单拒收走 M3-08 的 `reject`）/
+            实收明细缺失或文件不存在（`VALIDATION_FAILED`）
           content:
             application/json:
               schema:
@@ -3887,6 +3903,8 @@ components:
             - COURIER_UNAVAILABLE
             - TRANSFER_NOT_ALLOWED
             - SIGN_QTY_MISMATCH
+            - SIGN_NO_RECEIVED_QTY
+            - RECOVERY_NOT_ALLOWED
             - RECOVERY_PRODUCT_DISABLED
             - NOTE_VERSION_VOID
             - RATE_LIMITED
@@ -4699,6 +4717,19 @@ components:
         outstanding_cent: { type: integer, format: int64 }
         status: { type: string, enum: [pending, partial, cleared] }
 
+    SignPreviewRequest:
+      type: object
+      description: 按行上报拟实收数量；整体不传按订单全量，传了则缺行按 0
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [order_item_id, qty_received]
+            properties:
+              order_item_id: { type: integer, format: int64 }
+              qty_received: { type: integer, format: int64, minimum: 0 }
+
     SignPreview:
       type: object
       description: 签收试算（缺口 #7）；与正式签收共用同一计提函数，只读不落单
@@ -4715,11 +4746,23 @@ components:
             $ref: '#/components/schemas/RecoveryProduct'
         billable_qty:
           type: array
+          description: 逐行可计提数量与单位配送费（U94：该单位未配置配送费时 `delivery_fee_configured=false`）
           items:
             type: object
             properties:
               order_item_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
+              unit_delivery_fee_cent:
+                type: integer
+                format: int64
+                description: 该行单位配送费快照（销售单位，未配置为 0）
+              delivery_fee_configured:
+                type: boolean
+                description: 该销售单位是否配置了配送费；未配置时为 false（不跨单位折算，C14/U94）
+              delivery_fee_cent:
+                type: integer
+                format: int64
+                description: 该行配送费 = 单位配送费 × 拟实收数量
         delivery_fee_cent:
           type: integer
           format: int64

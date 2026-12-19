@@ -10,8 +10,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
 use b2b_workflows::{
-    AdminTaskListRequest, AssignTaskRequest, CreateTransferRequest, TaskActionRequest,
-    TaskListRequest, TransferDecisionRequest, UnpublishTaskRequest,
+    AdminTaskListRequest, AssignTaskRequest, CreateTransferRequest, RecoveryItemInput,
+    SignItemInput, SignPreviewRequest, SignRequest, TaskActionRequest, TaskListRequest,
+    TransferDecisionRequest, UnpublishTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -63,6 +64,41 @@ pub struct AdminTaskListQuery {
     pub abnormal_only: bool,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
+}
+
+/// 签收试算请求体（契约 `SignPreviewRequest`）：按行拟实收数量，整体可缺省。
+#[derive(Debug, Deserialize)]
+pub struct SignPreviewBody {
+    #[serde(default)]
+    pub items: Vec<SignItemBody>,
+}
+
+/// 签收请求体（契约 `SignRequest`）。
+#[derive(Debug, Deserialize)]
+pub struct SignBody {
+    pub signer_name: String,
+    /// 契约要求 `items` 必填：缺失与空数组都交给用例层按 422 `VALIDATION_FAILED` 拒绝。
+    pub items: Option<Vec<SignItemBody>>,
+    #[serde(default)]
+    pub recovery_items: Vec<RecoveryItemBody>,
+    #[serde(default)]
+    pub actual_collected_cent: i64,
+    pub pay_channel: Option<String>,
+    pub proof_file_id: Option<i64>,
+}
+
+/// 实收明细（销售单位）。
+#[derive(Debug, Deserialize)]
+pub struct SignItemBody {
+    pub order_item_id: i64,
+    pub qty_received: i64,
+}
+
+/// 回收抵扣明细。
+#[derive(Debug, Deserialize)]
+pub struct RecoveryItemBody {
+    pub recovery_product_id: i64,
+    pub qty: i64,
 }
 
 /// `POST /api/v1/delivery-tasks/{task_no}/publish`（D2）
@@ -169,6 +205,79 @@ pub async fn start(
     let result = state
         .delivery_task_workflow()
         .start(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// `POST /api/v1/delivery-tasks/{task_no}/sign-preview`（签收试算）
+///
+/// 请求体可整体缺省（契约 `requestBody.required=false`）：无 `Content-Type` 时按
+/// 「订单全量签收」试算，与签收页初始状态一致。
+pub async fn sign_preview(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+    body: Option<Json<SignPreviewBody>>,
+) -> Result<Json<Value>, ApiError> {
+    let request = SignPreviewRequest {
+        task_no,
+        items: body
+            .map(|Json(body)| body.items)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| SignItemInput {
+                order_item_id: item.order_item_id,
+                qty_received: item.qty_received,
+            })
+            .collect(),
+    };
+    let body = state
+        .sign_workflow()
+        .preview(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/delivery-tasks/{task_no}/sign`（D7）
+pub async fn sign(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<SignBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency_key(&headers, "签收必须携带 Idempotency-Key")?;
+    let request = SignRequest {
+        task_no,
+        signer_name: body.signer_name,
+        items: body
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| SignItemInput {
+                order_item_id: item.order_item_id,
+                qty_received: item.qty_received,
+            })
+            .collect(),
+        recovery_items: body
+            .recovery_items
+            .into_iter()
+            .map(|item| RecoveryItemInput {
+                recovery_product_id: item.recovery_product_id,
+                qty: item.qty,
+            })
+            .collect(),
+        actual_collected_cent: body.actual_collected_cent,
+        pay_channel: body.pay_channel,
+        proof_file_id: body.proof_file_id,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .sign_workflow()
+        .sign(Some(&view), &request)
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))

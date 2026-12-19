@@ -80,6 +80,10 @@ pub struct DeliveryTaskRecord {
     pub receivable_cent: i64,
     /// 预估配送费（Σ 单位配送费 × 数量）；输出前按成本可见性裁剪。
     pub estimated_delivery_fee_cent: i64,
+    /// 签收后实际计提的配送费（按实收数量）；未签收为 0（M3-07）。
+    pub delivery_fee_cent: i64,
+    /// 签收时的回收抵扣合计；未签收为 0（M3-07）。
+    pub recovery_cent: i64,
     /// 已代收金额（转单/取消前置：`> 0` 不得转单/作废）。
     pub collected_cent: i64,
     pub courier_id: Option<i64>,
@@ -200,6 +204,20 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         task_no: &'a str,
         now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// D7：`delivering → completed`，写 `signed_at` 与三项金额（条件更新）。
+    ///
+    /// 签收的计价与单据由 [`SignRepository`] 落库；本方法只推进任务状态，
+    /// 0 行说明任务已被并发推进（由用例层返回 409 或幂等结果）。
+    fn complete_sign<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        signed_at: DateTime<Utc>,
+        delivery_fee_cent: i64,
+        collected_cent: i64,
+        recovery_cent: i64,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// D9：转单生效，责任人从 `from` 换成 `to`（`pending_delivery`/`delivering`，未代收）。
@@ -323,6 +341,182 @@ pub trait TransferRequestRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 }
 
+/// 签收计价需要的一条订单明细（单位配送费快照，D-M3-07：行合计 = 单位 × 数量）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOrderLine {
+    pub order_item_id: i64,
+    pub qty: i64,
+    /// `order_items.delivery_fee_cent`：**单位**配送费（分/销售单位），未配置为 0。
+    pub unit_delivery_fee_cent: i64,
+}
+
+/// 回收商品（签收回收抵扣的候选与快照来源）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryProductRecord {
+    pub recovery_product_id: i64,
+    pub name: String,
+    pub unit_name: String,
+    pub unit_price_cent: i64,
+    /// `on` / `off`：停用商品不得用于签收抵扣（422）。
+    pub status: String,
+}
+
+impl RecoveryProductRecord {
+    #[must_use]
+    pub fn is_available(&self) -> bool {
+        self.status == "on"
+    }
+}
+
+/// 签收明细行（实收数量，销售单位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSignItem {
+    pub order_item_id: i64,
+    pub qty_received: i64,
+}
+
+/// 回收抵扣明细（单价为签收时快照）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRecoveryItem {
+    pub recovery_product_id: i64,
+    pub product_name: String,
+    pub unit_price_cent: i64,
+    pub qty: i64,
+    pub amount_cent: i64,
+}
+
+/// 新建签收记录（`sign_records` + `sign_items` + `recovery_items`，同事务）。
+#[derive(Debug, Clone)]
+pub struct NewSignRecord {
+    pub task_id: i64,
+    pub courier_id: i64,
+    pub signer_name: String,
+    pub pay_channel: Option<String>,
+    pub actual_collected_cent: i64,
+    pub proof_file_id: Option<i64>,
+    pub signed_at: DateTime<Utc>,
+    pub items: Vec<NewSignItem>,
+    pub recovery_items: Vec<NewRecoveryItem>,
+}
+
+/// 已落库的签收记录（重复签收时用于重建首次结果）。
+#[derive(Debug, Clone)]
+pub struct SignRecord {
+    pub sign_id: i64,
+    pub task_id: i64,
+    pub courier_id: i64,
+    pub signer_name: String,
+    pub pay_channel: Option<String>,
+    pub actual_collected_cent: i64,
+    pub proof_file_id: Option<i64>,
+    pub signed_at: DateTime<Utc>,
+    pub items: Vec<NewSignItem>,
+    pub recovery_items: Vec<NewRecoveryItem>,
+}
+
+/// 少货退货入库单（`source='delivery_shortage'`，Q12：只补库存，不改订单状态）。
+#[derive(Debug, Clone)]
+pub struct NewShortageInbound {
+    /// `RT` 前缀入库单号（用例层取号）。
+    pub inbound_no: String,
+    pub task_id: i64,
+    pub order_id: i64,
+    pub warehouse_id: WarehouseId,
+    /// 应退数量（销售单位）；同一订单行合并为一行。
+    pub items: Vec<NewShortageInboundItem>,
+}
+
+/// 少货入库单的一行（应退 = 订单数量 − 实收数量）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewShortageInboundItem {
+    pub order_item_id: i64,
+    pub qty_expected: i64,
+}
+
+/// 签收凭证文件（`files` 表的只读投影，用于存在性与归属校验）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignProofFile {
+    pub file_id: i64,
+    /// 上传者；系统预置或历史数据可能为空。
+    pub created_by: Option<i64>,
+    pub visibility: String,
+}
+
+/// 签收写入端口（`sign_records` / `sign_items` / `recovery_items` 的唯一出口）。
+///
+/// 写入主权（M3-07）：
+/// - 签收记录、回收明细、少货入库单的**创建**只经本端口（M3-09 的退货验收复用同一张表，
+///   但只做状态迁移与库存回补，不改这里的创建语义）；
+/// - `cash_collections` 的代收行也由本端口创建（`status='pending'`），
+///   M3-10 的交款确认在同一门面扩展，不另起第二个写入口。
+///
+/// 锁序（AGENTS.md R3）：本端口的方法都要求调用方已持有「订单 → 任务」的行锁；
+/// 签收记录先落库，券核销在用例层随后按 `coupon_instance_id` 升序执行（不新增跨行锁）。
+pub trait SignRepository: Send + Sync + std::fmt::Debug {
+    /// 读订单明细（只读；`FOR UPDATE` 在订单行上，明细行不单独加锁）。
+    fn load_sign_lines<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<SignOrderLine>, AppError>>;
+
+    /// 取启用的回收商品（签收页候选）。
+    fn list_recovery_products<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>>;
+
+    /// 按 id 取回收商品（含停用行，供 422 定位）。
+    fn find_recovery_products<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        recovery_product_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>>;
+
+    /// 按任务取已存在的签收记录（重复签收时重建首次结果）；没有返回 `None`。
+    fn find_sign_by_task<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_id: i64,
+    ) -> BoxFuture<'a, Result<Option<SignRecord>, AppError>>;
+
+    /// 写签收记录与明细（`sign_records.task_id` 唯一，冲突原样上抛）。
+    fn create_sign<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewSignRecord,
+    ) -> BoxFuture<'a, Result<SignRecord, AppError>>;
+
+    /// 取该任务的少货入库单号（无少货返回 `None`）。
+    fn find_shortage_inbound_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_id: i64,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>>;
+
+    /// 创建少货退货入库单（`pending`），返回入库单号。
+    fn create_shortage_inbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewShortageInbound,
+    ) -> BoxFuture<'a, Result<String, AppError>>;
+
+    /// 创建代收行（`status='pending'`，`receivable_cent` 为实际代收额）。
+    fn create_cash_collection<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_id: i64,
+        receivable_cent: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 取签收凭证文件（只读；不存在返回 `None`，归属由用例层判定）。
+    fn find_proof_file<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        file_id: i64,
+    ) -> BoxFuture<'a, Result<Option<SignProofFile>, AppError>>;
+}
+
 /// 当前任务状态下允许的动作（409 顶层 `allowed_actions`，由后端给出）。
 #[must_use]
 pub fn task_allowed_actions_for(status: &str) -> Vec<String> {
@@ -330,8 +524,8 @@ pub fn task_allowed_actions_for(status: &str) -> Vec<String> {
         "pending_assign" => vec!["publish".to_owned(), "assign".to_owned()],
         "pending_grab" => vec!["unpublish".to_owned(), "grab".to_owned()],
         "pending_delivery" => vec!["start".to_owned(), "transfer".to_owned()],
-        // 配送中只能转单；签收属 M3-07，暂不列出未实现动作。
-        "delivering" => vec!["transfer".to_owned()],
+        // 配送中：可签收（M3-07）或转单；拒收/异常重派属 M3-08，不提前列出。
+        "delivering" => vec!["sign".to_owned(), "transfer".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -341,6 +535,8 @@ pub fn task_allowed_actions_for(status: &str) -> Vec<String> {
 pub fn transfer_blocked_actions_for(status: &str) -> Vec<String> {
     match status {
         "pending_delivery" => vec!["start".to_owned()],
+        // 配送中：转单被待确认申请挡住，但签收（M3-07）仍可继续。
+        "delivering" => vec!["sign".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -478,6 +674,29 @@ impl DeliveryFacade {
         self.tasks.start(tx, task_no, now).await
     }
 
+    /// D7 任务置已签收（写 `signed_at` 与三项金额）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_sign(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_no: &str,
+        signed_at: DateTime<Utc>,
+        delivery_fee_cent: i64,
+        collected_cent: i64,
+        recovery_cent: i64,
+    ) -> Result<bool, AppError> {
+        self.tasks
+            .complete_sign(
+                tx,
+                task_no,
+                signed_at,
+                delivery_fee_cent,
+                collected_cent,
+                recovery_cent,
+            )
+            .await
+    }
+
     /// D9 转单生效（换责任人）。
     pub async fn transfer_task(
         &self,
@@ -602,6 +821,104 @@ impl DeliveryFacade {
     }
 }
 
+/// 签收门面（M3-07）：签收记录、回收明细、少货入库单与代收行的唯一入口。
+#[derive(Debug, Clone)]
+pub struct SignFacade {
+    signs: Arc<dyn SignRepository>,
+}
+
+impl SignFacade {
+    #[must_use]
+    pub fn new(signs: Arc<dyn SignRepository>) -> Self {
+        Self { signs }
+    }
+
+    /// 订单明细（单位配送费快照）。
+    pub async fn load_sign_lines(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> Result<Vec<SignOrderLine>, AppError> {
+        self.signs.load_sign_lines(tx, order_id).await
+    }
+
+    /// 启用的回收商品（签收页候选）。
+    pub async fn list_recovery_products(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Vec<RecoveryProductRecord>, AppError> {
+        self.signs.list_recovery_products(tx).await
+    }
+
+    /// 按 id 取回收商品（含停用行）。
+    pub async fn find_recovery_products(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        recovery_product_ids: &[i64],
+    ) -> Result<Vec<RecoveryProductRecord>, AppError> {
+        self.signs
+            .find_recovery_products(tx, recovery_product_ids)
+            .await
+    }
+
+    /// 按任务取已存在的签收记录。
+    pub async fn find_sign_by_task(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_id: i64,
+    ) -> Result<Option<SignRecord>, AppError> {
+        self.signs.find_sign_by_task(tx, task_id).await
+    }
+
+    /// 写签收记录与明细。
+    pub async fn create_sign(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewSignRecord,
+    ) -> Result<SignRecord, AppError> {
+        self.signs.create_sign(tx, input).await
+    }
+
+    /// 该任务的少货入库单号。
+    pub async fn find_shortage_inbound_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_id: i64,
+    ) -> Result<Option<String>, AppError> {
+        self.signs.find_shortage_inbound_no(tx, task_id).await
+    }
+
+    /// 创建少货退货入库单（`source='delivery_shortage'`）。
+    pub async fn create_shortage_inbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewShortageInbound,
+    ) -> Result<String, AppError> {
+        self.signs.create_shortage_inbound(tx, input).await
+    }
+
+    /// 创建代收行（`status='pending'`）。
+    pub async fn create_cash_collection(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_id: i64,
+        receivable_cent: i64,
+    ) -> Result<(), AppError> {
+        self.signs
+            .create_cash_collection(tx, task_id, receivable_cent)
+            .await
+    }
+
+    /// 取签收凭证文件（存在性 + 归属校验在用例层）。
+    pub async fn find_proof_file(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        file_id: i64,
+    ) -> Result<Option<SignProofFile>, AppError> {
+        self.signs.find_proof_file(tx, file_id).await
+    }
+}
+
 /// 重量展示值：`numeric` 转 `f64`（只用于展示，不参与金额运算）。
 #[must_use]
 pub fn weight_as_f64(weight: Option<Decimal>) -> Option<f64> {
@@ -628,7 +945,7 @@ mod tests {
         );
         assert_eq!(
             task_allowed_actions_for("delivering"),
-            vec!["transfer".to_owned()]
+            vec!["sign".to_owned(), "transfer".to_owned()]
         );
         assert!(task_allowed_actions_for("completed").is_empty());
         assert!(task_allowed_actions_for("cancelled").is_empty());
@@ -637,7 +954,25 @@ mod tests {
             vec!["start".to_owned()],
             "已有待确认转单时仍可开始配送"
         );
-        assert!(transfer_blocked_actions_for("delivering").is_empty());
+        assert_eq!(
+            transfer_blocked_actions_for("delivering"),
+            vec!["sign".to_owned()],
+            "转单被挡不影响签收"
+        );
+    }
+
+    #[test]
+    fn recovery_product_availability_requires_on_status() {
+        let mut product = RecoveryProductRecord {
+            recovery_product_id: 1,
+            name: "周转箱".to_owned(),
+            unit_name: "个".to_owned(),
+            unit_price_cent: 1_000,
+            status: "on".to_owned(),
+        };
+        assert!(product.is_available());
+        product.status = "off".to_owned();
+        assert!(!product.is_available(), "停用回收商品不得用于抵扣");
     }
 
     #[test]

@@ -13,6 +13,9 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FieldError {
     pub field: String,
+    /// 数组型入参的行号（设计 §3.4 第 2 步 `details[].index`）；非行级错误不出现。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
     pub reason: String,
 }
 
@@ -20,6 +23,16 @@ impl FieldError {
     pub fn new(field: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             field: field.into(),
+            index: None,
+            reason: reason.into(),
+        }
+    }
+
+    /// 行级错误：同时给出 `field` 与 `details[].index`（设计 §3.4 第 2 步）。
+    pub fn at(index: usize, field: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            index: Some(index),
             reason: reason.into(),
         }
     }
@@ -134,12 +147,30 @@ pub enum AppError {
     #[error("签收数量或收款金额与订单不一致")]
     SignQtyMismatch { details: Vec<FieldError> },
 
+    /// 回收抵扣超过原应收（422）：`details[field=recovery_items]` 给出两边金额（M3 §4.4）。
+    #[error("回收抵扣超过原应收")]
+    RecoveryExceedsPayable {
+        receivable_cent: i64,
+        recovery_cent: i64,
+    },
+
     /// 回收商品已停用（422）：停用后不得继续用于签收抵扣（M3 §4.4）。
     #[error("回收商品已停用：{recovery_product_id}")]
     RecoveryProductDisabled {
         /// 在请求 `recovery_items[]` 中的下标，用于定位明细行。
         index: usize,
         recovery_product_id: i64,
+    },
+
+    /// 实收全部为 0（422）：签收至少需要一行实收 > 0；整单拒收走 M3-08 的拒收登记。
+    #[error("签收必须至少一行实收大于 0")]
+    SignNoReceivedQty,
+
+    /// 在线/零元订单携带回收抵扣（422）：回收只适用于 COD（M3 §3.4 第 4 步）。
+    #[error("在线支付或零元订单不得使用回收抵扣")]
+    RecoveryNotAllowed {
+        /// 在请求 `recovery_items[]` 中的下标，用于定位明细行。
+        index: usize,
     },
 
     /// 送货单版本已作废（409）：打印任务或打印视图绑定的是 `void` 版本（M3 §4.4）。
@@ -182,7 +213,10 @@ impl AppError {
             | Self::PaymentChannelDisabled { .. }
             | Self::CourierUnavailable { .. }
             | Self::SignQtyMismatch { .. }
-            | Self::RecoveryProductDisabled { .. } => 422,
+            | Self::RecoveryExceedsPayable { .. }
+            | Self::RecoveryProductDisabled { .. }
+            | Self::SignNoReceivedQty
+            | Self::RecoveryNotAllowed { .. } => 422,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
             | Self::LastAdmin
@@ -223,7 +257,10 @@ impl AppError {
             Self::CourierUnavailable { .. } => "COURIER_UNAVAILABLE",
             Self::TransferNotAllowed { .. } => "TRANSFER_NOT_ALLOWED",
             Self::SignQtyMismatch { .. } => "SIGN_QTY_MISMATCH",
+            Self::RecoveryExceedsPayable { .. } => "RECOVERY_EXCEEDS_PAYABLE",
             Self::RecoveryProductDisabled { .. } => "RECOVERY_PRODUCT_DISABLED",
+            Self::SignNoReceivedQty => "SIGN_NO_RECEIVED_QTY",
+            Self::RecoveryNotAllowed { .. } => "RECOVERY_NOT_ALLOWED",
             Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
             Self::PrintJobInflight { .. } => "PRINT_JOB_INFLIGHT",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
@@ -263,12 +300,29 @@ impl AppError {
                 format!("配送员 {courier_id} 不存在、已停用或身份已停用"),
             )]),
             Self::SignQtyMismatch { details } => Some(details.clone()),
+            Self::RecoveryExceedsPayable {
+                receivable_cent,
+                recovery_cent,
+            } => Some(vec![FieldError::new(
+                "recovery_items",
+                format!("回收合计 {recovery_cent} 分超过原应收 {receivable_cent} 分"),
+            )]),
             Self::RecoveryProductDisabled {
                 index,
                 recovery_product_id,
-            } => Some(vec![FieldError::new(
+            } => Some(vec![FieldError::at(
+                *index,
                 format!("recovery_items[{index}].recovery_product_id"),
                 format!("回收商品 {recovery_product_id} 已停用"),
+            )]),
+            Self::SignNoReceivedQty => Some(vec![FieldError::new(
+                "items",
+                "至少一行实收数量必须大于 0；整单拒收请走拒收登记（M3-08）",
+            )]),
+            Self::RecoveryNotAllowed { index } => Some(vec![FieldError::at(
+                *index,
+                format!("recovery_items[{index}].recovery_product_id"),
+                "在线支付或零元订单不得使用回收抵扣",
             )]),
             _ => None,
         }
@@ -503,6 +557,15 @@ mod tests {
             recovery.field_errors().unwrap()[0].field,
             "recovery_items[1].recovery_product_id"
         );
+
+        let exceeded = AppError::RecoveryExceedsPayable {
+            receivable_cent: 48_000,
+            recovery_cent: 50_000,
+        };
+        assert_eq!(exceeded.http_status(), 422);
+        assert_eq!(exceeded.code(), "RECOVERY_EXCEEDS_PAYABLE");
+        assert_eq!(exceeded.field_errors().unwrap()[0].field, "recovery_items");
+        assert!(exceeded.conflict().is_none(), "422 不带 current_status");
 
         // 409：current_status 与 allowed_actions 平铺顶层，不带 details
         let transfer = AppError::TransferNotAllowed {

@@ -92,6 +92,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/delivery-tasks/{task_no}/assign", post(delivery::assign))
         .route("/delivery-tasks/{task_no}/grab", post(delivery::grab))
         .route("/delivery-tasks/{task_no}/start", post(delivery::start))
+        // 履约：签收试算与签收（M3-07，签收幂等键必填）
+        .route(
+            "/delivery-tasks/{task_no}/sign-preview",
+            post(delivery::sign_preview),
+        )
+        .route("/delivery-tasks/{task_no}/sign", post(delivery::sign))
         .route(
             "/delivery-tasks/{task_no}/transfer-requests",
             post(delivery::create_transfer),

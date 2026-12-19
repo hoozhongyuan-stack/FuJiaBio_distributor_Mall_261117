@@ -323,6 +323,43 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
         })
     }
 
+    fn complete_sign<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        signed_at: DateTime<Utc>,
+        delivery_fee_cent: i64,
+        collected_cent: i64,
+        recovery_cent: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // D7：只有配送中可签收；0 行由用例层翻译成 409 或幂等结果。
+            let affected = sqlx::query(
+                r#"
+                UPDATE delivery_tasks
+                   SET status = 'completed',
+                       signed_at = $2,
+                       delivery_fee_cent = $3,
+                       collected_cent = $4,
+                       recovery_cent = $5,
+                       version = version + 1
+                 WHERE task_no = $1 AND status = 'delivering'
+                "#,
+            )
+            .bind(task_no)
+            .bind(signed_at)
+            .bind(delivery_fee_cent)
+            .bind(collected_cent)
+            .bind(recovery_cent)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
     fn transfer_to<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -500,6 +537,7 @@ SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse
        COALESCE((SELECT sum(oi.delivery_fee_cent * oi.qty)
                    FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint
          AS estimated_delivery_fee_cent,
+       t.delivery_fee_cent, t.recovery_cent,
        t.collected_cent,
        t.courier_id, cr.name AS courier_name, cr.phone AS courier_phone,
        t.abnormal_reason, t.version, t.grab_published_at, t.started_at
@@ -568,6 +606,8 @@ fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppErr
         estimated_delivery_fee_cent: row
             .try_get("estimated_delivery_fee_cent")
             .map_err(map_sqlx_error)?,
+        delivery_fee_cent: row.try_get("delivery_fee_cent").map_err(map_sqlx_error)?,
+        recovery_cent: row.try_get("recovery_cent").map_err(map_sqlx_error)?,
         collected_cent: row.try_get("collected_cent").map_err(map_sqlx_error)?,
         courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
         courier_name: row.try_get("courier_name").map_err(map_sqlx_error)?,

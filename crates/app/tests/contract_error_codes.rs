@@ -86,6 +86,8 @@ fn emitted_codes() -> Vec<&'static str> {
             recovery_product_id: 1,
         }
         .code(),
+        AppError::SignNoReceivedQty.code(),
+        AppError::RecoveryNotAllowed { index: 0 }.code(),
         AppError::note_version_void().code(),
         AppError::print_job_inflight().code(),
         AppError::NotImplemented("any::facade").code(),

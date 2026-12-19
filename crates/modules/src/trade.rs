@@ -378,6 +378,21 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 签收（M3-07 D7/O13）：`delivering → completed`，累加代收与回收抵扣并追加流水。
+    ///
+    /// 只有条件更新命中（订单仍在配送中）才累加金额；受影响行数为 0 表示
+    /// 订单已被并发推进（签收与驳回验收争同一把订单锁时由状态胜负决定）。
+    #[allow(clippy::too_many_arguments)]
+    fn mark_signed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        collected_cent: i64,
+        recovery_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 已过支付截止的待付款订单（关单任务扫描用，只读）。
     fn due_payment_order_ids<'a>(
         &'a self,
@@ -578,6 +593,29 @@ impl TradeFacade {
             .await
     }
 
+    /// 签收（M3-07 D7/O13）：`delivering → completed`，累加代收与回收抵扣。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mark_signed(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        collected_cent: i64,
+        recovery_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .mark_signed(
+                tx,
+                order_id,
+                collected_cent,
+                recovery_cent,
+                operator_user_id,
+                request_id,
+            )
+            .await
+    }
+
     /// 已过支付截止的待付款订单 id（关单任务扫描）。
     pub async fn due_payment_order_ids(
         &self,
@@ -625,7 +663,8 @@ pub fn allowed_actions_for(status: &str) -> Vec<String> {
         "pending_assign" => vec!["publish".to_owned(), "assign".to_owned()],
         "pending_grab" => vec!["unpublish".to_owned(), "grab".to_owned()],
         "pending_delivery" => vec!["start".to_owned()],
-        // 配送中及以后由 M3-06/M3-07 起的切片补齐，这里不提前编造可执行动作。
+        // 配送中：可签收（M3-07）或转单；拒收/异常重派属 M3-08，不提前编造。
+        "delivering" => vec!["sign".to_owned(), "transfer".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -672,7 +711,11 @@ mod tests {
             allowed_actions_for("pending_delivery"),
             vec!["start".to_owned()]
         );
-        assert!(allowed_actions_for("delivering").is_empty());
+        assert_eq!(
+            allowed_actions_for("delivering"),
+            vec!["sign".to_owned(), "transfer".to_owned()]
+        );
+        assert!(allowed_actions_for("completed").is_empty());
         assert!(allowed_actions_for("closed").is_empty());
     }
 }

@@ -675,6 +675,52 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn mark_signed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        collected_cent: i64,
+        recovery_cent: i64,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'completed',
+                       collected_cent = collected_cent + $2,
+                       recovery_cent = recovery_cent + $3,
+                       version = version + 1
+                 WHERE id = $1 AND status = 'delivering'
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(collected_cent)
+            .bind(recovery_cent)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some("delivering"),
+                    "completed",
+                    "signed",
+                    operator_user_id.map(UserId::get),
+                    None,
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

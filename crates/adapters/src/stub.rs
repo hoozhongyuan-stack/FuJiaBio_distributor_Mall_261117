@@ -19,17 +19,18 @@ use b2b_modules::{
     DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FollowUpInput,
     FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView,
     ImportKind, ImportRepository, ImportRowView, InviteResolution, NewDeliveryNote,
-    NewNotification, NewOutboxEvent, NewPayment, NewSaleOutbound, NewSession, NotificationDraft,
-    NotificationRepository, NotificationResult, NotificationView, OpeningBalanceInput,
-    OpeningStockLine, OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository,
-    OrderSnapshot, OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent,
-    OutboxRepository, OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository,
-    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
-    PrintJobRepository, ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft,
-    QuoteRepository, RateLimitOutcome, RateLimitRepository, ReservationLine, ReservationRepository,
-    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, StaffLogin,
-    StockBalanceView, StockMovementView, SubmitOrderInput, TransferRequestRecord,
-    TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
+    NewNotification, NewOutboxEvent, NewPayment, NewSaleOutbound, NewSession, NewShortageInbound,
+    NewSignRecord, NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaymentMethodSet,
+    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, ProductFilter, ProductInput, ProductStatus,
+    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    RecoveryProductRecord, ReservationLine, ReservationRepository, ReviewDecision,
+    SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
+    SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
+    TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -292,6 +293,19 @@ impl OrderRepository for StubRepositories {
         _request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::mark_delivery_status")) })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mark_signed<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _collected_cent: i64,
+        _recovery_cent: i64,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::mark_signed")) })
     }
 
     fn due_payment_order_ids<'a>(
@@ -569,6 +583,18 @@ impl DeliveryTaskRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("delivery::start")) })
     }
 
+    fn complete_sign<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_no: &'a str,
+        _signed_at: chrono::DateTime<chrono::Utc>,
+        _delivery_fee_cent: i64,
+        _collected_cent: i64,
+        _recovery_cent: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("delivery::complete_sign")) })
+    }
+
     fn transfer_to<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -695,6 +721,80 @@ impl TransferRequestRepository for StubRepositories {
         _now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("transfer::expire_pending")) })
+    }
+}
+
+impl SignRepository for StubRepositories {
+    fn load_sign_lines<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<SignOrderLine>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::load_sign_lines")) })
+    }
+
+    fn list_recovery_products<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::list_recovery_products")) })
+    }
+
+    fn find_recovery_products<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _recovery_product_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<RecoveryProductRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::find_recovery_products")) })
+    }
+
+    fn find_sign_by_task<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+    ) -> BoxFuture<'a, Result<Option<SignRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::find_sign_by_task")) })
+    }
+
+    fn create_sign<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewSignRecord,
+    ) -> BoxFuture<'a, Result<SignRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::create_sign")) })
+    }
+
+    fn find_shortage_inbound_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::find_shortage_inbound_no")) })
+    }
+
+    fn create_shortage_inbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewShortageInbound,
+    ) -> BoxFuture<'a, Result<String, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::create_shortage_inbound")) })
+    }
+
+    fn create_cash_collection<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _task_id: i64,
+        _receivable_cent: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::create_cash_collection")) })
+    }
+
+    fn find_proof_file<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _file_id: i64,
+    ) -> BoxFuture<'a, Result<Option<SignProofFile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("sign::find_proof_file")) })
     }
 }
 
