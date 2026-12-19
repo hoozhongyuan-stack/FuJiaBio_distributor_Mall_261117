@@ -9,7 +9,10 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError, QuoteId};
-use b2b_workflows::{CancelOrderRequest, OrderListRequest, SubmitOrderRequest};
+use b2b_workflows::{
+    CancelOrderRequest, CancellationItemInput, CreateCancellationRequest, OrderListRequest,
+    SubmitOrderRequest, WithdrawCancellationRequest,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -41,6 +44,22 @@ pub struct OrderListQuery {
 #[derive(Debug, Deserialize)]
 pub struct CancelOrderBody {
     pub reason: String,
+}
+
+/// 出库后取消请求体（契约 `POST /orders/{order_no}/cancellations`）。
+#[derive(Debug, Deserialize)]
+pub struct CreateCancellationBody {
+    pub reason: String,
+    /// 契约要求必填：缺失与空数组都交给用例层按 422 `VALIDATION_FAILED` 拒绝。
+    pub items: Option<Vec<CancellationItemBody>>,
+    pub collected_handling: Option<String>,
+}
+
+/// 取消单应退明细（销售单位）。
+#[derive(Debug, Deserialize)]
+pub struct CancellationItemBody {
+    pub order_item_id: i64,
+    pub qty: i64,
 }
 
 /// `POST /api/v1/orders`
@@ -147,4 +166,88 @@ pub async fn cancel(
 
     // 契约：取消成功统一 200（幂等重放也是 200，响应体为首次那次）。
     Ok((StatusCode::OK, Json(result.response)))
+}
+
+/// `POST /api/v1/orders/{order_no}/cancellations`（出库后取消，M3-09）
+pub async fn create_cancellation(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(order_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<CreateCancellationBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "出库后取消必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = CreateCancellationRequest {
+        order_no,
+        reason: body.reason,
+        items: body
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| CancellationItemInput {
+                order_item_id: item.order_item_id,
+                qty: item.qty,
+            })
+            .collect(),
+        collected_handling: body.collected_handling,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .cancellation_workflow()
+        .create(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    // 首次创建 201；同键重放 200（返回同一取消单）。
+    let status = if result.created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(result.response)))
+}
+
+/// `GET /api/v1/cancellations/{cancel_no}`（取消单与入库单进度）
+pub async fn get_cancellation(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(cancel_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .cancellation_workflow()
+        .get(Some(&view), &cancel_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/cancellations/{cancel_no}/withdraw`（撤销取消，M3-09）
+pub async fn withdraw_cancellation(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(cancel_no): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "撤销取消必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = WithdrawCancellationRequest {
+        cancel_no,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .cancellation_workflow()
+        .withdraw(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
 }

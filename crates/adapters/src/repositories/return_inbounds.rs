@@ -1,8 +1,9 @@
-//! 退货入库单仓库（PostgreSQL，M3-08 拒收退回）。
+//! 退货入库单仓库（PostgreSQL，M3-08 拒收退回 / M3-09 出库后取消与少货）。
 //!
 //! 只做两件事：把端口参数转成 SQL、把结果转成领域类型。
-//! - `return_inbounds` / `return_inbound_items` 的创建与验收只由本层写入；
-//! - 三类来源共用一张单据：M3-08 只处理 `delivery_rejected`，取消/少货来源由 M3-09 接入；
+//! - `return_inbounds` / `return_inbound_items` 的创建、验收与作废只由本层写入；
+//! - 三类来源共用一张单据：`cancel_after_outbound` / `delivery_shortage` /
+//!   `delivery_rejected`（少货单由签收用例经 `SignRepository` 创建，本层只读与验收）；
 //! - 明细附带原销售出库单位成本（`outbound_items.unit_cost`），验收回补按原成本定价（C05）；
 //! - 本层不取号、不开事务，锁序由用例层保证（退货入库单 → 订单 → 库存行）。
 
@@ -12,8 +13,8 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use b2b_modules::{
-    AcceptedReturnItem, NewRejectedInbound, ReturnInboundItemRecord, ReturnInboundRecord,
-    ReturnInboundRepository,
+    AcceptedReturnItem, NewCancellationInbound, NewRejectedInbound, ReturnInboundItemRecord,
+    ReturnInboundRecord, ReturnInboundRepository,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -125,7 +126,56 @@ impl ReturnInboundRepository for PgReturnInbounds {
         })
     }
 
-    fn accept_rejected<'a>(
+    fn create_cancellation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCancellationInbound,
+    ) -> BoxFuture<'a, Result<ReturnInboundRecord, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let inbound_id: i64 = sqlx::query_scalar(
+                r#"
+                INSERT INTO return_inbounds
+                  (inbound_no, source, cancellation_id, order_id, warehouse_id, status)
+                VALUES ($1, 'cancel_after_outbound', $2, $3, $4, 'pending')
+                RETURNING id
+                "#,
+            )
+            .bind(&input.inbound_no)
+            .bind(input.cancellation_id)
+            .bind(input.order_id)
+            .bind(input.warehouse_id.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            for item in &input.items {
+                sqlx::query(
+                    r#"
+                    INSERT INTO return_inbound_items (inbound_id, order_item_id, qty_expected)
+                    VALUES ($1, $2, $3)
+                    "#,
+                )
+                .bind(inbound_id)
+                .bind(item.order_item_id)
+                .bind(item.qty_expected)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            let row = sqlx::query(&format!("{RETURN_SELECT} WHERE r.id = $1"))
+                .bind(inbound_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let mut record = return_record(&row)?;
+            record.items = load_items(tx, inbound_id).await?;
+            Ok(record)
+        })
+    }
+
+    fn accept<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         inbound_id: i64,
@@ -189,17 +239,66 @@ impl ReturnInboundRepository for PgReturnInbounds {
             Ok(true)
         })
     }
+
+    fn mark_cancelled<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        inbound_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE return_inbounds
+                   SET status = 'cancelled',
+                       version = version + 1
+                 WHERE id = $1 AND status = 'pending'
+                "#,
+            )
+            .bind(inbound_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn has_pending_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS(
+                  SELECT 1 FROM return_inbounds
+                   WHERE order_id = $1 AND status = 'pending'
+                )
+                "#,
+            )
+            .bind(order_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
 }
 
-/// 入库单投影（含订单归属与原出库成本所需的关联）。
+/// 入库单投影（含订单归属、取消单号与原出库成本所需的关联）。
 const RETURN_SELECT: &str = r#"
-SELECT r.id AS inbound_id, r.inbound_no, r.source, r.order_id, o.order_no,
+SELECT r.id AS inbound_id, r.inbound_no, r.source, r.cancellation_id,
+       cn.cancel_no AS cancellation_no, r.order_id, o.order_no,
        o.status AS order_status, c.salesperson_id AS order_salesperson_id,
        o.placed_at, r.warehouse_id, r.delivery_task_id, t.task_no AS delivery_task_no,
        r.status, r.accepted_by, r.accepted_at, r.remark
   FROM return_inbounds r
   JOIN orders o ON o.id = r.order_id
   JOIN customers c ON c.id = o.customer_id
+  LEFT JOIN cancellations cn ON cn.id = r.cancellation_id
   LEFT JOIN delivery_tasks t ON t.id = r.delivery_task_id
 "#;
 
@@ -249,6 +348,8 @@ fn return_record(row: &sqlx::postgres::PgRow) -> Result<ReturnInboundRecord, App
         inbound_id: row.try_get("inbound_id").map_err(map_sqlx_error)?,
         inbound_no: row.try_get("inbound_no").map_err(map_sqlx_error)?,
         source: row.try_get("source").map_err(map_sqlx_error)?,
+        cancellation_id: row.try_get("cancellation_id").map_err(map_sqlx_error)?,
+        cancellation_no: row.try_get("cancellation_no").map_err(map_sqlx_error)?,
         order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
         order_status: row.try_get("order_status").map_err(map_sqlx_error)?,

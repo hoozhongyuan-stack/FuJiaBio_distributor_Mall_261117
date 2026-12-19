@@ -1201,11 +1201,11 @@ async fn m2_ops_payment_and_notifications() {
     assert_eq!(status, StatusCode::OK, "详情失败：{detail}");
     assert_eq!(detail["customer_status"].as_str(), Some("pending_shipment"));
     assert_eq!(detail["paid_cent"].as_i64(), Some(5200));
-    // M3-02 起待打印的唯一动作是「确认出纸」（U87：直接出库会 409 并回传该动作）。
+    // 待打印：确认出纸（M3-02/U87）或未出库取消（M3-09）。
     assert_eq!(
         detail["allowed_actions"].as_array().expect("allowed"),
-        &vec![json!("confirm_print")],
-        "待打印只能先确认出纸"
+        &vec![json!("confirm_print"), json!("cancel")],
+        "待打印可确认出纸或未出库取消"
     );
     assert!(
         detail["timeline"].as_array().expect("timeline").len() >= 2,

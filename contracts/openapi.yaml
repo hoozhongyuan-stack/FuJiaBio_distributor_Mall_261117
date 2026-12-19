@@ -738,7 +738,9 @@ paths:
         本接口只创建取消单并自动生成一张待验收的退货入库单：
         **不改订单主状态、不动库存**；库存仅在退货入库单验收时一次性回补，
         验收同事务把订单置 `closed`（state-machines §1.4.4）。
-        一张订单同时只允许一张有效取消单。
+        一张订单同时只允许一张有效取消单；**出库后取消必须整单**：`items[]` 必须包含
+        全部订单行且每行 `qty` 等于该订单行数量，缺行或部分数量一律 422。
+        若该订单存在待验收的退货入库单（如整单拒收退回），创建取消单返回 409（需先验收）。
       security:
         - pcSession: []
       parameters:
@@ -756,7 +758,7 @@ paths:
                 reason: { type: string, maxLength: 200 }
                 items:
                   type: array
-                  description: 应退明细；整单取消时传全部行
+                  description: 应退明细；出库后取消必须整单，须传全部订单行且 qty 等于订单数量
                   items:
                     type: object
                     required: [order_item_id, qty]
@@ -780,12 +782,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cancellation'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: 未出库（应走 /cancel）、已有有效取消单、状态不符
+          description: 未出库（应走 /cancel）、已有有效取消单、存在待验收退货入库单、状态不符
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /cancellations/{cancel_no}:
     get:
@@ -803,6 +811,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cancellation'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -827,6 +837,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cancellation'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
 
@@ -846,6 +860,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReturnInbound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -859,11 +875,15 @@ paths:
         来源为配送少货 → `shortage_return_in`，**不改订单主状态、不回冲配送费**（C18）；
         来源为整单拒收 → `delivery_rejected_in`，同事务置订单 `closed`
         （`closed_reason='rejected'`），任务保持 `cancelled`、配送费 0、不产生代收。
-        整单拒收验收要求每行 `qty_received = qty_expected` 且
-        `qty_restock + qty_damaged = qty_expected`，否则 422 `RETURN_QTY_EXCEEDS`；
-        多 SKU 订单按 SKU 逐行回补（同一入库单同一 SKU 只回补一次）。
+        数量口径：整单拒收要求每行 `qty_received = qty_expected` 且
+        `qty_restock + qty_damaged = qty_expected`；取消/少货要求
+        `qty_restock + qty_damaged ≤ qty_received ≤ qty_expected`；
+        违者 422 `RETURN_QTY_EXCEEDS`。多 SKU 订单按 SKU 逐行回补
+        （同一入库单同一 SKU 只回补一次）。
         破损数量不进可售库存也不计金额；重复提交不得二次回补。
-        当前切片仅接受 `delivery_rejected` 来源；取消/少货来源的验收统一返回 422，待 M3-09 接入。
+        已实付订单（`paid_cent > refunded_cent`）验收关闭订单时，同事务落一条
+        `refunds(status='pending', channel='wechat')` 退款待办（退款执行属 M4）；
+        COD 代收按取消单 `collected_handling` 登记处置，不自动生成退款单。
       security:
         - pcSession: []
       parameters:
@@ -900,7 +920,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReturnInbound'
         '422':
-          description: 实收不等于应退、可回库+破损不等于应退；取消/少货来源当前统一 422（待 M3-09 接入）
+          description: 数量校验失败（整单拒收：实收=应退且可回库+破损=应退；取消/少货：可回库+破损≤实收≤应退）或参数非法
           content:
             application/json:
               schema:
@@ -3946,9 +3966,10 @@ components:
           items: { type: string }
           description: |
             409 类错误返回，前端直接渲染，不由前端推断。取值集合（M3 补齐后为闭集）：
-            `pay`、`cancel`、`requote`、`submit`、`print`、`confirm_print`、`outbound`、
+            `pay`、`cancel`、`refund`、`requote`、`submit`、`print`、`confirm_print`、`outbound`、
             `reissue`、`republish`、`publish`、`unpublish`、`assign`、`grab`、`start`、`sign`、
-            `reject`、`transfer`、`receive`、`collect`。新增取值必须先改本处再实现。
+            `reject`、`transfer`、`receive`、`collect`、`create_cancellation`、`accept_return`、
+            `withdraw_cancellation`。新增取值必须先改本处再实现。
         details:
           type: array
           description: 422 类错误的字段明细；409 不使用该字段
@@ -4244,6 +4265,10 @@ components:
           description: COD 且已过第 8 天提醒阈值（U27 提醒清单）
         pay_deadline_at: { type: [string, 'null'], format: date-time }
         placed_at: { type: string, format: date-time }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: 当前主状态允许的动作（与订单详情同源；前端只渲染，不本地推断状态机）
 
     Order:
       type: object

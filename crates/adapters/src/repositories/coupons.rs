@@ -383,10 +383,13 @@ impl CouponRepository for PgCoupons {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 锁序与 occupy 一致：按券实例 id 升序一次性 FOR UPDATE，再逐张条件更新。
-            let ids: Vec<i64> = sqlx::query_scalar(
+            // 未出库取消时：占用中的券（occupied）与零元单提交时已核销的券（used）
+            // 同口径退回 available/expired，并清空占用/核销归属。
+            let rows = sqlx::query(
                 r#"
-                SELECT id FROM coupon_instances
-                 WHERE occupied_order_id = $1 AND status = 'occupied'
+                SELECT id, status FROM coupon_instances
+                 WHERE (occupied_order_id = $1 AND status = 'occupied')
+                    OR (used_order_id = $1 AND status = 'used')
                  ORDER BY id
                  FOR UPDATE
                 "#,
@@ -397,20 +400,39 @@ impl CouponRepository for PgCoupons {
             .map_err(map_sqlx_error)?;
 
             let mut released = 0_u64;
-            for id in ids {
-                let updated = sqlx::query(
-                    r#"
-                    UPDATE coupon_instances
-                       SET status = CASE WHEN expires_at > $2 THEN 'available' ELSE 'expired' END,
-                           occupied_order_id = NULL
-                     WHERE id = $1 AND status = 'occupied'
-                    "#,
-                )
-                .bind(id)
-                .bind(now)
-                .execute(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
+            for row in &rows {
+                let id: i64 = row.try_get("id").map_err(map_sqlx_error)?;
+                let status: String = row.try_get("status").map_err(map_sqlx_error)?;
+                let updated = if status == "used" {
+                    sqlx::query(
+                        r#"
+                        UPDATE coupon_instances
+                           SET status = CASE WHEN expires_at > $2 THEN 'available' ELSE 'expired' END,
+                               used_order_id = NULL,
+                               used_at = NULL
+                         WHERE id = $1 AND status = 'used'
+                        "#,
+                    )
+                    .bind(id)
+                    .bind(now)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                } else {
+                    sqlx::query(
+                        r#"
+                        UPDATE coupon_instances
+                           SET status = CASE WHEN expires_at > $2 THEN 'available' ELSE 'expired' END,
+                               occupied_order_id = NULL
+                         WHERE id = $1 AND status = 'occupied'
+                        "#,
+                    )
+                    .bind(id)
+                    .bind(now)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                };
                 released += updated.rows_affected();
             }
             Ok(released)

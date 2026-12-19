@@ -72,6 +72,7 @@ export interface OrderSummary {
   cod_overdue: boolean
   pay_deadline_at: string | null
   placed_at: string
+  allowed_actions?: string[]
 }
 
 /** 订单明细行。 */

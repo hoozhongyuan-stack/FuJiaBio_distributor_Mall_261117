@@ -31,8 +31,8 @@ use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CouponFacade, DeliveryFacade, DeliveryTaskRecord, IdempotencyOutcome,
     NewOutboxEvent, NewRecoveryItem, NewShortageInbound, NewShortageInboundItem, NewSignItem,
-    NewSignRecord, PlatformFacade, RecoveryProductRecord, SessionView, SignFacade, SignOrderLine,
-    SignRecord, TradeFacade, task_allowed_actions_for,
+    NewSignRecord, PlatformFacade, RecoveryProductRecord, ReturnInboundFacade, SessionView,
+    SignFacade, SignOrderLine, SignRecord, TradeFacade, task_allowed_actions_for,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -111,6 +111,7 @@ pub struct SignWorkflow {
     delivery: Arc<DeliveryFacade>,
     coupons: Arc<CouponFacade>,
     signs: Arc<SignFacade>,
+    returns: Arc<ReturnInboundFacade>,
 }
 
 impl SignWorkflow {
@@ -125,6 +126,7 @@ impl SignWorkflow {
         delivery: Arc<DeliveryFacade>,
         coupons: Arc<CouponFacade>,
         signs: Arc<SignFacade>,
+        returns: Arc<ReturnInboundFacade>,
     ) -> Self {
         Self {
             uow,
@@ -135,6 +137,7 @@ impl SignWorkflow {
             delivery,
             coupons,
             signs,
+            returns,
         }
     }
 
@@ -254,7 +257,9 @@ impl SignWorkflow {
                 .find_task_header(&mut *tx, &request.task_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            if header.courier_id != Some(courier.courier_id) {
+            // 非责任人（任务有他人责任人）403 不占订单锁；任务已作废清空责任人时放行到
+            // 加锁后的状态冲突判断（U113：取消验收胜出后签收返回 409）。
+            if header.courier_id.is_some() && header.courier_id != Some(courier.courier_id) {
                 return Err(AppError::Forbidden);
             }
             let order = self
@@ -268,6 +273,14 @@ impl SignWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             // 拿锁后以任务行上的责任人为准（读头与拿锁之间可能已有转单提交）。
+            // 任务已 cancelled 且责任人已清空（取消验收/拒收作废）：按订单当前状态返回 409，
+            // 与 U113「验收成功则签收 409」一致；其余非责任人仍 403（U99）。
+            if task.status == "cancelled" && task.courier_id.is_none() {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: allowed_actions_for(&order.status),
+                });
+            }
             if task.courier_id != Some(courier.courier_id) {
                 return Err(AppError::Forbidden);
             }
@@ -380,6 +393,17 @@ impl SignWorkflow {
             }
             // COD 券在签收确认收款时 occupied → used（K3）；在线已付的券已核销，0 行。
             self.coupons.consume(&mut *tx, order.order_id, now).await?;
+
+            // 签收胜出：同事务作废该订单的有效取消单与待验收 RT
+            // （锁序：订单 → 任务（已持）→ 入库单 → 取消单）。
+            crate::cancellation::cancel_active_cancellation(
+                &self.trade,
+                &self.returns,
+                &mut *tx,
+                order.order_id,
+                now,
+            )
+            .await?;
 
             let shortage_items = plan
                 .iter()

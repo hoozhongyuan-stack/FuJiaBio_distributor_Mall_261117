@@ -384,8 +384,8 @@ impl OrderRepository for PgOrders {
                 r#"
                 SELECT o.id, o.order_no, o.status, o.customer_id, o.salesperson_id,
                        c.salesperson_id AS customer_salesperson_id, o.warehouse_id,
-                       o.payment_method, o.payable_cent, o.paid_cent, o.placed_at,
-                       o.pay_deadline_at
+                       o.payment_method, o.payable_cent, o.paid_cent, o.refunded_cent,
+                       o.collected_cent, o.placed_at, o.pay_deadline_at
                   FROM orders o
                   JOIN customers c ON c.id = o.customer_id
                  WHERE o.order_no = $1
@@ -411,8 +411,8 @@ impl OrderRepository for PgOrders {
                 r#"
                 SELECT o.id, o.order_no, o.status, o.customer_id, o.salesperson_id,
                        c.salesperson_id AS customer_salesperson_id, o.warehouse_id,
-                       o.payment_method, o.payable_cent, o.paid_cent, o.placed_at,
-                       o.pay_deadline_at
+                       o.payment_method, o.payable_cent, o.paid_cent, o.refunded_cent,
+                       o.collected_cent, o.placed_at, o.pay_deadline_at
                   FROM orders o
                   JOIN customers c ON c.id = o.customer_id
                  WHERE o.id = $1
@@ -427,10 +427,12 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cancel_order<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
+        from_status: &'a str,
         reason: &'a str,
         operator_user_id: UserId,
         request_id: Option<&'a str>,
@@ -441,12 +443,16 @@ impl OrderRepository for PgOrders {
                 r#"
                 UPDATE orders
                    SET status = 'cancelled',
-                       closed_reason = $2,
+                       closed_reason = $3,
                        version = version + 1
-                 WHERE id = $1 AND status = 'pending_payment' AND paid_cent = 0
+                 WHERE id = $1
+                   AND status = $2
+                   AND status IN ('pending_payment', 'pending_print', 'pending_outbound')
+                   AND paid_cent = 0
                 "#,
             )
             .bind(order_id.get())
+            .bind(from_status)
             .bind(reason)
             .execute(&mut **tx)
             .await
@@ -456,7 +462,7 @@ impl OrderRepository for PgOrders {
                 append_log(
                     tx,
                     order_id,
-                    Some("pending_payment"),
+                    Some(from_status),
                     "cancelled",
                     "cancelled",
                     Some(operator_user_id.get()),
@@ -763,6 +769,53 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn close_after_cancellation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
+        reason: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'closed',
+                       closed_reason = $3,
+                       version = version + 1
+                 WHERE id = $1
+                   AND status = $2
+                   AND status IN ('pending_assign', 'pending_grab', 'pending_delivery', 'delivering')
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(from_status)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some(from_status),
+                    "closed",
+                    "cancelled_after_outbound",
+                    operator_user_id.map(UserId::get),
+                    Some(reason),
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -968,6 +1021,8 @@ fn map_snapshot(row: &sqlx::postgres::PgRow) -> Result<OrderSnapshot, AppError> 
         payment_method: row.try_get("payment_method").map_err(map_sqlx_error)?,
         payable_cent: row.try_get("payable_cent").map_err(map_sqlx_error)?,
         paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+        refunded_cent: row.try_get("refunded_cent").map_err(map_sqlx_error)?,
+        collected_cent: row.try_get("collected_cent").map_err(map_sqlx_error)?,
         placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
         pay_deadline_at: row.try_get("pay_deadline_at").map_err(map_sqlx_error)?,
     })

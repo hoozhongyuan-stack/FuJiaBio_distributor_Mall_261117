@@ -26,10 +26,7 @@ const error = ref<ApiError | null>(null)
 
 /** 按钮渲染以接口返回的 `allowed_actions` 为准，前端不本地推断状态机。 */
 const canCancel = computed(
-  () =>
-    hasPermission('order.edit') &&
-    detail.value?.status === 'pending_payment' &&
-    (detail.value?.allowed_actions ?? []).includes('cancel'),
+  () => hasPermission('order.edit') && (detail.value?.allowed_actions ?? []).includes('cancel'),
 )
 
 async function load(): Promise<void> {
@@ -141,7 +138,7 @@ onMounted(load)
 
         <div v-if="canCancel" class="actions">
           <el-button type="danger" plain @click="onCancel">未出库取消</el-button>
-          <span class="hint">出库后取消与打印/出库属 M3，本页不提供。</span>
+          <span class="hint">取消入口由后端 allowed_actions 决定；出库后取消走取消单流程。</span>
         </div>
       </el-card>
 

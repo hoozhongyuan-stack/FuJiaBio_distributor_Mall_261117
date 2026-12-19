@@ -52,10 +52,10 @@ pub use documents::{
     PrintJobFilter, PrintJobRecord, PrintJobRepository, next_version_no, page_total_for,
 };
 pub use fulfillment::{
-    AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewRejectedInbound,
-    NewRejectedInboundItem, NewSaleOutbound, OutboundFacade, OutboundRepository,
-    ReturnInboundFacade, ReturnInboundItemRecord, ReturnInboundRecord, ReturnInboundRepository,
-    SaleOutboundLine,
+    AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewCancellationInbound,
+    NewCancellationInboundItem, NewRejectedInbound, NewRejectedInboundItem, NewSaleOutbound,
+    OutboundFacade, OutboundRepository, ReturnInboundFacade, ReturnInboundItemRecord,
+    ReturnInboundRecord, ReturnInboundRepository, SaleOutboundLine,
 };
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
@@ -94,8 +94,9 @@ pub use pricing::{
     QuoteView, UnitPriceFacts,
 };
 pub use trade::{
-    AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
-    OrderReceiver, OrderReceiverView, OrderRepository, OrderScope, OrderSnapshot, OrderSummaryView,
-    OrderTimelineEntry, SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine, TradeFacade,
-    allowed_actions_for, customer_status_of,
+    AdminOrderFilter, CancellationItemRecord, CancellationRecord, CancellationRepository,
+    NewCancellation, NewPendingRefund, OrderCouponView, OrderDetailView, OrderLineView,
+    OrderListFilter, OrderReceiver, OrderReceiverView, OrderRepository, OrderScope, OrderSnapshot,
+    OrderSummaryView, OrderTimelineEntry, RefundRepository, SubmitOrderCoupon, SubmitOrderInput,
+    SubmitOrderLine, TradeFacade, allowed_actions_for, customer_status_of,
 };

@@ -62,7 +62,21 @@ pub async fn confirm_outbound(
     Ok((StatusCode::OK, Json(result.response)))
 }
 
-/// `POST /api/v1/return-inbounds/{inbound_no}/accept`（M3-08 整单拒收验收）
+/// `GET /api/v1/return-inbounds/{inbound_no}`（退货入库单查询，M3-09）
+pub async fn get_return_inbound(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(inbound_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .return_accept_workflow()
+        .get(Some(&view), &inbound_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/return-inbounds/{inbound_no}/accept`（三类来源统一验收，M3-08/M3-09）
 pub async fn accept_return(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
@@ -94,7 +108,7 @@ pub async fn accept_return(
         request_id: request_id::current(),
     };
     let result = state
-        .delivery_reject_workflow()
+        .return_accept_workflow()
         .accept(Some(&view), &request)
         .await
         .map_err(ApiError)?;

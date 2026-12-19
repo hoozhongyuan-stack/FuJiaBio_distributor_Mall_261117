@@ -132,12 +132,14 @@ pub struct ReturnInboundItemRecord {
 /// 退货入库单（`return_inbounds` + 明细，只读视图）。
 ///
 /// 三类来源共用一张单据：`cancel_after_outbound` / `delivery_shortage` /
-/// `delivery_rejected`；M3-08 只创建与验收拒收退回，取消/少货由 M3-09 接入。
+/// `delivery_rejected`；来源决定关联字段与回补流水类型（不得混用）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReturnInboundRecord {
     pub inbound_id: i64,
     pub inbound_no: String,
     pub source: String,
+    pub cancellation_id: Option<i64>,
+    pub cancellation_no: Option<String>,
     pub order_id: i64,
     pub order_no: String,
     pub order_status: String,
@@ -172,6 +174,24 @@ pub struct NewRejectedInbound {
     pub items: Vec<NewRejectedInboundItem>,
 }
 
+/// 出库后取消退回单的一行（应退 = 取消单申报数量，销售单位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCancellationInboundItem {
+    pub order_item_id: i64,
+    pub qty_expected: i64,
+}
+
+/// 出库后取消退回单（`source='cancel_after_outbound'`，一张取消单一张）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCancellationInbound {
+    /// `RT` 前缀入库单号（用例层取号）。
+    pub inbound_no: String,
+    pub cancellation_id: i64,
+    pub order_id: i64,
+    pub warehouse_id: WarehouseId,
+    pub items: Vec<NewCancellationInboundItem>,
+}
+
 /// 验收时逐行上报的实收/可回库/破损（销售单位）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedReturnItem {
@@ -183,7 +203,7 @@ pub struct AcceptedReturnItem {
 
 /// 退货入库单仓库端口（`return_inbounds` / `return_inbound_items` 的唯一写出口）。
 ///
-/// M3-08 只实现拒收退回的创建与验收；M3-09 在同一端口扩展取消/少货来源，
+/// 三类来源共用一张表：拒收退回（M3-08）、出库后取消与签收少货（M3-09）；
 /// 库存回补仍只经 `InventoryFacade`（AGENTS.md R1）。
 pub trait ReturnInboundRepository: Send + Sync + std::fmt::Debug {
     /// 按单号只读（不存在返回 `None`）。
@@ -207,8 +227,15 @@ pub trait ReturnInboundRepository: Send + Sync + std::fmt::Debug {
         input: &'a NewRejectedInbound,
     ) -> BoxFuture<'a, Result<ReturnInboundRecord, AppError>>;
 
+    /// 创建出库后取消退回单（`pending`）；一张取消单只能有一张（唯一索引兜底）。
+    fn create_cancellation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCancellationInbound,
+    ) -> BoxFuture<'a, Result<ReturnInboundRecord, AppError>>;
+
     /// 条件迁移 `pending → accepted` 并回写逐行数量；0 行表示已被并发验收。
-    fn accept_rejected<'a>(
+    fn accept<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         inbound_id: i64,
@@ -216,6 +243,20 @@ pub trait ReturnInboundRepository: Send + Sync + std::fmt::Debug {
         accepted_at: DateTime<Utc>,
         items: &'a [AcceptedReturnItem],
         remark: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 条件迁移 `pending → cancelled`（撤销取消单时作废入库单）；0 行表示已验收。
+    fn mark_cancelled<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        inbound_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 该订单是否存在待验收的退货入库单（任意来源）；创建取消单前互斥检查用。
+    fn has_pending_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: i64,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 }
 
@@ -258,9 +299,18 @@ impl ReturnInboundFacade {
         self.returns.create_rejected(tx, input).await
     }
 
+    /// 创建出库后取消退回单。
+    pub async fn create_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewCancellationInbound,
+    ) -> Result<ReturnInboundRecord, AppError> {
+        self.returns.create_cancellation(tx, input).await
+    }
+
     /// 条件验收 `pending → accepted`。
     #[allow(clippy::too_many_arguments)]
-    pub async fn accept_rejected(
+    pub async fn accept(
         &self,
         tx: &mut dyn TransactionHandle,
         inbound_id: i64,
@@ -270,7 +320,25 @@ impl ReturnInboundFacade {
         remark: Option<&str>,
     ) -> Result<bool, AppError> {
         self.returns
-            .accept_rejected(tx, inbound_id, accepted_by, accepted_at, items, remark)
+            .accept(tx, inbound_id, accepted_by, accepted_at, items, remark)
             .await
+    }
+
+    /// 条件作废 `pending → cancelled`（撤销取消单）。
+    pub async fn mark_cancelled(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        inbound_id: i64,
+    ) -> Result<bool, AppError> {
+        self.returns.mark_cancelled(tx, inbound_id).await
+    }
+
+    /// 该订单是否存在待验收的退货入库单（任意来源）。
+    pub async fn has_pending_for_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> Result<bool, AppError> {
+        self.returns.has_pending_for_order(tx, order_id).await
     }
 }

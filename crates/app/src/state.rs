@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes,
-    PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports, PgNotifications, PgOpeningStock,
-    PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations,
-    PgReturnInbounds, PgSessions, PgSigns, PgTransferRequests,
+    PgAudit, PgCancellations, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers,
+    PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports,
+    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing,
+    PgPrintJobs, PgQuotes, PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSigns,
+    PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -23,14 +24,14 @@ use b2b_modules::{
     ReturnInboundFacade, SignFacade, TradeFacade,
 };
 use b2b_workflows::{
-    CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
-    ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow,
-    DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
+    CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow,
+    CloseOrdersWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow,
+    DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
     DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
     LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
     OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow,
-    PrintWorkflow, QuoteWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    PrintWorkflow, QuoteWorkflow, ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow,
+    SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -148,7 +149,11 @@ impl AppState {
                     Arc::new(PgOpeningStock),
                 )),
                 Arc::new(OutboundFacade::new(Arc::new(PgOutbounds))),
-                Arc::new(TradeFacade::new(Arc::new(PgOrders))),
+                Arc::new(TradeFacade::new(
+                    Arc::new(PgOrders),
+                    Arc::new(PgCancellations),
+                    Arc::new(PgRefunds),
+                )),
                 Arc::new(CustomerFacade::new(Arc::new(PgCustomers))),
                 Arc::new(CatalogFacade::new(Arc::new(PgCatalog))),
                 Arc::new(PricingFacade::new(Arc::new(PgPricing))),
@@ -184,7 +189,7 @@ impl AppState {
                     )),
                     Arc::new(InventoryFacade::new(stub.clone(), stub.clone())),
                     Arc::new(OutboundFacade::new(stub.clone())),
-                    Arc::new(TradeFacade::new(stub.clone())),
+                    Arc::new(TradeFacade::new(stub.clone(), stub.clone(), stub.clone())),
                     Arc::new(CustomerFacade::new(stub.clone())),
                     Arc::new(CatalogFacade::new(stub.clone())),
                     Arc::new(PricingFacade::new(stub.clone())),
@@ -629,10 +634,11 @@ impl AppState {
             Arc::clone(&self.delivery),
             Arc::clone(&self.coupons),
             Arc::clone(&self.signs),
+            Arc::clone(&self.returns),
         )
     }
 
-    /// 组装拒收/退回用例（M3-08）。
+    /// 组装拒收/重派用例（M3-08）。
     #[must_use]
     pub fn delivery_reject_workflow(&self) -> DeliveryRejectWorkflow {
         DeliveryRejectWorkflow::new(
@@ -643,7 +649,35 @@ impl AppState {
             Arc::clone(&self.trade),
             Arc::clone(&self.delivery),
             Arc::clone(&self.returns),
+        )
+    }
+
+    /// 组装出库后取消用例（M3-09）。
+    #[must_use]
+    pub fn cancellation_workflow(&self) -> CancellationWorkflow {
+        CancellationWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.returns),
+        )
+    }
+
+    /// 组装退货入库验收用例（M3-08 / M3-09）。
+    #[must_use]
+    pub fn return_accept_workflow(&self) -> ReturnAcceptWorkflow {
+        ReturnAcceptWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.returns),
             Arc::clone(&self.inventory),
+            Arc::clone(&self.documents),
         )
     }
 

@@ -213,8 +213,61 @@ pub struct OrderSnapshot {
     pub payment_method: String,
     pub payable_cent: i64,
     pub paid_cent: i64,
+    /// 已退款金额（分）：验收关闭已支付订单时按 `paid_cent - refunded_cent` 落退款待办。
+    pub refunded_cent: i64,
+    /// 已代收金额（分）：出库后取消必须登记处置方式（M3-09）。
+    pub collected_cent: i64,
     pub placed_at: DateTime<Utc>,
     pub pay_deadline_at: Option<DateTime<Utc>>,
+}
+
+/// 新建退款待办入参（验收关闭已实付订单时落 `refunds(status='pending')`）。
+#[derive(Debug, Clone)]
+pub struct NewPendingRefund {
+    pub refund_no: String,
+    pub out_refund_no: String,
+    pub order_id: OrderId,
+    pub amount_cent: i64,
+    pub channel: String,
+}
+
+/// 取消单的一行应退明细（数量取自随单退货入库单的 `qty_expected`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancellationItemRecord {
+    pub order_item_id: i64,
+    pub qty: i64,
+}
+
+/// 出库后取消单（`cancellations` + 随单退货入库单的只读投影）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CancellationRecord {
+    pub cancellation_id: i64,
+    pub cancel_no: String,
+    pub order_id: OrderId,
+    pub order_no: String,
+    pub status: String,
+    pub reason: String,
+    pub items: Vec<CancellationItemRecord>,
+    pub collected_handling: Option<String>,
+    pub initiated_by: Option<UserId>,
+    pub created_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub withdrawn_at: Option<DateTime<Utc>>,
+    pub order_status: String,
+    pub order_warehouse_id: WarehouseId,
+    pub order_customer_salesperson_id: Option<IdentityId>,
+    pub order_placed_at: DateTime<Utc>,
+    pub return_inbound_no: Option<String>,
+}
+
+/// 新建取消单入参（`cancel_no` 由用例层取号）。
+#[derive(Debug, Clone)]
+pub struct NewCancellation {
+    pub cancel_no: String,
+    pub order_id: OrderId,
+    pub reason: String,
+    pub collected_handling: Option<String>,
+    pub initiated_by: Option<UserId>,
 }
 
 /// 客户侧订单列表条件（5 态派生过滤）。
@@ -307,12 +360,15 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
     ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>>;
 
-    /// 取消未支付订单：条件更新 `status='pending_payment' AND paid_cent=0` 并追加流水。
+    /// 取消未出库订单（待付款/待打印/待出库）：
+    /// 条件更新 `status = $2 AND status IN (...未出库三态...) AND paid_cent = 0` 并追加流水。
     /// 返回受影响行数（0 = 已被别处改动，调用方按当下状态决定 409 还是跳过）。
+    #[allow(clippy::too_many_arguments)]
     fn cancel_order<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
+        from_status: &'a str,
         reason: &'a str,
         operator_user_id: UserId,
         request_id: Option<&'a str>,
@@ -406,6 +462,22 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 出库后取消验收完成（M3-09 O15）：
+    /// `pending_assign/pending_grab/pending_delivery/delivering → closed` 并写 `closed_reason`。
+    ///
+    /// 只允许从出库后四个在途状态推进；0 行表示订单已被并发签收/关闭，用例层返回 409。
+    /// 这是取消单唯一回写订单主状态的位置（state-machines §1.4.4）。
+    #[allow(clippy::too_many_arguments)]
+    fn close_after_cancellation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
+        reason: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 已过支付截止的待付款订单（关单任务扫描用，只读）。
     fn due_payment_order_ids<'a>(
         &'a self,
@@ -424,16 +496,83 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<i64, AppError>>;
 }
 
+/// 取消单仓库端口（`cancellations` 的唯一写出口）。
+pub trait CancellationRepository: Send + Sync + std::fmt::Debug {
+    /// 新建取消单（`awaiting_return`），返回取消单 id。
+    fn create<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCancellation,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    /// 按单号只读（不存在返回 `None`）。
+    fn find_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        cancel_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>>;
+
+    /// 锁定取消单（`FOR UPDATE`），撤销时在退货入库单之后加锁。
+    fn lock_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        cancel_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>>;
+
+    /// 查该订单当前有效取消单（`status <> 'cancelled'`）。
+    fn find_active_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>>;
+
+    /// 条件迁移 `awaiting_return → completed`（验收完成）；0 行表示状态已变化。
+    fn complete<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        cancellation_id: i64,
+        completed_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 条件迁移 `awaiting_return → cancelled`（撤销）；0 行表示状态已变化。
+    fn cancel<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        cancellation_id: i64,
+        withdrawn_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+}
+
+/// 退款仓库端口（`refunds` 的写入出口；M3-09 只落 `pending` 待办，执行归 M4）。
+pub trait RefundRepository: Send + Sync + std::fmt::Debug {
+    /// 新建 `pending` 退款待办，返回退款单 id。
+    fn create_pending<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewPendingRefund,
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+}
+
 /// trade 门面。
 #[derive(Debug, Clone)]
 pub struct TradeFacade {
     orders: Arc<dyn OrderRepository>,
+    cancellations: Arc<dyn CancellationRepository>,
+    refunds: Arc<dyn RefundRepository>,
 }
 
 impl TradeFacade {
     #[must_use]
-    pub fn new(orders: Arc<dyn OrderRepository>) -> Self {
-        Self { orders }
+    pub fn new(
+        orders: Arc<dyn OrderRepository>,
+        cancellations: Arc<dyn CancellationRepository>,
+        refunds: Arc<dyn RefundRepository>,
+    ) -> Self {
+        Self {
+            orders,
+            cancellations,
+            refunds,
+        }
     }
 
     /// 预分配订单 id，供库存预留与落单共用（order_id 贯穿整个用例）。
@@ -505,17 +644,26 @@ impl TradeFacade {
         self.orders.lock_order_by_id(tx, order_id).await
     }
 
-    /// 取消未支付订单（条件更新 + 状态流水），返回受影响行数。
+    /// 取消未出库订单（条件更新 + 状态流水），返回受影响行数。
+    #[allow(clippy::too_many_arguments)]
     pub async fn cancel_order(
         &self,
         tx: &mut dyn TransactionHandle,
         order_id: OrderId,
+        from_status: &str,
         reason: &str,
         operator_user_id: UserId,
         request_id: Option<&str>,
     ) -> Result<u64, AppError> {
         self.orders
-            .cancel_order(tx, order_id, reason, operator_user_id, request_id)
+            .cancel_order(
+                tx,
+                order_id,
+                from_status,
+                reason,
+                operator_user_id,
+                request_id,
+            )
             .await
     }
 
@@ -643,6 +791,98 @@ impl TradeFacade {
             .await
     }
 
+    /// 出库后取消验收完成：出库后四态 → `closed`（M3-09 O15）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn close_after_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &str,
+        reason: &str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .close_after_cancellation(
+                tx,
+                order_id,
+                from_status,
+                reason,
+                operator_user_id,
+                request_id,
+            )
+            .await
+    }
+
+    /// 新建取消单，返回取消单 id。
+    pub async fn create_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewCancellation,
+    ) -> Result<i64, AppError> {
+        self.cancellations.create(tx, input).await
+    }
+
+    /// 按取消单号只读。
+    pub async fn find_cancellation_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        cancel_no: &str,
+    ) -> Result<Option<CancellationRecord>, AppError> {
+        self.cancellations.find_by_no(tx, cancel_no).await
+    }
+
+    /// 锁定取消单行（撤销时在退货入库单之后加锁）。
+    pub async fn lock_cancellation_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        cancel_no: &str,
+    ) -> Result<Option<CancellationRecord>, AppError> {
+        self.cancellations.lock_by_no(tx, cancel_no).await
+    }
+
+    /// 查该订单当前有效取消单（`status <> 'cancelled'`）。
+    pub async fn find_active_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<Option<CancellationRecord>, AppError> {
+        self.cancellations.find_active_by_order(tx, order_id).await
+    }
+
+    /// 条件完成取消单（`awaiting_return → completed`），返回受影响行数。
+    pub async fn complete_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        cancellation_id: i64,
+        completed_at: DateTime<Utc>,
+    ) -> Result<u64, AppError> {
+        self.cancellations
+            .complete(tx, cancellation_id, completed_at)
+            .await
+    }
+
+    /// 条件撤销取消单（`awaiting_return → cancelled`），返回受影响行数。
+    pub async fn cancel_cancellation(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        cancellation_id: i64,
+        withdrawn_at: DateTime<Utc>,
+    ) -> Result<u64, AppError> {
+        self.cancellations
+            .cancel(tx, cancellation_id, withdrawn_at)
+            .await
+    }
+
+    /// 新建 `pending` 退款待办（M3-09：验收关闭已实付订单时落一条，执行归 M4）。
+    pub async fn create_pending_refund(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewPendingRefund,
+    ) -> Result<i64, AppError> {
+        self.refunds.create_pending(tx, input).await
+    }
+
     /// 已过支付截止的待付款订单 id（关单任务扫描）。
     pub async fn due_payment_order_ids(
         &self,
@@ -682,19 +922,29 @@ pub fn customer_status_of(status: &str) -> &'static str {
 pub fn allowed_actions_for(status: &str) -> Vec<String> {
     match status {
         "pending_payment" => vec!["pay".to_owned(), "cancel".to_owned()],
-        // 待打印：只能先确认出纸（M3-04）；直接出库一律 409（U87）。
-        "pending_print" => vec!["confirm_print".to_owned()],
-        // 待出库：唯一推进动作是确认出库（M3-02）。
-        "pending_outbound" => vec!["outbound".to_owned()],
-        // 待分配/待抢单/待配送（M3-05）：动作与配送任务状态一一对应。
-        "pending_assign" => vec!["publish".to_owned(), "assign".to_owned()],
-        "pending_grab" => vec!["unpublish".to_owned(), "grab".to_owned()],
-        "pending_delivery" => vec!["start".to_owned()],
-        // 配送中：可签收（M3-07）、转单或拒收/异常重派（M3-08）。
+        // 待打印：先确认出纸（M3-04），未出库可取消（M3-09）；直接出库一律 409（U87）。
+        "pending_print" => vec!["confirm_print".to_owned(), "cancel".to_owned()],
+        // 待出库：确认出库（M3-02），未出库可取消（M3-09）。
+        "pending_outbound" => vec!["outbound".to_owned(), "cancel".to_owned()],
+        // 待分配/待抢单/待配送（M3-05）：动作与配送任务状态一一对应；
+        // 已出库订单只能走出库后取消单（M3-09），不再走 `/cancel`。
+        "pending_assign" => vec![
+            "publish".to_owned(),
+            "assign".to_owned(),
+            "create_cancellation".to_owned(),
+        ],
+        "pending_grab" => vec![
+            "unpublish".to_owned(),
+            "grab".to_owned(),
+            "create_cancellation".to_owned(),
+        ],
+        "pending_delivery" => vec!["start".to_owned(), "create_cancellation".to_owned()],
+        // 配送中：可签收（M3-07）、转单或拒收/异常重派（M3-08）、出库后取消（M3-09）。
         "delivering" => vec![
             "sign".to_owned(),
             "transfer".to_owned(),
             "reject".to_owned(),
+            "create_cancellation".to_owned(),
         ],
         _ => Vec::new(),
     }
@@ -724,30 +974,39 @@ mod tests {
         );
         assert_eq!(
             allowed_actions_for("pending_print"),
-            vec!["confirm_print".to_owned()]
+            vec!["confirm_print".to_owned(), "cancel".to_owned()]
         );
         assert_eq!(
             allowed_actions_for("pending_outbound"),
-            vec!["outbound".to_owned()]
+            vec!["outbound".to_owned(), "cancel".to_owned()]
         );
         assert_eq!(
             allowed_actions_for("pending_assign"),
-            vec!["publish".to_owned(), "assign".to_owned()]
+            vec![
+                "publish".to_owned(),
+                "assign".to_owned(),
+                "create_cancellation".to_owned()
+            ]
         );
         assert_eq!(
             allowed_actions_for("pending_grab"),
-            vec!["unpublish".to_owned(), "grab".to_owned()]
+            vec![
+                "unpublish".to_owned(),
+                "grab".to_owned(),
+                "create_cancellation".to_owned()
+            ]
         );
         assert_eq!(
             allowed_actions_for("pending_delivery"),
-            vec!["start".to_owned()]
+            vec!["start".to_owned(), "create_cancellation".to_owned()]
         );
         assert_eq!(
             allowed_actions_for("delivering"),
             vec![
                 "sign".to_owned(),
                 "transfer".to_owned(),
-                "reject".to_owned()
+                "reject".to_owned(),
+                "create_cancellation".to_owned()
             ]
         );
         assert!(allowed_actions_for("completed").is_empty());

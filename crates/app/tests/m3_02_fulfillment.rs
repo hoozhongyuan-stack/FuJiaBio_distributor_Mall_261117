@@ -11,7 +11,7 @@
 //! - U73 正常出库：`on_hand`/`reserved`/`cost_value` 三联变动、出库单金额与单位成本、
 //!   两条流水（`sale_out` + `consume`）、订单 `pending_assign`、自动生成配送任务、
 //!   送货单 `outbound_id` 回填；
-//! - U87 待打印直接出库：409 + 顶层 `current_status` + `allowed_actions=["confirm_print"]`，
+//! - U87 待打印直接出库：409 + 顶层 `current_status` + `allowed_actions=["confirm_print","cancel"]`，
 //!   库存与预留不变；
 //! - U110 并发出库（10 个不同幂等键）：1 个成功、其余 409，库存只减一次；
 //! - U115 同一幂等键重复 5 次：同一 `outbound_no`、库存只减一次、明细不新增；
@@ -739,8 +739,8 @@ async fn m3_02_outbound_u87_rejects_pending_print() {
     );
     assert_eq!(
         body["allowed_actions"],
-        json!(["confirm_print"]),
-        "allowed_actions 必须在顶层且为闭集取值"
+        json!(["confirm_print", "cancel"]),
+        "allowed_actions 必须在顶层且为闭集取值（待打印可确认出纸或未出库取消）"
     );
     assert!(
         body.get("details").is_none() || body["details"].is_null(),

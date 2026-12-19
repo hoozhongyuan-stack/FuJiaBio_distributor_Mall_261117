@@ -280,11 +280,20 @@ impl OrderWorkflow {
                 }
             }
 
-            // O5 前置：只有待付款且未收款才允许直接取消（已支付订单只能走 M4 售后）。
-            if order.status != "pending_payment" {
+            // O5 前置：只有未出库（待付款/待打印/待出库）且未收款才允许直接取消；
+            // 已出库订单必须走出库后取消单（M3-09），已支付未出库只能走 M4 售后。
+            if !matches!(
+                order.status.as_str(),
+                "pending_payment" | "pending_print" | "pending_outbound"
+            ) {
+                let allowed_actions = if crate::cancellation::is_post_outbound(&order.status) {
+                    vec!["create_cancellation".to_owned()]
+                } else {
+                    allowed_actions_for(&order.status)
+                };
                 return Err(AppError::CancellationNotAllowed {
                     current_status: order.status.clone(),
-                    allowed_actions: allowed_actions_for(&order.status),
+                    allowed_actions,
                 });
             }
             if order.paid_cent > 0 || self.payment.has_succeeded(&mut *tx, order.order_id).await? {
@@ -298,10 +307,8 @@ impl OrderWorkflow {
             self.coupons.release(&mut *tx, order.order_id, now).await?;
             self.inventory.release(&mut *tx, order.order_id).await?;
 
-            // 纸单作废（M3-04 / 评审 B）：订单已锁，作废送货单/版本与待打任务。
-            // 当前入口只允许取消 `pending_payment`（尚无纸单），因此这里是幂等空操作；
-            // 待打印/待出库取消入口属 M3-09，接入时复用同一作废链，锁序仍为
-            // 订单 → 送货单 → 版本 → 打印任务。
+            // 纸单作废（M3-04 / M3-09）：订单已锁，作废送货单/版本与待打任务；
+            // 锁序仍为 订单 → 送货单 → 版本 → 打印任务。
             self.documents
                 .void_note_for_order(&mut *tx, &order.order_no, &request.reason)
                 .await?;
@@ -311,6 +318,7 @@ impl OrderWorkflow {
                 .cancel_order(
                     &mut *tx,
                     order.order_id,
+                    &order.status,
                     &request.reason,
                     session.session.user_id,
                     request_id,
@@ -325,8 +333,7 @@ impl OrderWorkflow {
             }
 
             // 配送任务作废（M3-05 / D8）：订单已锁，非终态任务置 `cancelled`。
-            // 当前入口只允许取消 `pending_payment`（尚无任务），因此是幂等空操作；
-            // 出库后取消/关闭入口属 M3-08/M3-09，接入时复用同一方法。
+            // 待打印/待出库订单尚无任务（幂等空操作）；出库后任务作废在取消单验收时触发。
             self.delivery
                 .cancel_for_order(&mut *tx, &order.order_no, &request.reason)
                 .await?;
@@ -533,6 +540,7 @@ fn summary_json(item: &OrderSummaryView) -> Value {
         "cod_overdue": item.cod_overdue,
         "pay_deadline_at": item.pay_deadline_at,
         "placed_at": item.placed_at,
+        "allowed_actions": allowed_actions_for(&item.status),
     })
 }
 

@@ -5,6 +5,7 @@
 
 pub mod access_denied;
 pub mod actor;
+pub mod cancellation;
 pub mod cart;
 pub mod catalog_admin;
 pub mod catalog_view;
@@ -32,6 +33,7 @@ pub mod payment;
 pub mod price_quote;
 pub mod print;
 pub mod quote;
+pub mod return_accept;
 pub mod session_check;
 pub mod sign;
 pub mod submit_order;
@@ -41,6 +43,11 @@ pub mod visit_followup;
 
 pub use access_denied::AccessDeniedWorkflow;
 pub use actor::AuditActor;
+pub use cancellation::{
+    CANCELLATION_INBOUND_PREFIX, CANCELLATION_PREFIX, CREATE_CANCELLATION_SCOPE,
+    CancellationItemInput, CancellationResult, CancellationWorkflow, CreateCancellationRequest,
+    WITHDRAW_CANCELLATION_SCOPE, WithdrawCancellationRequest, cancellation_json, is_post_outbound,
+};
 pub use cart::CartWorkflow;
 pub use catalog_admin::CatalogAdminWorkflow;
 pub use catalog_view::{
@@ -58,9 +65,8 @@ pub use delivery_note::{
     EnsureDeliveryNoteRequest, REISSUE_NOTE_SCOPE, ReissueDeliveryNoteRequest,
 };
 pub use delivery_reject::{
-    ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, DeliveryRejectWorkflow,
-    REJECT_TASK_SCOPE, REJECTED_INBOUND_PREFIX, RejectAction, RejectTaskRequest, RejectTaskResult,
-    ReturnAcceptResult,
+    DeliveryRejectWorkflow, REJECT_TASK_SCOPE, REJECTED_INBOUND_PREFIX, RejectAction,
+    RejectTaskRequest, RejectTaskResult,
 };
 pub use delivery_task::{
     ASSIGN_TASK_SCOPE, AdminTaskListRequest, AssignTaskRequest, DeliveryTaskWorkflow,
@@ -99,6 +105,11 @@ pub use print::{
     ListPrintJobsRequest, PrintJobResult, PrintWorkflow,
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
+pub use return_accept::{
+    ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, CANCEL_MOVEMENT_KIND,
+    REFUND_PREFIX, REJECTED_MOVEMENT_KIND, ReturnAcceptResult, ReturnAcceptWorkflow,
+    SHORTAGE_MOVEMENT_KIND, return_inbound_json,
+};
 pub use session_check::SessionAuthenticator;
 pub use sign::{
     RecoveryItemInput, SHORTAGE_INBOUND_PREFIX, SIGN_TASK_SCOPE, SignItemInput, SignLinePlan,

@@ -56,6 +56,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/orders", post(orders::create).get(orders::list))
         .route("/orders/{order_no}", get(orders::detail))
         .route("/orders/{order_no}/cancel", post(orders::cancel))
+        // 出库后取消（M3-09，幂等键必填）：创建、查询、撤销
+        .route(
+            "/orders/{order_no}/cancellations",
+            post(orders::create_cancellation),
+        )
+        .route("/cancellations/{cancel_no}", get(orders::get_cancellation))
+        .route(
+            "/cancellations/{cancel_no}/withdraw",
+            post(orders::withdraw_cancellation),
+        )
         // 履约：确认出库（M3-02，幂等键必填）
         .route(
             "/orders/{order_no}/outbound",
@@ -94,7 +104,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/delivery-tasks/{task_no}/start", post(delivery::start))
         // 履约：异常重派 / 整单拒收（M3-08，幂等键必填）
         .route("/delivery-tasks/{task_no}/reject", post(delivery::reject))
-        // 履约：退货验收（M3-08 拒收退回；M3-09 扩展其他来源，幂等键必填）
+        // 履约：退货入库单查询与验收（M3-08 拒收退回；M3-09 扩展取消/少货，幂等键必填）
+        .route(
+            "/return-inbounds/{inbound_no}",
+            get(fulfillment::get_return_inbound),
+        )
         .route(
             "/return-inbounds/{inbound_no}/accept",
             post(fulfillment::accept_return),

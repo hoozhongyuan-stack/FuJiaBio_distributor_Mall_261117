@@ -206,7 +206,7 @@ onMounted(async () => {
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canCancel && row.status === 'pending_payment'"
+                v-if="canCancel && (row.allowed_actions ?? []).includes('cancel')"
                 link
                 type="danger"
                 size="small"

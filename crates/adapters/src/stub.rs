@@ -12,28 +12,28 @@ use serde_json::Value;
 
 use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AuditEntry, AuditRepository,
-    CartRepository, CartSnapshot, CatalogRepository, CategoryNode, ConsumedOutboundLine,
-    CourierRecord, CourierRepository, CreatedSaleOutbound, CustomerAddress,
-    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
-    CustomerRepository, CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository,
-    DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
-    DeliveryTaskRepository, DocumentSequenceRepository, FollowUpInput, FollowUpRecord,
-    IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind,
-    ImportRepository, ImportRowView, InviteResolution, NewDeliveryNote, NewNotification,
-    NewOutboxEvent, NewPayment, NewRejectedInbound, NewSaleOutbound, NewSession,
-    NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
-    NotificationResult, NotificationView, OpeningBalanceInput, OpeningStockLine,
-    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
-    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaymentMethodSet, PaymentRecord, PaymentRepository, PermissionGroupView,
-    PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord, PrintJobRepository,
-    ProductFilter, ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository,
-    RateLimitOutcome, RateLimitRepository, RecoveryProductRecord, ReservationLine,
-    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
-    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
-    SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView, StockMovementView,
-    SubmitOrderInput, TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput,
-    VisitRecord,
+    CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CatalogRepository,
+    CategoryNode, ConsumedOutboundLine, CourierRecord, CourierRepository, CreatedSaleOutbound,
+    CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput,
+    CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
+    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FollowUpInput,
+    FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus, ImportBatchView,
+    ImportKind, ImportRepository, ImportRowView, InviteResolution, NewCancellation,
+    NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
+    NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound,
+    NewSignRecord, NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaymentMethodSet,
+    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, ProductFilter, ProductInput, ProductStatus,
+    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    RecoveryProductRecord, RefundRepository, ReservationLine, ReservationRepository,
+    ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine, ReviewDecision,
+    SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
+    SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
+    TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -242,10 +242,12 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::lock_order_by_id")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cancel_order<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _order_id: OrderId,
+        _from_status: &'a str,
         _reason: &'a str,
         _operator_user_id: UserId,
         _request_id: Option<&'a str>,
@@ -332,6 +334,19 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::close_after_rejection")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn close_after_cancellation<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_status: &'a str,
+        _reason: &'a str,
+        _operator_user_id: Option<UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::close_after_cancellation")) })
+    }
+
     fn due_payment_order_ids<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -347,6 +362,68 @@ impl OrderRepository for StubRepositories {
         _sku_code: &'a str,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
+    }
+}
+
+impl CancellationRepository for StubRepositories {
+    fn create<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewCancellation,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::create_cancellation")) })
+    }
+
+    fn find_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _cancel_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::find_cancellation_by_no")) })
+    }
+
+    fn lock_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _cancel_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::lock_cancellation_by_no")) })
+    }
+
+    fn find_active_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<CancellationRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::find_active_cancellation")) })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _cancellation_id: i64,
+        _completed_at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::complete_cancellation")) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _cancellation_id: i64,
+        _withdrawn_at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::cancel_cancellation")) })
+    }
+}
+
+impl RefundRepository for StubRepositories {
+    fn create_pending<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewPendingRefund,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::create_pending_refund")) })
     }
 }
 
@@ -442,7 +519,19 @@ impl ReturnInboundRepository for StubRepositories {
         })
     }
 
-    fn accept_rejected<'a>(
+    fn create_cancellation<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewCancellationInbound,
+    ) -> BoxFuture<'a, Result<ReturnInboundRecord, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::create_cancellation_inbound",
+            ))
+        })
+    }
+
+    fn accept<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _inbound_id: i64,
@@ -451,9 +540,29 @@ impl ReturnInboundRepository for StubRepositories {
         _items: &'a [AcceptedReturnItem],
         _remark: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("fulfillment::accept_inbound")) })
+    }
+
+    fn mark_cancelled<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _inbound_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
-                "fulfillment::accept_rejected_inbound",
+                "fulfillment::mark_inbound_cancelled",
+            ))
+        })
+    }
+
+    fn has_pending_for_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::has_pending_return_inbound",
             ))
         })
     }
