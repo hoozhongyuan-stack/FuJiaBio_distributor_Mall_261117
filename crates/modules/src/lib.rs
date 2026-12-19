@@ -52,7 +52,9 @@ pub use documents::{
     PrintJobFilter, PrintJobRecord, PrintJobRepository, next_version_no, page_total_for,
 };
 pub use fulfillment::{
-    CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundFacade, OutboundRepository,
+    AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewRejectedInbound,
+    NewRejectedInboundItem, NewSaleOutbound, OutboundFacade, OutboundRepository,
+    ReturnInboundFacade, ReturnInboundItemRecord, ReturnInboundRecord, ReturnInboundRepository,
     SaleOutboundLine,
 };
 pub use identity::{
@@ -63,8 +65,8 @@ pub use identity::{
 };
 pub use inventory::{
     ConsumedOutboundLine, InventoryFacade, OpeningStockLine, OpeningStockRepository,
-    OutboundCostLine, OutboundCostPlan, ReservationLine, ReservationRepository, StockBalanceView,
-    StockMovementView,
+    OutboundCostLine, OutboundCostPlan, ReservationLine, ReservationRepository, ReturnRestockLine,
+    StockBalanceView, StockMovementView,
 };
 pub use marketing::{
     ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,

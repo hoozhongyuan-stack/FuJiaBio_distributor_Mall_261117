@@ -13,6 +13,7 @@ pub mod confirm_outbound;
 pub mod customer_admin;
 pub mod customer_pricing;
 pub mod delivery_note;
+pub mod delivery_reject;
 pub mod delivery_task;
 pub mod delivery_transfer;
 pub mod disable_identity;
@@ -55,6 +56,11 @@ pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
 pub use delivery_note::{
     DELIVERY_NOTE_PREFIX, DeliveryNoteResult, DeliveryNoteWorkflow, ENSURE_NOTE_SCOPE,
     EnsureDeliveryNoteRequest, REISSUE_NOTE_SCOPE, ReissueDeliveryNoteRequest,
+};
+pub use delivery_reject::{
+    ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, DeliveryRejectWorkflow,
+    REJECT_TASK_SCOPE, REJECTED_INBOUND_PREFIX, RejectAction, RejectTaskRequest, RejectTaskResult,
+    ReturnAcceptResult,
 };
 pub use delivery_task::{
     ASSIGN_TASK_SCOPE, AdminTaskListRequest, AssignTaskRequest, DeliveryTaskWorkflow,

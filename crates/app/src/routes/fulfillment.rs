@@ -7,7 +7,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
-use b2b_workflows::ConfirmOutboundRequest;
+use b2b_workflows::{AcceptReturnItemInput, AcceptReturnRequest, ConfirmOutboundRequest};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::ApiError;
@@ -15,6 +16,23 @@ use crate::request_id;
 use crate::routes::extract::AuthedSession;
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
+
+/// 退货验收请求体（契约 `POST /return-inbounds/{inbound_no}/accept`）。
+#[derive(Debug, Deserialize)]
+pub struct AcceptReturnBody {
+    /// 契约要求必填：空数组交给用例层按 422 `VALIDATION_FAILED` 拒绝。
+    pub items: Option<Vec<AcceptReturnItemBody>>,
+    pub remark: Option<String>,
+}
+
+/// 逐行实收/可回库/破损（销售单位）。
+#[derive(Debug, Deserialize)]
+pub struct AcceptReturnItemBody {
+    pub order_item_id: i64,
+    pub qty_received: i64,
+    pub qty_restock: i64,
+    pub qty_damaged: i64,
+}
 
 /// `POST /api/v1/orders/{order_no}/outbound`（确认出库，O8）
 pub async fn confirm_outbound(
@@ -42,4 +60,43 @@ pub async fn confirm_outbound(
 
     // 契约：首次与幂等重放都返回 200，重放体是首次那份。
     Ok((StatusCode::OK, Json(result.response)))
+}
+
+/// `POST /api/v1/return-inbounds/{inbound_no}/accept`（M3-08 整单拒收验收）
+pub async fn accept_return(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(inbound_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<AcceptReturnBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "退货验收必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = AcceptReturnRequest {
+        inbound_no,
+        items: body
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| AcceptReturnItemInput {
+                order_item_id: item.order_item_id,
+                qty_received: item.qty_received,
+                qty_restock: item.qty_restock,
+                qty_damaged: item.qty_damaged,
+            })
+            .collect(),
+        remark: body.remark,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .delivery_reject_workflow()
+        .accept(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
 }

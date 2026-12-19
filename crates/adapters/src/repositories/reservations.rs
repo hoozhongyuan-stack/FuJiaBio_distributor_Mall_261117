@@ -18,7 +18,7 @@ use sqlx::Row;
 
 use b2b_modules::{
     ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan, ReservationLine,
-    ReservationRepository,
+    ReservationRepository, ReturnRestockLine,
 };
 
 use crate::cost::allocate;
@@ -428,6 +428,71 @@ impl ReservationRepository for PgReservations {
                 .bind(line.unit_cost)
                 .bind(-line.amount)
                 .bind(line.outbound_item_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            Ok(())
+        })
+    }
+
+    fn restock_return<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        inbound_id: i64,
+        movement_kind: &'a str,
+        lines: &'a [ReturnRestockLine],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            // 按 sku_id 升序逐行回补（确定性锁序，AGENTS.md R3）。
+            for line in lines {
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE stock_balances
+                       SET on_hand = on_hand + $3,
+                           cost_value = cost_value + $4,
+                           version = version + 1,
+                           updated_at = now()
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(line.amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if updated.rows_affected() != 1 {
+                    return Err(AppError::Internal(format!(
+                        "退货回补失败（库存行不存在）：inbound={} warehouse={} sku={}",
+                        inbound_id,
+                        warehouse_id.get(),
+                        line.sku_id.get()
+                    )));
+                }
+
+                // `ux_movements_return_in (ref_id, sku_id)` 兜底：同一入库单同一 SKU 只回补一次。
+                // 拒收退回使用专用 kind，与取消/少货来源不混用（M3 §3.6 / 0007）。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta,
+                       ref_type, ref_id)
+                    VALUES ($1, $2, $7, $3, $4, $5, 'return_inbound', $6)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(line.unit_cost)
+                .bind(line.amount)
+                .bind(inbound_id)
+                .bind(movement_kind)
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;

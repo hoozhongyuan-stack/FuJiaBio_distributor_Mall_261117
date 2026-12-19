@@ -220,6 +220,27 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
         recovery_cent: i64,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
+    /// D10：异常重派 `delivering → pending_delivery`，清 `started_at`、写 `abnormal_reason`。
+    ///
+    /// 同一任务不新建、不计配送费；责任人保留（货仍在配送员手上）。
+    fn retry_delivery<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// O14/D8：整单拒收退回，`delivering → cancelled`，清责任人并写 `abnormal_reason`。
+    ///
+    /// 订单主状态不在本方法内推进（验收事务才置 `closed`）；
+    /// `collected_cent > 0` 的任务不动，由用例层按「已代收不得拒收」返回 409。
+    fn reject_to_cancelled<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
     /// D9：转单生效，责任人从 `from` 换成 `to`（`pending_delivery`/`delivering`，未代收）。
     fn transfer_to<'a>(
         &'a self,
@@ -524,8 +545,12 @@ pub fn task_allowed_actions_for(status: &str) -> Vec<String> {
         "pending_assign" => vec!["publish".to_owned(), "assign".to_owned()],
         "pending_grab" => vec!["unpublish".to_owned(), "grab".to_owned()],
         "pending_delivery" => vec!["start".to_owned(), "transfer".to_owned()],
-        // 配送中：可签收（M3-07）或转单；拒收/异常重派属 M3-08，不提前列出。
-        "delivering" => vec!["sign".to_owned(), "transfer".to_owned()],
+        // 配送中：可签收（M3-07）、转单或拒收/异常重派（M3-08）。
+        "delivering" => vec![
+            "sign".to_owned(),
+            "transfer".to_owned(),
+            "reject".to_owned(),
+        ],
         _ => Vec::new(),
     }
 }
@@ -535,8 +560,8 @@ pub fn task_allowed_actions_for(status: &str) -> Vec<String> {
 pub fn transfer_blocked_actions_for(status: &str) -> Vec<String> {
     match status {
         "pending_delivery" => vec!["start".to_owned()],
-        // 配送中：转单被待确认申请挡住，但签收（M3-07）仍可继续。
-        "delivering" => vec!["sign".to_owned()],
+        // 配送中：转单被待确认申请挡住，但签收与拒收（M3-07/M3-08）仍可继续。
+        "delivering" => vec!["sign".to_owned(), "reject".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -695,6 +720,26 @@ impl DeliveryFacade {
                 recovery_cent,
             )
             .await
+    }
+
+    /// D10 异常重派：`delivering → pending_delivery`。
+    pub async fn retry_delivery(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_no: &str,
+        reason: &str,
+    ) -> Result<bool, AppError> {
+        self.tasks.retry_delivery(tx, task_no, reason).await
+    }
+
+    /// O14 整单拒收退回：`delivering → cancelled`（清责任人）。
+    pub async fn reject_to_cancelled(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        task_no: &str,
+        reason: &str,
+    ) -> Result<bool, AppError> {
+        self.tasks.reject_to_cancelled(tx, task_no, reason).await
     }
 
     /// D9 转单生效（换责任人）。
@@ -945,7 +990,11 @@ mod tests {
         );
         assert_eq!(
             task_allowed_actions_for("delivering"),
-            vec!["sign".to_owned(), "transfer".to_owned()]
+            vec![
+                "sign".to_owned(),
+                "transfer".to_owned(),
+                "reject".to_owned()
+            ]
         );
         assert!(task_allowed_actions_for("completed").is_empty());
         assert!(task_allowed_actions_for("cancelled").is_empty());
@@ -956,8 +1005,8 @@ mod tests {
         );
         assert_eq!(
             transfer_blocked_actions_for("delivering"),
-            vec!["sign".to_owned()],
-            "转单被挡不影响签收"
+            vec!["sign".to_owned(), "reject".to_owned()],
+            "转单被挡不影响签收与拒收"
         );
     }
 

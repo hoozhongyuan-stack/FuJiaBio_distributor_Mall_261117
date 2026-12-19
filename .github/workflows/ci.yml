@@ -111,6 +111,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0004_trade_multi_coupon_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0005_quotes_expiry_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0006_fulfillment_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_return_rejection_assert.sql
 
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
@@ -125,9 +126,9 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m3_02_fulfillment -- --nocapture
 
-      # 评审建议（M3-01）：升级路径必须「只新增 0006」——不重放历史迁移、也不跳过 0006。
-      # 做法：另建一个库先迁到 0005，再用同一执行器升级，最后断言版本表恰好 1..6。
-      - name: 0005 升级库：只应用 0006
+      # 升级路径：0005 → 0006 → 0007，逐跳只新增一版，不重放历史迁移。
+      # 0006 是既有主链基线，本切片只允许新增 0007；两跳各自断言版本表闭集。
+      - name: 0006 升级库：只应用 0007（0005→0006→0007 两跳）
         env:
           SQLX_OFFLINE: "true"
           UPGRADE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci_upgrade
@@ -143,21 +144,30 @@ jobs:
             B2B_LOGIN_PASSWORD=ci_login_only B2B_MIGRATOR_PASSWORD=ci_migrator_only \
             sh deploy/postgres/10_bootstrap_roles.sh
           # 1) 只迁到 0005
-          mkdir -p /tmp/migrations-0005
+          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006
           cp migrations/000[1-5]_*.sql /tmp/migrations-0005/
+          cp migrations/000[1-6]_*.sql /tmp/migrations-0006/
           MIGRATIONS_DIR=/tmp/migrations-0005 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate
           psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations" | grep -qx '5'
-          # 2) 切到当前分支的迁移目录：本次只允许新增 0006
-          out=$(DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          # 2) 0005 → 0006：只执行 0006，并跑 0006 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0006 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[6\]'
-          # 3) 版本表闭集 = 1..6（显式列出每个版本；总数 6 说明没有重放，也没有漏项）
           versions=$(psql "$UPGRADE_URL" -tAc \
             "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6' ] || { echo "::error::版本表应为 1..6，实际 $versions"; exit 1; }
-          psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM schema_migrations" | grep -qx '6'
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0006_upgrade_assert.sql
+          # 3) 0006 → 0007：当前目录只执行 0007，并跑 0007 升级断言
+          out=$(DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[7\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7' ] || { echo "::error::版本表应为 1..7，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM schema_migrations" | grep -qx '7'
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_upgrade_assert.sql
           # 4) 二次执行仍然全部跳过
           again=$(DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"

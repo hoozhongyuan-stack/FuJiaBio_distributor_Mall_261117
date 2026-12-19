@@ -11,7 +11,7 @@ use b2b_adapters::repositories::{
     PgAudit, PgCarts, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes,
     PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports, PgNotifications, PgOpeningStock,
     PgOrders, PgOutbounds, PgOutbox, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgReservations,
-    PgSessions, PgSigns, PgTransferRequests,
+    PgReturnInbounds, PgSessions, PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -19,18 +19,18 @@ use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
     CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
     IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade, OutboundFacade,
-    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade, SignFacade,
-    TradeFacade,
+    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade,
+    ReturnInboundFacade, SignFacade, TradeFacade,
 };
 use b2b_workflows::{
     CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow,
     ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow,
-    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow,
-    InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
-    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
-    PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow,
-    SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow,
-    VisitWorkflow,
+    DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
+    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, IssueDocumentNoWorkflow,
+    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
+    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow,
+    PrintWorkflow, QuoteWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -83,6 +83,8 @@ pub struct AppState {
     pub delivery: Arc<DeliveryFacade>,
     /// 签收门面（M3-07）：签收记录、回收明细、少货入库单与代收行。
     pub signs: Arc<SignFacade>,
+    /// 退货入库单门面（M3-08）：拒收退回单的创建与验收（M3-09 扩展其他来源）。
+    pub returns: Arc<ReturnInboundFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -126,6 +128,7 @@ impl AppState {
             documents,
             delivery,
             signs,
+            returns,
             notifications,
         ) = match pg.as_deref() {
             Some(adapter) => (
@@ -162,6 +165,7 @@ impl AppState {
                     Arc::new(PgTransferRequests),
                 )),
                 Arc::new(SignFacade::new(Arc::new(PgSigns))),
+                Arc::new(ReturnInboundFacade::new(Arc::new(PgReturnInbounds))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
             ),
             None => {
@@ -194,6 +198,7 @@ impl AppState {
                         stub.clone(),
                     )),
                     Arc::new(SignFacade::new(stub.clone())),
+                    Arc::new(ReturnInboundFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub)),
                 )
             }
@@ -214,6 +219,7 @@ impl AppState {
             documents,
             delivery,
             signs,
+            returns,
             trade,
             customer,
             catalog,
@@ -612,6 +618,21 @@ impl AppState {
             Arc::clone(&self.delivery),
             Arc::clone(&self.coupons),
             Arc::clone(&self.signs),
+        )
+    }
+
+    /// 组装拒收/退回用例（M3-08）。
+    #[must_use]
+    pub fn delivery_reject_workflow(&self) -> DeliveryRejectWorkflow {
+        DeliveryRejectWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.returns),
+            Arc::clone(&self.inventory),
         )
     }
 

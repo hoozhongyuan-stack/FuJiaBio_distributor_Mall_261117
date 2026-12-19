@@ -173,6 +173,10 @@ pub enum AppError {
         index: usize,
     },
 
+    /// 退货验收数量不一致（422）：整单拒收要求实收等于应退，且可回库 + 破损等于应退。
+    #[error("退货数量与退货入库单不一致")]
+    ReturnQtyExceeds { details: Vec<FieldError> },
+
     /// 送货单版本已作废（409）：打印任务或打印视图绑定的是 `void` 版本（M3 §4.4）。
     #[error("送货单版本已作废，请重新生成版本")]
     NoteVersionVoid {
@@ -216,7 +220,8 @@ impl AppError {
             | Self::RecoveryExceedsPayable { .. }
             | Self::RecoveryProductDisabled { .. }
             | Self::SignNoReceivedQty
-            | Self::RecoveryNotAllowed { .. } => 422,
+            | Self::RecoveryNotAllowed { .. }
+            | Self::ReturnQtyExceeds { .. } => 422,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
             | Self::LastAdmin
@@ -261,6 +266,7 @@ impl AppError {
             Self::RecoveryProductDisabled { .. } => "RECOVERY_PRODUCT_DISABLED",
             Self::SignNoReceivedQty => "SIGN_NO_RECEIVED_QTY",
             Self::RecoveryNotAllowed { .. } => "RECOVERY_NOT_ALLOWED",
+            Self::ReturnQtyExceeds { .. } => "RETURN_QTY_EXCEEDS",
             Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
             Self::PrintJobInflight { .. } => "PRINT_JOB_INFLIGHT",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
@@ -324,6 +330,7 @@ impl AppError {
                 format!("recovery_items[{index}].recovery_product_id"),
                 "在线支付或零元订单不得使用回收抵扣",
             )]),
+            Self::ReturnQtyExceeds { details } => Some(details.clone()),
             _ => None,
         }
     }

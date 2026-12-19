@@ -50,6 +50,18 @@ pub struct ConsumedOutboundLine {
     pub outbound_item_id: i64,
 }
 
+/// 退货回补的一行（数量为基础单位，成本为原出库单位成本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnRestockLine {
+    pub sku_id: SkuId,
+    /// 可回库数量（基础单位）= 销售单位 × `factor_to_base`。
+    pub qty_base: i64,
+    /// 原销售出库单位成本（元）。
+    pub unit_cost: Decimal,
+    /// 整行回补金额（元）= `qty_base × unit_cost`。
+    pub amount: Decimal,
+}
+
 /// 期初库存导入的一行（金额为整行成本，单位：分）。
 ///
 /// 期初只允许 `kind = 'opening'` 流水，并按导入行幂等（C29 / U39）：
@@ -129,6 +141,22 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         warehouse_id: WarehouseId,
         lines: &'a [ConsumedOutboundLine],
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 退货验收回补：按 `sku_id` 升序增加 `on_hand` 与 `cost_value`，并追加
+    /// `movement_kind` 指定的回补流水（`ref_type='return_inbound'`，一入库单每个 SKU 一条）。
+    ///
+    /// `movement_kind` 由来源决定（取消 `cancel_return_in` / 少货 `shortage_return_in` /
+    /// 拒收 `delivery_rejected_in`），不得混用；库层 CHECK 与唯一索引兜底。
+    /// 破损部分不进可售库存也不计金额（由调用方只下发可回库数量）；
+    /// 回补金额按**原出库成本**，不走当前移动加权平均（C05）。
+    fn restock_return<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        inbound_id: i64,
+        movement_kind: &'a str,
+        lines: &'a [ReturnRestockLine],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
 /// inventory 门面。HTTP 层与交易层都只能通过它改库存。
@@ -191,6 +219,30 @@ impl InventoryFacade {
     ) -> Result<(), AppError> {
         self.reservations
             .consume(tx, order_id, warehouse_id, lines)
+            .await
+    }
+
+    /// 退货验收回补（唯一入口；破损数量由调用方剔除）。
+    ///
+    /// 强制 `lines` 按 `sku_id` 严格升序（确定性锁序，AGENTS.md R3）；
+    /// 乱序或重复直接拒绝，避免按调用顺序加锁形成死锁。
+    pub async fn restock_return(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        inbound_id: i64,
+        movement_kind: &str,
+        lines: &[ReturnRestockLine],
+    ) -> Result<(), AppError> {
+        if lines.iter().any(|line| line.qty_base <= 0) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "qty_restock",
+                "可回库数量必须大于 0",
+            )]));
+        }
+        ensure_restock_ascending(lines)?;
+        self.reservations
+            .restock_return(tx, warehouse_id, inbound_id, movement_kind, lines)
             .await
     }
 
@@ -291,4 +343,40 @@ pub trait OpeningStockRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         code: &'a str,
     ) -> BoxFuture<'a, Result<Option<WarehouseId>, AppError>>;
+}
+
+/// 回补行必须按 `sku_id` 严格升序（重复 SKU 同样拒绝）：锁序确定性由门面兜底。
+fn ensure_restock_ascending(lines: &[ReturnRestockLine]) -> Result<(), AppError> {
+    for pair in lines.windows(2) {
+        if pair[0].sku_id.get() >= pair[1].sku_id.get() {
+            return Err(AppError::Internal(format!(
+                "退货回补行必须按 sku_id 严格升序：{} 之后是 {}",
+                pair[0].sku_id.get(),
+                pair[1].sku_id.get()
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(sku_id: i64) -> ReturnRestockLine {
+        ReturnRestockLine {
+            sku_id: SkuId::new(sku_id),
+            qty_base: 1,
+            unit_cost: Decimal::new(100, 2),
+            amount: Decimal::new(100, 2),
+        }
+    }
+
+    #[test]
+    fn restock_lines_must_be_strictly_ascending() {
+        assert!(ensure_restock_ascending(&[line(1), line(2), line(9)]).is_ok());
+        assert!(ensure_restock_ascending(&[line(2), line(1)]).is_err());
+        assert!(ensure_restock_ascending(&[line(1), line(1)]).is_err());
+        assert!(ensure_restock_ascending(&[line(3), line(3), line(4)]).is_err());
+    }
 }

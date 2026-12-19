@@ -360,6 +360,75 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
         })
     }
 
+    fn retry_delivery<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // D10：配送中 → 待配送，清 `started_at`（货回配送员手上，责任人不变）。
+            let affected = sqlx::query(
+                r#"
+                UPDATE delivery_tasks
+                   SET status = 'pending_delivery',
+                       started_at = NULL,
+                       abnormal_reason = $2,
+                       version = version + 1
+                 WHERE task_no = $1
+                   AND status = 'delivering'
+                   AND collected_cent = 0
+                "#,
+            )
+            .bind(task_no)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn reject_to_cancelled<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        task_no: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // D8/O14：整单拒收退回，作废任务并清责任人；pending 转单同语句失效。
+            let cancelled: i64 = sqlx::query_scalar(
+                r#"
+                WITH cancelled AS (
+                  UPDATE delivery_tasks
+                     SET status = 'cancelled',
+                         courier_id = NULL,
+                         abnormal_reason = $2,
+                         version = version + 1
+                   WHERE task_no = $1
+                     AND status = 'delivering'
+                     AND collected_cent = 0
+                  RETURNING id
+                ), expired AS (
+                  UPDATE transfer_requests
+                     SET status = 'expired', decided_at = now()
+                   WHERE task_id IN (SELECT id FROM cancelled) AND status = 'pending'
+                )
+                SELECT count(*)::bigint FROM cancelled
+                "#,
+            )
+            .bind(task_no)
+            .bind(reason)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(cancelled > 0)
+        })
+    }
+
     fn transfer_to<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

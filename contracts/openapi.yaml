@@ -856,8 +856,14 @@ paths:
       description: |
         验收确认时一次性回补可回库数量并写库存流水：
         来源为取消 → `cancel_return_in` 且同事务置订单 `closed`；
-        来源为配送少货 → `shortage_return_in`，**不改订单主状态、不回冲配送费**（C18）。
+        来源为配送少货 → `shortage_return_in`，**不改订单主状态、不回冲配送费**（C18）；
+        来源为整单拒收 → `delivery_rejected_in`，同事务置订单 `closed`
+        （`closed_reason='rejected'`），任务保持 `cancelled`、配送费 0、不产生代收。
+        整单拒收验收要求每行 `qty_received = qty_expected` 且
+        `qty_restock + qty_damaged = qty_expected`，否则 422 `RETURN_QTY_EXCEEDS`；
+        多 SKU 订单按 SKU 逐行回补（同一入库单同一 SKU 只回补一次）。
         破损数量不进可售库存也不计金额；重复提交不得二次回补。
+        当前切片仅接受 `delivery_rejected` 来源；取消/少货来源的验收统一返回 422，待 M3-09 接入。
       security:
         - pcSession: []
       parameters:
@@ -894,7 +900,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReturnInbound'
         '422':
-          description: 实收超过应退、可回库+破损超过实收
+          description: 实收不等于应退、可回库+破损不等于应退；取消/少货来源当前统一 422（待 M3-09 接入）
           content:
             application/json:
               schema:
@@ -1380,9 +1386,11 @@ paths:
       tags: [delivery]
       summary: 拒收 / 无法送达登记（缺口 #13）
       description: |
-        `action=retry` 时任务回到 `pending_delivery`（D10/O16），必填原因、不新建任务、不计费；
-        `action=return` 时生成 `source='delivery_rejected'` 的退货入库单，
-        仓库验收回补后订单置 `closed`，配送费为 0。已签收或已代收不得拒收。
+        `action=retry` 时任务与订单同向回到 `pending_delivery`（D10/O16），
+        清 `started_at`、写 `abnormal_reason`，必填原因、不新建任务、不计费；
+        `action=return` 时生成 `source='delivery_rejected'` 的退货入库单并作废任务，
+        仓库验收回补后订单置 `closed`（`closed_reason='rejected'`），配送费为 0。
+        已签收或已代收不得拒收；拒收不改 `collected_cent`（未收款不得标记已收）。
       parameters:
         - $ref: '#/components/parameters/TaskNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4364,12 +4372,13 @@ components:
         inbound_no: { type: string }
         source:
           type: string
-          enum: [cancel_after_outbound, delivery_shortage]
+          enum: [cancel_after_outbound, delivery_shortage, delivery_rejected]
           description: |
-            出库后取消（Q01）或部分签收少货（Q12）。两者共用一张单据，
-            来源决定关联字段与库存流水类型（cancel_return_in / shortage_return_in）。
+            出库后取消（Q01）、部分签收少货（Q12）或整单拒收退回（O14/D-M3-04）。
+            三者共用一张单据，来源决定关联字段与库存流水类型
+            （cancel_return_in / shortage_return_in / delivery_rejected_in，不得混用）。
         cancel_no: { type: [string, 'null'], description: source=cancel_after_outbound 时必填 }
-        delivery_task_no: { type: [string, 'null'], description: source=delivery_shortage 时必填 }
+        delivery_task_no: { type: [string, 'null'], description: source=delivery_shortage 或 delivery_rejected 时必填 }
         order_no: { type: string }
         warehouse_id: { type: integer, format: int64 }
         status: { type: string, enum: [pending, accepted, cancelled] }
@@ -4388,6 +4397,8 @@ components:
                 description: 破损数量不进可售库存也不计金额
         accepted_by: { type: [integer, 'null'], format: int64 }
         accepted_at: { type: [string, 'null'], format: date-time }
+        order_status: { type: string, description: 验收响应附带订单当前状态（拒收验收为 closed） }
+        remark: { type: [string, 'null'], description: 验收备注 }
 
     CouponBatch:
       type: object

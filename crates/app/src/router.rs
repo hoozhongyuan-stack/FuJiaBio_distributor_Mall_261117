@@ -92,6 +92,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/delivery-tasks/{task_no}/assign", post(delivery::assign))
         .route("/delivery-tasks/{task_no}/grab", post(delivery::grab))
         .route("/delivery-tasks/{task_no}/start", post(delivery::start))
+        // 履约：异常重派 / 整单拒收（M3-08，幂等键必填）
+        .route("/delivery-tasks/{task_no}/reject", post(delivery::reject))
+        // 履约：退货验收（M3-08 拒收退回；M3-09 扩展其他来源，幂等键必填）
+        .route(
+            "/return-inbounds/{inbound_no}/accept",
+            post(fulfillment::accept_return),
+        )
         // 履约：签收试算与签收（M3-07，签收幂等键必填）
         .route(
             "/delivery-tasks/{task_no}/sign-preview",

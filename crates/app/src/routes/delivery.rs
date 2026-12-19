@@ -11,8 +11,8 @@ use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
 use b2b_workflows::{
     AdminTaskListRequest, AssignTaskRequest, CreateTransferRequest, RecoveryItemInput,
-    SignItemInput, SignPreviewRequest, SignRequest, TaskActionRequest, TaskListRequest,
-    TransferDecisionRequest, UnpublishTaskRequest,
+    RejectAction, RejectTaskRequest, SignItemInput, SignPreviewRequest, SignRequest,
+    TaskActionRequest, TaskListRequest, TransferDecisionRequest, UnpublishTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -99,6 +99,14 @@ pub struct SignItemBody {
 pub struct RecoveryItemBody {
     pub recovery_product_id: i64,
     pub qty: i64,
+}
+
+/// 拒收登记请求体（契约 `POST /delivery-tasks/{task_no}/reject`）。
+#[derive(Debug, Deserialize)]
+pub struct RejectBody {
+    pub reason: String,
+    /// `retry`（异常重派）或 `return`（整单拒收退回）。
+    pub action: String,
 }
 
 /// `POST /api/v1/delivery-tasks/{task_no}/publish`（D2）
@@ -278,6 +286,40 @@ pub async fn sign(
     let result = state
         .sign_workflow()
         .sign(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// `POST /api/v1/delivery-tasks/{task_no}/reject`（D10 / O14）
+pub async fn reject(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<RejectBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency_key(&headers, "拒收登记必须携带 Idempotency-Key")?;
+    let action = match body.action.as_str() {
+        "retry" => RejectAction::Retry,
+        "return" => RejectAction::Return,
+        _ => {
+            return Err(ApiError(AppError::Validation(vec![FieldError::new(
+                "action",
+                "action 只能是 retry 或 return",
+            )])));
+        }
+    };
+    let request = RejectTaskRequest {
+        task_no,
+        reason: body.reason,
+        action,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .delivery_reject_workflow()
+        .reject(Some(&view), &request)
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))

@@ -70,7 +70,7 @@ fn emitted_codes() -> Vec<&'static str> {
             allowed_actions: vec![],
         }
         .code(),
-        // M3 履约五个新错误码（契约 Error.code 必须同步收录）
+        // M3 履约新错误码（契约 Error.code 必须同步收录）
         AppError::CourierUnavailable { courier_id: 1 }.code(),
         AppError::TransferNotAllowed {
             current_status: "delivering".to_owned(),
@@ -88,6 +88,10 @@ fn emitted_codes() -> Vec<&'static str> {
         .code(),
         AppError::SignNoReceivedQty.code(),
         AppError::RecoveryNotAllowed { index: 0 }.code(),
+        AppError::ReturnQtyExceeds {
+            details: vec![FieldError::new("items[0].qty_received", "实收超过应退")],
+        }
+        .code(),
         AppError::note_version_void().code(),
         AppError::print_job_inflight().code(),
         AppError::NotImplemented("any::facade").code(),
