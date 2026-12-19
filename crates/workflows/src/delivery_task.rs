@@ -507,6 +507,17 @@ impl DeliveryTaskWorkflow {
                 return Ok(replayed);
             }
 
+            // 快速失败：任务已被他人抢走/已进入后续状态时，不再排队等订单与任务行锁，
+            // 直接返回 409（U107 99 个并发失败者不再串行阻塞在行锁上）；本人重复抢单
+            // 仍走下面的加锁路径返回 200 首次结果。真正抢单成功仍以行锁内条件更新为准。
+            if let Some(snapshot) = self.delivery.find_task(&mut *tx, &request.task_no).await? {
+                let own_repeat = snapshot.status == "pending_delivery"
+                    && snapshot.courier_id == Some(courier.courier_id);
+                if snapshot.status != "pending_grab" && !own_repeat {
+                    return Err(task_conflict(&snapshot.status));
+                }
+            }
+
             let order = self.lock_order_for_task(&mut *tx, &request.task_no).await?;
             let task = self
                 .delivery
