@@ -311,7 +311,6 @@ impl AfterSaleFacade {
         self.repo.occupied_for_order(tx, order_id).await
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// 标记售后单需要核对已开发票（M4-05 / U139）。
     pub async fn mark_invoice_check_required(
         &self,
@@ -323,6 +322,7 @@ impl AfterSaleFacade {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn transition(
         &self,
         tx: &mut dyn TransactionHandle,
