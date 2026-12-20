@@ -11,8 +11,9 @@
 use std::sync::Arc;
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, IdentityId, SkuId, TransactionHandle};
 use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 /// 处理中占用可退量的售后状态（D-M4-03）。
@@ -48,6 +49,7 @@ pub struct NewAfterSaleItem {
 pub struct AfterSaleItemRecord {
     pub after_sale_item_id: i64,
     pub order_item_id: i64,
+    pub sku_id: SkuId,
     pub product_name: String,
     pub spec_text: String,
     pub unit_name: String,
@@ -83,6 +85,7 @@ pub struct AfterSaleRecord {
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<DateTime<Utc>>,
     pub warehouse_id: Option<i64>,
+    pub received_by: Option<i64>,
     pub received_at: Option<DateTime<Utc>>,
     pub received_mismatch: bool,
     pub received_remark: String,
@@ -106,6 +109,32 @@ pub struct OccupiedAfterSale {
     pub order_item_id: i64,
     pub qty: i64,
     pub refund_cent: i64,
+}
+
+/// 收货登记的一行更新（落库值已含原出库成本单价与回库金额快照，M4-03）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfterSaleReceiveItemUpdate {
+    pub after_sale_item_id: i64,
+    pub order_item_id: i64,
+    pub received_qty: i64,
+    pub restock_qty: i64,
+    pub damage_qty: i64,
+    pub restock_unit_cost: Option<Decimal>,
+    pub restock_value: Decimal,
+}
+
+/// 收货登记更新（`awaiting_goods → refund_pending`，A6）。
+#[derive(Debug, Clone)]
+pub struct AfterSaleReceiveUpdate {
+    pub after_sale_id: i64,
+    pub warehouse_id: i64,
+    pub received_by: i64,
+    pub received_remark: String,
+    pub received_mismatch: bool,
+    pub items: Vec<AfterSaleReceiveItemUpdate>,
+    pub operator_user_id: i64,
+    pub now: DateTime<Utc>,
+    pub request_id: Option<String>,
 }
 
 /// 客户侧「我的售后」筛选（分页 + 可选状态）。
@@ -186,6 +215,14 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
         operator_user_id: i64,
         now: DateTime<Utc>,
         request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 收货登记：条件迁移 `awaiting_goods → refund_pending` 并回写逐行实收/回库/破损与成本快照，
+    /// 同时追加售后状态流水。返回 `false` 表示状态已被并发推进。
+    fn receive<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        update: &'a AfterSaleReceiveUpdate,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 校验并回填售后举证文件（`files.owner_type='after_sale_proof'`）。
@@ -293,6 +330,14 @@ impl AfterSaleFacade {
             .await
     }
 
+    pub async fn receive(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        update: &AfterSaleReceiveUpdate,
+    ) -> Result<bool, AppError> {
+        self.repo.receive(tx, update).await
+    }
+
     pub async fn bind_proof_files(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -343,6 +388,7 @@ pub fn after_sale_json(record: &AfterSaleRecord) -> Value {
         "reviewed_by": record.reviewed_by,
         "reviewed_at": record.reviewed_at,
         "warehouse_id": record.warehouse_id,
+        "received_by": record.received_by,
         "received_at": record.received_at,
         "received_mismatch": record.received_mismatch,
         "received_remark": record.received_remark,

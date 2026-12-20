@@ -15,18 +15,21 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone};
 use b2b_modules::{
-    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleRecord, AuditEntry,
-    AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
-    IdentityKind, NewAfterSale, NewAfterSaleItem, PlatformFacade, SessionView, TradeFacade,
-    after_sale_allowed_actions, after_sale_json,
+    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
+    AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
+    CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
+    IdentityKind, InventoryFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade, PlatformFacade,
+    SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 /// 幂等作用域（与契约一致）。
 pub const AFTER_SALE_CREATE_SCOPE: &str = "after_sale.create";
 pub const AFTER_SALE_WITHDRAW_SCOPE: &str = "after_sale.withdraw";
 pub const AFTER_SALE_REVIEW_SCOPE: &str = "after_sale.review";
+pub const AFTER_SALE_RECEIVE_SCOPE: &str = "after_sale.receive";
 /// 售后单号前缀（PRD §2.3 两位大写前缀）。
 pub const AFTER_SALE_PREFIX: &str = "AS";
 
@@ -92,7 +95,27 @@ pub struct ReviewAfterSaleRequest {
     pub request_id: Option<String>,
 }
 
-/// 提交/撤回/审核结果：`replayed` 区分首次与幂等重放。
+/// 收货登记的一行入参（销售单位；M4-03 U131/U133）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiveAfterSaleItem {
+    pub order_item_id: i64,
+    pub received_qty: i64,
+    pub restock_qty: i64,
+    pub damage_qty: i64,
+}
+
+/// 收货登记请求（`POST /after-sales/{after_sale_no}/receive`）。
+#[derive(Debug, Clone)]
+pub struct ReceiveAfterSaleRequest {
+    pub after_sale_no: String,
+    pub warehouse_id: i64,
+    pub remark: String,
+    pub items: Vec<ReceiveAfterSaleItem>,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 提交/撤回/审核/收货结果：`replayed` 区分首次与幂等重放。
 #[derive(Debug, Clone)]
 pub struct AfterSaleResult {
     pub replayed: bool,
@@ -111,6 +134,8 @@ pub struct AfterSaleWorkflow {
     identity: Arc<IdentityFacade>,
     delivery: Arc<DeliveryFacade>,
     after_sales: Arc<AfterSaleFacade>,
+    inventory: Arc<InventoryFacade>,
+    outbounds: Arc<OutboundFacade>,
 }
 
 impl AfterSaleWorkflow {
@@ -126,6 +151,8 @@ impl AfterSaleWorkflow {
         identity: Arc<IdentityFacade>,
         delivery: Arc<DeliveryFacade>,
         after_sales: Arc<AfterSaleFacade>,
+        inventory: Arc<InventoryFacade>,
+        outbounds: Arc<OutboundFacade>,
     ) -> Self {
         Self {
             uow,
@@ -137,6 +164,8 @@ impl AfterSaleWorkflow {
             identity,
             delivery,
             after_sales,
+            inventory,
+            outbounds,
         }
     }
 
@@ -937,6 +966,263 @@ impl AfterSaleWorkflow {
         finish(tx, result).await
     }
 
+    /// 仓库登记售后实收与可回库（M4-03 A6 / U131/U133/U146/U184）。
+    pub async fn receive(
+        &self,
+        session: Option<&SessionView>,
+        request: &ReceiveAfterSaleRequest,
+    ) -> Result<AfterSaleResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_receive(request)?;
+        ensure_receive_scope(session, request.warehouse_id)?;
+        let now = self.clock.now();
+        let mut sorted_items = request.items.clone();
+        sorted_items.sort_by_key(|item| item.order_item_id);
+        let request_hash = quote_version_hash(&json!({
+            "after_sale_no": request.after_sale_no,
+            "warehouse_id": request.warehouse_id,
+            "remark": request.remark,
+            "items": sorted_items.iter().map(|item| json!({
+                "order_item_id": item.order_item_id,
+                "received_qty": item.received_qty,
+                "restock_qty": item.restock_qty,
+                "damage_qty": item.damage_qty,
+            })).collect::<Vec<_>>(),
+        }));
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_RECEIVE_SCOPE,
+                    &request.idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(AfterSaleResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+
+            let found = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            // 锁序（R3/M4-03）：订单 → 售后单 → 库存行（sku 升序）→ 明细/流水。
+            let order = self
+                .trade
+                .lock_order_by_no(&mut *tx, &found.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if order.warehouse_id.get() != request.warehouse_id {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "warehouse_id",
+                    "收货仓库必须与原销售出库仓库一致",
+                )]));
+            }
+            let locked = self
+                .after_sales
+                .lock_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if locked.status != "awaiting_goods" {
+                return Err(AppError::StateConflict {
+                    current_status: locked.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&locked.status),
+                });
+            }
+
+            for (index, input) in request.items.iter().enumerate() {
+                if !locked
+                    .items
+                    .iter()
+                    .any(|item| item.order_item_id == input.order_item_id)
+                {
+                    return Err(AppError::Validation(vec![FieldError::at(
+                        index,
+                        format!("items[{index}].order_item_id"),
+                        "订单行不属于该售后单",
+                    )]));
+                }
+            }
+
+            let costs = self
+                .outbounds
+                .find_sale_unit_costs(&mut *tx, order.order_id)
+                .await?;
+            let cost_map: HashMap<i64, Decimal> = costs
+                .into_iter()
+                .map(|cost| (cost.sku_id.get(), cost.unit_cost))
+                .collect();
+
+            let mut update_items = Vec::with_capacity(locked.items.len());
+            let mut restock_lines = Vec::new();
+            let mut mismatch = false;
+            for item in &locked.items {
+                let input = request
+                    .items
+                    .iter()
+                    .find(|input| input.order_item_id == item.order_item_id);
+                let (received_qty, restock_qty, damage_qty) = match input {
+                    Some(input) => (input.received_qty, input.restock_qty, input.damage_qty),
+                    None => (0, 0, 0),
+                };
+                if received_qty > item.qty {
+                    return Err(AppError::ReturnQtyExceeds {
+                        details: vec![FieldError::new(
+                            format!("items[{}].received_qty", item.order_item_id),
+                            format!(
+                                "实收 {received_qty} 不能超过申请数量 {}（订单行 {}）",
+                                item.qty, item.order_item_id
+                            ),
+                        )],
+                    });
+                }
+                let sum = restock_qty
+                    .checked_add(damage_qty)
+                    .ok_or_else(|| AppError::Internal("售后收货数量溢出".to_owned()))?;
+                if sum > received_qty {
+                    return Err(AppError::ReturnQtyExceeds {
+                        details: vec![FieldError::new(
+                            format!("items[{}].qty_restock", item.order_item_id),
+                            format!(
+                                "可回库 {restock_qty} + 破损 {damage_qty} 不能超过实收 {received_qty}（订单行 {}）",
+                                item.order_item_id
+                            ),
+                        )],
+                    });
+                }
+                // D-M4-04：实收 < 申请量、可回库+破损 < 实收，或存在破损（U133）均转人工核对。
+                if received_qty < item.qty || sum < received_qty || damage_qty > 0 {
+                    mismatch = true;
+                }
+                let (restock_unit_cost, restock_value) = if restock_qty > 0 {
+                    let unit_cost = *cost_map.get(&item.sku_id.get()).ok_or_else(|| {
+                        AppError::Internal(format!(
+                            "缺少原销售出库成本：order={} sku={}",
+                            locked.order_no,
+                            item.sku_id.get()
+                        ))
+                    })?;
+                    let qty_base = restock_qty
+                        .checked_mul(item.factor_to_base)
+                        .ok_or_else(|| AppError::Internal("回库基础数量溢出".to_owned()))?;
+                    let value = unit_cost
+                        .checked_mul(Decimal::from(qty_base))
+                        .ok_or_else(|| AppError::Internal("回库金额溢出".to_owned()))?;
+                    if value <= Decimal::ZERO {
+                        return Err(AppError::Internal(format!(
+                            "售后回库金额必须大于 0：after_sale_item={}",
+                            item.after_sale_item_id
+                        )));
+                    }
+                    restock_lines.push(AfterSaleRestockLine {
+                        after_sale_item_id: item.after_sale_item_id,
+                        sku_id: item.sku_id,
+                        qty_base,
+                        unit_cost,
+                        amount: value,
+                    });
+                    (Some(unit_cost), value)
+                } else {
+                    (None, Decimal::ZERO)
+                };
+                update_items.push(AfterSaleReceiveItemUpdate {
+                    after_sale_item_id: item.after_sale_item_id,
+                    order_item_id: item.order_item_id,
+                    received_qty,
+                    restock_qty,
+                    damage_qty,
+                    restock_unit_cost,
+                    restock_value,
+                });
+            }
+            restock_lines.sort_by_key(|line| (line.sku_id.get(), line.after_sale_item_id));
+            if !restock_lines.is_empty() {
+                self.inventory
+                    .restock_after_sale(
+                        &mut *tx,
+                        order.warehouse_id,
+                        &restock_lines,
+                        session.session.user_id.get(),
+                    )
+                    .await?;
+            }
+
+            let update = AfterSaleReceiveUpdate {
+                after_sale_id: locked.after_sale_id,
+                warehouse_id: request.warehouse_id,
+                received_by: session.session.user_id.get(),
+                received_remark: request.remark.trim().to_owned(),
+                received_mismatch: mismatch,
+                items: update_items,
+                operator_user_id: session.session.user_id.get(),
+                now,
+                request_id: request.request_id.clone(),
+            };
+            let moved = self.after_sales.receive(&mut *tx, &update).await?;
+            if !moved {
+                let current = self
+                    .after_sales
+                    .find_by_no(&mut *tx, &request.after_sale_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                return Err(AppError::StateConflict {
+                    current_status: current.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&current.status),
+                });
+            }
+            let record = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let response = after_sale_json(&record);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "after_sale.received",
+                record.after_sale_id,
+                json!({
+                    "after_sale_no": record.after_sale_no,
+                    "warehouse_id": request.warehouse_id,
+                    "received_mismatch": mismatch,
+                    "restock_lines": restock_lines.len(),
+                }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_RECEIVE_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(AfterSaleResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     async fn resolve_customer(
         &self,
         tx: &mut dyn b2b_core::TransactionHandle,
@@ -1045,6 +1331,64 @@ fn ensure_staff_scope(
         }
     }
     Ok(())
+}
+
+fn ensure_receive_scope(session: &SessionView, warehouse_id: i64) -> Result<(), AppError> {
+    if session.session.identity_kind == IdentityKind::Customer
+        || !session.group.has_permission("after_sale.receive")
+    {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(ids) = session.group.data.visible_warehouses() {
+        if ids.is_empty() || !ids.contains(&warehouse_id) {
+            return Err(AppError::Forbidden);
+        }
+    }
+    Ok(())
+}
+
+fn validate_receive(request: &ReceiveAfterSaleRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.after_sale_no.trim().is_empty() {
+        errors.push(FieldError::new("after_sale_no", "售后单号不能为空"));
+    }
+    if request.warehouse_id <= 0 {
+        errors.push(FieldError::new("warehouse_id", "收货仓库不能为空"));
+    }
+    if request.remark.chars().count() > 500 {
+        errors.push(FieldError::new("remark", "收货备注不能超过 500 字"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new(
+            "Idempotency-Key",
+            "登记售后收货必须携带幂等键",
+        ));
+    }
+    if request.items.is_empty() {
+        errors.push(FieldError::new("items", "收货明细不能为空"));
+    }
+    let mut seen = BTreeSet::new();
+    for (index, item) in request.items.iter().enumerate() {
+        if item.received_qty < 0 || item.restock_qty < 0 || item.damage_qty < 0 {
+            errors.push(FieldError::at(
+                index,
+                format!("items[{index}]"),
+                "实收/可回库/破损数量不能为负数",
+            ));
+        }
+        if !seen.insert(item.order_item_id) {
+            errors.push(FieldError::at(
+                index,
+                format!("items[{index}].order_item_id"),
+                "同一订单行不得重复上报",
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
 }
 
 fn validate_status_filter(status: Option<&str>) -> Result<(), AppError> {

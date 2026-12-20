@@ -741,6 +741,8 @@ impl AppState {
             Arc::clone(&self.identity),
             Arc::clone(&self.delivery),
             Arc::clone(&self.after_sales),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.outbounds),
         )
     }
 

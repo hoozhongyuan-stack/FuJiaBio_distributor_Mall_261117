@@ -8,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
 use b2b_workflows::{
-    AfterSaleListRequest, CreateAfterSaleItem, CreateAfterSaleRequest, ReviewAfterSaleRequest,
-    WithdrawAfterSaleRequest,
+    AfterSaleListRequest, CreateAfterSaleItem, CreateAfterSaleRequest, ReceiveAfterSaleItem,
+    ReceiveAfterSaleRequest, ReviewAfterSaleRequest, WithdrawAfterSaleRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -52,6 +52,22 @@ pub struct AfterSaleListQuery {
 pub struct ReviewAfterSaleBody {
     pub decision: String,
     pub reject_reason: Option<String>,
+}
+
+/// 收货登记请求体（契约 `POST /after-sales/{after_sale_no}/receive`）。
+#[derive(Debug, Deserialize)]
+pub struct ReceiveAfterSaleBody {
+    pub warehouse_id: i64,
+    pub remark: Option<String>,
+    pub items: Option<Vec<ReceiveAfterSaleItemBody>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReceiveAfterSaleItemBody {
+    pub order_item_id: i64,
+    pub received_qty: i64,
+    pub restock_qty: i64,
+    pub damage_qty: i64,
 }
 
 /// `POST /api/v1/orders/{order_no}/after-sales`
@@ -207,6 +223,46 @@ pub async fn review(
     let result = state
         .after_sale_workflow()
         .review(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// `POST /api/v1/after-sales/{after_sale_no}/receive`
+pub async fn receive(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(after_sale_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ReceiveAfterSaleBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "登记售后收货必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = ReceiveAfterSaleRequest {
+        after_sale_no,
+        warehouse_id: body.warehouse_id,
+        remark: body.remark.unwrap_or_default(),
+        items: body
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| ReceiveAfterSaleItem {
+                order_item_id: item.order_item_id,
+                received_qty: item.received_qty,
+                restock_qty: item.restock_qty,
+                damage_qty: item.damage_qty,
+            })
+            .collect(),
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .after_sale_workflow()
+        .receive(Some(&view), &request)
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))

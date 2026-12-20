@@ -12,29 +12,29 @@ use serde_json::Value;
 
 use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AfterSaleAdminFilter,
-    AfterSaleCustomerFilter, AfterSaleRecord, AfterSaleRepository, AuditEntry, AuditRepository,
-    CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
-    CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
-    CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierFeeRecord, CourierIdentityBinding,
-    CourierRecord, CourierRepository, CreatedSaleOutbound, CustomerAddress,
-    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
-    CustomerRepository, CustomerStatus, DeliveryNoteRecord, DeliveryNoteRepository,
-    DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
-    DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile, FinanceTaskScope,
-    FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus,
-    ImportBatchView, ImportKind, ImportRepository, ImportRowView, IncomingTransferRecord,
-    InviteResolution, NewAfterSale, NewCancellation, NewCancellationInbound, NewDeliveryNote,
-    NewNotification, NewOutboxEvent, NewPayment, NewPendingRefund, NewRejectedInbound,
-    NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord, NotificationDraft,
-    NotificationRepository, NotificationResult, NotificationView, OccupiedAfterSale,
-    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
-    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
-    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
-    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
-    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
-    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
-    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
-    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    AfterSaleCustomerFilter, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRepository,
+    AfterSaleRestockLine, AuditEntry, AuditRepository, CancellationRecord, CancellationRepository,
+    CartRepository, CartSnapshot, CashCollectionFilter, CashCollectionList, CashCollectionRecord,
+    CashCollectionRepository, CatalogRepository, CategoryNode, ConsumedOutboundLine,
+    CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,
+    CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
+    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
+    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile,
+    FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository,
+    IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView,
+    IncomingTransferRecord, InviteResolution, NewAfterSale, NewCancellation,
+    NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
+    NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound,
+    NewSignRecord, NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
+    OccupiedAfterSale, OpeningBalanceInput, OpeningStockLine, OpeningStockRepository,
+    OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView,
+    OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange,
+    PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord,
+    PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord,
+    PaymentRepository, PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter,
+    PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput,
+    ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
     RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
     ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
@@ -438,6 +438,14 @@ impl AfterSaleRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("after_sales::transition")) })
     }
 
+    fn receive<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _update: &'a AfterSaleReceiveUpdate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::receive")) })
+    }
+
     fn bind_proof_files<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -676,6 +684,16 @@ impl ReservationRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("inventory::restock_return")) })
     }
+
+    fn restock_after_sale<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [AfterSaleRestockLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::restock_after_sale")) })
+    }
 }
 
 impl OutboundRepository for StubRepositories {
@@ -687,6 +705,18 @@ impl OutboundRepository for StubRepositories {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "fulfillment::create_sale_outbound",
+            ))
+        })
+    }
+
+    fn find_sale_unit_costs<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<SaleOutboundCost>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::find_sale_unit_costs",
             ))
         })
     }

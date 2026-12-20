@@ -5,13 +5,13 @@
 //! 审核 = 订单（`FOR UPDATE`）→ 售后单（`FOR UPDATE`）→ 占用聚合读 → 条件更新。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, FieldError, IdentityId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, FieldError, IdentityId, SkuId, TransactionHandle};
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 
 use b2b_modules::{
-    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleItemRecord, AfterSaleRecord,
-    AfterSaleRepository, NewAfterSale, OccupiedAfterSale,
+    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleItemRecord, AfterSaleReceiveUpdate,
+    AfterSaleRecord, AfterSaleRepository, NewAfterSale, OccupiedAfterSale,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -20,7 +20,7 @@ const AFTER_SALE_SELECT: &str = r#"
     SELECT a.id, a.after_sale_no, a.order_id, o.order_no, a.customer_id, c.company_name,
            a.kind, a.status, a.initiated_by, a.initiator_id, a.initiated_channel,
            a.is_complaint, a.description, a.reason, a.reject_reason, a.reviewed_by,
-           a.reviewed_at, a.warehouse_id, a.received_at, a.received_mismatch,
+           a.reviewed_at, a.warehouse_id, a.received_by, a.received_at, a.received_mismatch,
            a.received_remark, a.invoice_check_required, a.created_at, a.cancelled_at,
            a.closed_at, a.version, o.warehouse_id AS scope_warehouse_id,
            c.salesperson_id AS customer_salesperson_id, o.placed_at AS order_placed_at
@@ -336,6 +336,91 @@ impl AfterSaleRepository for PgAfterSales {
         })
     }
 
+    fn receive<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        update: &'a AfterSaleReceiveUpdate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 条件迁移（R6）：只有 awaiting_goods 可收货；并发收货后到者 0 行。
+            let rows = sqlx::query(
+                r#"
+                UPDATE after_sales
+                   SET status = 'refund_pending',
+                       warehouse_id = $2,
+                       received_by = $3,
+                       received_at = $4,
+                       received_remark = $5,
+                       received_mismatch = $6,
+                       version = version + 1
+                 WHERE id = $1 AND status = 'awaiting_goods'
+                "#,
+            )
+            .bind(update.after_sale_id)
+            .bind(update.warehouse_id)
+            .bind(update.received_by)
+            .bind(update.now)
+            .bind(&update.received_remark)
+            .bind(update.received_mismatch)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if rows == 0 {
+                return Ok(false);
+            }
+            for item in &update.items {
+                let changed = sqlx::query(
+                    r#"
+                    UPDATE after_sale_items
+                       SET received_qty = $2,
+                           restock_qty = $3,
+                           damage_qty = $4,
+                           restock_unit_cost = $5,
+                           restock_value = $6
+                     WHERE id = $1 AND after_sale_id = $7 AND order_item_id = $8
+                    "#,
+                )
+                .bind(item.after_sale_item_id)
+                .bind(item.received_qty)
+                .bind(item.restock_qty)
+                .bind(item.damage_qty)
+                .bind(item.restock_unit_cost)
+                .bind(item.restock_value)
+                .bind(update.after_sale_id)
+                .bind(item.order_item_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+                if changed != 1 {
+                    return Err(AppError::Internal(format!(
+                        "售后收货明细缺失：after_sale={} order_item={}",
+                        update.after_sale_id, item.order_item_id
+                    )));
+                }
+            }
+            let reason = if update.received_remark.trim().is_empty() {
+                None
+            } else {
+                Some(update.received_remark.trim())
+            };
+            append_status_log(
+                &mut *tx,
+                update.after_sale_id,
+                Some("awaiting_goods"),
+                "refund_pending",
+                "received",
+                Some(update.operator_user_id),
+                reason,
+                update.request_id.as_deref(),
+            )
+            .await?;
+            Ok(true)
+        })
+    }
+
     fn bind_proof_files<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -436,6 +521,7 @@ fn map_record(row: &sqlx::postgres::PgRow) -> Result<AfterSaleRecord, AppError> 
         reviewed_by: row.try_get("reviewed_by").map_err(map_sqlx_error)?,
         reviewed_at: row.try_get("reviewed_at").map_err(map_sqlx_error)?,
         warehouse_id: row.try_get("warehouse_id").map_err(map_sqlx_error)?,
+        received_by: row.try_get("received_by").map_err(map_sqlx_error)?,
         received_at: row.try_get("received_at").map_err(map_sqlx_error)?,
         received_mismatch: row.try_get("received_mismatch").map_err(map_sqlx_error)?,
         received_remark: row.try_get("received_remark").map_err(map_sqlx_error)?,
@@ -462,7 +548,7 @@ async fn load_items(
 ) -> Result<Vec<AfterSaleItemRecord>, AppError> {
     let rows = sqlx::query(
         r#"
-        SELECT asi.id, asi.order_item_id, oi.product_name, oi.spec_text, oi.unit_name,
+        SELECT asi.id, asi.order_item_id, oi.sku_id, oi.product_name, oi.spec_text, oi.unit_name,
                oi.factor_to_base, asi.qty, asi.refund_cent, asi.received_qty,
                asi.restock_qty, asi.damage_qty, asi.commission_reversal_cent,
                asi.restock_unit_cost::text AS restock_unit_cost,
@@ -482,6 +568,7 @@ async fn load_items(
             Ok(AfterSaleItemRecord {
                 after_sale_item_id: row.try_get("id").map_err(map_sqlx_error)?,
                 order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
                 product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
                 spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
                 unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,

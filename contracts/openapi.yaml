@@ -7512,6 +7512,7 @@ components:
         reviewed_by: { type: [integer, 'null'], format: int64 }
         reviewed_at: { type: [string, 'null'], format: date-time }
         warehouse_id: { type: [integer, 'null'], format: int64 }
+        received_by: { type: [integer, 'null'], format: int64 }
         received_at: { type: [string, 'null'], format: date-time }
         received_mismatch: { type: boolean }
         received_remark: { type: string }

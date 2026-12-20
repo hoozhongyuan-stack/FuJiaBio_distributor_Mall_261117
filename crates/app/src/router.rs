@@ -69,6 +69,10 @@ pub fn build_router(state: AppState) -> Router {
             "/after-sales/{after_sale_no}/review",
             post(after_sales::review),
         )
+        .route(
+            "/after-sales/{after_sale_no}/receive",
+            post(after_sales::receive),
+        )
         .route("/admin/after-sales", get(after_sales::list_admin))
         // 出库后取消（M3-09，幂等键必填）：创建、查询、撤销
         .route(
