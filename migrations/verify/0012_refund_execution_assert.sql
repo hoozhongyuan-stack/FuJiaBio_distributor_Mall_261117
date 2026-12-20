@@ -41,7 +41,7 @@ BEGIN
   RAISE NOTICE 'PASS %', p_label;
 END $$;
 
--- 最小种子（订单/退款单/凭证文件）
+-- 最小种子（用户/订单/退款单）
 INSERT INTO users (openid) VALUES ('o_0012_customer');
 INSERT INTO users (openid) VALUES ('o_0012_staff');
 INSERT INTO identities (user_id, kind, code)
@@ -66,54 +66,61 @@ FROM quotes q
 JOIN customers c ON c.id = q.customer_id
 JOIN users u ON u.openid = 'o_0012_customer'
 WHERE c.company_name = '0012断言公司';
-INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
-VALUES ('0012/voucher.bin', 'private', 'application/pdf', 128, repeat('a', 64));
 INSERT INTO refunds
-  (refund_no, order_id, amount_cent, channel, status, out_refund_no,
-   refund_person, payee)
-SELECT 'TK001201', o.id, 5200, 'offline', 'pending', 'B2BTK001201', '退款人', '收款方'
+  (refund_no, order_id, amount_cent, channel, status, out_refund_no)
+SELECT 'TK001201', o.id, 5200, 'wechat', 'pending', 'B2BTK001201'
 FROM orders o WHERE o.order_no = 'XS001201';
 
--- 1) 线下退款进入非 pending 前必须有凭证文件（0009 已约束退款人/收款方）
+-- 1) 失败原因不得为空白（NULL 允许，兼容 0009 既有断言与历史行）
 SELECT pg_temp.expect_sqlstate('23514', $sql$
-  UPDATE refunds SET status = 'processing' WHERE refund_no = 'TK001201'
-$sql$, '0012_offline_processing_requires_voucher');
-
-SELECT pg_temp.expect_sqlstate('00000', $sql$
-  UPDATE refunds
-     SET status = 'processing',
-         voucher_file_id = (SELECT id FROM files WHERE storage_key = '0012/voucher.bin')
-   WHERE refund_no = 'TK001201'
-$sql$, '0012_offline_processing_with_voucher_allowed');
-
-SELECT pg_temp.expect_sqlstate('23514', $sql$
-  UPDATE refunds SET status = 'succeeded', finished_at = now(), voucher_file_id = NULL
-   WHERE refund_no = 'TK001201'
-$sql$, '0012_offline_succeeded_requires_voucher');
-
--- 2) failed 必须带失败原因
-SELECT pg_temp.expect_sqlstate('23514', $sql$
-  UPDATE refunds SET status = 'failed', fail_reason = NULL
-   WHERE refund_no = 'TK001201'
-$sql$, '0012_failed_requires_reason');
-
-SELECT pg_temp.expect_sqlstate('23514', $sql$
-  UPDATE refunds SET status = 'failed', fail_reason = '   '
-   WHERE refund_no = 'TK001201'
+  UPDATE refunds SET status = 'failed', fail_reason = '   ' WHERE refund_no = 'TK001201'
 $sql$, '0012_failed_blank_reason_rejected');
 
 SELECT pg_temp.expect_sqlstate('00000', $sql$
-  UPDATE refunds SET status = 'failed', fail_reason = 'CLOSED'
-   WHERE refund_no = 'TK001201'
+  UPDATE refunds SET status = 'failed', fail_reason = NULL WHERE refund_no = 'TK001201'
+$sql$, '0012_failed_null_reason_allowed');
+
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  UPDATE refunds SET status = 'failed', fail_reason = 'CLOSED' WHERE refund_no = 'TK001201'
 $sql$, '0012_failed_with_reason_allowed');
 
--- 3) 约束存在
+-- 2) 退款通知处理形状：received 必须未处理，其余结论必须有 processed_at
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO refund_notifications (notification_key, out_refund_no, payload_sha256)
+  VALUES ('RN0012-1', 'B2BTK001201', repeat('a', 64))
+$sql$, '0012_notification_received_default_allowed');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO refund_notifications
+    (notification_key, out_refund_no, payload_sha256, result, processed_at)
+  VALUES ('RN0012-2', 'B2BTK001201', repeat('b', 64), 'applied', NULL)
+$sql$, '0012_notification_applied_requires_processed_at');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE refund_notifications SET result = 'applied' WHERE notification_key = 'RN0012-1'
+$sql$, '0012_notification_received_cannot_clear_processed_at');
+
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  UPDATE refund_notifications SET result = 'applied', processed_at = now()
+   WHERE notification_key = 'RN0012-1'
+$sql$, '0012_notification_processed_after_finish_allowed');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE refund_notifications SET result = 'received', processed_at = now()
+   WHERE notification_key = 'RN0012-1'
+$sql$, '0012_notification_received_with_processed_at_rejected');
+
+-- 3) 索引与约束存在
 SELECT pg_temp.expect_true(
   EXISTS (SELECT 1 FROM pg_constraint
-           WHERE conrelid = 'refunds'::regclass AND conname = 'ck_refunds_offline_voucher')
+           WHERE conrelid = 'refunds'::regclass
+             AND conname = 'ck_refunds_fail_reason_not_blank')
   AND EXISTS (SELECT 1 FROM pg_constraint
-               WHERE conrelid = 'refunds'::regclass AND conname = 'ck_refunds_failed_reason'),
-  '0012_constraints_exist'
+               WHERE conrelid = 'refund_notifications'::regclass
+                 AND conname = 'ck_refund_notifications_processed_shape')
+  AND EXISTS (SELECT 1 FROM pg_indexes
+               WHERE schemaname = 'public' AND indexname = 'ix_refunds_order_created'),
+  '0012_constraints_and_index_exist'
 );
 
 ROLLBACK;

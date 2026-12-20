@@ -33,35 +33,39 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
      WHERE conrelid = 'refunds'::regclass
-       AND conname = 'ck_refunds_offline_voucher'
+       AND conname = 'ck_refunds_fail_reason_not_blank'
   ) THEN
-    RAISE EXCEPTION '0012 升级断言失败：缺少线下退款凭证约束';
+    RAISE EXCEPTION '0012 升级断言失败：缺少退款失败原因非空约束';
   END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-     WHERE conrelid = 'refunds'::regclass
-       AND conname = 'ck_refunds_failed_reason'
+     WHERE conrelid = 'refund_notifications'::regclass
+       AND conname = 'ck_refund_notifications_processed_shape'
   ) THEN
-    RAISE EXCEPTION '0012 升级断言失败：缺少退款失败原因约束';
+    RAISE EXCEPTION '0012 升级断言失败：缺少退款通知处理形状约束';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+     WHERE schemaname = 'public' AND indexname = 'ix_refunds_order_created'
+  ) THEN
+    RAISE EXCEPTION '0012 升级断言失败：缺少退款按订单查询索引';
   END IF;
 
   -- 兼容核对：历史数据不得违反新约束（否则需要先人工处理）
   SELECT count(*) INTO v_count
     FROM refunds
-   WHERE channel = 'offline'
-     AND status <> 'pending'
-     AND voucher_file_id IS NULL;
+   WHERE fail_reason IS NOT NULL AND btrim(fail_reason) = '';
   IF v_count > 0 THEN
-    RAISE EXCEPTION '0012 升级兼容失败：% 行线下退款已进入非 pending 但缺凭证', v_count;
+    RAISE EXCEPTION '0012 升级兼容失败：% 行退款失败原因为空白', v_count;
   END IF;
 
   SELECT count(*) INTO v_count
-    FROM refunds
-   WHERE status = 'failed'
-     AND btrim(COALESCE(fail_reason, '')) = '';
+    FROM refund_notifications
+   WHERE (result = 'received') <> (processed_at IS NULL);
   IF v_count > 0 THEN
-    RAISE EXCEPTION '0012 升级兼容失败：% 行失败退款缺失败原因', v_count;
+    RAISE EXCEPTION '0012 升级兼容失败：% 行退款通知处理形状不一致', v_count;
   END IF;
 END $$;
 

@@ -11,18 +11,17 @@
 --
 -- 为什么新增：
 --   M4-04 退款执行复用 0001/0009 的 `refunds` / `refund_notifications` / `order_coupons`
---   列与唯一索引；本迁移补两条库层护栏：
---   1) ck_refunds_offline_voucher：线下退款进入非 pending 状态前必须登记凭证文件
---      （U134：退款人/收款方/凭证必填；0009 已约束 refund_person/payee）；
---   2) ck_refunds_failed_reason：退款单置 failed 必须带失败原因（U141 旧单保留原因）。
+--   列与唯一索引；本迁移补两条库层护栏与一个查询索引（不改变既有合法行形状）：
+--   1) ck_refunds_fail_reason_not_blank：失败原因若填写不得为空白（拒绝 "   " 这类占位）；
+--   2) ck_refund_notifications_processed_shape：通知 result='received' 与 processed_at
+--      必须成对——未处理时 result=received 且 processed_at 为空，处理完成后必须写 processed_at；
+--   3) ix_refunds_order_created：按订单查退款记录（时间倒序）的支撑索引。
 --
 -- 明确不含：
 --   - 不改 0001–0011 任何迁移本体；
+--   - 不收紧 0009 既有断言所覆盖的合法形状（failed 允许 null 原因、offline processing
+--     允许未填 voucher 的兼容历史行；线下凭证/失败原因由 M4-04 用例与门面强校验）；
 --   - 不新增退款状态值；不改变 M3-09 `refunds(pending, after_sale_id NULL)` 待办行语义。
---
--- 兼容：0011 及之前无退款执行写入口；历史/演示库若存在 channel='offline' 且已进入
---   processing/succeeded/unknown 但缺凭证，或 failed 但 fail_reason 为空，须先人工回填，
---   否则本迁移会整体回滚。
 --
 -- 锁序（AGENTS.md R3，M4-04 登记）：
 --   发起 = 订单（orders FOR UPDATE）→ 售后单（after_sales FOR UPDATE）→ 取号 → refunds INSERT；
@@ -37,16 +36,23 @@ BEGIN;
 SET client_min_messages = warning;
 
 ALTER TABLE refunds
-  ADD CONSTRAINT ck_refunds_offline_voucher CHECK (
-    channel <> 'offline' OR status = 'pending' OR voucher_file_id IS NOT NULL
-  ),
-  ADD CONSTRAINT ck_refunds_failed_reason CHECK (
-    status <> 'failed' OR btrim(COALESCE(fail_reason, '')) <> ''
+  ADD CONSTRAINT ck_refunds_fail_reason_not_blank CHECK (
+    fail_reason IS NULL OR btrim(fail_reason) <> ''
   );
 
-COMMENT ON CONSTRAINT ck_refunds_offline_voucher ON refunds IS
-  '线下退款进入非 pending 状态前必须登记凭证文件（U134；M4-04）';
-COMMENT ON CONSTRAINT ck_refunds_failed_reason ON refunds IS
-  '退款单 failed 必须记录失败原因，旧单保留供重试链核对（U141；M4-04）';
+ALTER TABLE refund_notifications
+  ADD CONSTRAINT ck_refund_notifications_processed_shape CHECK (
+    (result = 'received') = (processed_at IS NULL)
+  );
+
+CREATE INDEX IF NOT EXISTS ix_refunds_order_created
+  ON refunds (order_id, created_at DESC, id DESC);
+
+COMMENT ON CONSTRAINT ck_refunds_fail_reason_not_blank ON refunds IS
+  '退款失败原因若填写不得为空白（M4-04；失败单保留原因供重试链核对）';
+COMMENT ON CONSTRAINT ck_refund_notifications_processed_shape ON refund_notifications IS
+  '退款通知处理形状：received 必须未处理（processed_at IS NULL），其余结论必须有 processed_at（M4-04）';
+COMMENT ON INDEX ix_refunds_order_created IS
+  '按订单查退款记录（时间倒序）的支撑索引（M4-04）';
 
 COMMIT;

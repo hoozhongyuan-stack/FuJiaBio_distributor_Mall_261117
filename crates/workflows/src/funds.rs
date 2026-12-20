@@ -481,14 +481,6 @@ async fn settle_refund_success_in_tx(
     now: DateTime<Utc>,
     request_id: Option<&str>,
 ) -> Result<(RefundRecord, i64), AppError> {
-    if refund.status == "succeeded" {
-        let fresh = deps
-            .refunds
-            .find_by_no(tx.handle(), &refund.refund_no)
-            .await?
-            .ok_or(AppError::NotFound)?;
-        return Ok((fresh, 0));
-    }
     if !matches!(refund.status.as_str(), "pending" | "processing" | "unknown") {
         return Err(AppError::StateConflict {
             current_status: refund.status.clone(),
