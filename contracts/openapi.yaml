@@ -5082,7 +5082,9 @@ paths:
                       properties:
                         id: { type: integer, format: int64 }
                         entry_date: { type: string, format: date }
-                        kind: { type: string, enum: [opening, receipt, return, payment, supplier_refund, adjustment] }
+                        kind:
+                          type: string
+                          enum: [opening, receipt, return, payment, supplier_refund, adjustment]
                         amount_cent: { type: integer, format: int64 }
                         source_type: { type: string }
                         source_id: { type: [integer, 'null'], format: int64 }
