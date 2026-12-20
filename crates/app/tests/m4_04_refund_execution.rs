@@ -12,15 +12,15 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use b2b_adapters::payment::{LocalGateway, LocalGatewayConfig};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::auth::{hash_password, session_token_hash};
 use b2b_core::ports::{BoxFuture, PaymentGateway};
 use b2b_core::{
-    AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
-    ChannelQueryResult, ChannelRefundNotification, ChannelRefundResult, ChannelRefundState,
-    PrepayParams, PrepayRequest, RefundRequest, ShopTimeZone,
+    AppError, ChannelNotification, ChannelNotificationHeaders, ChannelQueryResult,
+    ChannelRefundNotification, ChannelRefundResult, ChannelRefundState, PrepayParams,
+    PrepayRequest, RefundRequest, ShopTimeZone,
 };
 use chrono::Utc;
 use http_body_util::BodyExt;
@@ -52,7 +52,6 @@ struct Fixture {
 }
 
 struct SeededOrder {
-    order_no: String,
     order_id: i64,
     order_item_id: i64,
 }
@@ -204,7 +203,6 @@ impl Fixture {
 
         (
             SeededOrder {
-                order_no,
                 order_id,
                 order_item_id,
             },

@@ -899,8 +899,8 @@ impl OrderRepository for PgOrders {
             append_log(
                 tx,
                 order_id,
-                Some(&order_status),
-                &order_status,
+                Some(order_status.as_str()),
+                order_status.as_str(),
                 "refunded",
                 operator_user_id.map(UserId::get),
                 None,
