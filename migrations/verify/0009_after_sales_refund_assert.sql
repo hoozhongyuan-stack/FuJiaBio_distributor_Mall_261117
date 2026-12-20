@@ -239,7 +239,7 @@ $sql$, 'T2e_restock_shape_zero_qty_no_value');
 
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   UPDATE after_sale_items
-     SET restock_qty = 2, restock_unit_cost = 3.25, restock_value = 39,
+     SET received_qty = 2, restock_qty = 2, restock_unit_cost = 3.25, restock_value = 39,
          commission_reversal_cent = 400
    WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = 'AS000901')
 $sql$, 'T2f_restock_snapshot_allowed');

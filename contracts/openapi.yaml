@@ -3978,7 +3978,9 @@ paths:
               type: object
               required: [kind, items, reason]
               properties:
-                kind: { type: string, enum: [refund_only, return_refund] }
+                kind:
+                  type: string
+                  enum: [refund_only, return_refund]
                 reason: { type: string }
                 description: { type: string, default: '' }
                 is_complaint: { type: boolean, default: false }
@@ -6956,7 +6958,9 @@ components:
         after_sale_no: { type: string }
         order_no: { type: string }
         customer_id: { type: integer, format: int64 }
-        kind: { type: string, enum: [refund_only, return_refund] }
+        kind:
+          type: string
+          enum: [refund_only, return_refund]
         status:
           type: string
           enum: [pending_review, approved, rejected, awaiting_goods, refund_pending,
@@ -7198,7 +7202,9 @@ components:
       properties:
         payment_no: { type: string }
         supplier_id: { type: integer, format: int64 }
-        kind: { type: string, enum: [payment, supplier_refund] }
+        kind:
+          type: string
+          enum: [payment, supplier_refund]
         amount_cent: { type: integer, format: int64 }
         business_date: { type: string, format: date }
         method: { type: string, enum: [bank, cash, offset] }
@@ -7291,7 +7297,9 @@ components:
       properties:
         outbound_no: { type: string }
         warehouse_id: { type: integer, format: int64 }
-        kind: { type: string, enum: [sale, purchase_return, transfer, loss, other] }
+        kind:
+          type: string
+          enum: [sale, purchase_return, transfer, loss, other]
         status: { type: string, enum: [draft, confirmed] }
         total_cost: { type: string }
         confirmed_at: { type: [string, 'null'], format: date-time }
