@@ -37,10 +37,10 @@ use b2b_modules::{
     ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
     RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
-    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
-    SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView, StockMovementView,
-    SubmitOrderInput, TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput,
-    VisitRecord,
+    ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
+    SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
+    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
+    UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
