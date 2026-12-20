@@ -645,7 +645,7 @@ impl AfterSaleWorkflow {
                     "cancelled",
                     "withdrawn",
                     None,
-                    session.session.user_id.get(),
+                    Some(session.session.user_id.get()),
                     now,
                     request.request_id.as_deref(),
                 )
@@ -790,7 +790,7 @@ impl AfterSaleWorkflow {
                         "rejected",
                         "rejected",
                         Some(reason),
-                        session.session.user_id.get(),
+                        Some(session.session.user_id.get()),
                         now,
                         request.request_id.as_deref(),
                     )
@@ -919,7 +919,7 @@ impl AfterSaleWorkflow {
                     to_status,
                     event,
                     None,
-                    session.session.user_id.get(),
+                    Some(session.session.user_id.get()),
                     now,
                     request.request_id.as_deref(),
                 )

@@ -22,7 +22,7 @@ use b2b_core::{
 use b2b_modules::{
     AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
     OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryView, OrderTimelineEntry,
-    SubmitOrderInput, customer_status_of,
+    RefundLineSettlement, SubmitOrderInput, customer_status_of,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -826,6 +826,87 @@ impl OrderRepository for PgOrders {
                 )
                 .await?;
             }
+            Ok(affected)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_refund_success<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        refund_cent: i64,
+        lines: &'a [RefundLineSettlement],
+        operator_user_id: Option<UserId>,
+        _now: DateTime<Utc>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let order_status: String =
+                sqlx::query_scalar("SELECT status FROM orders WHERE id = $1 FOR UPDATE")
+                    .bind(order_id.get())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET refunded_cent = refunded_cent + $2,
+                       version = version + 1
+                 WHERE id = $1
+                   AND (CASE WHEN payment_method = 'cod' THEN collected_cent ELSE paid_cent END)
+                       - refunded_cent >= $2
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(refund_cent)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected != 1 {
+                return Ok(0);
+            }
+            for line in lines {
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE order_items
+                       SET returned_qty = returned_qty + $2,
+                           refunded_cent = refunded_cent + $3
+                     WHERE id = $1
+                       AND order_id = $4
+                       AND returned_qty + $2 <= qty
+                       AND refunded_cent + $3 <= net_amount_cent
+                    "#,
+                )
+                .bind(line.order_item_id)
+                .bind(line.returned_qty)
+                .bind(line.refund_cent)
+                .bind(order_id.get())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
+                if updated != 1 {
+                    return Err(AppError::Internal(format!(
+                        "退款订单行更新失败（超可退量/可退额或行不存在）：order_item={}",
+                        line.order_item_id
+                    )));
+                }
+            }
+            append_log(
+                tx,
+                order_id,
+                Some(&order_status),
+                &order_status,
+                "refunded",
+                operator_user_id.map(UserId::get),
+                None,
+                request_id,
+            )
+            .await?;
             Ok(affected)
         })
     }

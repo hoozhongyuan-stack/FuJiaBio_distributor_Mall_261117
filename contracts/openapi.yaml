@@ -4211,6 +4211,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Refund' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -4249,6 +4250,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Refund' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /refunds/{refund_no}/query:
@@ -4268,6 +4270,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Refund' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -4288,6 +4291,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Refund' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/refunds:

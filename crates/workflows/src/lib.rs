@@ -37,6 +37,7 @@ pub mod price_quote;
 pub mod print;
 pub mod quote;
 pub mod receipt;
+pub mod refund;
 pub mod return_accept;
 pub mod session_check;
 pub mod sign;
@@ -126,6 +127,10 @@ pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use receipt::{
     ListPaperReceiptsRequest, RECEIVE_RECEIPT_SCOPE, ReceiptWorkflow, ReceiveReceiptRequest,
     page_json, summary_json,
+};
+pub use refund::{
+    CreateRefundRequest, REFUND_CONFIRM_SCOPE, REFUND_CREATE_SCOPE, REFUND_QUERY_SCOPE,
+    REFUND_RETRY_SCOPE, RefundListRequest, RefundNotifyWorkflow, RefundResult, RefundWorkflow,
 };
 pub use return_accept::{
     ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, CANCEL_MOVEMENT_KIND,

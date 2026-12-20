@@ -261,6 +261,29 @@ impl PaymentRepository for PgPayments {
             Ok(exists)
         })
     }
+
+    fn find_succeeded_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!(
+                "SELECT {PAYMENT_COLUMNS}
+                   FROM payments p
+                   JOIN orders o ON o.id = p.order_id
+                  WHERE p.order_id = $1 AND p.status = 'succeeded'
+                  ORDER BY p.id DESC
+                  LIMIT 1"
+            ))
+            .bind(order_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_payment).transpose()
+        })
+    }
 }
 
 fn map_payment(row: &sqlx::postgres::PgRow) -> Result<PaymentRecord, AppError> {

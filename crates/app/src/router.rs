@@ -20,7 +20,7 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
     delivery, documents, finance, fulfillment, health, marketing, orders, payments, platform,
-    quotes, sales,
+    quotes, refunds, sales,
 };
 use crate::state::AppState;
 
@@ -74,6 +74,13 @@ pub fn build_router(state: AppState) -> Router {
             post(after_sales::receive),
         )
         .route("/admin/after-sales", get(after_sales::list_admin))
+        // 退款执行（M4-04，幂等键必填）：发起/登记、详情、线下确认、查单、失败重试、后台列表
+        .route("/after-sales/{after_sale_no}/refund", post(refunds::create))
+        .route("/refunds/{refund_no}", get(refunds::detail))
+        .route("/refunds/{refund_no}/confirm", post(refunds::confirm))
+        .route("/refunds/{refund_no}/query", post(refunds::query))
+        .route("/refunds/{refund_no}/retry", post(refunds::retry))
+        .route("/admin/refunds", get(refunds::admin_list))
         // 出库后取消（M3-09，幂等键必填）：创建、查询、撤销
         .route(
             "/orders/{order_no}/cancellations",
@@ -213,6 +220,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/callbacks/wechatpay/order",
             post(callbacks::wechatpay_order),
+        )
+        .route(
+            "/callbacks/wechatpay/refund",
+            post(callbacks::wechatpay_refund),
         )
         // 后台订单列表与 COD 超期提醒（M2-07/M2-10）
         .route("/admin/orders", get(admin_m2::list_orders))

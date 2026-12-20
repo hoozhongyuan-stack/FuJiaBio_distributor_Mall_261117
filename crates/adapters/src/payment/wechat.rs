@@ -24,7 +24,8 @@ use std::time::Duration;
 use b2b_core::ports::{BoxFuture, PaymentGateway};
 use b2b_core::{
     AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
-    ChannelQueryResult, Clock, PrepayParams, PrepayRequest,
+    ChannelQueryResult, ChannelRefundNotification, ChannelRefundResult, ChannelRefundState, Clock,
+    PrepayParams, PrepayRequest, RefundRequest,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -532,6 +533,180 @@ impl PaymentGateway for WechatGateway {
         })
     }
 
+    fn refund<'a>(
+        &'a self,
+        request: &'a RefundRequest,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async move {
+            if request.amount_cent <= 0 || request.total_cent < request.amount_cent {
+                return Err(AppError::Internal("微信退款金额非法".to_owned()));
+            }
+            let notify_url = request
+                .notify_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    AppError::Internal(
+                        "微信退款缺少 notify_url（PAYMENT_REFUND_NOTIFY_URL）".to_owned(),
+                    )
+                })?;
+            let mut body = json!({
+                "out_refund_no": request.out_refund_no,
+                "reason": truncate_chars(&request.reason, 80),
+                "notify_url": notify_url,
+                "amount": {
+                    "refund": request.amount_cent,
+                    "total": request.total_cent,
+                    "currency": "CNY",
+                },
+            });
+            if let Some(transaction_id) = request.transaction_id.as_deref() {
+                body["transaction_id"] = json!(transaction_id);
+            } else if let Some(out_trade_no) = request.out_trade_no.as_deref() {
+                body["out_trade_no"] = json!(out_trade_no);
+            } else {
+                return Err(AppError::Internal(
+                    "微信退款缺少原支付单号与渠道交易号".to_owned(),
+                ));
+            }
+            let response = self
+                .call(
+                    "POST",
+                    "/v3/refund/domestic/refunds",
+                    Some(body.to_string()),
+                )
+                .await?;
+            match response.status {
+                200 => Ok(map_refund_state(&response.body)),
+                400..=499 => Err(AppError::PaymentChannelRejected {
+                    channel: "wechat".to_owned(),
+                }),
+                status => Err(AppError::Internal(format!(
+                    "微信退款返回 {status}（code={}）",
+                    wechat_code(&response.body)
+                ))),
+            }
+        })
+    }
+
+    fn query_refund<'a>(
+        &'a self,
+        out_refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async move {
+            let path = format!(
+                "/v3/refund/domestic/refunds/{}",
+                percent_encode(out_refund_no)
+            );
+            let response = self.call("GET", &path, None).await?;
+            match response.status {
+                200 => Ok(map_refund_state(&response.body)),
+                404 => Ok(ChannelRefundResult {
+                    state: ChannelRefundState::Unknown,
+                    channel_refund_id: None,
+                    fail_reason: None,
+                }),
+                status => Err(AppError::Internal(format!(
+                    "微信退款查询返回 {status}（code={}）",
+                    wechat_code(&response.body)
+                ))),
+            }
+        })
+    }
+
+    fn verify_refund_notification<'a>(
+        &'a self,
+        headers: &'a ChannelNotificationHeaders,
+        raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelRefundNotification, AppError>> {
+        Box::pin(async move {
+            let (Some(serial), Some(signature), Some(timestamp), Some(nonce)) = (
+                headers.serial.as_deref(),
+                headers.signature.as_deref(),
+                headers.timestamp.as_deref(),
+                headers.nonce.as_deref(),
+            ) else {
+                return Err(AppError::AuthRequired);
+            };
+            if serial.is_empty() || signature.is_empty() || timestamp.is_empty() || nonce.is_empty()
+            {
+                return Err(AppError::AuthRequired);
+            }
+            if serial != self.config.platform_public_key_id {
+                return Err(AppError::AuthRequired);
+            }
+            let Ok(sent_at) = timestamp.parse::<i64>() else {
+                return Err(AppError::AuthRequired);
+            };
+            let skew = self.clock.now().timestamp().saturating_sub(sent_at).abs();
+            if skew > self.config.callback_time_window_secs {
+                return Err(AppError::AuthRequired);
+            }
+            let body = std::str::from_utf8(raw_body).map_err(|_| AppError::AuthRequired)?;
+            let message = format!("{timestamp}\n{nonce}\n{body}\n");
+            let raw_signature = BASE64
+                .decode(signature)
+                .map_err(|_| AppError::AuthRequired)?;
+            let signature = Signature::try_from(raw_signature.as_slice())
+                .map_err(|_| AppError::AuthRequired)?;
+            let key = VerifyingKey::<Sha256>::new(self.platform_public_key.clone());
+            key.verify(message.as_bytes(), &signature)
+                .map_err(|_| AppError::AuthRequired)?;
+            let envelope: Value = serde_json::from_str(body)
+                .map_err(|err| AppError::Internal(format!("微信退款回调不是合法 JSON：{err}")))?;
+            let notification_key = envelope["id"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| AppError::Internal("微信退款回调缺少 id".to_owned()))?;
+            let resource = &envelope["resource"];
+            if resource["algorithm"].as_str() != Some("AEAD_AES_256_GCM") {
+                return Err(AppError::Internal(format!(
+                    "微信退款回调加密算法不支持：{}",
+                    resource["algorithm"].as_str().unwrap_or("-")
+                )));
+            }
+            let ciphertext = BASE64
+                .decode(resource["ciphertext"].as_str().unwrap_or_default())
+                .map_err(|_| {
+                    AppError::Internal("微信退款回调 ciphertext 不是合法 base64".to_owned())
+                })?;
+            let resource_nonce = resource["nonce"].as_str().unwrap_or_default();
+            let associated_data = resource["associated_data"].as_str().unwrap_or_default();
+            let plain = self.decrypt(
+                &ciphertext,
+                resource_nonce.as_bytes(),
+                associated_data.as_bytes(),
+            )?;
+            let transaction: Value = serde_json::from_slice(&plain).map_err(|err| {
+                AppError::Internal(format!("微信退款回调明文不是合法 JSON：{err}"))
+            })?;
+            let out_refund_no = transaction["out_refund_no"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| AppError::Internal("微信退款回调缺少 out_refund_no".to_owned()))?;
+            let refund_status = transaction["refund_status"].as_str().unwrap_or_default();
+            Ok(ChannelRefundNotification {
+                notification_key: notification_key.to_owned(),
+                out_refund_no: out_refund_no.to_owned(),
+                channel_refund_id: transaction["refund_id"].as_str().map(str::to_owned),
+                amount_cent: transaction["amount"]["refund"]
+                    .as_i64()
+                    .or_else(|| transaction["amount_cent"].as_i64()),
+                mchid: transaction["mchid"].as_str().unwrap_or_default().to_owned(),
+                appid: transaction["appid"].as_str().unwrap_or_default().to_owned(),
+                success: refund_status == "SUCCESS",
+                failed: matches!(refund_status, "CLOSED" | "ABNORMAL"),
+                finished_at: parse_rfc3339(transaction["success_time"].as_str()),
+                fail_reason: if matches!(refund_status, "CLOSED" | "ABNORMAL") {
+                    Some(refund_status.to_owned())
+                } else {
+                    None
+                },
+            })
+        })
+    }
+
     fn verify_and_decrypt<'a>(
         &'a self,
         headers: &'a ChannelNotificationHeaders,
@@ -618,6 +793,26 @@ fn load_public_key(path: &std::path::Path) -> Result<RsaPublicKey, AppError> {
                 path.display()
             ))
         })
+}
+
+fn map_refund_state(body: &str) -> ChannelRefundResult {
+    let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let state = match value["status"].as_str().unwrap_or_default() {
+        "SUCCESS" => ChannelRefundState::Success,
+        "PROCESSING" => ChannelRefundState::Processing,
+        "CLOSED" | "ABNORMAL" => ChannelRefundState::Failed,
+        _ => ChannelRefundState::Unknown,
+    };
+    let fail_reason = if state == ChannelRefundState::Failed {
+        value["status"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    ChannelRefundResult {
+        state,
+        channel_refund_id: value["refund_id"].as_str().map(str::to_owned),
+        fail_reason,
+    }
 }
 
 /// 渠道错误码（只用于日志，不进响应体）。
