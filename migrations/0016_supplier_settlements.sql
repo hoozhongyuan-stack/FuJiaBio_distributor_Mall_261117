@@ -55,6 +55,8 @@ CREATE TABLE supplier_settlements (
   CONSTRAINT ux_ss_period UNIQUE (supplier_id, period_start, period_end)
 );
 CREATE INDEX ix_ss_supplier ON supplier_settlements (supplier_id, period_end DESC);
+-- 封账判定（按供应商 + 已确认 + 期间覆盖业务日）与作废前的期间付款计数走本索引
+CREATE INDEX ix_ss_frozen ON supplier_settlements (supplier_id, status, period_start, period_end);
 
 COMMENT ON TABLE supplier_settlements IS
   '供应商期间对账单（M4-07）：draft → confirmed；已确认不可改数，差异走冲正（U162）';

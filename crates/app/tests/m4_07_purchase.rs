@@ -468,6 +468,29 @@ async fn movement_count(fx: &Fixture, kind: &str) -> i64 {
     .expect("读流水条数")
 }
 
+/// 店铺时区（+08:00）下的业务日（可偏移天数），与 `ShopTimeZone::default_cn()` 对齐。
+///
+/// 用例里的「今天」必须按**店铺时区**取：应用侧业务日来自 `ShopTimeZone`，与数据库会话时区
+/// 可能差一天，直接用 `CURRENT_DATE` 会让封账 / 期间断言错位。
+async fn shop_date(pool: &PgPool, offset_days: i64) -> String {
+    sqlx::query_scalar(&format!(
+        "SELECT to_char(((now() AT TIME ZONE 'Asia/Shanghai')::date + ({offset_days})), 'YYYY-MM-DD')"
+    ))
+    .fetch_one(pool)
+    .await
+    .expect("读业务日")
+}
+
+/// 店铺时区下当月 1 日。
+async fn shop_month_start(pool: &PgPool) -> String {
+    sqlx::query_scalar(
+        "SELECT to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Shanghai')::date), 'YYYY-MM-DD')",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("读月初")
+}
+
 // ---------------------------------------------------------------------------
 // U163 / U185：建采购单、提交、校验与幂等
 // ---------------------------------------------------------------------------
@@ -1294,8 +1317,14 @@ async fn u161_u162_supplier_settlement_and_overlap() {
         return;
     };
 
+    // 期间一律取「过去」：生成时期间结束日不得晚于当前业务日（评审 P1-2）。
+    let period_a_start = shop_date(&fx.pool, -60).await;
+    let period_a_end = shop_date(&fx.pool, -31).await;
+    let period_b_start = shop_date(&fx.pool, -30).await;
+    let period_b_end = shop_date(&fx.pool, 0).await;
+
     // 直接种往来：入库 360000、退货 36000、付款 200000（U161 示例 → 期末 124000）
-    // source_id 按供应商 id 派生，保证跨次运行唯一（`ux_sle_source`）。
+    // source_id 按供应商 id 派生，保证跨次运行唯一（`ux_sle_source`）；业务日落在期间 A 内。
     for (index, (kind, amount, source_type)) in [
         ("receipt", 360000_i64, "purchase_receipt"),
         ("return", -36000, "purchase_return"),
@@ -1308,7 +1337,7 @@ async fn u161_u162_supplier_settlement_and_overlap() {
         sqlx::query(
             "INSERT INTO supplier_ledger_entries
                (supplier_id, entry_date, kind, amount_cent, source_type, source_id, source_no)
-             VALUES ($1, DATE '2026-12-10', $2, $3, $4, $5, $6)",
+             VALUES ($1, ((now() AT TIME ZONE 'Asia/Shanghai')::date - 45), $2, $3, $4, $5, $6)",
         )
         .bind(fx.supplier_id)
         .bind(kind)
@@ -1323,8 +1352,8 @@ async fn u161_u162_supplier_settlement_and_overlap() {
 
     let body = json!({
         "supplier_id": fx.supplier_id,
-        "period_start": "2026-12-01",
-        "period_end": "2026-12-31",
+        "period_start": period_a_start,
+        "period_end": period_a_end,
     });
     let (status, created) = call(
         &fx.router,
@@ -1371,15 +1400,15 @@ async fn u161_u162_supplier_settlement_and_overlap() {
         Some(&format!("ss-over-{tag}")),
         Some(json!({
             "supplier_id": fx.supplier_id,
-            "period_start": "2026-12-15",
-            "period_end": "2027-01-15",
+            "period_start": shop_date(&fx.pool, -45).await,
+            "period_end": shop_date(&fx.pool, -20).await,
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "期间重叠必须 409：{overlap}");
     assert_eq!(overlap["code"], "SETTLEMENT_PERIOD_OVERLAP");
 
-    // 预期期末与账本不符 → 422 RECON_AMOUNT_MISMATCH
+    // 预期期末与账本不符 → 422 RECON_AMOUNT_MISMATCH（该期间无往来，期末应为 0）
     let (status, mismatch) = call(
         &fx.router,
         Method::POST,
@@ -1388,8 +1417,8 @@ async fn u161_u162_supplier_settlement_and_overlap() {
         Some(&format!("ss-mis-{tag}")),
         Some(json!({
             "supplier_id": fx.supplier_id,
-            "period_start": "2027-02-01",
-            "period_end": "2027-02-28",
+            "period_start": shop_date(&fx.pool, -90).await,
+            "period_end": shop_date(&fx.pool, -61).await,
             "expected_closing_cent": 999,
         })),
     )
@@ -1401,7 +1430,7 @@ async fn u161_u162_supplier_settlement_and_overlap() {
     );
     assert_eq!(mismatch["code"], "RECON_AMOUNT_MISMATCH");
 
-    // 下期：期初 = 上期期末 124000
+    // 后续期间：期初 = 上期期末 124000
     let (status, next) = call(
         &fx.router,
         Method::POST,
@@ -1410,8 +1439,8 @@ async fn u161_u162_supplier_settlement_and_overlap() {
         Some(&format!("ss-next-{tag}")),
         Some(json!({
             "supplier_id": fx.supplier_id,
-            "period_start": "2027-01-01",
-            "period_end": "2027-01-31",
+            "period_start": period_b_start,
+            "period_end": period_b_end,
         })),
     )
     .await;
@@ -1471,9 +1500,6 @@ async fn u161_u162_supplier_settlement_and_overlap() {
     assert_eq!(ledger["items"].as_array().expect("往来明细").len(), 3);
 }
 
-// ---------------------------------------------------------------------------
-// U170 / U186 / U190：权限、数据范围与时间窗口
-// ---------------------------------------------------------------------------
 #[tokio::test]
 async fn u170_permissions_scope_and_time_window() {
     let tag = format!("m407g{}", run_suffix());
@@ -1720,6 +1746,37 @@ async fn u170_permissions_scope_and_time_window() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "连续设置同一状态 409：{same}");
     assert_eq!(same["current_status"], "disabled");
+
+    // 评审 B1：启停流水归属必须是 doc_type='supplier' + doc_id=supplier_id，
+    // 且不得把供应商 id 写成对账单流水（旧实现写 doc_type='supplier_settlement'，本断言必红）。
+    let supplier_logs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM doc_status_logs WHERE doc_type = 'supplier' AND doc_id = $1",
+    )
+    .bind(supplier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读供应商状态流水");
+    assert_eq!(supplier_logs, 1, "启停必须写一条 doc_type='supplier' 流水");
+    let wrong_logs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM doc_status_logs
+          WHERE doc_type = 'supplier_settlement' AND doc_id = $1",
+    )
+    .bind(supplier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读错归属流水");
+    assert_eq!(wrong_logs, 0, "不得把供应商启停写成对账单流水（B1）");
+    let log_shape: (String, String, String) = sqlx::query_as(
+        "SELECT from_status, to_status, event FROM doc_status_logs
+          WHERE doc_type = 'supplier' AND doc_id = $1",
+    )
+    .bind(supplier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读流水形状");
+    assert_eq!(log_shape.0, "active");
+    assert_eq!(log_shape.1, "disabled");
+    assert_eq!(log_shape.2, "supplier_status_changed");
     let (status, _) = call(
         &fx.router,
         Method::PUT,
@@ -1851,4 +1908,714 @@ async fn u183_u184_concurrent_confirm_posts_once() {
     assert_eq!(cost_cent, 72000 - 3600);
     assert_eq!(movement_count(&fx, "purchase_return_out").await, 1);
     assert_eq!(ledger_balance(&fx, fx.supplier_id).await, 72000 - 3600);
+}
+
+// ---------------------------------------------------------------------------
+// 评审 P1-1 / P2-1：付款确认走资金事务（失败整体回滚）+ 超付与重复付款提示
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn p1_payment_funds_rollback_overpay_and_duplicate_hints() {
+    let tag = format!("m407i{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    // 入库 100 箱 → 应付 360000
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 100, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        1200,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm"),
+    )
+    .await;
+    assert_eq!(ledger_balance(&fx, fx.supplier_id).await, 360000);
+
+    // 超付（允许）：付 500000 > 应付 360000 → 确认后余额为负，overpaid=true 且写审计
+    let (status, over) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("over-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 500000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{over}");
+    assert_eq!(
+        over["current_balance_cent"], 360000,
+        "草稿响应带当前应付余额"
+    );
+    assert!(over["balance_after_cent"].is_null(), "草稿不动余额");
+    assert_eq!(over["overpaid"], false);
+    assert_eq!(over["duplicate_suspect"], false);
+    let over_no = over["payment_no"].as_str().expect("单号").to_owned();
+    let (status, confirmed) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("overc-{tag}"),
+        &format!("/api/v1/admin/supplier-payments/{over_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "超付允许（预付合法）：{confirmed}");
+    assert_eq!(confirmed["balance_after_cent"], -140000);
+    assert_eq!(confirmed["overpaid"], true, "超付必须可见：{confirmed}");
+    let overpaid_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'supplier_payment.overpaid'",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读超付审计");
+    assert!(overpaid_audit >= 1, "超付必须写审计标记");
+
+    // 重复付款提示：同供应商 + 同类型 + 同金额 + 同业务日 + 同方式，不同幂等键
+    let (status, dup) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("dup-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 500000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dup}");
+    assert_eq!(
+        dup["duplicate_suspect"], true,
+        "同金额不同键必须提示：{dup}"
+    );
+    let dup_no = dup["payment_no"].as_str().expect("单号").to_owned();
+    let (status, dup_confirmed) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("dupc-{tag}"),
+        &format!("/api/v1/admin/supplier-payments/{dup_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "提示不阻断：{dup_confirmed}");
+    assert_eq!(dup_confirmed["duplicate_suspect"], true);
+    let dup_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'supplier_payment.duplicate_suspect'",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读重复付款审计");
+    assert!(dup_audit >= 1, "疑似重复必须写审计标记");
+
+    // 资金事务失败回滚：预置一条同 (source_type, source_id, kind) 的往来，确认时唯一索引冲突
+    // → 资金事务必须整体回滚：付款单仍 draft、无状态流水、无确认审计。
+    let (status, rb) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("rb-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 1000,
+            "method": "cash",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rb}");
+    let rb_no = rb["payment_no"].as_str().expect("单号").to_owned();
+    let rb_id: i64 = sqlx::query_scalar("SELECT id FROM supplier_payments WHERE payment_no = $1")
+        .bind(&rb_no)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读付款单 id");
+    sqlx::query(
+        "INSERT INTO supplier_ledger_entries
+           (supplier_id, entry_date, kind, amount_cent, source_type, source_id, source_no)
+         VALUES ($1, CURRENT_DATE, 'payment', -1, 'supplier_payment', $2, 'CONFLICT')",
+    )
+    .bind(fx.supplier_id)
+    .bind(rb_id)
+    .execute(&fx.pool)
+    .await
+    .expect("预置冲突往来");
+    let ledger_before = ledger_balance(&fx, fx.supplier_id).await;
+
+    let (status, failed) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("rbc-{tag}"),
+        &format!("/api/v1/admin/supplier-payments/{rb_no}/confirm"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "唯一索引冲突必须失败：{failed}"
+    );
+    let rb_status: String =
+        sqlx::query_scalar("SELECT status FROM supplier_payments WHERE id = $1")
+            .bind(rb_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读付款单状态");
+    assert_eq!(
+        rb_status, "draft",
+        "资金事务失败必须整体回滚（单据仍 draft）"
+    );
+    let rb_logs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM doc_status_logs
+          WHERE doc_type = 'supplier_payment' AND doc_id = $1 AND event = 'confirm'",
+    )
+    .bind(rb_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读状态流水");
+    assert_eq!(rb_logs, 0, "回滚后不得留状态流水");
+    let rb_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'supplier_payment.confirmed' AND object_id = $1",
+    )
+    .bind(rb_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读确认审计");
+    assert_eq!(rb_audit, 0, "回滚后不得留确认审计");
+    assert_eq!(
+        ledger_balance(&fx, fx.supplier_id).await,
+        ledger_before,
+        "往来只多预置的那一条"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 评审 P1-2：对账单封账（倒签 / 补录 409）+ 作废 / 重开 + 已付款不可作废
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn p1_settlement_freeze_void_and_regenerate() {
+    let tag = format!("m407j{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    let today = shop_date(&fx.pool, 0).await;
+    let month_start = shop_month_start(&fx.pool).await;
+    let tomorrow = shop_date(&fx.pool, 1).await;
+
+    // PO 20 箱：先确认入库 10 箱（120 瓶），再建一张 10 箱入库草稿（冻结前已存在）
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 20, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm"),
+    )
+    .await;
+    let (_, r2) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r2-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r2_no = r2["receipt_no"].as_str().expect("入库单号").to_owned();
+
+    // 生成并确认对账单（本月 1 日..今天）→ 该期间封账
+    let body = json!({
+        "supplier_id": fx.supplier_id,
+        "period_start": month_start,
+        "period_end": today,
+    });
+    let (status, settlement) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{settlement}");
+    let settlement_id = settlement["id"].as_i64().expect("对账单 id");
+    let (status, confirmed) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssc-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{settlement_id}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{confirmed}");
+
+    // 封账：确认冻结前建好的入库草稿 → 409（平铺 current_status + allowed_actions）
+    let (status, blocked) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r2c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r2_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "封账期间不得入账：{blocked}");
+    assert_eq!(blocked["code"], "STATE_CONFLICT");
+    assert_eq!(blocked["current_status"], "confirmed");
+    assert!(
+        blocked["allowed_actions"]
+            .as_array()
+            .expect("allowed_actions")
+            .iter()
+            .any(|action| action == "void_settlement"),
+        "409 必须给出 void_settlement：{blocked}"
+    );
+
+    // 封账：补录（新建付款，业务日落在冻结期间）→ 409
+    let (status, backfill) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("backfill-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 1000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "补录必须 409：{backfill}");
+    assert_eq!(backfill["current_status"], "confirmed");
+
+    // 不得提前生成：期间结束日晚于当前业务日 → 422
+    let (status, future) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss-future-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "period_start": month_start,
+            "period_end": tomorrow,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "不得提前生成：{future}"
+    );
+
+    // 作废（期间内无已确认付款）→ 200 voided
+    let (status, voided) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssv-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{settlement_id}/void"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "无付款的已确认对账单可作废：{voided}"
+    );
+    assert_eq!(voided["status"], "voided");
+
+    // 解冻：之前被挡的入库草稿现在可以确认
+    let (status, unblocked) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r2c2-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r2_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "作废后期间解冻：{unblocked}");
+
+    // 作废后同期间可重新生成；草稿也可作废
+    let (status, regenerated) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss2-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "作废后该期间可重新生成：{regenerated}"
+    );
+    let regen_id = regenerated["id"].as_i64().expect("对账单 id");
+    let (status, draft_void) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ss2v-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{regen_id}/void"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "草稿可作废：{draft_void}");
+
+    // 已付款不可作废：未冻结期间先确认一笔付款，再生成 + 确认对账单，再作废 → 409
+    let (status, pay) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("pay-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 1000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pay}");
+    let pay_no = pay["payment_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("payc-{tag}"),
+        &format!("/api/v1/admin/supplier-payments/{pay_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, s3) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss3-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{s3}");
+    let s3_id = s3["id"].as_i64().expect("对账单 id");
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ss3c-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{s3_id}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, paid_void) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ss3v-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{s3_id}/void"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已付款不可作废：{paid_void}");
+    assert_eq!(paid_void["current_status"], "confirmed");
+}
+
+// ---------------------------------------------------------------------------
+// 评审 P3：两退货并发争同一入库明细 + 并发生成同一期间对账单
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn p2_concurrent_returns_on_same_receipt_item_and_settlement_generation() {
+    let tag = format!("m407k{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 10, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm"),
+    )
+    .await;
+    let receipt_item_id = r1["items"][0]["id"].as_i64().expect("入库明细 id");
+
+    // 两张退货单各退全部 120 瓶（争同一入库明细的未退量），并发确认 → 恰一成功
+    let (status, a) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/purchase-returns",
+        &fx.buyer,
+        Some(&format!("ra-{tag}")),
+        Some(json!({
+            "receipt_no": r1_no,
+            "reason": "并发退货甲",
+            "items": [{"receipt_item_id": receipt_item_id, "qty_base": 120}],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let (status, b) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/purchase-returns",
+        &fx.buyer,
+        Some(&format!("rb-{tag}")),
+        Some(json!({
+            "receipt_no": r1_no,
+            "reason": "并发退货乙",
+            "items": [{"receipt_item_id": receipt_item_id, "qty_base": 120}],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    let a_no = a["return_no"].as_str().expect("单号").to_owned();
+    let b_no = b["return_no"].as_str().expect("单号").to_owned();
+    let uri_a = format!("/api/v1/admin/purchase-returns/{a_no}/confirm");
+    let uri_b = format!("/api/v1/admin/purchase-returns/{b_no}/confirm");
+    let key_a = format!("rac-{tag}");
+    let key_b = format!("rbc-{tag}");
+    let (left, right) = tokio::join!(
+        confirm_doc(&fx, &fx.buyer, &key_a, &uri_a),
+        confirm_doc(&fx, &fx.buyer, &key_b, &uri_b),
+    );
+    let statuses = [left.0, right.0];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1,
+        "同一入库明细的未退量只够一张退货单：{left:?} / {right:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::UNPROCESSABLE_ENTITY)
+            .count(),
+        1,
+        "另一张必须 422 PURCHASE_RETURN_QTY_EXCEEDED：{left:?} / {right:?}"
+    );
+    let (on_hand, _) = stock_cent(&fx, fx.warehouse_id).await;
+    assert_eq!(on_hand, 0, "库存只扣一次");
+    assert_eq!(movement_count(&fx, "purchase_return_out").await, 1);
+    assert_eq!(ledger_balance(&fx, fx.supplier_id).await, 36000 - 36000);
+
+    // 并发生成同一供应商同一期间的对账单 → 一 201、一 409
+    let today = shop_date(&fx.pool, 0).await;
+    let month_start = shop_month_start(&fx.pool).await;
+    let body = json!({
+        "supplier_id": fx.supplier_id,
+        "period_start": month_start,
+        "period_end": today,
+    });
+    let key_one = format!("ssc1-{tag}");
+    let key_two = format!("ssc2-{tag}");
+    let (left, right) = tokio::join!(
+        call(
+            &fx.router,
+            Method::POST,
+            "/api/v1/admin/supplier-settlements",
+            &fx.finance,
+            Some(&key_one),
+            Some(body.clone()),
+        ),
+        call(
+            &fx.router,
+            Method::POST,
+            "/api/v1/admin/supplier-settlements",
+            &fx.finance,
+            Some(&key_two),
+            Some(body.clone()),
+        ),
+    );
+    let statuses = [left.0, right.0];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CREATED)
+            .count(),
+        1,
+        "并发生成只成功一次：{left:?} / {right:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1,
+        "另一并发必须 409 SETTLEMENT_PERIOD_OVERLAP：{left:?} / {right:?}"
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM supplier_settlements WHERE supplier_id = $1")
+            .bind(fx.supplier_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读对账单数");
+    assert_eq!(count, 1, "不得产生第二份");
+}
+
+// ---------------------------------------------------------------------------
+// 评审 P3：确认类端点同键重放 200 + 退货仓固定为入库仓（不支持跨仓退货）
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn p3_confirm_replays_same_key_and_return_warehouse_is_receipt_warehouse() {
+    let tag = format!("m407l{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 10, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    let receipt_item_id = r1["items"][0]["id"].as_i64().expect("入库明细 id");
+
+    // 入库确认：同键重放 200 且响应一致
+    let receipt_uri = format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm");
+    let receipt_key = format!("r1c-{tag}");
+    let (status, first) = confirm_doc(&fx, &fx.buyer, &receipt_key, &receipt_uri).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, replay) = confirm_doc(&fx, &fx.buyer, &receipt_key, &receipt_uri).await;
+    assert_eq!(status, StatusCode::OK, "确认类同键重放必须 200：{replay}");
+    assert_eq!(replay["receipt_no"], first["receipt_no"]);
+    assert_eq!(replay["status"], "confirmed");
+    assert_eq!(
+        movement_count(&fx, "purchase_in").await,
+        1,
+        "重放不得二次过账"
+    );
+
+    // 退货确认：同键重放 200；退货仓 = 入库仓（不支持跨仓退货）
+    let (status, ret) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/purchase-returns",
+        &fx.buyer,
+        Some(&format!("ret-{tag}")),
+        Some(json!({
+            "receipt_no": r1_no,
+            "reason": "重放与仓口径",
+            "items": [{"receipt_item_id": receipt_item_id, "qty_base": 12}],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ret}");
+    assert_eq!(
+        ret["warehouse_id"], fx.warehouse_id,
+        "退货仓固定为入库仓，不支持跨仓退货：{ret}"
+    );
+    let return_no = ret["return_no"].as_str().expect("单号").to_owned();
+    let return_uri = format!("/api/v1/admin/purchase-returns/{return_no}/confirm");
+    let return_key = format!("retc-{tag}");
+    let (status, confirmed) = confirm_doc(&fx, &fx.buyer, &return_key, &return_uri).await;
+    assert_eq!(status, StatusCode::OK, "{confirmed}");
+    let (status, replay) = confirm_doc(&fx, &fx.buyer, &return_key, &return_uri).await;
+    assert_eq!(status, StatusCode::OK, "退货确认同键重放 200：{replay}");
+    assert_eq!(movement_count(&fx, "purchase_return_out").await, 1);
+
+    // 付款确认：同键重放 200
+    let (status, pay) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("pay-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 1000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pay}");
+    let pay_no = pay["payment_no"].as_str().expect("单号").to_owned();
+    let pay_uri = format!("/api/v1/admin/supplier-payments/{pay_no}/confirm");
+    let pay_key = format!("payc-{tag}");
+    let (status, _) = confirm_doc(&fx, &fx.buyer, &pay_key, &pay_uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, replay) = confirm_doc(&fx, &fx.buyer, &pay_key, &pay_uri).await;
+    assert_eq!(status, StatusCode::OK, "付款确认同键重放 200：{replay}");
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM supplier_ledger_entries
+          WHERE supplier_id = $1 AND source_type = 'supplier_payment'",
+    )
+    .bind(fx.supplier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读往来条数");
+    assert_eq!(entries, 1, "重放不得二次入账");
+
+    // 对账单确认：同键重放 200
+    let today = shop_date(&fx.pool, 0).await;
+    let month_start = shop_month_start(&fx.pool).await;
+    let (status, settlement) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "period_start": month_start,
+            "period_end": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{settlement}");
+    let settlement_id = settlement["id"].as_i64().expect("对账单 id");
+    let settlement_uri = format!("/api/v1/admin/supplier-settlements/{settlement_id}/confirm");
+    let settlement_key = format!("ssc-{tag}");
+    let (status, _) = confirm_doc(&fx, &fx.finance, &settlement_key, &settlement_uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, replay) = confirm_doc(&fx, &fx.finance, &settlement_key, &settlement_uri).await;
+    assert_eq!(status, StatusCode::OK, "对账单确认同键重放 200：{replay}");
+    assert_eq!(replay["status"], "confirmed");
 }

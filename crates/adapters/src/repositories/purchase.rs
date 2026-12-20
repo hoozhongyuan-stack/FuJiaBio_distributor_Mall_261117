@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, FieldError, TransactionHandle};
+use b2b_core::{AppError, FieldError, FundsTx, TransactionHandle};
 use b2b_modules::{
     NewDocStatusLog, NewLedgerEntry, NewPurchaseOrder, NewPurchaseOrderItem, NewPurchaseReceipt,
     NewPurchaseReceiptItem, NewPurchaseReturn, NewPurchaseReturnItem, NewSupplier,
@@ -1899,6 +1899,187 @@ impl PurchaseRepository for PgPurchases {
             .await
             .map_err(map_sqlx_error)?;
             Ok(updated.rows_affected() == 1)
+        })
+    }
+
+    // ------------------------------------------------------------ 封账 / 作废 / 付款提示
+    fn find_frozen_settlement<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        supplier_id: i64,
+        entry_date: NaiveDate,
+    ) -> BoxFuture<'a, Result<Option<SupplierSettlementRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 封账判定只读、不加锁：写往来的事务在单据锁内已串行化，这里只判「该业务日是否已被确认冻结」。
+            let row = sqlx::query(&format!(
+                "SELECT {SETTLEMENT_COLUMNS} FROM supplier_settlements \
+                 WHERE supplier_id = $1 AND status = 'confirmed' \
+                   AND period_start <= $2 AND period_end >= $2 \
+                 ORDER BY id LIMIT 1"
+            ))
+            .bind(supplier_id)
+            .bind(entry_date)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_settlement).transpose()
+        })
+    }
+
+    fn delete_supplier_settlement<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        expected_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let deleted =
+                sqlx::query("DELETE FROM supplier_settlements WHERE id = $1 AND status = $2")
+                    .bind(settlement_id)
+                    .bind(expected_status)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(deleted.rows_affected() == 1)
+        })
+    }
+
+    fn count_confirmed_payments_in_period<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        supplier_id: i64,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM supplier_payments
+                  WHERE supplier_id = $1 AND status = 'confirmed'
+                    AND business_date >= $2 AND business_date <= $3",
+            )
+            .bind(supplier_id)
+            .bind(period_start)
+            .bind(period_end)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(count)
+        })
+    }
+
+    fn supplier_balance<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        supplier_id: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let balance: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(amount_cent), 0)::bigint FROM supplier_ledger_entries
+                  WHERE supplier_id = $1",
+            )
+            .bind(supplier_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(balance)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn has_duplicate_confirmed_payment<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        supplier_id: i64,
+        kind: &'a str,
+        amount_cent: i64,
+        business_date: NaiveDate,
+        method: &'a str,
+        exclude_payment_id: Option<i64>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let duplicated: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                   SELECT 1 FROM supplier_payments
+                    WHERE supplier_id = $1 AND kind = $2 AND amount_cent = $3
+                      AND business_date = $4 AND method = $5 AND status = 'confirmed'
+                      AND ($6::bigint IS NULL OR id <> $6)
+                 )",
+            )
+            .bind(supplier_id)
+            .bind(kind)
+            .bind(amount_cent)
+            .bind(business_date)
+            .bind(method)
+            .bind(exclude_payment_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(duplicated)
+        })
+    }
+
+    // ------------------------------------------------------------ 资金事务写入（L10）
+    fn mark_supplier_payment_confirmed_in_funds<'a>(
+        &'a self,
+        tx: &'a mut FundsTx,
+        payment_id: i64,
+        confirmed_by: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx.handle())?;
+            let updated = sqlx::query(
+                r#"
+                UPDATE supplier_payments
+                   SET status = 'confirmed', confirmed_by = $2, confirmed_at = $3,
+                       updated_at = now(), version = version + 1
+                 WHERE id = $1 AND status = 'draft'
+                "#,
+            )
+            .bind(payment_id)
+            .bind(confirmed_by)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(updated.rows_affected() == 1)
+        })
+    }
+
+    fn insert_ledger_entry_in_funds<'a>(
+        &'a self,
+        tx: &'a mut FundsTx,
+        input: &'a NewLedgerEntry<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx.handle())?;
+            let row = sqlx::query(
+                r#"
+                INSERT INTO supplier_ledger_entries
+                  (supplier_id, entry_date, kind, amount_cent, source_type, source_id, source_no,
+                   note, created_by)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                RETURNING id
+                "#,
+            )
+            .bind(input.supplier_id)
+            .bind(input.entry_date)
+            .bind(input.kind)
+            .bind(input.amount_cent)
+            .bind(input.source_type)
+            .bind(input.source_id)
+            .bind(input.source_no)
+            .bind(input.note)
+            .bind(input.created_by)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.try_get("id").map_err(map_sqlx_error)
         })
     }
 }

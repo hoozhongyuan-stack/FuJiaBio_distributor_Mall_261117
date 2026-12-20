@@ -532,6 +532,10 @@ pub fn build_router(state: AppState) -> Router {
             post(purchase::confirm_supplier_settlement),
         )
         .route(
+            "/admin/supplier-settlements/{settlement_id}/void",
+            post(purchase::void_supplier_settlement),
+        )
+        .route(
             "/admin/reconciliations/suppliers",
             get(purchase::supplier_reconciliation),
         )

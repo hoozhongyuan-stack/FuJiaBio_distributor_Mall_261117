@@ -30,7 +30,7 @@ use b2b_modules::{
     SessionView, SupplierLedgerFilter, SupplierListFilter, SupplierPaymentFilter, SupplierUpdate,
     purchase_order_allowed_actions, purchase_order_json, purchase_receipt_allowed_actions,
     purchase_receipt_json, purchase_return_allowed_actions, purchase_return_json, supplier_json,
-    supplier_ledger_entry_json, supplier_payment_allowed_actions, supplier_payment_json,
+    supplier_ledger_entry_json, supplier_payment_json, supplier_payment_json_with_hints,
     supplier_reconciliation_json, supplier_settlement_allowed_actions, supplier_settlement_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
@@ -49,6 +49,10 @@ pub const PURCHASE_RECEIPT_PREFIX: &str = "RK";
 pub const PURCHASE_RETURN_PREFIX: &str = "TH";
 /// 供应商付款 / 收回退款（FK）。
 pub const SUPPLIER_PAYMENT_PREFIX: &str = "FK";
+/// 供应商付款确认幂等作用域（资金事务内占位）。
+pub const SUPPLIER_PAYMENT_CONFIRM_SCOPE: &str = "supplier_payment.confirm";
+/// 供应商对账单作废幂等作用域。
+pub const SUPPLIER_SETTLEMENT_VOID_SCOPE: &str = "supplier_settlement.void";
 
 /// 查询授权项。
 pub const PURCHASE_VIEW: &str = "purchase.view";
@@ -265,6 +269,14 @@ pub struct CreateSupplierSettlementRequest {
 /// 确认供应商对账单请求。
 #[derive(Debug, Clone)]
 pub struct ConfirmSupplierSettlementRequest {
+    pub settlement_id: i64,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 作废供应商对账单请求（`draft` 直接作废；`confirmed` 仅在期间内无已确认付款时可作废）。
+#[derive(Debug, Clone)]
+pub struct VoidSupplierSettlementRequest {
     pub settlement_id: i64,
     pub idempotency_key: String,
     pub request_id: Option<String>,
@@ -514,7 +526,7 @@ impl PurchaseWorkflow {
                 .insert_doc_status_log(
                     &mut *tx,
                     &NewDocStatusLog {
-                        doc_type: "supplier_settlement",
+                        doc_type: "supplier",
                         doc_id: request.supplier_id,
                         from_status: Some(&existing.status),
                         to_status: &request.status,
@@ -1403,6 +1415,8 @@ impl PurchaseWorkflow {
                     supplier_id: po.supplier_id,
                 });
             }
+            // 封账：补录（倒签业务日）到已确认对账单期间 → 409（评审 P1-2）。
+            ensure_not_frozen(&self.purchases, &mut *tx, po.supplier_id, business_date).await?;
 
             let po_items: HashMap<i64, &PurchaseOrderItemRecord> =
                 po.items.iter().map(|item| (item.id, item)).collect();
@@ -1615,6 +1629,14 @@ impl PurchaseWorkflow {
             if !over.is_empty() {
                 return Err(AppError::PurchaseOverReceipt { details: over });
             }
+            // 封账：入库业务日落在已确认对账单期间内 → 409（评审 P1-2）。
+            ensure_not_frozen(
+                &self.purchases,
+                &mut *tx,
+                receipt.supplier_id,
+                receipt.business_date,
+            )
+            .await?;
 
             let mut lines: Vec<PurchaseInLine> = receipt
                 .items
@@ -1947,6 +1969,14 @@ impl PurchaseWorkflow {
                     supplier_id: receipt.supplier_id,
                 });
             }
+            // 封账：补录退货到已确认对账单期间 → 409（评审 P1-2）。
+            ensure_not_frozen(
+                &self.purchases,
+                &mut *tx,
+                receipt.supplier_id,
+                business_date,
+            )
+            .await?;
 
             let receipt_items: HashMap<i64, &PurchaseReceiptItemRecord> =
                 receipt.items.iter().map(|item| (item.id, item)).collect();
@@ -2149,6 +2179,14 @@ impl PurchaseWorkflow {
             if !over.is_empty() {
                 return Err(AppError::PurchaseReturnQtyExceeded { details: over });
             }
+            // 封账：退货业务日落在已确认对账单期间内 → 409（评审 P1-2）。
+            ensure_not_frozen(
+                &self.purchases,
+                &mut *tx,
+                record.supplier_id,
+                record.business_date,
+            )
+            .await?;
 
             let mut lines: Vec<PurchaseReturnOutLine> = record
                 .items
@@ -2402,6 +2440,14 @@ impl PurchaseWorkflow {
                     supplier_id: request.supplier_id,
                 });
             }
+            // 封账：补录付款到已确认对账单期间 → 409（评审 P1-2）。
+            ensure_not_frozen(
+                &self.purchases,
+                &mut *tx,
+                request.supplier_id,
+                business_date,
+            )
+            .await?;
             let payment_no = self
                 .platform
                 .next_document_no(&mut *tx, SUPPLIER_PAYMENT_PREFIX, business_date)
@@ -2445,7 +2491,30 @@ impl PurchaseWorkflow {
                 .find_supplier_payment_by_no(&mut *tx, &payment_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("付款单落库后读不到".to_owned()))?;
-            let response = supplier_payment_json(&record);
+            // 提示字段：当前应付余额 + 疑似重复付款（草稿不动余额，故 balance_after 为 null）
+            let current_balance_cent = self
+                .purchases
+                .supplier_balance(&mut *tx, request.supplier_id)
+                .await?;
+            let duplicate_suspect = self
+                .purchases
+                .has_duplicate_confirmed_payment(
+                    &mut *tx,
+                    request.supplier_id,
+                    &request.kind,
+                    request.amount_cent,
+                    business_date,
+                    &request.method,
+                    None,
+                )
+                .await?;
+            let response = supplier_payment_json_with_hints(
+                &record,
+                current_balance_cent,
+                None,
+                false,
+                duplicate_suspect,
+            );
             self.append_audit(
                 &mut *tx,
                 session,
@@ -2488,134 +2557,22 @@ impl PurchaseWorkflow {
         ensure_finance_permission(session, PURCHASE_PAY)?;
         validate_idempotency_key(&request.idempotency_key, "确认供应商付款")?;
         let now = self.clock.now();
-        let hash = quote_version_hash(&json!({
-            "payment_no": request.doc_no,
-            "action": "confirm",
-        }));
-        let mut tx = self.uow.begin().await?;
-        let result = async {
-            match self
-                .platform
-                .claim_idempotency(
-                    &mut *tx,
-                    session.session.identity_id,
-                    "supplier_payment.confirm",
-                    &request.idempotency_key,
-                    &hash,
-                )
-                .await?
-            {
-                IdempotencyOutcome::Replay { response_body, .. } => {
-                    return Ok(PurchaseResult {
-                        replayed: true,
-                        response: response_body,
-                    });
-                }
-                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
-                IdempotencyOutcome::Proceed => {}
-            }
-            // 锁序：付款单（FOR UPDATE）→ 往来（INSERT）→ 状态流水。
-            let record = self
-                .purchases
-                .lock_supplier_payment_by_no(&mut *tx, &request.doc_no)
-                .await?
-                .ok_or(AppError::NotFound)?;
-            if record.status != "draft" {
-                return Err(AppError::StateConflict {
-                    current_status: record.status.clone(),
-                    allowed_actions: supplier_payment_allowed_actions(&record.status),
-                });
-            }
-            let confirmed = self
-                .purchases
-                .mark_supplier_payment_confirmed(
-                    &mut *tx,
-                    record.id,
-                    session.session.user_id.get(),
-                    now,
-                )
-                .await?;
-            if !confirmed {
-                return Err(AppError::StateConflict {
-                    current_status: "confirmed".to_owned(),
-                    allowed_actions: Vec::new(),
-                });
-            }
-            // 往来带符号：付款负向、收回退款正向（§6.1 / U169）。
-            let (kind, amount_cent) = if record.kind == "supplier_refund" {
-                ("supplier_refund", record.amount_cent)
-            } else {
-                ("payment", -record.amount_cent)
-            };
-            self.purchases
-                .insert_ledger_entry(
-                    &mut *tx,
-                    &NewLedgerEntry {
-                        supplier_id: record.supplier_id,
-                        entry_date: record.business_date,
-                        kind,
-                        amount_cent,
-                        source_type: "supplier_payment",
-                        source_id: Some(record.id),
-                        source_no: Some(&record.payment_no),
-                        note: "",
-                        created_by: Some(session.session.user_id.get()),
-                    },
-                )
-                .await?;
-            self.purchases
-                .insert_doc_status_log(
-                    &mut *tx,
-                    &NewDocStatusLog {
-                        doc_type: "supplier_payment",
-                        doc_id: record.id,
-                        from_status: Some("draft"),
-                        to_status: "confirmed",
-                        event: "confirm",
-                        operator_id: Some(session.session.user_id.get()),
-                        reason: None,
-                        request_id: request.request_id.as_deref(),
-                    },
-                )
-                .await?;
-            let updated = self
-                .purchases
-                .find_supplier_payment_by_no(&mut *tx, &record.payment_no)
-                .await?
-                .ok_or_else(|| AppError::Internal("付款单确认后读不到".to_owned()))?;
-            let response = supplier_payment_json(&updated);
-            self.append_audit(
-                &mut *tx,
-                session,
-                "supplier_payment.confirmed",
-                "supplier_payment",
-                Some(record.id),
-                json!({
-                    "payment_no": record.payment_no,
-                    "kind": record.kind,
-                    "amount_cent": record.amount_cent,
-                    "ledger_kind": kind,
-                }),
-                request.request_id.as_deref(),
-            )
-            .await?;
-            self.platform
-                .save_idempotent_response(
-                    &mut *tx,
-                    session.session.identity_id,
-                    "supplier_payment.confirm",
-                    &request.idempotency_key,
-                    200,
-                    &response,
-                )
-                .await?;
-            Ok(PurchaseResult {
-                replayed: false,
-                response,
-            })
-        }
-        .await;
-        finish(tx, result).await
+        // 资金事务（R5 / 评审 P1-1）：付款凭证（单据终态）、应付（往来台账）与状态流水同事务提交，
+        // 任一步失败整体回滚；`synchronous_commit=on` 由资金事务保证。
+        let (replayed, response) = crate::funds::confirm_supplier_payment(
+            self.uow.as_ref(),
+            crate::funds::PurchaseFundsDeps {
+                purchases: &self.purchases,
+                platform: &self.platform,
+            },
+            session,
+            &request.doc_no,
+            &request.idempotency_key,
+            now,
+            request.request_id.as_deref(),
+        )
+        .await?;
+        Ok(PurchaseResult { replayed, response })
     }
 
     // ---------------------------------------------------------------- 期间对账单
@@ -2678,6 +2635,13 @@ impl PurchaseWorkflow {
             return Err(AppError::Validation(vec![FieldError::new(
                 "period_end",
                 "期间结束日期不得早于开始日期",
+            )]));
+        }
+        // 不得提前生成：期间结束日不得晚于当前业务日（评审 P1-2）。
+        if period_end > self.shop_tz.business_date(self.clock.now()) {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "period_end",
+                "期间结束日期不得晚于当前业务日（不得提前生成对账单）",
             )]));
         }
         let hash = quote_version_hash(&json!({
@@ -2940,6 +2904,129 @@ impl PurchaseWorkflow {
         finish(tx, result).await
     }
 
+    /// 作废供应商对账单（评审 P1-2）。
+    ///
+    /// - `draft`：直接作废（物理删除），该 `(供应商, 期间)` 可重新生成；
+    /// - `confirmed`：仅当期间内**没有已确认付款**时可作废（重开）；已付款不可作废 409；
+    /// - 作废后期间解冻，倒签 / 补录可重新入账。
+    ///
+    /// 锁序：对账单（`FOR UPDATE`）→ 期间内已确认付款计数（读）→ 条件删除。
+    pub async fn void_supplier_settlement(
+        &self,
+        session: Option<&SessionView>,
+        request: &VoidSupplierSettlementRequest,
+    ) -> Result<PurchaseResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_finance_permission(session, RECONCILE_PERMISSION)?;
+        validate_idempotency_key(&request.idempotency_key, "作废供应商对账单")?;
+        let hash = quote_version_hash(&json!({
+            "settlement_id": request.settlement_id,
+            "action": "void",
+        }));
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    session.session.identity_id,
+                    SUPPLIER_SETTLEMENT_VOID_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(PurchaseResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let record = self
+                .purchases
+                .lock_supplier_settlement(&mut *tx, request.settlement_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if !matches!(record.status.as_str(), "draft" | "confirmed") {
+                return Err(AppError::StateConflict {
+                    current_status: record.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
+            if record.status == "confirmed" {
+                let paid = self
+                    .purchases
+                    .count_confirmed_payments_in_period(
+                        &mut *tx,
+                        record.supplier_id,
+                        record.period_start,
+                        record.period_end,
+                    )
+                    .await?;
+                if paid > 0 {
+                    // 已付款不可作废：期间内已有确认付款，差异只能走冲正 / 新期间。
+                    return Err(AppError::StateConflict {
+                        current_status: record.status.clone(),
+                        allowed_actions: Vec::new(),
+                    });
+                }
+            }
+            let deleted = self
+                .purchases
+                .delete_supplier_settlement(&mut *tx, record.id, &record.status)
+                .await?;
+            if !deleted {
+                return Err(AppError::StateConflict {
+                    current_status: record.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
+            let period_start = record.period_start.format("%Y-%m-%d").to_string();
+            let period_end = record.period_end.format("%Y-%m-%d").to_string();
+            let response = json!({
+                "id": record.id,
+                "supplier_id": record.supplier_id,
+                "period_start": period_start,
+                "period_end": period_end,
+                "status": "voided",
+            });
+            self.append_audit(
+                &mut *tx,
+                session,
+                "supplier_settlement.voided",
+                "supplier_settlement",
+                Some(record.id),
+                json!({
+                    "supplier_id": record.supplier_id,
+                    "period_start": period_start,
+                    "period_end": period_end,
+                    "previous_status": record.status,
+                }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    session.session.identity_id,
+                    SUPPLIER_SETTLEMENT_VOID_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(PurchaseResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     // ---------------------------------------------------------------- 往来对账
 
     pub async fn list_supplier_reconciliation(
@@ -3133,6 +3220,28 @@ impl PurchaseWorkflow {
         entry.request_id = request_id.map(str::to_owned);
         self.platform.append_audit(tx, &entry).await
     }
+}
+
+/// 封账判定（评审 P1-2）：业务日落在**已确认**对账单期间内 → 409。
+///
+/// 倒签 / 补录 / 退货 / 付款等会写往来台账的动作都走这里；`allowed_actions` 给出
+/// `void_settlement`（先作废对账单再改），前端直接渲染，不自行推断。
+pub(crate) async fn ensure_not_frozen(
+    purchases: &PurchaseFacade,
+    tx: &mut dyn b2b_core::TransactionHandle,
+    supplier_id: i64,
+    entry_date: NaiveDate,
+) -> Result<(), AppError> {
+    if let Some(frozen) = purchases
+        .find_frozen_settlement(tx, supplier_id, entry_date)
+        .await?
+    {
+        return Err(AppError::StateConflict {
+            current_status: frozen.status,
+            allowed_actions: vec!["void_settlement".to_owned()],
+        });
+    }
+    Ok(())
 }
 
 /// 仓库范围判定（空集合 fail-closed 403）。

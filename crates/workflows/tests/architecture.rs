@@ -237,6 +237,9 @@ fn funds_use_cases_never_open_plain_transactions() {
         "mark_paid",
         "consume_in_funds",
         "confirm_collection_in_funds",
+        // M4-07：供应商付款 / 收回退款确认同样只能经资金事务写（评审 P1-1）。
+        "mark_supplier_payment_confirmed_in_funds",
+        "insert_ledger_entry_in_funds",
     ] {
         assert!(
             source.contains(required),
@@ -309,6 +312,9 @@ fn funds_writes_only_appear_in_funds_use_case() {
             "mark_succeeded_in_funds",
             "consume_in_funds",
             "confirm_collection_in_funds",
+            // M4-07：供应商付款的资金写入同样只允许在 funds.rs。
+            "mark_supplier_payment_confirmed_in_funds",
+            "insert_ledger_entry_in_funds",
         ] {
             assert!(
                 !source.contains(forbidden),

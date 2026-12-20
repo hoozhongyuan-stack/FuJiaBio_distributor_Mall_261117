@@ -141,7 +141,9 @@ pub use purchase::{
     ListSupplierReconciliationRequest, ListSupplierSettlementsRequest, ListSuppliersRequest,
     PURCHASE_MANAGE, PURCHASE_ORDER_PREFIX, PURCHASE_PAY, PURCHASE_RECEIPT_PREFIX,
     PURCHASE_RETURN_PREFIX, PURCHASE_VIEW, PurchaseOrderActionRequest, PurchaseResult,
-    PurchaseWorkflow, SUPPLIER_PAYMENT_PREFIX, SetSupplierStatusRequest, UpdateSupplierRequest,
+    PurchaseWorkflow, SUPPLIER_PAYMENT_CONFIRM_SCOPE, SUPPLIER_PAYMENT_PREFIX,
+    SUPPLIER_SETTLEMENT_VOID_SCOPE, SetSupplierStatusRequest, UpdateSupplierRequest,
+    VoidSupplierSettlementRequest,
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use receipt::{

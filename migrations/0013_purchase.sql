@@ -33,7 +33,7 @@ SET client_min_messages = warning;
 CREATE TABLE doc_status_logs (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   doc_type    text NOT NULL CHECK (doc_type IN (
-                'purchase_order','purchase_receipt','purchase_return',
+                'supplier','purchase_order','purchase_receipt','purchase_return',
                 'supplier_payment','supplier_settlement')),
   doc_id      bigint NOT NULL,
   from_status text,
@@ -47,7 +47,7 @@ CREATE TABLE doc_status_logs (
 CREATE INDEX ix_doc_status_logs_doc ON doc_status_logs (doc_type, doc_id, created_at);
 
 COMMENT ON TABLE doc_status_logs IS
-  '非主链单据状态流水（只追加）：采购单/入库单/退货单/供应商付款/供应商对账单的状态迁移';
+  '非主链单据状态流水（只追加）：供应商启停/采购单/入库单/退货单/供应商付款/供应商对账单的状态迁移';
 
 -- -----------------------------------------------------------------------------
 -- 2. 供应商档案

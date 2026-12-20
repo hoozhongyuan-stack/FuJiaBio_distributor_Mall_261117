@@ -263,6 +263,13 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   VALUES ('stock_count', 1, 'draft', 'created')
 $sql$, '0013_doc_log_type_enum');
 
+-- 供应商启停归属（评审 B1）：doc_type='supplier' 允许，doc_id = suppliers.id
+SELECT pg_temp.expect_sqlstate('00000', $sql$
+  INSERT INTO doc_status_logs (doc_type, doc_id, from_status, to_status, event)
+  SELECT 'supplier', id, 'active', 'disabled', 'supplier_status_changed'
+  FROM suppliers WHERE code = 'SUP0013'
+$sql$, '0013_doc_log_supplier_type');
+
 INSERT INTO doc_status_logs (doc_type, doc_id, from_status, to_status, event)
 SELECT 'purchase_receipt', id, 'draft', 'confirmed', 'confirm' FROM purchase_receipts
 WHERE receipt_no = 'RK001301';

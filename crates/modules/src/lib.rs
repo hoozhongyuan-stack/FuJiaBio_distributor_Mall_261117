@@ -136,8 +136,8 @@ pub use purchase::{
     purchase_receipt_allowed_actions, purchase_receipt_item_json, purchase_receipt_json,
     purchase_return_allowed_actions, purchase_return_item_json, purchase_return_json,
     supplier_json, supplier_ledger_entry_json, supplier_payment_allowed_actions,
-    supplier_payment_json, supplier_reconciliation_json, supplier_settlement_allowed_actions,
-    supplier_settlement_json,
+    supplier_payment_json, supplier_payment_json_with_hints, supplier_reconciliation_json,
+    supplier_settlement_allowed_actions, supplier_settlement_json,
 };
 pub use refund::{
     NewRefundNotification, NewRefundRecord, RefundExecutionFacade, RefundExecutionRepository,

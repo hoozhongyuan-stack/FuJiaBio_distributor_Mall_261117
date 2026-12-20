@@ -5295,7 +5295,10 @@ paths:
       description: |
         期末 = 期初 + 入库 − 退货 − 付款 + 收回退款 + 其他（期间内期初/调整）；
         汇总与台账逐行勾稽不符、或 `expected_closing_cent` 与账本汇总不符时
-        422 `RECON_AMOUNT_MISMATCH`；同期重叠 409 `SETTLEMENT_PERIOD_OVERLAP`。
+        422 `RECON_AMOUNT_MISMATCH`；同期重叠 409 `SETTLEMENT_PERIOD_OVERLAP`；
+        期间结束日不得晚于当前业务日（不得提前生成，422）。
+        确认后该期间**封账**：期间内的倒签 / 补录 / 退货 / 付款写入一律 409
+        （`allowed_actions=['void_settlement']`），需先作废对账单再改。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -5346,6 +5349,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SupplierSettlement'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/supplier-settlements/{settlement_id}/void:
+    post:
+      tags: [finance, purchase, admin]
+      summary: 作废供应商对账单（M4，finance.reconcile）
+      description: |
+        `draft` 直接作废（物理删除），该 `(供应商, 期间)` 可重新生成；`confirmed` 仅在期间内
+        **没有已确认付款**时可作废（重开），已付款不可作废 409；作废后期间解冻，
+        倒签 / 补录可重新入账。幂等作用域 `supplier_settlement.void`。
+      parameters:
+        - name: settlement_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, supplier_id, period_start, period_end, status]
+                properties:
+                  id: { type: integer, format: int64 }
+                  supplier_id: { type: integer, format: int64 }
+                  period_start: { type: string, format: date }
+                  period_end: { type: string, format: date }
+                  status: { type: string, enum: [voided] }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
@@ -6029,7 +6064,8 @@ paths:
       summary: 新建供应商付款/收回退款（M4，purchase.pay）
       description: |
         登记为草稿；确认时才写往来台账（付款负向、收回退款正向）。
-        供应商停用 422 `SUPPLIER_DISABLED`。
+        供应商停用 422 `SUPPLIER_DISABLED`；业务日落在已确认对账单期间内 409（封账）。
+        响应带 `current_balance_cent` 与 `duplicate_suspect`（疑似重复付款提示，不阻断）。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -6070,6 +6106,9 @@ paths:
       description: |
         锁序：付款单（FOR UPDATE）→ 往来（INSERT）→ 状态流水；同来源同类型只入账一次
         （`ux_sle_source` 兜底）；确认不写订单、不产生销售收入。
+        **资金事务**（`begin_funds()` / `synchronous_commit=on`）：付款凭证、应付往来与状态流水
+        同事务提交，任一步失败整体回滚；响应带 `balance_after_cent` / `overpaid` /
+        `duplicate_suspect`；业务日落在已确认对账单期间内 409（封账）。
       parameters:
         - name: payment_no
           in: path
@@ -6811,6 +6850,10 @@ components:
             `void_settlement`、`export`。新增取值必须先改本处再实现。
             结算状态动作映射（M4-06）：`draft` → `confirm_settlement` / `void_settlement`；
             `confirmed` → `pay_settlement`；`paid` 无可用动作。
+            供应商对账单动作映射（M4-07）：`draft` → `confirm_settlement` / `void_settlement`；
+            `confirmed` → `void_settlement`（仅期间内无已确认付款时，已付款不可作废）；
+            封账期间（已确认对账单覆盖的业务日）内的倒签 / 补录 / 退货 / 付款写入返回 409，
+            `allowed_actions=['void_settlement']`（先作废对账单再改）。
             售后状态动作映射（M4-02/04）：`pending_review` → `withdraw_after_sale` / `review_after_sale`；
             `approved` → `initiate_refund`；`awaiting_goods` → `receive_goods`（未收货不得发起退款）；
             `refund_pending` → `initiate_refund`；`refunding` → `query_refund` / `confirm_refund`。
@@ -8579,6 +8622,24 @@ components:
         confirmed_by: { type: [integer, 'null'], format: int64 }
         confirmed_at: { type: [string, 'null'], format: date-time }
         note: { type: string }
+        current_balance_cent:
+          type: integer
+          format: int64
+          description: 确认前（或草稿时）的应付余额；仅新建 / 确认响应返回，列表不含
+        balance_after_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 确认后的应付余额（负数 = 预付）；草稿为 null
+        overpaid:
+          type: boolean
+          description: |
+            确认后余额为负（预付）。**超付允许**（预付合法），但必须可见并写审计
+            `supplier_payment.overpaid`；不阻断、不自动冲回。
+        duplicate_suspect:
+          type: boolean
+          description: |
+            存在「同供应商 + 同类型 + 同金额 + 同业务日 + 同方式」的已确认付款：仅提示并写审计
+            `supplier_payment.duplicate_suspect`，不阻断（不同幂等键的重复付款由人工核实）。
 
     SupplierSettlement:
       type: object

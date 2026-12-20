@@ -16,6 +16,7 @@ use b2b_workflows::{
     ListPurchaseDocsRequest, ListSupplierLedgerRequest, ListSupplierPaymentsRequest,
     ListSupplierReconciliationRequest, ListSupplierSettlementsRequest, ListSuppliersRequest,
     PurchaseOrderActionRequest, SetSupplierStatusRequest, UpdateSupplierRequest,
+    VoidSupplierSettlementRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -786,6 +787,28 @@ pub async fn confirm_supplier_settlement(
     let result = state
         .purchase_workflow()
         .confirm_supplier_settlement(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// `POST /api/v1/admin/supplier-settlements/{settlement_id}/void`
+pub async fn void_supplier_settlement(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(settlement_id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key =
+        require_idempotency(&headers, "作废供应商对账单必须携带 Idempotency-Key")?;
+    let request = VoidSupplierSettlementRequest {
+        settlement_id,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .purchase_workflow()
+        .void_supplier_settlement(Some(&view), &request)
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))

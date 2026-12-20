@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use b2b_core::{AppError, BoxFuture, TransactionHandle};
+use b2b_core::{AppError, BoxFuture, FundsTx, TransactionHandle};
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -945,6 +945,90 @@ pub trait PurchaseRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         not_implemented("purchase::mark_supplier_settlement_confirmed")
     }
+
+    // ------------------------------------------------------------ 封账 / 作废 / 付款提示
+    /// 覆盖某业务日的**已确认**对账单（封账判定，只读、不加锁）。
+    ///
+    /// 命中即表示该业务日已被对账确认冻结：倒签 / 补录 / 退货 / 付款等会写往来台账的动作
+    /// 一律 409（评审 P1-2）。
+    fn find_frozen_settlement<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _supplier_id: i64,
+        _entry_date: NaiveDate,
+    ) -> BoxFuture<'a, Result<Option<SupplierSettlementRecord>, AppError>> {
+        not_implemented("purchase::find_frozen_settlement")
+    }
+
+    /// 作废对账单（条件删除 `WHERE id = $1 AND status = $2`）；0 行即状态已变。
+    ///
+    /// 物理删除后该 `(供应商, 期间)` 可重新生成；已确认期间的作废另由用例层判定
+    /// 「期间内无已确认付款」。
+    fn delete_supplier_settlement<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_id: i64,
+        _expected_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        not_implemented("purchase::delete_supplier_settlement")
+    }
+
+    /// 期间内**已确认**的供应商付款单数（作废前置：已付款不可作废）。
+    fn count_confirmed_payments_in_period<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _supplier_id: i64,
+        _period_start: NaiveDate,
+        _period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        not_implemented("purchase::count_confirmed_payments_in_period")
+    }
+
+    /// 供应商当前应付余额（分，负数表示预付）。
+    fn supplier_balance<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _supplier_id: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        not_implemented("purchase::supplier_balance")
+    }
+
+    /// 是否存在「同供应商 + 同类型 + 同金额 + 同业务日 + 同方式」的**已确认**付款
+    /// （疑似重复付款提示；`exclude_payment_id` 排除本单）。
+    #[allow(clippy::too_many_arguments)]
+    fn has_duplicate_confirmed_payment<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _supplier_id: i64,
+        _kind: &'a str,
+        _amount_cent: i64,
+        _business_date: NaiveDate,
+        _method: &'a str,
+        _exclude_payment_id: Option<i64>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        not_implemented("purchase::has_duplicate_confirmed_payment")
+    }
+
+    // ------------------------------------------------------------ 资金事务写入（L10）
+    /// 供应商付款 / 收回退款确认（**资金事务**）：`WHERE id = $1 AND status = 'draft'`。
+    fn mark_supplier_payment_confirmed_in_funds<'a>(
+        &'a self,
+        _tx: &'a mut FundsTx,
+        _payment_id: i64,
+        _confirmed_by: i64,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        not_implemented("purchase::mark_supplier_payment_confirmed_in_funds")
+    }
+
+    /// 往来台账追加（**资金事务**）：付款凭证与应付变动同事务落账。
+    fn insert_ledger_entry_in_funds<'a>(
+        &'a self,
+        _tx: &'a mut FundsTx,
+        _input: &'a NewLedgerEntry<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        not_implemented("purchase::insert_ledger_entry_in_funds")
+    }
 }
 
 /// 端口默认实现：仅 PostgreSQL 适配器覆盖，其余装配（stub）一律 `NotImplemented`。
@@ -1426,6 +1510,94 @@ impl PurchaseFacade {
             .mark_supplier_settlement_confirmed(tx, settlement_id, confirmed_by, now)
             .await
     }
+
+    // ------------------------------------------------------------ 封账 / 作废 / 付款提示
+    pub async fn find_frozen_settlement(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        supplier_id: i64,
+        entry_date: NaiveDate,
+    ) -> Result<Option<SupplierSettlementRecord>, AppError> {
+        self.repo
+            .find_frozen_settlement(tx, supplier_id, entry_date)
+            .await
+    }
+
+    pub async fn delete_supplier_settlement(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_id: i64,
+        expected_status: &str,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .delete_supplier_settlement(tx, settlement_id, expected_status)
+            .await
+    }
+
+    pub async fn count_confirmed_payments_in_period(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        supplier_id: i64,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> Result<i64, AppError> {
+        self.repo
+            .count_confirmed_payments_in_period(tx, supplier_id, period_start, period_end)
+            .await
+    }
+
+    pub async fn supplier_balance(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        supplier_id: i64,
+    ) -> Result<i64, AppError> {
+        self.repo.supplier_balance(tx, supplier_id).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn has_duplicate_confirmed_payment(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        supplier_id: i64,
+        kind: &str,
+        amount_cent: i64,
+        business_date: NaiveDate,
+        method: &str,
+        exclude_payment_id: Option<i64>,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .has_duplicate_confirmed_payment(
+                tx,
+                supplier_id,
+                kind,
+                amount_cent,
+                business_date,
+                method,
+                exclude_payment_id,
+            )
+            .await
+    }
+
+    // ------------------------------------------------------------ 资金事务写入（L10）
+    pub async fn mark_supplier_payment_confirmed_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        payment_id: i64,
+        confirmed_by: i64,
+        now: DateTime<Utc>,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .mark_supplier_payment_confirmed_in_funds(tx, payment_id, confirmed_by, now)
+            .await
+    }
+
+    pub async fn insert_ledger_entry_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        input: &NewLedgerEntry<'_>,
+    ) -> Result<i64, AppError> {
+        self.repo.insert_ledger_entry_in_funds(tx, input).await
+    }
 }
 
 /// 采购单允许动作（契约 `allowed_actions` 闭集）。
@@ -1631,6 +1803,31 @@ pub fn supplier_payment_json(record: &SupplierPaymentRecord) -> Value {
         "confirmed_at": record.confirmed_at,
         "note": record.note,
     })
+}
+
+/// 供应商付款 / 收回退款响应（带余额与提示字段，评审 P2-1）。
+///
+/// - `current_balance_cent`：确认前（或草稿时）的应付余额；
+/// - `balance_after_cent`：确认后的应付余额（草稿为 `null`）；
+/// - `overpaid`：确认后余额为负（预付）；**允许**超付，但必须可见 + 审计标记；
+/// - `duplicate_suspect`：存在同供应商 + 同类型 + 同金额 + 同业务日 + 同方式的已确认付款。
+#[must_use]
+pub fn supplier_payment_json_with_hints(
+    record: &SupplierPaymentRecord,
+    current_balance_cent: i64,
+    balance_after_cent: Option<i64>,
+    overpaid: bool,
+    duplicate_suspect: bool,
+) -> Value {
+    let mut value = supplier_payment_json(record);
+    value["current_balance_cent"] = json!(current_balance_cent);
+    value["balance_after_cent"] = match balance_after_cent {
+        Some(balance) => json!(balance),
+        None => Value::Null,
+    };
+    value["overpaid"] = json!(overpaid);
+    value["duplicate_suspect"] = json!(duplicate_suspect);
+    value
 }
 
 /// 供应商往来明细响应。
