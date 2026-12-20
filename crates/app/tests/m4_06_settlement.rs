@@ -164,7 +164,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
 
-    let warehouse_id: i64 = sqlx::query_scalar(
+    let _warehouse_id: i64 = sqlx::query_scalar(
         "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'M4 结算仓', false) RETURNING id",
     )
     .bind(format!("M4W6{tag}"))
@@ -195,7 +195,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     .fetch_one(&pool)
     .await
     .expect("种规格");
-    let box_unit_id: i64 = sqlx::query_scalar(
+    let _box_unit_id: i64 = sqlx::query_scalar(
         "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
          VALUES ($1, '箱', 12, 900) RETURNING id",
     )
@@ -543,7 +543,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-{tag}")),
-        None,
+        Some(json!({})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "付款失败：{paid}");
@@ -556,7 +556,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-again-{tag}")),
-        None,
+        Some(json!({})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "重复付款必须 409：{again}");
@@ -698,8 +698,9 @@ async fn u158_u159_u160_separated_permissions_exports_and_reconciliation() {
     .await;
     assert_eq!(status, StatusCode::OK, "客户对账失败：{customers}");
     assert_eq!(customers["page"]["total"], 1);
-    assert_eq!(customers["items"][0]["paid_cent"], 9000);
-    assert_eq!(customers["items"][0]["net_paid_cent"], 9000);
+    // 在线成功 9000 + COD 已代收 30000（COD 未确认部分不计）
+    assert_eq!(customers["items"][0]["paid_cent"], 39000);
+    assert_eq!(customers["items"][0]["net_paid_cent"], 39000);
     let (status, couriers) = call(
         &fx.router,
         Method::GET,

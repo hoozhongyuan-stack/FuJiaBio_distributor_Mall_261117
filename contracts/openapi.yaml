@@ -4905,7 +4905,7 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -5084,7 +5084,7 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:

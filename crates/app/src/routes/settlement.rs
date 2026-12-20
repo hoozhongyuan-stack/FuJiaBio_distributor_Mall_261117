@@ -302,13 +302,13 @@ pub async fn pay_commission(
     AuthedSession(view): AuthedSession,
     Path(settlement_no): Path<String>,
     headers: HeaderMap,
-    body: Option<Json<PaySettlementBody>>,
+    Json(body): Json<PaySettlementBody>,
 ) -> Result<Json<Value>, ApiError> {
     let idempotency_key =
         require_idempotency(&headers, "登记提成结算付款必须携带 Idempotency-Key")?;
     let request = PaySettlementRequest {
         settlement_no,
-        amount_cent: body.and_then(|Json(payload)| payload.amount_cent),
+        amount_cent: body.amount_cent,
         idempotency_key,
         request_id: request_id::current(),
     };
@@ -326,13 +326,13 @@ pub async fn pay_delivery_fee(
     AuthedSession(view): AuthedSession,
     Path(settlement_no): Path<String>,
     headers: HeaderMap,
-    body: Option<Json<PaySettlementBody>>,
+    Json(body): Json<PaySettlementBody>,
 ) -> Result<Json<Value>, ApiError> {
     let idempotency_key =
         require_idempotency(&headers, "登记配送费结算付款必须携带 Idempotency-Key")?;
     let request = PaySettlementRequest {
         settlement_no,
-        amount_cent: body.and_then(|Json(payload)| payload.amount_cent),
+        amount_cent: body.amount_cent,
         idempotency_key,
         request_id: request_id::current(),
     };
