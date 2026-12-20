@@ -239,8 +239,9 @@ impl Fixture {
         sqlx::query(
             "INSERT INTO after_sale_items
                (after_sale_id, order_item_id, qty, refund_cent, received_qty, restock_qty,
-                damage_qty)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                damage_qty, restock_unit_cost, restock_value)
+             VALUES ($1, $2, $3, $4, $5, $6, $7,
+                     CASE WHEN $6 > 0 THEN 0::numeric ELSE NULL END, 0)",
         )
         .bind(after_sale_id)
         .bind(order.order_item_id)
@@ -880,9 +881,10 @@ async fn u132_u136_u145_online_refund_success_coupon_rollback_and_idempotency() 
     .expect("读退款单");
     assert_eq!(refund_row.0, "succeeded");
     assert_eq!(refund_row.1, out_refund_no);
+    let expected_channel_refund = format!("LOCALRF-{callback_key}");
     assert_eq!(
         refund_row.2.as_deref(),
-        Some(format!("LOCALRF-{callback_key}").as_str())
+        Some(expected_channel_refund.as_str())
     );
     assert!(refund_row.3);
     let updated_at_changed: bool =

@@ -257,7 +257,7 @@ impl RefundExecutionRepository for PgRefunds {
                 r#"
                 UPDATE refunds
                    SET status = $3,
-                       channel_refund_id = COALESCE($4, channel_refund_id),
+                       refund_id = COALESCE($4, refund_id),
                        fail_reason = COALESCE($5, fail_reason),
                        finished_at = CASE WHEN $3 = 'failed' THEN COALESCE(finished_at, $6)
                                           ELSE finished_at END,
@@ -293,7 +293,7 @@ impl RefundExecutionRepository for PgRefunds {
                 r#"
                 UPDATE refunds
                    SET status = 'succeeded',
-                       channel_refund_id = COALESCE($2, channel_refund_id),
+                       refund_id = COALESCE($2, refund_id),
                        fail_reason = NULL,
                        confirmed_by = COALESCE($3, confirmed_by),
                        confirmed_at = CASE WHEN $3 IS NOT NULL THEN $4 ELSE confirmed_at END,
