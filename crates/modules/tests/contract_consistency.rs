@@ -5,11 +5,14 @@
 //! 本测试以 `IdentityKind::ALL` 为基准，双向校验：
 //!
 //! - `migrations/0001_init.sql` 中 `identities.kind` 的 CHECK 列表；
-//! - `contracts/openapi.yaml` 中出现 `kind:` 枚举的每一个位置。
+//! - `contracts/openapi.yaml` 中 `Session.identities[].kind`、`Session.active_identity.kind`、
+//!   `MeResponse.identity_kind` 的枚举（用 `serde_yaml` 解析结构，多行写法不会绕过）。
 //!
 //! 迁移与契约随仓库走，用 `include_str!` 在编译期嵌入，避免测试依赖工作目录。
 
 use b2b_modules::IdentityKind;
+use serde_yaml::Value;
+use std::sync::OnceLock;
 
 const MIGRATION: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -33,36 +36,117 @@ fn identity_kinds_in_migration() -> Vec<String> {
     collect_single_quoted(rest)
 }
 
-/// 取出 openapi 里每个 `kind: { ... enum: [...] }` 的取值列表。
-///
-/// 只认独立字段名 `kind:`，不匹配 `copy_kind:` / `commission_kind:` 这类同后缀字段
-/// （它们属于打印联次、佣金计法等别的值域，与身份类型无关）。
-fn identity_kinds_in_contract() -> Vec<Vec<String>> {
-    const NEEDLE: &str = "kind: { type: string, enum: [";
-    let mut found = Vec::new();
-    for (idx, _) in CONTRACT.match_indices(NEEDLE) {
-        if CONTRACT[..idx]
-            .chars()
-            .next_back()
-            .is_some_and(|prev| prev.is_alphanumeric() || prev == '_')
-        {
-            continue;
+fn contract() -> &'static Value {
+    static DOC: OnceLock<Value> = OnceLock::new();
+    DOC.get_or_init(|| serde_yaml::from_str(CONTRACT).expect("契约必须是合法 YAML"))
+}
+
+fn field<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    node.as_mapping()?
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
+}
+
+fn enum_values(node: &Value) -> Option<Vec<String>> {
+    field(node, "enum")
+        .and_then(Value::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+/// 递归收集指定父节点下所有名为 `kind` 的字段枚举（结构解析，覆盖多行写法）。
+fn collect_kind_enums(node: &Value, path: &str, out: &mut Vec<(String, Vec<String>)>) {
+    match node {
+        Value::Mapping(map) => {
+            for (key, value) in map {
+                let Some(key) = key.as_str() else {
+                    continue;
+                };
+                if key == "kind" {
+                    if let Some(values) = enum_values(value) {
+                        out.push((path.to_owned(), values));
+                    }
+                }
+                collect_kind_enums(value, &format!("{path}.{key}"), out);
+            }
         }
-        let rest = &CONTRACT[idx + NEEDLE.len()..];
-        let end = rest.find(']').expect("enum 必须闭合");
-        found.push(
-            rest[..end]
-                .split(',')
-                .map(|item| item.trim().to_owned())
-                .filter(|item| !item.is_empty())
-                .collect(),
-        );
+        Value::Sequence(items) => {
+            for (index, item) in items.iter().enumerate() {
+                collect_kind_enums(item, &format!("{path}[{index}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 取出契约里身份类型枚举的每一处：Session 下的所有 `kind` + 所有 `identity_kind` 字段。
+fn identity_kinds_in_contract() -> Vec<(String, Vec<String>)> {
+    let schemas = field(
+        field(contract(), "components").expect("缺少 components"),
+        "schemas",
+    )
+    .and_then(Value::as_mapping)
+    .expect("契约缺少 components.schemas");
+
+    let mut found = Vec::new();
+
+    // 1) Session 内的 kind（identities[].kind 与 active_identity.kind，含未来新增列表）
+    let session = field(
+        field(contract(), "components").expect("缺少 components"),
+        "schemas",
+    )
+    .and_then(|s| field(s, "Session"))
+    .expect("契约缺少 components.schemas.Session");
+    let before = found.len();
+    collect_kind_enums(session, "Session", &mut found);
+    assert!(
+        found.len() >= before + 2,
+        "Session 至少应有 identities[].kind 与 active_identity.kind 两处身份枚举"
+    );
+
+    // 2) 任何 schema 里名为 identity_kind 的字段
+    let mut identity_kind_fields = Vec::new();
+    for (name, schema) in schemas {
+        let Some(name) = name.as_str() else {
+            continue;
+        };
+        collect_identity_kind_fields(schema, name, &mut identity_kind_fields);
     }
     assert!(
-        !found.is_empty(),
-        "contracts/openapi.yaml 必须至少有一处 kind 枚举（会话身份列表）"
+        !identity_kind_fields.is_empty(),
+        "契约缺少 identity_kind 字段枚举（MeResponse 等）"
     );
+    found.extend(identity_kind_fields);
     found
+}
+
+fn collect_identity_kind_fields(node: &Value, path: &str, out: &mut Vec<(String, Vec<String>)>) {
+    match node {
+        Value::Mapping(map) => {
+            for (key, value) in map {
+                let Some(key) = key.as_str() else {
+                    continue;
+                };
+                if key == "identity_kind" {
+                    if let Some(values) = enum_values(value) {
+                        out.push((format!("{path}.identity_kind"), values));
+                    }
+                }
+                collect_identity_kind_fields(value, &format!("{path}.{key}"), out);
+            }
+        }
+        Value::Sequence(items) => {
+            for (index, item) in items.iter().enumerate() {
+                collect_identity_kind_fields(item, &format!("{path}[{index}]"), out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 从 `'a','b','c'))` 这类片段里取出单引号内的字面量，遇到 `)` 停止。
@@ -110,17 +194,20 @@ fn identity_kind_matches_openapi_enum() {
         .map(|kind| kind.as_str().to_owned())
         .collect();
 
-    for (index, enum_values) in identity_kinds_in_contract().into_iter().enumerate() {
+    let found = identity_kinds_in_contract();
+    assert!(
+        found.len() >= 3,
+        "至少应解析到 3 处身份枚举（Session×2 + identity_kind），实际 {}",
+        found.len()
+    );
+    for (path, enum_values) in found {
         let mut sorted = enum_values.clone();
         sorted.sort();
         let mut expected = rust.clone();
         expected.sort();
         assert_eq!(
-            sorted,
-            expected,
-            "openapi 第 {} 处 kind 枚举与 IdentityKind 不一致：{:?}",
-            index + 1,
-            enum_values
+            sorted, expected,
+            "openapi {path} 的枚举与 IdentityKind 不一致：{enum_values:?}"
         );
     }
 }
@@ -136,10 +223,10 @@ fn legacy_identity_kinds_are_gone() {
             !db.iter().any(|kind| kind == legacy),
             "0001_init.sql 的 identities.kind 仍允许旧类型 {legacy}"
         );
-        for enum_values in &contract {
+        for (path, enum_values) in &contract {
             assert!(
                 !enum_values.iter().any(|kind| kind == legacy),
-                "openapi.yaml 的 kind 枚举仍允许旧类型 {legacy}：{enum_values:?}"
+                "openapi.yaml {path} 的枚举仍允许旧类型 {legacy}：{enum_values:?}"
             );
         }
         assert_eq!(

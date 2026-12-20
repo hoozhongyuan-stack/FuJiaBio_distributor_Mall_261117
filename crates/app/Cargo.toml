@@ -33,6 +33,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
+serde_yaml.workspace = true
 sqlx.workspace = true
 tower.workspace = true
 

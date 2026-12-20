@@ -33,6 +33,7 @@ rsa = { version = "0.9", features = ["pem"] }
 rust_decimal = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 sha2 = { version = "0.10", features = ["oid"] }
 sqlx = { version = "0.8.6", default-features = false, features = [
     "runtime-tokio-rustls",

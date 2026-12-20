@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { parseYaml } from './yaml-mini.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
@@ -18,6 +19,13 @@ const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
 const failures = []
 const check = (condition, message) => {
   if (!condition) failures.push(message)
+}
+
+let doc = null
+try {
+  doc = parseYaml(raw)
+} catch (err) {
+  failures.push(`openapi.yaml 无法按最小 YAML 子集解析：${err.message}`)
 }
 
 // ---------- 1. 基路径 ----------
@@ -195,14 +203,10 @@ const componentNames = (section) => {
   return new Set([...block.matchAll(/^ {4}([A-Za-z0-9_]+):\s*$/gm)].map((m) => m[1]))
 }
 
-/** 取某个 schema 的属性名（8 空格缩进，只看该 schema 段内）。 */
+/** 取某个 schema 的属性名（来自解析后的 YAML 结构，不依赖缩进/换行写法）。 */
 const schemaProperties = (name) => {
-  const at = raw.indexOf(`\n    ${name}:\n`)
-  if (at < 0) return new Set()
-  const rest = raw.slice(at + `\n    ${name}:\n`.length)
-  const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
-  const block = next < 0 ? rest : rest.slice(0, next)
-  return new Set([...block.matchAll(/^ {8}([A-Za-z0-9_]+):/gm)].map((m) => m[1]))
+  const props = doc?.components?.schemas?.[name]?.properties
+  return new Set(props && typeof props === 'object' ? Object.keys(props) : [])
 }
 
 {
@@ -444,49 +448,117 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
   }
 }
 
-// M4-00b 契约补全：Refund.required 用 order_no；M4 全部 2xx 响应必须带 schema；
-// StockShortageTicket / RefundNotification 不得零引用。
-check(
-  /^ {6}required: \[refund_no, order_no, amount_cent, channel, status, out_refund_no, attempt_no\]$/m.test(
-    (() => {
-      const at = raw.indexOf('\n    Refund:\n')
-      if (at < 0) return ''
-      const rest = raw.slice(at + '\n    Refund:\n'.length)
-      const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
-      return next < 0 ? rest : rest.slice(0, next)
-    })(),
-  ),
-  'Refund.required 必须使用 order_no（properties 中不存在 order_id）',
-)
-check(
-  !/^ {6}required: \[[^\]]*order_id/m.test(
-    (() => {
-      const at = raw.indexOf('\n    Refund:\n')
-      if (at < 0) return ''
-      const rest = raw.slice(at + '\n    Refund:\n'.length)
-      const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
-      return next < 0 ? rest : rest.slice(0, next)
-    })(),
-  ),
-  'Refund.required 不得引用不存在的 order_id',
-)
+// N2：通用 required ⊆ properties（遍历整份解析后的 YAML，不依赖格式/字面量）
 {
-  const m4Start = raw.indexOf('\n  /orders/{order_no}/after-sales:\n')
-  const m4End = raw.indexOf('\ncomponents:\n')
-  check(m4Start >= 0 && m4End > m4Start, '定位 M4 paths 区块失败')
-  if (m4Start >= 0 && m4End > m4Start) {
-    const region = raw.slice(m4Start, m4End)
-    const inline2xx = [...region.matchAll(/^        '(2\d\d)': \{ description: [^\n]+ \}$/gm)]
+  const violations = []
+  const walk = (node, path) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${path}[${index}]`))
+      return
+    }
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node.required)) {
+      if (node.properties && typeof node.properties === 'object') {
+        for (const field of node.required) {
+          if (typeof field !== 'string' || !(field in node.properties)) {
+            violations.push(`${path}.required 含未知字段 ${String(field)}`)
+          }
+        }
+      } else {
+        violations.push(`${path} 有 required 列表但缺少 properties`)
+      }
+    }
+    for (const [key, value] of Object.entries(node)) walk(value, `${path}.${key}`)
+  }
+  walk(doc ?? {}, 'openapi')
+  for (const violation of violations) check(false, `required ⊄ properties：${violation}`)
+
+  const refund = doc?.components?.schemas?.Refund
+  const refundRequired = Array.isArray(refund?.required) ? refund.required : []
+  check(refundRequired.includes('order_no'), 'Refund.required 必须使用 order_no')
+  check(!refundRequired.includes('order_id'), 'Refund.required 不得引用不存在的 order_id')
+  for (const field of refundRequired) {
     check(
-      inline2xx.length === 0,
-      `M4 端点仍有 ${inline2xx.length} 个 2xx 响应缺响应 schema（应为多行 content/schema）`,
+      schemaProperties('Refund').has(field),
+      `Refund.required 字段 ${field} 不在 properties 中`,
     )
   }
+  check(schemaProperties('Refund').has('notifications'), 'Refund 详情应引用 RefundNotification')
 }
-for (const name of ['StockShortageTicket', 'RefundNotification']) {
+
+// N1：M4 全部 operation 的 2xx 响应必须带 content.schema（解析结构，覆盖多行/缺 content）
+for (const path of M4_PATHS) {
+  const node = doc?.paths?.[path]
+  check(Boolean(node), `契约缺少 M4 路径 ${path}`)
+  if (!node) continue
+  let operations = 0
+  for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+    const op = node[method]
+    if (!op) continue
+    operations += 1
+    const responses = op.responses
+    check(
+      responses && typeof responses === 'object',
+      `M4 ${method.toUpperCase()} ${path} 缺少 responses`,
+    )
+    const codes = Object.keys(responses ?? {}).filter((code) => /^2\d\d$/.test(code))
+    check(codes.length > 0, `M4 ${method.toUpperCase()} ${path} 缺少 2xx 响应`)
+    for (const code of codes) {
+      const content = responses[code]?.content
+      const hasSchema =
+        content &&
+        typeof content === 'object' &&
+        Object.values(content).some(
+          (media) =>
+            media &&
+            typeof media === 'object' &&
+            media.schema &&
+            typeof media.schema === 'object' &&
+            Object.keys(media.schema).length > 0,
+        )
+      check(
+        hasSchema,
+        `M4 ${method.toUpperCase()} ${path} ${code} 缺少 2xx 响应 content.schema`,
+      )
+    }
+  }
+  check(operations > 0, `M4 ${path} 没有任何操作方法`)
+}
+
+// N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
+{
+  const schemas = Object.keys(doc?.components?.schemas ?? {})
+  const refsBySchema = new Map(schemas.map((name) => [name, new Set()]))
+  const collectRefs = (node, context) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collectRefs(item, context)
+      return
+    }
+    if (!node || typeof node !== 'object') return
+    if (typeof node.$ref === 'string') {
+      const m = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
+      if (m && refsBySchema.has(m[1])) refsBySchema.get(m[1]).add(context ?? 'paths')
+    }
+    for (const value of Object.values(node)) collectRefs(value, context)
+  }
+  collectRefs(doc?.paths ?? {}, null)
+  collectRefs(doc?.components?.responses ?? {}, null)
+  collectRefs(doc?.components?.parameters ?? {}, null)
+  for (const [name, schema] of Object.entries(doc?.components?.schemas ?? {})) {
+    collectRefs(schema, name)
+  }
+  const BASELINE_UNREFERENCED = new Set(['Session'])
+  const unreferenced = schemas.filter((name) => {
+    const contexts = refsBySchema.get(name) ?? new Set()
+    return ![...contexts].some((context) => context !== name)
+  })
+  for (const name of BASELINE_UNREFERENCED) {
+    check(schemas.includes(name), `基线白名单 schema 不存在：${name}`)
+  }
+  const unexpected = unreferenced.filter((name) => !BASELINE_UNREFERENCED.has(name))
   check(
-    raw.includes(`$ref: '#/components/schemas/${name}'`),
-    `M4 schema ${name} 未被任何路径/响应引用（不得留零引用死 schema）`,
+    unexpected.length === 0,
+    `存在零引用 schema（components.schemas 均需被路径/其它 schema 引用）：${unexpected.join(', ')}`,
   )
 }
 
