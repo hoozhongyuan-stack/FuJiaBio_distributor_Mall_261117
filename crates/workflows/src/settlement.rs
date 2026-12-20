@@ -829,9 +829,10 @@ impl SettlementWorkflow {
             };
             self.ensure_subject_scope(session, kind, subject_id, period_end, now)?;
             if status != "draft" {
+                let allowed_actions = settlement_allowed_actions(&status);
                 return Err(AppError::StateConflict {
                     current_status: status,
-                    allowed_actions: settlement_allowed_actions(&status),
+                    allowed_actions,
                 });
             }
             let updated = match kind {
@@ -995,9 +996,10 @@ impl SettlementWorkflow {
             self.ensure_subject_scope(session, kind, subject_id, period_end, now)?;
             if status != "confirmed" {
                 // 已付款/未确认都不允许再登记付款：重复付款不生成第二笔（U155）。
+                let allowed_actions = settlement_allowed_actions(&status);
                 return Err(AppError::StateConflict {
                     current_status: status,
-                    allowed_actions: settlement_allowed_actions(&status),
+                    allowed_actions,
                 });
             }
             let amount = request.amount_cent.unwrap_or(closing);
