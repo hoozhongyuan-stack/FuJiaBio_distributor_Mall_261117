@@ -1205,6 +1205,7 @@ async fn u140_unknown_query_success_converges_once() {
     let Some(fx) = fixture(&tag).await else {
         return;
     };
+    let expected_query_refund_id = format!("WXRF-QUERY-{tag}");
     let scripted = Arc::new(ScriptedGateway::new(
         LocalGateway::new(LocalGatewayConfig::development_default()),
         vec![ChannelRefundResult {
@@ -1214,7 +1215,7 @@ async fn u140_unknown_query_success_converges_once() {
         }],
         ChannelRefundResult {
             state: ChannelRefundState::Success,
-            channel_refund_id: Some("WXRF-QUERY-1".to_owned()),
+            channel_refund_id: Some(expected_query_refund_id.clone()),
             fail_reason: None,
         },
     ));
@@ -1263,7 +1264,7 @@ async fn u140_unknown_query_success_converges_once() {
     let (status, queried) = post(&router, &query_uri, &finance, &query_key, json!({})).await;
     assert_eq!(status, StatusCode::OK, "查单成功应 200：{queried}");
     assert_eq!(queried["status"], "succeeded");
-    assert_eq!(queried["refund_id"], "WXRF-QUERY-1");
+    assert_eq!(queried["refund_id"], expected_query_refund_id.as_str());
     assert_eq!(fx.order_finance(order.order_id).await.1, 9600);
     assert_eq!(fx.line_finance(order.order_item_id).await, (2, 9600));
     assert_eq!(fx.after_sale_status(&after_sale_no).await, "closed");
@@ -1297,7 +1298,7 @@ async fn u141_failed_refund_retry_creates_new_attempt_and_succeeds_once() {
             // pop 顺序：先取最后一个 → 第一次失败，第二次受理中。
             ChannelRefundResult {
                 state: ChannelRefundState::Processing,
-                channel_refund_id: Some("RF-ATTEMPT-2".to_owned()),
+                channel_refund_id: Some(format!("RF-ATTEMPT-2-{tag}")),
                 fail_reason: None,
             },
             ChannelRefundResult {
