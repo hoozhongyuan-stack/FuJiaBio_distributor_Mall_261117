@@ -5336,6 +5336,10 @@ paths:
     post:
       tags: [finance, purchase, admin]
       summary: 确认供应商对账单（M4，finance.reconcile）
+      description: |
+        确认在供应商排他锁（与生成同锁）内按**当前台账**重算并与单据快照逐项比对：
+        生成后期间内又有入账时返回 422 `RECON_AMOUNT_MISMATCH`（`details` 给出字段与两侧金额），
+        要求作废后重新生成，不得把过期快照置为 confirmed（B2）。
       parameters:
         - name: settlement_id
           in: path
@@ -5352,6 +5356,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/supplier-settlements/{settlement_id}/void:
     post:
