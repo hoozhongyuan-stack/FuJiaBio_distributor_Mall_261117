@@ -20,7 +20,7 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
     delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
-    platform, quotes, refunds, sales,
+    platform, quotes, refunds, sales, settlement,
 };
 use crate::state::AppState;
 
@@ -387,6 +387,65 @@ pub fn build_router(state: AppState) -> Router {
             post(invoice::red_flush_invoice),
         )
         .route("/admin/invoices", get(invoice::list_admin_invoices))
+        // 结算与对账（M4-06）：提成与配送费两项授权严格分离，导出为独立授权项
+        .route("/admin/commission/items", get(settlement::commission_items))
+        .route(
+            "/admin/commission/settlements",
+            get(settlement::commission_settlements).post(settlement::create_commission_settlement),
+        )
+        .route(
+            "/admin/commission/settlements/export",
+            get(settlement::export_commission_settlements),
+        )
+        .route(
+            "/admin/commission/settlements/{settlement_no}",
+            get(settlement::commission_detail),
+        )
+        .route(
+            "/admin/commission/settlements/{settlement_no}/confirm",
+            post(settlement::confirm_commission),
+        )
+        .route(
+            "/admin/commission/settlements/{settlement_no}/pay",
+            post(settlement::pay_commission),
+        )
+        .route(
+            "/admin/delivery-fee/items",
+            get(settlement::delivery_fee_items),
+        )
+        .route(
+            "/admin/delivery-fee/settlements",
+            get(settlement::delivery_fee_settlements)
+                .post(settlement::create_delivery_fee_settlement),
+        )
+        .route(
+            "/admin/delivery-fee/settlements/export",
+            get(settlement::export_delivery_fee_settlements),
+        )
+        .route(
+            "/admin/delivery-fee/settlements/{settlement_no}",
+            get(settlement::delivery_fee_detail),
+        )
+        .route(
+            "/admin/delivery-fee/settlements/{settlement_no}/confirm",
+            post(settlement::confirm_delivery_fee),
+        )
+        .route(
+            "/admin/delivery-fee/settlements/{settlement_no}/pay",
+            post(settlement::pay_delivery_fee),
+        )
+        .route(
+            "/admin/reconciliations/customers",
+            get(settlement::customer_reconciliation),
+        )
+        .route(
+            "/admin/reconciliations/customers/export",
+            get(settlement::export_customer_reconciliation),
+        )
+        .route(
+            "/admin/reconciliations/couriers",
+            get(settlement::courier_reconciliation),
+        )
         .route(
             "/files",
             post(invoice::upload_file).layer(axum::extract::DefaultBodyLimit::max(

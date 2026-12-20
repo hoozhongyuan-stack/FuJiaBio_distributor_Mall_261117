@@ -4748,6 +4748,25 @@ paths:
     get:
       tags: [finance, admin]
       summary: 可结算提成明细（M4，commission.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: period_start
+          in: query
+          schema: { type: string, format: date }
+        - name: period_end
+          in: query
+          schema: { type: string, format: date }
+        - name: only_unsettled
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -4775,6 +4794,19 @@ paths:
     get:
       tags: [finance, admin]
       summary: 提成结算列表（M4，commission.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed, paid] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -4791,17 +4823,35 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [finance, admin]
-      summary: 生成提成结算单（M4，commission.settle）
+      summary: 生成提成结算单（M4，commission.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject_id, period_start, period_end]
+              properties:
+                subject_id: { type: integer, format: int64 }
+                period_start: { type: string, format: date }
+                period_end: { type: string, format: date }
       responses:
+        '200':
+          description: 幂等重放：返回已生成结算单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommissionSettlement' }
         '201':
           description: 已生成
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommissionSettlement' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/commission/settlements/{settlement_no}:
     get:
@@ -4840,18 +4890,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/CommissionSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/commission/settlements/{settlement_no}/pay:
     post:
       tags: [finance, admin]
-      summary: 登记提成结算付款（M4，commission.settle）
+      summary: 登记提成结算付款（M4，commission.settle；缺省按待付全额结清，重复付款 409）
       parameters:
         - name: settlement_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_cent: { type: integer, format: int64 }
       responses:
         '200':
           description: OK
@@ -4860,12 +4920,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/CommissionSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/delivery-fee/items:
     get:
       tags: [finance, admin]
       summary: 可结算配送费明细（M4，delivery_fee.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: period_start
+          in: query
+          schema: { type: string, format: date }
+        - name: period_end
+          in: query
+          schema: { type: string, format: date }
+        - name: only_unsettled
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -4892,6 +4973,19 @@ paths:
     get:
       tags: [finance, admin]
       summary: 配送费结算列表（M4，delivery_fee.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed, paid] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -4908,17 +5002,35 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [finance, admin]
-      summary: 生成配送费结算单（M4，delivery_fee.settle）
+      summary: 生成配送费结算单（M4，delivery_fee.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject_id, period_start, period_end]
+              properties:
+                subject_id: { type: integer, format: int64 }
+                period_start: { type: string, format: date }
+                period_end: { type: string, format: date }
       responses:
+        '200':
+          description: 幂等重放：返回已生成结算单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryFeeSettlement' }
         '201':
           description: 已生成
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeliveryFeeSettlement' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/delivery-fee/settlements/{settlement_no}:
     get:
@@ -4957,18 +5069,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeliveryFeeSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/delivery-fee/settlements/{settlement_no}/pay:
     post:
       tags: [finance, admin]
-      summary: 登记配送费结算付款（M4，delivery_fee.settle）
+      summary: 登记配送费结算付款（M4，delivery_fee.settle；缺省按待付全额结清，重复付款 409）
       parameters:
         - name: settlement_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_cent: { type: integer, format: int64 }
       responses:
         '200':
           description: OK
@@ -4977,12 +5099,30 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeliveryFeeSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/reconciliations/customers:
     get:
       tags: [finance, admin]
       summary: 客户净付款对账（M4，finance.reconcile）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: period_start
+          in: query
+          schema: { type: string, format: date }
+        - name: period_end
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5002,6 +5142,22 @@ paths:
     get:
       tags: [finance, admin]
       summary: 配送员代收与待上交对账（M4，finance.reconcile）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: period_start
+          in: query
+          schema: { type: string, format: date }
+        - name: period_end
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5902,6 +6058,22 @@ paths:
     get:
       tags: [finance, admin]
       summary: 客户对账导出（M4，export.execute + finance.reconcile）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: period_start
+          in: query
+          schema: { type: string, format: date }
+        - name: period_end
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: CSV 流
@@ -5928,6 +6100,19 @@ paths:
     get:
       tags: [finance, admin]
       summary: 提成结算导出（M4，export.execute + commission.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed, paid] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: CSV 流
@@ -5941,6 +6126,19 @@ paths:
     get:
       tags: [finance, admin]
       summary: 配送费结算导出（M4，export.execute + delivery_fee.settle）
+      parameters:
+        - name: subject_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed, paid] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: CSV 流

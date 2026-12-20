@@ -24,3 +24,4 @@ pub mod platform;
 pub mod quotes;
 pub mod refunds;
 pub mod sales;
+pub mod settlement;

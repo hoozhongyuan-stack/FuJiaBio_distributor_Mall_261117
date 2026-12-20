@@ -110,6 +110,13 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - 退款归档联动（U139）：`funds.rs` 退款成功事务在售后 `refunded → closed` 后读 `invoices` 是否存在（只读），存在则 `after_sales.mark_invoice_check_required`（同事务更新 `invoice_check_required=true`），不新增业务行锁，沿用 M4-04 退款锁序；
 - `invoice_titles` 仅客户本人可写/删（他人抬头统一 404）；后台发票列表/申请列表按会话 `DataScope` 注入仓库/客户归属/时间，空仓库集合 fail-closed 空页；本片不触碰签收/出库/退款查询，M4-04 复评 R1–R3 仍登记为 **M4-09 前硬门禁**（`review/m4-04-3891d4e.txt`），不得遗忘。
 
+**M4-06 锁序登记（2026-12-20，提成/配送费结算与对账）**：
+- 生成结算单 = 结算对象行锁（提成 `identities`、配送费 `couriers`，均 `FOR UPDATE`）→ 期间重叠检查 → 取号（`JS`/`JZ`，`document_sequence` 行锁）→ 结算单 INSERT → 结算明细 INSERT；同一对象的并发生成在对象行锁上排队，后到者读到重叠期间返回 409 `SETTLEMENT_PERIOD_OVERLAP`（`UNIQUE (对象, period_start, period_end)` 兜底同期唯一）；
+- 确认 = 结算单（`FOR UPDATE`）→ 条件更新 `draft → confirmed`；付款 = 结算单（`FOR UPDATE`）→ 条件更新（`confirmed` 且 `paid + amount ≤ accrual − reversal + adjustment`，同语句重算 `closing_unpaid_cent` 并在结清时转 `paid`），0 行即 409，重复付款不产生第二笔；
+- 冲减口径：未结算的行在生成时重算（计提扣未结算 `after_sale_items.commission_reversal_cent`），已结算的行追加负向 `refund_reversal` 明细（`source_type='after_sale'`、`source_id=after_sale_items.id`），不覆盖已付记录；配送费按签收任务计提，退货不冲配送费；
+- 对账与导出只读、不加行锁：客户净付款走 `v_customer_settlement`，配送员代收/待上交走 `cash_collections`（代收 − 已上交），三轴不写回订单；导出为独立授权项 `export.execute`（T-07），未授权 403 且不生成文件；
+- 提成结算（`commission.settle`）与配送费结算（`delivery_fee.settle`）授权严格分离（D-M4-17 / T-06），四维范围沿用 M3-10 的 `finance_scope_of` / 单对象 fail-closed 判定。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**退款待办例外（M3-09，2026-12-19）**：已实付订单验收关闭时落 `refunds(status='pending')` 退款待办必须与关单在同一事务（验收的普通事务，不单独开资金事务、不改 `orders.refunded_cent`），渠道退款执行归 M4。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`、`FinanceLiteFacade::confirm_collection_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

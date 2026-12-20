@@ -541,6 +541,8 @@ impl CancellationRepository for StubRepositories {
 
 impl b2b_modules::InvoiceRepository for StubRepositories {}
 
+impl b2b_modules::SettlementRepository for StubRepositories {}
+
 impl RefundRepository for StubRepositories {
     fn create_pending<'a>(
         &'a self,

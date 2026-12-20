@@ -31,6 +31,7 @@ mod refunds;
 mod reservations;
 mod return_inbounds;
 mod sessions;
+mod settlements;
 mod sign_records;
 mod transfer_requests;
 
@@ -62,5 +63,6 @@ pub use refunds::PgRefunds;
 pub use reservations::PgReservations;
 pub use return_inbounds::PgReturnInbounds;
 pub use sessions::PgSessions;
+pub use settlements::PgSettlements;
 pub use sign_records::PgSigns;
 pub use transfer_requests::PgTransferRequests;
