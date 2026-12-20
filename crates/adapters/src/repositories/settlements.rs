@@ -1,0 +1,1189 @@
+//! 结算仓库（PostgreSQL）：提成结算（JS）、配送费结算（JZ）与对账口径。
+
+use b2b_core::ports::BoxFuture;
+use b2b_core::{AppError, IdentityId, TransactionHandle};
+use b2b_modules::{
+    CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
+    CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
+    NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual, PendingCommissionReversal,
+    ReconciliationFilter, SettlementItemFilter, SettlementItemRecord, SettlementListFilter,
+    SettlementRepository,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use sqlx::Row;
+
+use crate::pg::{downcast_tx, map_sqlx_error};
+
+/// 结算仓库（PostgreSQL）。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PgSettlements;
+
+const COMMISSION_SETTLEMENT_SELECT: &str = r#"
+SELECT id AS settlement_id, settlement_no, salesperson_id, period_start, period_end, status,
+       accrual_cent, reversal_cent, adjustment_cent, paid_cent, closing_unpaid_cent
+  FROM commission_settlements
+"#;
+
+const DELIVERY_FEE_SETTLEMENT_SELECT: &str = r#"
+SELECT id AS settlement_id, settlement_no, courier_id, period_start, period_end, status,
+       accrual_cent, reversal_cent, adjustment_cent, paid_cent, closing_unpaid_cent
+  FROM delivery_fee_settlements
+"#;
+
+/// 售后已成立（冲减生效）的状态闭集。
+const REVERSAL_EFFECTIVE_STATUSES: &str =
+    "('approved','awaiting_goods','refund_pending','refunding','refunded','closed')";
+
+/// 判定「已结算」的结算单状态闭集：草稿不算已结算（评审 P2-1 / P2-2）。
+const SETTLED_STATUSES: &str = "('confirmed','paid')";
+
+async fn load_commission_items(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    settlement_id: i64,
+) -> Result<Vec<SettlementItemRecord>, AppError> {
+    let rows = sqlx::query(
+        "SELECT kind, amount_cent, source_type, source_id, note, order_item_id
+           FROM commission_settlement_items WHERE settlement_id = $1 ORDER BY id",
+    )
+    .bind(settlement_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(SettlementItemRecord {
+                kind: row.try_get("kind").map_err(map_sqlx_error)?,
+                amount_cent: row.try_get("amount_cent").map_err(map_sqlx_error)?,
+                source_type: row.try_get("source_type").map_err(map_sqlx_error)?,
+                source_id: row.try_get("source_id").map_err(map_sqlx_error)?,
+                note: row.try_get("note").map_err(map_sqlx_error)?,
+                order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                task_id: None,
+                qty_received_base: None,
+            })
+        })
+        .collect()
+}
+
+async fn load_delivery_fee_items(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    settlement_id: i64,
+) -> Result<Vec<SettlementItemRecord>, AppError> {
+    let rows = sqlx::query(
+        "SELECT kind, amount_cent, note, task_id, qty_received_base
+           FROM delivery_fee_settlement_items WHERE settlement_id = $1 ORDER BY id",
+    )
+    .bind(settlement_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(SettlementItemRecord {
+                kind: row.try_get("kind").map_err(map_sqlx_error)?,
+                amount_cent: row.try_get("amount_cent").map_err(map_sqlx_error)?,
+                source_type: "delivery_task".to_owned(),
+                source_id: row.try_get("task_id").map_err(map_sqlx_error)?,
+                note: row.try_get("note").map_err(map_sqlx_error)?,
+                order_item_id: None,
+                task_id: row.try_get("task_id").map_err(map_sqlx_error)?,
+                qty_received_base: row.try_get("qty_received_base").map_err(map_sqlx_error)?,
+            })
+        })
+        .collect()
+}
+
+fn map_commission_settlement(
+    row: &sqlx::postgres::PgRow,
+    items: Vec<SettlementItemRecord>,
+) -> Result<CommissionSettlementRecord, AppError> {
+    Ok(CommissionSettlementRecord {
+        settlement_id: row.try_get("settlement_id").map_err(map_sqlx_error)?,
+        settlement_no: row.try_get("settlement_no").map_err(map_sqlx_error)?,
+        salesperson_id: IdentityId::new(row.try_get("salesperson_id").map_err(map_sqlx_error)?),
+        period_start: row.try_get("period_start").map_err(map_sqlx_error)?,
+        period_end: row.try_get("period_end").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        accrual_cent: row.try_get("accrual_cent").map_err(map_sqlx_error)?,
+        reversal_cent: row.try_get("reversal_cent").map_err(map_sqlx_error)?,
+        adjustment_cent: row.try_get("adjustment_cent").map_err(map_sqlx_error)?,
+        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+        closing_unpaid_cent: row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?,
+        items,
+    })
+}
+
+fn map_delivery_fee_settlement(
+    row: &sqlx::postgres::PgRow,
+    items: Vec<SettlementItemRecord>,
+) -> Result<DeliveryFeeSettlementRecord, AppError> {
+    Ok(DeliveryFeeSettlementRecord {
+        settlement_id: row.try_get("settlement_id").map_err(map_sqlx_error)?,
+        settlement_no: row.try_get("settlement_no").map_err(map_sqlx_error)?,
+        courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
+        period_start: row.try_get("period_start").map_err(map_sqlx_error)?,
+        period_end: row.try_get("period_end").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        accrual_cent: row.try_get("accrual_cent").map_err(map_sqlx_error)?,
+        reversal_cent: row.try_get("reversal_cent").map_err(map_sqlx_error)?,
+        adjustment_cent: row.try_get("adjustment_cent").map_err(map_sqlx_error)?,
+        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+        closing_unpaid_cent: row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?,
+        items,
+    })
+}
+
+impl SettlementRepository for PgSettlements {
+    fn list_commission_items<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a SettlementItemFilter,
+    ) -> BoxFuture<'a, Result<(Vec<CommissionItemView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const FROM_CLAUSE: &str = r#"
+                FROM order_items oi
+                JOIN orders o ON o.id = oi.order_id
+                JOIN customers cu ON cu.id = o.customer_id
+                JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
+            "#;
+            // 已结算判定只看 confirmed/paid：草稿不算已结算（评审 P2-1 / P2-2）。
+            let where_clause = format!(
+                r#"
+                WHERE cu.salesperson_id IS NOT NULL
+                  AND ($1::bigint IS NULL OR cu.salesperson_id = $1)
+                  AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                  AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                  AND (NOT $4 OR NOT EXISTS (
+                        SELECT 1 FROM commission_settlement_items csi
+                          JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                         WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                           AND cs.status IN {SETTLED_STATUSES}))
+                  AND ($5::bigint[] IS NULL OR o.warehouse_id = ANY($5))
+                  AND ($6::bigint IS NULL OR cu.salesperson_id = $6)
+                  AND ($7::timestamptz IS NULL OR dt.signed_at >= $7)
+            "#
+            );
+            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {where_clause}");
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.signed_from)
+                .bind(filter.signed_to)
+                .bind(filter.only_unsettled)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "SELECT oi.id AS order_item_id, o.id AS order_id, o.order_no,
+                        cu.salesperson_id, oi.commission_kind, oi.commission_cent, dt.signed_at,
+                        EXISTS (
+                          SELECT 1 FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES}
+                        ) AS settled
+                 {FROM_CLAUSE} {where_clause}
+                 ORDER BY dt.signed_at DESC, oi.id DESC LIMIT $8 OFFSET $9"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(filter.subject_id)
+                .bind(filter.signed_from)
+                .bind(filter.signed_to)
+                .bind(filter.only_unsettled)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after)
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(|row| {
+                    Ok(CommissionItemView {
+                        order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                        order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        salesperson_id: IdentityId::new(
+                            row.try_get("salesperson_id").map_err(map_sqlx_error)?,
+                        ),
+                        commission_kind: row.try_get("commission_kind").map_err(map_sqlx_error)?,
+                        commission_cent: row.try_get("commission_cent").map_err(map_sqlx_error)?,
+                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
+                        signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn list_delivery_fee_items<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a SettlementItemFilter,
+    ) -> BoxFuture<'a, Result<(Vec<DeliveryFeeItemView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const FROM_CLAUSE: &str = r#"
+                FROM delivery_tasks dt
+                JOIN orders o ON o.id = dt.order_id
+            "#;
+            let where_clause = format!(
+                r#"
+                WHERE dt.status = 'completed' AND dt.courier_id IS NOT NULL
+                  AND ($1::bigint IS NULL OR dt.courier_id = $1)
+                  AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                  AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                  AND (NOT $4 OR NOT EXISTS (
+                        SELECT 1 FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                         WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                           AND ds.status IN {SETTLED_STATUSES}))
+                  AND ($5::bigint[] IS NULL OR dt.warehouse_id = ANY($5))
+                  AND ($6::timestamptz IS NULL OR dt.signed_at >= $6)
+            "#
+            );
+            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {where_clause}");
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.signed_from)
+                .bind(filter.signed_to)
+                .bind(filter.only_unsettled)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "SELECT dt.id AS task_id, dt.task_no, o.order_no, dt.courier_id,
+                        dt.delivery_fee_cent, dt.signed_at,
+                        COALESCE((SELECT SUM(si.qty_received)
+                                    FROM sign_items si
+                                    JOIN sign_records sr ON sr.id = si.sign_id
+                                   WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base,
+                        EXISTS (
+                          SELECT 1 FROM delivery_fee_settlement_items dsi
+                            JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                           WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                             AND ds.status IN {SETTLED_STATUSES}
+                        ) AS settled
+                 {FROM_CLAUSE} {where_clause}
+                 ORDER BY dt.signed_at DESC, dt.id DESC LIMIT $7 OFFSET $8"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(filter.subject_id)
+                .bind(filter.signed_from)
+                .bind(filter.signed_to)
+                .bind(filter.only_unsettled)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(|row| {
+                    Ok(DeliveryFeeItemView {
+                        task_id: row.try_get("task_id").map_err(map_sqlx_error)?,
+                        task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
+                        delivery_fee_cent: row
+                            .try_get("delivery_fee_cent")
+                            .map_err(map_sqlx_error)?,
+                        qty_received_base: row
+                            .try_get("qty_received_base")
+                            .map_err(map_sqlx_error)?,
+                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
+                        signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn lock_commission_subject<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                    .bind(salesperson_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(row.is_some())
+        })
+    }
+
+    fn lock_delivery_fee_subject<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM couriers WHERE id = $1 FOR UPDATE")
+                    .bind(courier_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(row.is_some())
+        })
+    }
+
+    fn has_overlapping_commission<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM commission_settlements
+                     WHERE salesperson_id = $1 AND period_start <= $3 AND period_end >= $2)",
+            )
+            .bind(salesperson_id)
+            .bind(period_start)
+            .bind(period_end)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
+
+    fn has_overlapping_delivery_fee<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM delivery_fee_settlements
+                     WHERE courier_id = $1 AND period_start <= $3 AND period_end >= $2)",
+            )
+            .bind(courier_id)
+            .bind(period_start)
+            .bind(period_end)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
+
+    fn pending_commission_accruals<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+        signed_from: DateTime<Utc>,
+        signed_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 未结算重算：计提额扣除该行尚未入账的售后冲减；「已结算」只看 confirmed/paid。
+            // 冲减「已捕获」守卫不看结算单状态（复评 B3）：任何未作废结算单（含草稿）捕获过
+            // 的冲减都不得被后续期间再次捕获；作废是物理删除，明细随外键 CASCADE 释放。
+            let sql = format!(
+                "SELECT oi.id AS order_item_id,
+                        (oi.commission_cent - COALESCE((
+                          SELECT SUM(asi.commission_reversal_cent)
+                            FROM after_sale_items asi
+                            JOIN after_sales s ON s.id = asi.after_sale_id
+                           WHERE asi.order_item_id = oi.id
+                             AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                             AND NOT EXISTS (
+                                   SELECT 1 FROM commission_settlement_items csi
+                                    WHERE csi.kind = 'refund_reversal'
+                                      AND csi.source_type = 'after_sale'
+                                      AND csi.source_id = asi.id)
+                        ), 0))::bigint AS net_cent,
+                        o.order_no
+                   FROM order_items oi
+                   JOIN orders o ON o.id = oi.order_id
+                   JOIN customers cu ON cu.id = o.customer_id
+                   JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
+                  WHERE cu.salesperson_id = $1
+                    AND dt.signed_at >= $2 AND dt.signed_at < $3
+                    AND oi.commission_cent > 0
+                    AND NOT EXISTS (
+                          SELECT 1 FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES})
+                  ORDER BY oi.id"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(salesperson_id)
+                .bind(signed_from)
+                .bind(signed_to)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok((
+                        row.try_get::<i64, _>("order_item_id")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<i64, _>("net_cent").map_err(map_sqlx_error)?,
+                        row.try_get::<String, _>("order_no")
+                            .map_err(map_sqlx_error)?,
+                    ))
+                })
+                .collect()
+        })
+    }
+
+    fn pending_commission_reversals<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionReversal>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 已结算（所属结算单仅 confirmed/paid）的行：追加负向明细，不覆盖已付记录；
+            // 同时带出原结算单号，便于事后追溯冲减来源（评审 P2-1）。
+            // 「已捕获」守卫不看结算单状态（复评 B3）：草稿里已捕获的冲减同样不得被后续
+            // 期间再次捕获，否则两张草稿确认后会把同一笔冲减扣两次；作废即物理删除，自然释放。
+            let sql = format!(
+                "SELECT asi.id AS after_sale_item_id, asi.order_item_id, asi.commission_reversal_cent,
+                        COALESCE((
+                          SELECT MIN(cs.settlement_no)
+                            FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = asi.order_item_id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES}
+                        ), '') AS origin_settlement_no
+                   FROM after_sale_items asi
+                   JOIN after_sales s ON s.id = asi.after_sale_id
+                   JOIN orders o ON o.id = s.order_id
+                   JOIN customers cu ON cu.id = o.customer_id
+                  WHERE cu.salesperson_id = $1
+                    AND asi.commission_reversal_cent > 0
+                    AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                    AND EXISTS (
+                          SELECT 1 FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = asi.order_item_id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES})
+                    AND NOT EXISTS (
+                          SELECT 1 FROM commission_settlement_items csi
+                           WHERE csi.kind = 'refund_reversal'
+                             AND csi.source_type = 'after_sale'
+                             AND csi.source_id = asi.id)
+                  ORDER BY asi.id"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(salesperson_id)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok((
+                        row.try_get::<i64, _>("after_sale_item_id")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<i64, _>("order_item_id")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<i64, _>("commission_reversal_cent")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<String, _>("origin_settlement_no")
+                            .map_err(map_sqlx_error)?,
+                    ))
+                })
+                .collect()
+        })
+    }
+
+    fn pending_delivery_fee_accruals<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+        signed_from: DateTime<Utc>,
+        signed_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                "SELECT dt.id AS task_id, dt.delivery_fee_cent,
+                        COALESCE((SELECT SUM(si.qty_received)
+                                    FROM sign_items si
+                                    JOIN sign_records sr ON sr.id = si.sign_id
+                                   WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base
+                   FROM delivery_tasks dt
+                  WHERE dt.courier_id = $1
+                    AND dt.status = 'completed'
+                    AND dt.signed_at >= $2 AND dt.signed_at < $3
+                    AND dt.delivery_fee_cent > 0
+                    AND NOT EXISTS (
+                          SELECT 1 FROM delivery_fee_settlement_items dsi
+                            JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                           WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                             AND ds.status IN ('confirmed','paid'))
+                  ORDER BY dt.id",
+            )
+            .bind(courier_id)
+            .bind(signed_from)
+            .bind(signed_to)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok((
+                        row.try_get::<i64, _>("task_id").map_err(map_sqlx_error)?,
+                        row.try_get::<i64, _>("delivery_fee_cent")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<i64, _>("qty_received_base")
+                            .map_err(map_sqlx_error)?,
+                    ))
+                })
+                .collect()
+        })
+    }
+
+    fn insert_commission_settlement<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewSettlement<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO commission_settlements
+                   (settlement_no, salesperson_id, period_start, period_end, status,
+                    accrual_cent, reversal_cent, adjustment_cent, paid_cent,
+                    closing_unpaid_cent, created_by)
+                 VALUES ($1, $2, $3, $4, 'draft', $5, $6, 0, 0, $5 - $6, $7)
+                 RETURNING id",
+            )
+            .bind(input.settlement_no)
+            .bind(input.subject_id)
+            .bind(input.period_start)
+            .bind(input.period_end)
+            .bind(input.accrual_cent)
+            .bind(input.reversal_cent)
+            .bind(input.created_by)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
+    fn insert_delivery_fee_settlement<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewSettlement<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO delivery_fee_settlements
+                   (settlement_no, courier_id, period_start, period_end, status,
+                    accrual_cent, reversal_cent, adjustment_cent, paid_cent,
+                    closing_unpaid_cent, created_by)
+                 VALUES ($1, $2, $3, $4, 'draft', $5, $6, 0, 0, $5 - $6, $7)
+                 RETURNING id",
+            )
+            .bind(input.settlement_no)
+            .bind(input.subject_id)
+            .bind(input.period_start)
+            .bind(input.period_end)
+            .bind(input.accrual_cent)
+            .bind(input.reversal_cent)
+            .bind(input.created_by)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
+    fn insert_commission_item<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        item: &'a NewSettlementItem<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO commission_settlement_items
+                   (settlement_id, order_item_id, kind, amount_cent, source_type, source_id, note)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+            )
+            .bind(settlement_id)
+            .bind(item.order_item_id)
+            .bind(item.kind)
+            .bind(item.amount_cent)
+            .bind(item.source_type)
+            .bind(item.source_id)
+            .bind(item.note)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
+    fn insert_delivery_fee_item<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        item: &'a NewSettlementItem<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO delivery_fee_settlement_items
+                   (settlement_id, task_id, kind, amount_cent, qty_received_base, note)
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            )
+            .bind(settlement_id)
+            .bind(item.task_id)
+            .bind(item.kind)
+            .bind(item.amount_cent)
+            .bind(item.qty_received_base)
+            .bind(item.note)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
+    fn find_commission_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CommissionSettlementRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let sql = format!("{COMMISSION_SETTLEMENT_SELECT} WHERE settlement_no = $1");
+            let row = sqlx::query(&sql)
+                .bind(settlement_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+            let items = load_commission_items(tx, settlement_id).await?;
+            Ok(Some(map_commission_settlement(&row, items)?))
+        })
+    }
+
+    fn lock_commission_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CommissionSettlementRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let sql = format!("{COMMISSION_SETTLEMENT_SELECT} WHERE settlement_no = $1 FOR UPDATE");
+            let row = sqlx::query(&sql)
+                .bind(settlement_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+            let items = load_commission_items(tx, settlement_id).await?;
+            Ok(Some(map_commission_settlement(&row, items)?))
+        })
+    }
+
+    fn find_delivery_fee_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryFeeSettlementRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let sql = format!("{DELIVERY_FEE_SETTLEMENT_SELECT} WHERE settlement_no = $1");
+            let row = sqlx::query(&sql)
+                .bind(settlement_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+            let items = load_delivery_fee_items(tx, settlement_id).await?;
+            Ok(Some(map_delivery_fee_settlement(&row, items)?))
+        })
+    }
+
+    fn lock_delivery_fee_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DeliveryFeeSettlementRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let sql =
+                format!("{DELIVERY_FEE_SETTLEMENT_SELECT} WHERE settlement_no = $1 FOR UPDATE");
+            let row = sqlx::query(&sql)
+                .bind(settlement_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+            let items = load_delivery_fee_items(tx, settlement_id).await?;
+            Ok(Some(map_delivery_fee_settlement(&row, items)?))
+        })
+    }
+
+    fn list_commission_settlements<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a SettlementListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<CommissionSettlementRecord>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 四维数据范围（评审 B2）：客户归属 + 近 N 月 + 仓库集合（明细关联订单仓库）。
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::bigint IS NULL OR salesperson_id = $1)
+                  AND ($2::text IS NULL OR status = $2)
+                  AND ($5::bigint IS NULL OR salesperson_id = $5)
+                  AND ($6::date IS NULL OR period_end >= $6)
+                  AND ($7::bigint[] IS NULL OR EXISTS (
+                        SELECT 1 FROM commission_settlement_items csi
+                          JOIN order_items oi ON oi.id = csi.order_item_id
+                          JOIN orders o ON o.id = oi.order_id
+                         WHERE csi.settlement_id = commission_settlements.id
+                           AND o.warehouse_id = ANY($7)))
+            "#;
+            let count_sql = format!("SELECT count(*) FROM commission_settlements {WHERE_CLAUSE}");
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "{COMMISSION_SETTLEMENT_SELECT} {WHERE_CLAUSE} ORDER BY id DESC LIMIT $3 OFFSET $4"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(filter.subject_id)
+                .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let mut items = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+                let detail = load_commission_items(tx, settlement_id).await?;
+                items.push(map_commission_settlement(row, detail)?);
+            }
+            Ok((items, total))
+        })
+    }
+
+    fn list_delivery_fee_settlements<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a SettlementListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<DeliveryFeeSettlementRecord>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 四维数据范围（评审 B2）：近 N 月 + 仓库集合 + 客户归属（经明细关联任务/订单）。
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::bigint IS NULL OR courier_id = $1)
+                  AND ($2::text IS NULL OR status = $2)
+                  AND ($5::date IS NULL OR period_end >= $5)
+                  AND ($6::bigint[] IS NULL OR EXISTS (
+                        SELECT 1 FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
+                         WHERE dsi.settlement_id = delivery_fee_settlements.id
+                           AND dt.warehouse_id = ANY($6)))
+                  AND ($7::bigint IS NULL OR EXISTS (
+                        SELECT 1 FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
+                          JOIN orders o ON o.id = dt.order_id
+                          JOIN customers cu ON cu.id = o.customer_id
+                         WHERE dsi.settlement_id = delivery_fee_settlements.id
+                           AND cu.salesperson_id = $7))
+            "#;
+            let count_sql = format!("SELECT count(*) FROM delivery_fee_settlements {WHERE_CLAUSE}");
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "{DELIVERY_FEE_SETTLEMENT_SELECT} {WHERE_CLAUSE} ORDER BY id DESC LIMIT $3 OFFSET $4"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(filter.subject_id)
+                .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let mut items = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+                let detail = load_delivery_fee_items(tx, settlement_id).await?;
+                items.push(map_delivery_fee_settlement(row, detail)?);
+            }
+            Ok((items, total))
+        })
+    }
+
+    fn mark_commission_confirmed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        confirmed_by: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "UPDATE commission_settlements
+                    SET status = 'confirmed', confirmed_by = $2, confirmed_at = $3,
+                        version = version + 1
+                  WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
+            .bind(confirmed_by)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn mark_commission_paid<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        amount_cent: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 恒等式：closing = accrual − reversal + adjustment − paid；结清后转 paid。
+            // 负向/零待付允许以 0 元结清（不得永久挂死），金额必须显式为 0。
+            let affected = sqlx::query(
+                "UPDATE commission_settlements
+                    SET paid_cent = paid_cent + $2,
+                        closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent
+                                              - (paid_cent + $2),
+                        status = CASE
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
+                          THEN 'paid' ELSE status END,
+                        paid_at = CASE
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
+                          THEN $3 ELSE paid_at END,
+                        version = version + 1
+                  WHERE id = $1 AND status = 'confirmed' AND $2 >= 0
+                    AND (($2 > 0 AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent)
+                         OR ($2 = 0
+                             AND accrual_cent - reversal_cent + adjustment_cent - paid_cent <= 0))",
+            )
+            .bind(settlement_id)
+            .bind(amount_cent)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn mark_delivery_fee_confirmed<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        confirmed_by: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "UPDATE delivery_fee_settlements
+                    SET status = 'confirmed', confirmed_by = $2, confirmed_at = $3,
+                        version = version + 1
+                  WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
+            .bind(confirmed_by)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn mark_delivery_fee_paid<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+        amount_cent: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "UPDATE delivery_fee_settlements
+                    SET paid_cent = paid_cent + $2,
+                        closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent
+                                              - (paid_cent + $2),
+                        status = CASE
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
+                          THEN 'paid' ELSE status END,
+                        paid_at = CASE
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
+                          THEN $3 ELSE paid_at END,
+                        version = version + 1
+                  WHERE id = $1 AND status = 'confirmed' AND $2 >= 0
+                    AND (($2 > 0 AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent)
+                         OR ($2 = 0
+                             AND accrual_cent - reversal_cent + adjustment_cent - paid_cent <= 0))",
+            )
+            .bind(settlement_id)
+            .bind(amount_cent)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn void_commission_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 仅草稿可作废：条件删除结算单，明细随外键 CASCADE 一并释放该期间。
+            let affected = sqlx::query(
+                "DELETE FROM commission_settlements WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn void_delivery_fee_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "DELETE FROM delivery_fee_settlements WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn list_customer_reconciliation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a ReconciliationFilter,
+    ) -> BoxFuture<'a, Result<(Vec<CustomerReconciliationRow>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::bigint IS NULL OR v.customer_id = $1)
+                  AND ($2::timestamptz IS NULL OR o.placed_at >= $2)
+                  AND ($3::timestamptz IS NULL OR o.placed_at < $3)
+                  AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
+                  AND ($5::bigint IS NULL OR cu.salesperson_id = $5)
+                  AND ($6::timestamptz IS NULL OR o.placed_at >= $6)
+            "#;
+            const FROM_CLAUSE: &str = r#"
+                FROM v_customer_settlement v
+                JOIN orders o ON o.id = v.order_id
+                JOIN customers cu ON cu.id = v.customer_id
+            "#;
+            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {WHERE_CLAUSE}");
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "SELECT v.order_id, v.order_no, v.customer_id, v.paid_cent, v.refunded_cent,
+                        v.net_paid_cent
+                 {FROM_CLAUSE} {WHERE_CLAUSE}
+                 ORDER BY v.order_id DESC LIMIT $7 OFFSET $8"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(filter.subject_id)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after)
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(|row| {
+                    Ok(CustomerReconciliationRow {
+                        order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        customer_id: row.try_get("customer_id").map_err(map_sqlx_error)?,
+                        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
+                        refunded_cent: row.try_get("refunded_cent").map_err(map_sqlx_error)?,
+                        net_paid_cent: row.try_get("net_paid_cent").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn list_courier_reconciliation<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a ReconciliationFilter,
+    ) -> BoxFuture<'a, Result<(Vec<CourierReconciliationRow>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 代收口径以 `cash_collections` 为准：代收 = receivable，已上交 = confirmed，
+            // 待上交 = receivable − confirmed；三轴不写回订单。
+            // total 与行同源（评审 P2-4）：只有范围内有任务的配送员才可见，跨仓不泄漏姓名。
+            let count_sql = "
+                SELECT count(DISTINCT c.id)
+                  FROM couriers c
+                  JOIN delivery_tasks dt ON dt.courier_id = c.id
+                 WHERE ($1::bigint IS NULL OR c.id = $1)
+                   AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                   AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                   AND ($4::bigint[] IS NULL OR dt.warehouse_id = ANY($4))
+                   AND ($5::timestamptz IS NULL OR dt.signed_at >= $5)";
+            let total: i64 = sqlx::query_scalar(count_sql)
+                .bind(filter.subject_id)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let sql = r#"
+                SELECT c.id AS courier_id, c.name,
+                       COALESCE(SUM(cc.receivable_cent), 0)::bigint AS collected_cent,
+                       COALESCE(SUM(cc.confirmed_cent), 0)::bigint AS remitted_cent,
+                       0::bigint AS refund_offset_cent,
+                       COALESCE(SUM(cc.receivable_cent - cc.confirmed_cent), 0)::bigint AS outstanding_cent
+                  FROM couriers c
+                  JOIN delivery_tasks dt
+                    ON dt.courier_id = c.id
+                   AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                   AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                   AND ($4::bigint[] IS NULL OR dt.warehouse_id = ANY($4))
+                   AND ($5::timestamptz IS NULL OR dt.signed_at >= $5)
+                  LEFT JOIN cash_collections cc ON cc.task_id = dt.id
+                 WHERE ($1::bigint IS NULL OR c.id = $1)
+                 GROUP BY c.id, c.name
+                 ORDER BY c.id
+                 LIMIT $6 OFFSET $7
+            "#;
+            let rows = sqlx::query(sql)
+                .bind(filter.subject_id)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(|row| {
+                    Ok(CourierReconciliationRow {
+                        courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
+                        name: row.try_get("name").map_err(map_sqlx_error)?,
+                        collected_cent: row.try_get("collected_cent").map_err(map_sqlx_error)?,
+                        remitted_cent: row.try_get("remitted_cent").map_err(map_sqlx_error)?,
+                        refund_offset_cent: row
+                            .try_get("refund_offset_cent")
+                            .map_err(map_sqlx_error)?,
+                        outstanding_cent: row
+                            .try_get("outstanding_cent")
+                            .map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+}

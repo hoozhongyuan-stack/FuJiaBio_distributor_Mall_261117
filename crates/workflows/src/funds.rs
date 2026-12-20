@@ -701,7 +701,14 @@ async fn settle_refund_success_in_tx(
         before_outbound_close = Some((note, tasks));
     }
 
+    let mut commission_reversal_cent = 0_i64;
     if let Some(record) = &after_sale {
+        // B1 / U156：退款成功同事务写提成冲减（固定按退回数量、比例按退款额占行净额比例），
+        // 同一订单行累计不超过原提成；按行覆盖为确定性值，重复回调/重试不重复冲减。
+        commission_reversal_cent = deps
+            .after_sales
+            .apply_commission_reversal(tx.handle(), record.after_sale_id)
+            .await?;
         let moved = deps
             .after_sales
             .transition(
@@ -762,6 +769,7 @@ async fn settle_refund_success_in_tx(
         "after_sale_no": refund.after_sale_no,
         "amount_cent": refund.amount_cent,
         "channel": refund.channel,
+        "commission_reversal_cent": commission_reversal_cent,
         "coupon_restored_cent": restored_cent,
         "coupon_restore_skipped": coupon_outcome.skipped.len(),
         "closed_before_outbound": before_outbound_close.is_some(),

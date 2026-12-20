@@ -110,6 +110,28 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - 退款归档联动（U139）：`funds.rs` 退款成功事务在售后 `refunded → closed` 后读 `invoices` 是否存在（只读），存在则 `after_sales.mark_invoice_check_required`（同事务更新 `invoice_check_required=true`），不新增业务行锁，沿用 M4-04 退款锁序；
 - `invoice_titles` 仅客户本人可写/删（他人抬头统一 404）；后台发票列表/申请列表按会话 `DataScope` 注入仓库/客户归属/时间，空仓库集合 fail-closed 空页；本片不触碰签收/出库/退款查询，M4-04 复评 R1–R3 仍登记为 **M4-09 前硬门禁**（`review/m4-04-3891d4e.txt`），不得遗忘。
 
+**M4-06 锁序登记（2026-12-20，提成/配送费结算与对账）**：
+- 生成结算单 = 结算对象行锁（提成 `identities`、配送费 `couriers`，均 `FOR UPDATE`）→ 期间重叠检查 → 取号（`JS`/`JZ`，`document_sequence` 行锁）→ 结算单 INSERT → 结算明细 INSERT；同一对象的并发生成在对象行锁上排队，后到者读到重叠期间返回 409 `SETTLEMENT_PERIOD_OVERLAP`（`UNIQUE (对象, period_start, period_end)` 兜底同期唯一）；
+- 确认 = 结算单（`FOR UPDATE`）→ 条件更新 `draft → confirmed`；付款 = 结算单（`FOR UPDATE`）→ 条件更新（`confirmed` 且 `paid + amount ≤ accrual − reversal + adjustment`，同语句重算 `closing_unpaid_cent` 并在结清时转 `paid`），0 行即 409，重复付款不产生第二笔；
+- 冲减口径：未结算的行在生成时重算（计提扣未结算 `after_sale_items.commission_reversal_cent`），已结算的行追加负向 `refund_reversal` 明细（`source_type='after_sale'`、`source_id=after_sale_items.id`），不覆盖已付记录；配送费按签收任务计提，退货不冲配送费；
+- 对账与导出只读、不加行锁：客户净付款走 `v_customer_settlement`，配送员代收/待上交走 `cash_collections`（代收 − 已上交），三轴不写回订单；导出为独立授权项 `export.execute`（T-07），未授权 403 且不生成文件；
+- 提成结算（`commission.settle`）与配送费结算（`delivery_fee.settle`）授权严格分离（D-M4-17 / T-06），四维范围沿用 M3-10 的 `finance_scope_of` / 单对象 fail-closed 判定。
+
+**M4-06 评审修复登记（2026-12-20，B1/B2/P2-1/P2-2/P2-3）**：
+- 提成冲减写入点（B1 / U156）：退款成功**同一资金事务**内、售后单已持锁后调用 `AfterSaleFacade::apply_commission_reversal`（经 `after_sales` 门面写 `after_sale_items`，R2），锁序沿用 M4-04「退款单 → 订单 → 售后单 → …」，仅追加 `after_sale_items` 条件更新、不新增业务行锁；固定提成 = 单箱提成 × 退回数量，比例提成 = `round(行提成 × 退款额 ÷ 行净额)`（整数分、全程无浮点），同一订单行累计封顶原提成；**按行覆盖为确定性值**，重复回调/重试重算同值、不重复冲减（幂等由退款单状态条件更新 + 覆盖写共同保证）；
+- 已结算判定只看 `confirmed`/`paid`（草稿不算已结算）：明细列表的 `settled`、生成时的计提/冲减候选、冲减候选的原单判定全部 JOIN 结算单状态；冲减候选带出原结算单号写入明细 `note`；
+- 草稿作废 = 结算单（`FOR UPDATE`）→ 条件删除（`WHERE id=$1 AND status='draft'`，明细随外键 CASCADE 释放）→ 审计 `settlement.voided`；`confirmed`/`paid` 一律 409；作废后该 `(对象, 期间)` 可重新生成；
+- 负向/零 closing 允许以 `amount_cent = 0` 结清（`WHERE … AND (($2>0 AND …) OR ($2=0 AND 待付 ≤ 0))`），同语句重算恒等式并转 `paid`，避免「冲减多于计提」的单永久挂死；结转下期抵扣由人工处理并留审计（自动结转登记为后续项）；
+- 四维范围（B2）：`SettlementListFilter` 增 `scope_warehouse_ids` / `scope_owner_salesperson` / `scope_after_date`；`list()` 与两个结算导出都取 `finance_scope_of`——空仓库集合列表返回空页、导出 403；提成按 `salesperson_id = 本人` + `period_end ≥ 近 N 月` + 明细关联订单仓库，配送费按 `period_end ≥ 近 N 月` + 明细关联任务仓库 + 客户归属；
+- 导出（P2-3）：按请求 `page`/`page_size` 显式分页（缺省 1000、单页上限 1000、超限 422），不再固定 1000 行静默截断；导出写审计 `settlement.exported` / `reconciliation.exported`（筛选条件 + 分页 + 行数）；CSV 文本字段统一转义（首字符 `= + - @` 前置 `'`，含逗号/引号/换行加引号），金额列保持数值；
+- 配送员对账 `total` 与行同源（范围内有任务的配送员才可见），`scope_after` 绑定到 `dt.signed_at`；「历史期间不可复现」与「付款无可勾稽流水」两条登记为 **M4-09 前硬门禁**（本片不扩围）。
+
+**M4-06 复评修复登记（2026-12-20，B3 / P2 比例零净额 / P2 refund_only 口径）**：
+- **B3 冲减不得重复捕获**：`pending_commission_reversals` 与 `pending_commission_accruals` 里「已捕获」守卫的 `NOT EXISTS (refund_reversal)` **不看结算单状态**——任何未作废结算单（**含 draft**）捕获过的冲减都不得被后续期间再次捕获；`void` 是物理删除，明细随外键 CASCADE 释放，因此作废后自然可重新捕获。同一业务员并发生成仍在对象行锁（`identities FOR UPDATE`）上串行，后到者读得到先提交的行；生成期间仍先取候选后落明细，候选只取一次；
+- **P2 比例零净额**：`apply_commission_reversal` 的比例分支去掉 `NULLIF`，改为显式守卫 `net_amount_cent > 0`，**行净额 ≤ 0 时写 0**（不依赖 NULL 传播，也不会退化成按封顶全额冲减）；
+- **P2 refund_only 口径（已确认并落到实现）**：`refund_only`（仅退款不退货）没有「退回数量」，固定与比例提成**一律按退款额占行净额比例**冲减（`round(行提成 × 退款额 ÷ 行净额)`），不再按 `asi.qty` 冲——按 qty 冲会冲掉未退回货物的提成；`return_refund` 仍按「固定 = 单箱提成 × 退回数量 / 比例 = 退款额比例」；两口径都受同订单行累计封顶约束；
+- **记录不扩围**：导出 >1000 行需人工翻页且响应无 `total`/下一页提示、CSV 无 UTF-8 BOM、`page_size<0` 静默取 1000（应 422），以及配送费 list/导出跨仓负例缺失、跨仓结算单整单可见（金额级未裁剪）、重叠 409 的 `current_status` 写死 `draft`、`void` 无墓碑——均登记为后续项。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**退款待办例外（M3-09，2026-12-19）**：已实付订单验收关闭时落 `refunds(status='pending')` 退款待办必须与关单在同一事务（验收的普通事务，不单独开资金事务、不改 `orders.refunded_cent`），渠道退款执行归 M4。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`、`FinanceLiteFacade::confirm_collection_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

@@ -41,6 +41,7 @@ pub mod receipt;
 pub mod refund;
 pub mod return_accept;
 pub mod session_check;
+pub mod settlement;
 pub mod sign;
 pub mod submit_order;
 pub mod update_permissions;
@@ -145,6 +146,11 @@ pub use return_accept::{
     SHORTAGE_MOVEMENT_KIND, return_inbound_json,
 };
 pub use session_check::SessionAuthenticator;
+pub use settlement::{
+    COMMISSION_PREFIX, ConfirmSettlementRequest, CreateSettlementRequest, DELIVERY_FEE_PREFIX,
+    ListReconciliationRequest, ListSettlementItemsRequest, ListSettlementsRequest,
+    PaySettlementRequest, SettlementResult, SettlementWorkflow, VoidSettlementRequest,
+};
 pub use sign::{
     RecoveryItemInput, SHORTAGE_INBOUND_PREFIX, SIGN_TASK_SCOPE, SignItemInput, SignLinePlan,
     SignPreviewRequest, SignRequest, SignResult, SignWorkflow, delivery_fee_total, plan_sign_lines,

@@ -279,6 +279,69 @@ impl AfterSaleRepository for PgAfterSales {
         })
     }
 
+    fn apply_commission_reversal<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_id: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 口径（M4-06 B1 / U156，复评 B3/P2 修订）：
+            // - 退货退款（return_refund）：固定提成 = 单箱提成 × 退回数量；
+            //   比例提成 = round(行提成 × 退款额 ÷ 行净额)；
+            // - 仅退款不退货（refund_only）：没有「退回数量」，固定与比例提成一律按
+            //   退款额占行净额比例冲减（按 qty 冲会冲掉未退回货物的提成）；
+            // - 行净额 ≤ 0（零净额/异常行）：明确写 0，不依赖 NULL 传播；
+            // - 同一订单行累计不超过原提成（先扣本行以外已写冲减），金额全程整数分、无浮点；
+            // - 按行覆盖为确定性值：重复回调/重试重算同值，不重复冲减。
+            sqlx::query(
+                r#"
+                UPDATE after_sale_items asi
+                   SET commission_reversal_cent = LEAST(
+                         CASE
+                           WHEN s.kind = 'refund_only' THEN
+                             CASE WHEN oi.net_amount_cent > 0
+                                  THEN round(
+                                    (oi.commission_cent::numeric * asi.refund_cent::numeric)
+                                      / oi.net_amount_cent::numeric, 0)::bigint
+                                  ELSE 0 END
+                           WHEN oi.commission_kind = 'fixed' THEN COALESCE(oi.commission_amount_cent, 0) * asi.qty
+                           WHEN oi.commission_kind = 'ratio' THEN
+                             CASE WHEN oi.net_amount_cent > 0
+                                  THEN round(
+                                    (oi.commission_cent::numeric * asi.refund_cent::numeric)
+                                      / oi.net_amount_cent::numeric, 0)::bigint
+                                  ELSE 0 END
+                           ELSE 0
+                         END,
+                         GREATEST(oi.commission_cent - COALESCE((
+                           SELECT SUM(other.commission_reversal_cent)
+                             FROM after_sale_items other
+                            WHERE other.order_item_id = asi.order_item_id
+                              AND other.id <> asi.id
+                         ), 0), 0)::bigint)
+                  FROM order_items oi, after_sales s
+                 WHERE asi.after_sale_id = $1
+                   AND s.id = asi.after_sale_id
+                   AND oi.id = asi.order_item_id
+                "#,
+            )
+            .bind(after_sale_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let total: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(commission_reversal_cent), 0)::bigint
+                   FROM after_sale_items WHERE after_sale_id = $1",
+            )
+            .bind(after_sale_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(total)
+        })
+    }
+
     fn mark_invoice_check_required<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

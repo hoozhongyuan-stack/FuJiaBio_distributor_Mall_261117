@@ -12,7 +12,7 @@ use b2b_adapters::repositories::{
     PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency,
     PgImports, PgInvoices, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox,
     PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgRecoveryProducts, PgRefunds,
-    PgReservations, PgReturnInbounds, PgSessions, PgSigns, PgTransferRequests,
+    PgReservations, PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -22,7 +22,7 @@ use b2b_modules::{
     DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade,
     InvoiceFacade, NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository,
     PlatformFacade, PricingFacade, QuoteFacade, RecoveryProductFacade, RefundExecutionFacade,
-    ReturnInboundFacade, SignFacade, TradeFacade,
+    ReturnInboundFacade, SettlementFacade, SignFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
@@ -33,8 +33,8 @@ use b2b_workflows::{
     LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher,
     OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow,
     QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReturnAcceptWorkflow,
-    SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow,
-    VisitWorkflow,
+    SessionAuthenticator, SettlementWorkflow, SignWorkflow, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -99,6 +99,8 @@ pub struct AppState {
     pub refunds: Arc<RefundExecutionFacade>,
     /// 发票门面（M4-05）：抬头/申请/发票/红冲的唯一写入口。
     pub invoices: Arc<InvoiceFacade>,
+    /// 结算门面（M4-06）：提成/配送费结算单与明细的唯一写入口。
+    pub settlements: Arc<SettlementFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -151,6 +153,7 @@ impl AppState {
             after_sales,
             refunds,
             invoices,
+            settlements,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -200,6 +203,7 @@ impl AppState {
                 Arc::new(AfterSaleFacade::new(Arc::new(PgAfterSales))),
                 Arc::new(RefundExecutionFacade::new(Arc::new(PgRefunds))),
                 Arc::new(InvoiceFacade::new(Arc::new(PgInvoices))),
+                Arc::new(SettlementFacade::new(Arc::new(PgSettlements))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -237,7 +241,8 @@ impl AppState {
                     Arc::new(NotificationFacade::new(stub.clone())),
                     Arc::new(AfterSaleFacade::new(stub.clone())),
                     Arc::new(RefundExecutionFacade::new(stub.clone())),
-                    Arc::new(InvoiceFacade::new(stub)),
+                    Arc::new(InvoiceFacade::new(stub.clone())),
+                    Arc::new(SettlementFacade::new(stub)),
                 )
             }
         };
@@ -263,6 +268,7 @@ impl AppState {
             after_sales,
             refunds,
             invoices,
+            settlements,
             trade,
             customer,
             catalog,
@@ -792,6 +798,18 @@ impl AppState {
             Arc::clone(&self.trade),
             Arc::clone(&self.customer),
             Arc::clone(&self.invoices),
+        )
+    }
+
+    /// 组装结算与对账用例（M4-06）。
+    #[must_use]
+    pub fn settlement_workflow(&self) -> SettlementWorkflow {
+        SettlementWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.settlements),
         )
     }
 
