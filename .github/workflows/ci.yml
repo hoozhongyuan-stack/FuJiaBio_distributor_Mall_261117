@@ -27,7 +27,11 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # main 上的全量 run 不允许被后续 push 取消；其余分支照旧取消在进行中的旧 run
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 env:
   # 全流程强制离线编译：验证 .sqlx 元数据完整，不依赖 CI 里的数据库
@@ -66,7 +70,7 @@ jobs:
           if [ "$EVENT" = "push" ]; then
             if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
                && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+              changed=$(git -c core.quotepath=false diff --name-only "$BEFORE" "$GITHUB_SHA")
               code=false
               while IFS= read -r f; do
                 [ -z "$f" ] && continue
@@ -496,7 +500,7 @@ jobs:
           docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
 
   gate:
-    name: ci-gate（分支保护必需项）
+    name: ci-gate
     needs: [changes, rust, web, sqlx, docker]
     if: always()
     runs-on: ubuntu-latest
