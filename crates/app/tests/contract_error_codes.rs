@@ -39,9 +39,16 @@ fn contract_error_codes() -> Vec<String> {
 fn emitted_codes() -> Vec<&'static str> {
     vec![
         AppError::AuthRequired.code(),
+        AppError::InvalidCredentials.code(),
+        AppError::RateLimited {
+            retry_after_seconds: 60,
+        }
+        .code(),
         AppError::Forbidden.code(),
         AppError::IdentityDisabled.code(),
+        AppError::CustomerDisabled.code(),
         AppError::NotFound.code(),
+        AppError::LastAdmin.code(),
         AppError::Validation(vec![FieldError::new("qty", "库存不足")]).code(),
         AppError::StateConflict {
             current_status: "pending_payment".to_owned(),
@@ -100,6 +107,11 @@ fn emitted_codes() -> Vec<&'static str> {
         AppError::RecoveryNotAllowed { index: 0 }.code(),
         AppError::ReturnQtyExceeds {
             details: vec![FieldError::new("items[0].qty_received", "实收超过应退")],
+        }
+        .code(),
+        AppError::RecoveryExceedsPayable {
+            receivable_cent: 48_000,
+            recovery_cent: 50_000,
         }
         .code(),
         AppError::note_version_void().code(),
@@ -204,6 +216,30 @@ fn every_emitted_error_code_is_in_the_contract() {
         assert!(
             codes.iter().any(|declared| declared == code),
             "错误码 {code} 不在 contracts/openapi.yaml 的 Error.code 枚举里"
+        );
+    }
+}
+
+#[test]
+fn contract_only_error_codes_are_explicitly_whitelisted() {
+    let contract = contract_error_codes();
+    let mut emitted: Vec<String> = emitted_codes().into_iter().map(str::to_owned).collect();
+    emitted.sort();
+    emitted.dedup();
+
+    // 仅允许契约预留给尚未落地切片的码；新增“契约有但 AppError 永不产出”的码必须失败。
+    const RESERVED_CONTRACT_ONLY: &[&str] = &["COUPON_BATCH_WITHDRAWN"];
+    for code in &contract {
+        assert!(
+            emitted.iter().any(|known| known == code)
+                || RESERVED_CONTRACT_ONLY.contains(&code.as_str()),
+            "契约错误码 {code} 无 AppError 产出且不在预留白名单内（契约/实现已漂移）"
+        );
+    }
+    for reserved in RESERVED_CONTRACT_ONLY {
+        assert!(
+            contract.iter().any(|code| code == reserved),
+            "预留错误码 {reserved} 已不在契约中，请清理白名单"
         );
     }
 }

@@ -103,6 +103,18 @@ BEGIN
     RAISE EXCEPTION '0009 升级断言失败：升级种子行 AS0009UP 的渠道回填错误或其它字段被改写';
   END IF;
 
+  -- 3c) M3-09 待办退款行（after_sale_id NULL, pending）升级后保持兼容
+  IF EXISTS (
+    SELECT 1 FROM refunds
+     WHERE refund_no = 'TK0009UP'
+       AND (status <> 'pending'
+            OR channel <> 'wechat'
+            OR attempt_no <> 1
+            OR after_sale_id IS NOT NULL)
+  ) THEN
+    RAISE EXCEPTION '0009 升级断言失败：M3-09 待办退款行 TK0009UP 未保持 pending/attempt_no=1 原语义';
+  END IF;
+
   -- 4) 新表存在
   IF to_regclass('public.refund_notifications') IS NULL
      OR to_regclass('public.after_sale_status_logs') IS NULL THEN

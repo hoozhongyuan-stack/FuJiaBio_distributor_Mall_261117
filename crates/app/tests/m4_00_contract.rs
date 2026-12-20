@@ -1,140 +1,328 @@
 //! M4-00 底座断言（R10 契约先行）。
 //!
-//! M4-00 只交付后续切片的共同前置：M4 契约缺口（81 条路径 + 关键 schema 字段）、
-//! 9 个新授权项、22 个新错误码、`0009` 主链迁移。这里守住「不依赖数据库、
-//! 但改坏就会让后续切片返工」的事实：端点与字段齐全、权限码登记、
-//! 409/422 响应形状正确、复用授权项未被合并。
+//! 用 `serde_yaml` 解析契约（不靠换行/字面量匹配）：守住 M4 81 条路径、
+//! 全部 M4 2xx 响应均有 content.schema、通用 required ⊆ properties、
+//! 9 个授权项、22 个错误码及 403/409/422 渲染形状。
 
 use b2b_core::{AppError, FieldError};
 use b2b_modules::PERMISSION_CODES;
+use serde_yaml::Value;
+use std::sync::OnceLock;
 
 const CONTRACT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../contracts/openapi.yaml"
 ));
 
-fn schema_properties(name: &str) -> Vec<String> {
-    let anchor = format!("\n    {name}:\n");
-    let start = CONTRACT
-        .find(&anchor)
-        .unwrap_or_else(|| panic!("契约缺少 components.schemas.{name}"));
-    let rest = &CONTRACT[start + anchor.len()..];
+fn contract() -> &'static Value {
+    static DOC: OnceLock<Value> = OnceLock::new();
+    DOC.get_or_init(|| serde_yaml::from_str(CONTRACT).expect("契约必须是合法 YAML"))
+}
 
-    let mut end = rest.len();
-    for (offset, _) in rest.match_indices("\n    ") {
-        let after = &rest[offset + 5..];
-        let line = &after[..after.find('\n').unwrap_or(after.len())];
-        let is_key = line.ends_with(':') && !line.contains(' ') && !line.is_empty();
-        if is_key {
-            end = offset;
-            break;
+fn field<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    node.as_mapping()?
+        .iter()
+        .find_map(|(k, v)| (k.as_str() == Some(key)).then_some(v))
+}
+
+fn schema(name: &str) -> &'static Value {
+    field(
+        field(contract(), "components").expect("缺少 components"),
+        "schemas",
+    )
+    .and_then(|schemas| field(schemas, name))
+    .unwrap_or_else(|| panic!("契约缺少 components.schemas.{name}"))
+}
+
+fn schema_properties(name: &str) -> Vec<String> {
+    field(schema(name), "properties")
+        .and_then(Value::as_mapping)
+        .map(|map| {
+            map.keys()
+                .filter_map(|k| k.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn contract_error_codes() -> Vec<String> {
+    field(schema("Error"), "properties")
+        .and_then(|props| field(props, "code"))
+        .and_then(|code| field(code, "enum"))
+        .and_then(Value::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_schema_properties(
+    node: &Value,
+    doc: &Value,
+    seen: &mut std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    let mut props = std::collections::HashSet::new();
+    if let Some(properties) = field(node, "properties").and_then(Value::as_mapping) {
+        for key in properties.keys().filter_map(Value::as_str) {
+            props.insert(key.to_owned());
         }
     }
-
-    rest[..end]
-        .lines()
-        .filter_map(|line| {
-            let after_indent = line.strip_prefix("        ")?;
-            if after_indent.starts_with(' ') {
-                return None;
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        if let Some(items) = field(node, keyword).and_then(Value::as_sequence) {
+            for item in items {
+                if let Some(reference) = field(item, "$ref").and_then(Value::as_str) {
+                    if let Some(name) = reference.strip_prefix("#/components/schemas/") {
+                        if seen.insert(name.to_owned()) {
+                            if let Some(target) = field(
+                                field(doc, "components")
+                                    .and_then(|c| field(c, "schemas"))
+                                    .unwrap_or(doc),
+                                name,
+                            ) {
+                                props.extend(collect_schema_properties(target, doc, seen));
+                            }
+                        }
+                    }
+                } else {
+                    props.extend(collect_schema_properties(item, doc, seen));
+                }
             }
-            let field = after_indent.split(':').next()?.trim();
-            (!field.is_empty() && !field.contains(' ')).then_some(field.to_owned())
-        })
-        .collect()
+        }
+    }
+    props
 }
 
 fn has_path(path: &str) -> bool {
-    CONTRACT.contains(&format!("\n  {path}:\n"))
+    field(contract(), "paths")
+        .and_then(|paths| field(paths, path))
+        .is_some()
+}
+
+const M4_PATHS: &[&str] = &[
+    "/orders/{order_no}/after-sales",
+    "/customers/me/after-sales",
+    "/after-sales/{after_sale_no}",
+    "/after-sales/{after_sale_no}/withdraw",
+    "/admin/after-sales",
+    "/after-sales/{after_sale_no}/review",
+    "/after-sales/{after_sale_no}/receive",
+    "/after-sales/{after_sale_no}/refund",
+    "/refunds/{refund_no}",
+    "/refunds/{refund_no}/confirm",
+    "/refunds/{refund_no}/query",
+    "/refunds/{refund_no}/retry",
+    "/admin/refunds",
+    "/callbacks/wechatpay/refund",
+    "/files/{file_id}",
+    "/admin/payment-notifications",
+    "/customers/me/invoice-titles",
+    "/customers/me/invoice-titles/{title_id}",
+    "/orders/{order_no}/invoice-applications",
+    "/customers/me/invoice-applications",
+    "/invoice-applications/{application_no}",
+    "/admin/invoice-applications",
+    "/admin/invoice-applications/{application_no}/review",
+    "/invoice-applications/{application_no}/issue",
+    "/invoices/{invoice_no}",
+    "/invoices/{invoice_no}/red-flush",
+    "/admin/invoices",
+    "/admin/commission/items",
+    "/admin/commission/settlements",
+    "/admin/commission/settlements/{settlement_no}",
+    "/admin/commission/settlements/{settlement_no}/confirm",
+    "/admin/commission/settlements/{settlement_no}/pay",
+    "/admin/delivery-fee/items",
+    "/admin/delivery-fee/settlements",
+    "/admin/delivery-fee/settlements/{settlement_no}",
+    "/admin/delivery-fee/settlements/{settlement_no}/confirm",
+    "/admin/delivery-fee/settlements/{settlement_no}/pay",
+    "/admin/reconciliations/customers",
+    "/admin/reconciliations/couriers",
+    "/admin/reconciliations/suppliers",
+    "/admin/supplier-settlements",
+    "/admin/supplier-settlements/{settlement_id}/confirm",
+    "/admin/suppliers",
+    "/admin/suppliers/{supplier_id}",
+    "/admin/suppliers/{supplier_id}/status",
+    "/admin/suppliers/{supplier_id}/ledger",
+    "/admin/purchase-orders",
+    "/admin/purchase-orders/{po_no}",
+    "/admin/purchase-orders/{po_no}/submit",
+    "/admin/purchase-orders/{po_no}/close",
+    "/admin/purchase-orders/{po_no}/cancel",
+    "/admin/purchase-receipts",
+    "/admin/purchase-receipts/{receipt_no}",
+    "/admin/purchase-receipts/{receipt_no}/confirm",
+    "/admin/purchase-returns",
+    "/admin/purchase-returns/{return_no}",
+    "/admin/purchase-returns/{return_no}/confirm",
+    "/admin/supplier-payments",
+    "/admin/supplier-payments/{payment_no}/confirm",
+    "/admin/stock-counts",
+    "/admin/stock-counts/{count_no}",
+    "/admin/stock-counts/{count_no}/start",
+    "/admin/stock-counts/{count_no}/count",
+    "/admin/stock-counts/{count_no}/confirm",
+    "/admin/stock-shortage-tickets",
+    "/admin/stock-shortage-tickets/{ticket_id}/action",
+    "/admin/transfers",
+    "/admin/transfers/{transfer_no}",
+    "/admin/transfers/{transfer_no}/confirm-out",
+    "/admin/transfers/{transfer_no}/receive",
+    "/admin/transfers/{transfer_no}/variances",
+    "/admin/transfers/in-transit",
+    "/admin/stock-outbounds",
+    "/admin/stock-outbounds/{outbound_no}",
+    "/admin/stock-outbounds/{outbound_no}/confirm",
+    "/admin/loss-summary",
+    "/admin/orders/export",
+    "/admin/reconciliations/customers/export",
+    "/admin/reconciliations/suppliers/export",
+    "/admin/commission/settlements/export",
+    "/admin/delivery-fee/settlements/export",
+];
+#[test]
+fn m4_contract_paths_are_present() {
+    for path in M4_PATHS {
+        assert!(has_path(path), "契约缺少 M4 端点 {path}（R10）");
+    }
 }
 
 #[test]
-fn m4_contract_paths_are_present() {
-    for path in [
-        "/orders/{order_no}/after-sales",
-        "/customers/me/after-sales",
-        "/after-sales/{after_sale_no}",
-        "/after-sales/{after_sale_no}/withdraw",
-        "/admin/after-sales",
-        "/after-sales/{after_sale_no}/review",
-        "/after-sales/{after_sale_no}/receive",
-        "/after-sales/{after_sale_no}/refund",
-        "/refunds/{refund_no}",
-        "/refunds/{refund_no}/confirm",
-        "/refunds/{refund_no}/query",
-        "/refunds/{refund_no}/retry",
-        "/admin/refunds",
-        "/callbacks/wechatpay/refund",
-        "/files/{file_id}",
-        "/admin/payment-notifications",
-        "/customers/me/invoice-titles",
-        "/customers/me/invoice-titles/{title_id}",
-        "/orders/{order_no}/invoice-applications",
-        "/customers/me/invoice-applications",
-        "/invoice-applications/{application_no}",
-        "/admin/invoice-applications",
-        "/admin/invoice-applications/{application_no}/review",
-        "/invoice-applications/{application_no}/issue",
-        "/invoices/{invoice_no}",
-        "/invoices/{invoice_no}/red-flush",
-        "/admin/invoices",
-        "/admin/commission/items",
-        "/admin/commission/settlements",
-        "/admin/commission/settlements/{settlement_no}",
-        "/admin/commission/settlements/{settlement_no}/confirm",
-        "/admin/commission/settlements/{settlement_no}/pay",
-        "/admin/delivery-fee/items",
-        "/admin/delivery-fee/settlements",
-        "/admin/delivery-fee/settlements/{settlement_no}",
-        "/admin/delivery-fee/settlements/{settlement_no}/confirm",
-        "/admin/delivery-fee/settlements/{settlement_no}/pay",
-        "/admin/reconciliations/customers",
-        "/admin/reconciliations/couriers",
-        "/admin/reconciliations/suppliers",
-        "/admin/supplier-settlements",
-        "/admin/supplier-settlements/{settlement_id}/confirm",
-        "/admin/suppliers",
-        "/admin/suppliers/{supplier_id}",
-        "/admin/suppliers/{supplier_id}/status",
-        "/admin/suppliers/{supplier_id}/ledger",
-        "/admin/purchase-orders",
-        "/admin/purchase-orders/{po_no}",
-        "/admin/purchase-orders/{po_no}/submit",
-        "/admin/purchase-orders/{po_no}/close",
-        "/admin/purchase-orders/{po_no}/cancel",
-        "/admin/purchase-receipts",
-        "/admin/purchase-receipts/{receipt_no}",
-        "/admin/purchase-receipts/{receipt_no}/confirm",
-        "/admin/purchase-returns",
-        "/admin/purchase-returns/{return_no}",
-        "/admin/purchase-returns/{return_no}/confirm",
-        "/admin/supplier-payments",
-        "/admin/supplier-payments/{payment_no}/confirm",
-        "/admin/stock-counts",
-        "/admin/stock-counts/{count_no}",
-        "/admin/stock-counts/{count_no}/start",
-        "/admin/stock-counts/{count_no}/count",
-        "/admin/stock-counts/{count_no}/confirm",
-        "/admin/stock-shortage-tickets",
-        "/admin/stock-shortage-tickets/{ticket_id}/action",
-        "/admin/transfers",
-        "/admin/transfers/{transfer_no}",
-        "/admin/transfers/{transfer_no}/confirm-out",
-        "/admin/transfers/{transfer_no}/receive",
-        "/admin/transfers/{transfer_no}/variances",
-        "/admin/transfers/in-transit",
-        "/admin/stock-outbounds",
-        "/admin/stock-outbounds/{outbound_no}",
-        "/admin/stock-outbounds/{outbound_no}/confirm",
-        "/admin/loss-summary",
-        "/admin/orders/export",
-        "/admin/reconciliations/customers/export",
-        "/admin/reconciliations/suppliers/export",
-        "/admin/commission/settlements/export",
-        "/admin/delivery-fee/settlements/export",
-    ] {
-        assert!(has_path(path), "契约缺少 M4 端点 {path}（R10）");
+fn m4_2xx_responses_all_have_content_schema() {
+    for path in M4_PATHS {
+        let node = field(field(contract(), "paths").expect("缺少 paths"), path)
+            .unwrap_or_else(|| panic!("契约缺少路径 {path}"));
+        let mut operations = 0;
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let Some(op) = field(node, method) else {
+                continue;
+            };
+            operations += 1;
+            let responses = field(op, "responses")
+                .and_then(Value::as_mapping)
+                .unwrap_or_else(|| panic!("{method} {path} 缺少 responses"));
+            let mut has_2xx = false;
+            for (code, response) in responses {
+                let Some(code) = code.as_str() else {
+                    continue;
+                };
+                if !code.starts_with('2') {
+                    continue;
+                }
+                has_2xx = true;
+                let content = field(response, "content").and_then(Value::as_mapping);
+                let has_schema = content.is_some_and(|media| {
+                    media.values().any(|mt| {
+                        field(mt, "schema")
+                            .and_then(Value::as_mapping)
+                            .is_some_and(|schema| !schema.is_empty())
+                    })
+                });
+                assert!(
+                    has_schema,
+                    "M4 {method} {path} {code} 缺少 2xx 响应 content.schema"
+                );
+            }
+            assert!(has_2xx, "M4 {method} {path} 缺少 2xx 响应");
+        }
+        assert!(operations > 0, "M4 {path} 没有任何操作方法");
     }
+}
+
+fn collect_required_violations(node: &Value, path: &str, doc: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Mapping(map) => {
+            if let Some(required) = field(node, "required").and_then(Value::as_sequence) {
+                let has_properties = field(node, "properties")
+                    .and_then(Value::as_mapping)
+                    .is_some();
+                let has_composition = ["allOf", "anyOf", "oneOf"]
+                    .iter()
+                    .any(|keyword| matches!(field(node, keyword), Some(Value::Sequence(_))));
+                if has_properties || has_composition {
+                    let props =
+                        collect_schema_properties(node, doc, &mut std::collections::HashSet::new());
+                    for item in required {
+                        let Some(name) = item.as_str() else {
+                            out.push(format!("{path}: required 项不是字符串"));
+                            continue;
+                        };
+                        if !props.contains(name) {
+                            out.push(format!("{path}: required `{name}` 不在 properties 中"));
+                        }
+                    }
+                } else {
+                    out.push(format!(
+                        "{path}: 有 required 列表但缺少 properties（且无 allOf/anyOf/oneOf）"
+                    ));
+                }
+            }
+            for (key, value) in map {
+                let key = key.as_str().unwrap_or("?");
+                collect_required_violations(value, &format!("{path}.{key}"), doc, out);
+            }
+        }
+        Value::Sequence(items) => {
+            for (index, item) in items.iter().enumerate() {
+                collect_required_violations(item, &format!("{path}[{index}]"), doc, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn all_schemas_required_subset_of_properties() {
+    let mut violations = Vec::new();
+    collect_required_violations(contract(), "openapi", contract(), &mut violations);
+    assert!(
+        violations.is_empty(),
+        "存在 required ⊄ properties：{violations:?}"
+    );
+}
+
+#[test]
+fn required_with_allof_composition_is_not_false_positive() {
+    let synthetic: Value = serde_yaml::from_str(
+        r#"
+type: object
+allOf:
+  - $ref: '#/components/schemas/Demo'
+  - type: object
+    properties:
+      written_count: { type: integer }
+required: [written_count, base_field]
+components:
+  schemas:
+    Demo:
+      type: object
+      properties:
+        base_field: { type: string }
+"#,
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut violations = Vec::new();
+    collect_required_violations(&synthetic, "synthetic", &synthetic, &mut violations);
+    assert!(
+        violations.is_empty(),
+        "required 与 allOf 同级是合法写法，不得误报：{violations:?}"
+    );
+
+    let bad: Value = serde_yaml::from_str(
+        "type: object\nallOf:\n  - properties:\n      ok: { type: string }\nrequired: [missing]\n",
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut bad_violations = Vec::new();
+    collect_required_violations(&bad, "synthetic", &bad, &mut bad_violations);
+    assert!(
+        bad_violations.iter().any(|v| v.contains("missing")),
+        "allOf 场景下 required 引用不存在的字段仍应报错：{bad_violations:?}"
+    );
 }
 
 #[test]
@@ -208,29 +396,31 @@ fn m4_schemas_follow_base_shape() {
 
 #[test]
 fn refund_required_matches_properties() {
-    let start = CONTRACT
-        .find("\n    Refund:\n")
-        .expect("契约缺少 components.schemas.Refund");
-    let rest = &CONTRACT[start + "\n    Refund:\n".len()..];
-    let end = rest
-        .find("\n    RefundNotification:\n")
-        .unwrap_or(rest.len());
-    let block = &rest[..end];
+    let refund = schema("Refund");
+    let required: Vec<&str> = field(refund, "required")
+        .and_then(Value::as_sequence)
+        .expect("Refund 必须有 required 列表")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let props = schema_properties("Refund");
 
-    let required_line = block
-        .lines()
-        .find(|line| line.trim_start().starts_with("required:"))
-        .expect("Refund 必须有 required");
+    for required_field in &required {
+        assert!(
+            props.iter().any(|name| name.as_str() == *required_field),
+            "Refund.required 引用了不存在的 properties 字段：{required_field}"
+        );
+    }
     assert!(
-        required_line.contains("order_no"),
-        "Refund.required 应声明 order_no：{required_line}"
+        required.contains(&"order_no"),
+        "Refund.required 应声明 order_no：{required:?}"
     );
     assert!(
-        !required_line.contains("order_id"),
-        "Refund.required 不得引用不存在的 order_id：{required_line}"
+        !required.contains(&"order_id"),
+        "Refund.required 不得引用不存在的 order_id：{required:?}"
     );
     assert!(
-        block.contains("notifications:"),
+        props.iter().any(|name| name == "notifications"),
         "Refund 详情应引用 RefundNotification（避免零引用 schema）"
     );
 }
@@ -331,12 +521,14 @@ fn m4_error_codes_are_registered_and_render_shapes() {
         ("RECON_AMOUNT_MISMATCH", 422),
     ];
 
+    let contract_codes = contract_error_codes();
+    assert!(!contract_codes.is_empty(), "契约 Error.code 枚举为空");
     assert_eq!(codes.len(), expected.len());
     for (err, (code, status)) in codes.iter().zip(expected.iter()) {
         assert_eq!(err.code(), *code, "错误码不匹配");
         assert_eq!(err.http_status(), *status, "{code} 的 HTTP 状态码不匹配");
         assert!(
-            CONTRACT.contains(&format!("            - {code}\n")),
+            contract_codes.iter().any(|declared| declared == code),
             "契约 Error.code 缺少 {code}"
         );
         match *status {

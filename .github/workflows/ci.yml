@@ -140,7 +140,9 @@ jobs:
 
       # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）。
       - name: 契约校验
-        run: node contracts/check.mjs
+        run: |
+          node contracts/check.mjs
+          node contracts/yaml-mini.test.mjs
 
       # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
       - name: 库存表名越层检查（B8）
@@ -266,6 +268,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_return_rejection_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_notification_nodes_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_after_sales_refund_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_compat_check.sql
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -442,8 +445,11 @@ jobs:
           INSERT INTO after_sales (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason)
           SELECT 'AS0009UP', o.id, o.customer_id, 'refund_only', 'pending_review', 'staff', '升级回填测试'
           FROM orders o WHERE o.order_no = 'XS0009UP';
+          INSERT INTO refunds (refund_no, order_id, after_sale_id, amount_cent, channel, status, out_refund_no)
+          SELECT 'TK0009UP', o.id, NULL, 100, 'wechat', 'pending', 'OR0009UP'
+          FROM orders o WHERE o.order_no = 'XS0009UP';
           SQL
-          # 4b) 0008 → 0009：只执行 0009，并跑 0009 升级断言
+          # 4b) 0008 → 0009：只执行 0009，并跑 0009 升级断言 + 兼容核对
           out=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[9\]'
@@ -452,9 +458,13 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9' ] || { echo "::error::版本表应为 1..9，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_compat_check.sql
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -tAc \
             "SELECT initiated_channel || '|' || status || '|' || reason FROM after_sales WHERE after_sale_no = 'AS0009UP'" \
             | grep -qx 'admin|pending_review|升级回填测试'
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -tAc \
+            "SELECT status || '|' || channel || '|' || attempt_no || '|' || (after_sale_id IS NULL)::text FROM refunds WHERE refund_no = 'TK0009UP'" \
+            | grep -qx 'pending|wechat|1|true'
           # 5) 二次执行仍然全部跳过
           again=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
