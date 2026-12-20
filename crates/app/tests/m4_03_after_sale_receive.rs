@@ -641,7 +641,7 @@ async fn u131_u133_receive_restock_mismatch_idempotency_and_auth() {
     assert_eq!(fx.stock_balance().await, (124, "478.00000000".to_owned()));
     assert_eq!(fx.movement_count(&after_sale_no).await, 1);
     let movement: (String, String, i64, String, String, String, i64) = sqlx::query_as(
-        "SELECT kind, ref_type, qty_delta, unit_cost::text, amount_delta::text, status,
+        "SELECT m.kind, m.ref_type, m.qty_delta, m.unit_cost::text, m.amount_delta::text, a.status,
                 (SELECT count(*)::bigint FROM after_sale_status_logs l
                   JOIN after_sales a2 ON a2.id = l.after_sale_id
                  WHERE a2.after_sale_no = $1)
