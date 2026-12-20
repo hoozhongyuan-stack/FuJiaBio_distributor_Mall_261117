@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use b2b_core::{AppError, BoxFuture, IdentityId, TransactionHandle};
+use b2b_core::{AppError, BoxFuture, FundsTx, IdentityId, TransactionHandle};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 
@@ -442,14 +442,20 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    fn mark_commission_paid<'a>(
+    /// 结算付款（**资金事务**，M4-09 G4）：外部已发生的付款的唯一账内凭证，
+    /// 只能经 `FundsTx` 写，普通事务句柄在类型上就写不了。
+    fn mark_commission_paid_in_funds<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
+        _tx: &'a mut FundsTx,
         _settlement_id: i64,
         _amount_cent: i64,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("settlement::mark_commission_paid")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::mark_commission_paid_in_funds",
+            ))
+        })
     }
 
     fn mark_delivery_fee_confirmed<'a>(
@@ -466,16 +472,17 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    fn mark_delivery_fee_paid<'a>(
+    /// 配送费结算付款（**资金事务**，M4-09 G4）。
+    fn mark_delivery_fee_paid_in_funds<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
+        _tx: &'a mut FundsTx,
         _settlement_id: i64,
         _amount_cent: i64,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
-                "settlement::mark_delivery_fee_paid",
+                "settlement::mark_delivery_fee_paid_in_funds",
             ))
         })
     }
@@ -731,15 +738,16 @@ impl SettlementFacade {
             .await
     }
 
-    pub async fn mark_commission_paid(
+    /// 结算付款（**资金事务**，M4-09 G4）：只能经 `FundsTx` 写。
+    pub async fn mark_commission_paid_in_funds(
         &self,
-        tx: &mut dyn TransactionHandle,
+        tx: &mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> Result<bool, AppError> {
         self.repo
-            .mark_commission_paid(tx, settlement_id, amount_cent, now)
+            .mark_commission_paid_in_funds(tx, settlement_id, amount_cent, now)
             .await
     }
 
@@ -755,15 +763,16 @@ impl SettlementFacade {
             .await
     }
 
-    pub async fn mark_delivery_fee_paid(
+    /// 配送费结算付款（**资金事务**，M4-09 G4）：只能经 `FundsTx` 写。
+    pub async fn mark_delivery_fee_paid_in_funds(
         &self,
-        tx: &mut dyn TransactionHandle,
+        tx: &mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> Result<bool, AppError> {
         self.repo
-            .mark_delivery_fee_paid(tx, settlement_id, amount_cent, now)
+            .mark_delivery_fee_paid_in_funds(tx, settlement_id, amount_cent, now)
             .await
     }
 

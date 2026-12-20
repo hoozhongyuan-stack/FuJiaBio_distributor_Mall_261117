@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+
+import { ApiError } from '@/api/http'
+import {
+  SETTLEMENT_PERMISSIONS,
+  closingText,
+  describeReconciliationError,
+  describeSettlementError,
+  exportEnabled,
+  settlementActionEnabled,
+  settlementEmptyText,
+  settlementForbiddenText,
+  settlementItemKindLabel,
+  settlementStatusLabel,
+  subjectIdOf,
+} from './settlement'
+
+describe('结算与对账视图逻辑', () => {
+  it('两项结算授权严格分离', () => {
+    expect(SETTLEMENT_PERMISSIONS.commission).toBe('commission.settle')
+    expect(SETTLEMENT_PERMISSIONS['delivery-fee']).toBe('delivery_fee.settle')
+    expect(settlementForbiddenText('commission')).toBe('无提成结算权限')
+    expect(settlementForbiddenText('delivery-fee')).toBe('无配送费结算权限')
+  })
+
+  it('空态文案按页签', () => {
+    expect(settlementEmptyText('commission')).toBe('暂无提成结算单')
+    expect(settlementEmptyText('unknown')).toBe('暂无数据')
+  })
+
+  it('状态与明细类型文案，未知状态原样回显', () => {
+    expect(settlementStatusLabel('confirmed')).toBe('已确认')
+    expect(settlementStatusLabel('mystery')).toBe('mystery')
+    expect(settlementItemKindLabel('refund_reversal')).toBe('退款冲减')
+  })
+
+  it('动作可见性：状态 + 授权项双判定', () => {
+    expect(settlementActionEnabled('draft', 'confirm_settlement', true)).toBe(true)
+    expect(settlementActionEnabled('draft', 'void_settlement', true)).toBe(true)
+    expect(settlementActionEnabled('draft', 'pay_settlement', true)).toBe(false)
+    expect(settlementActionEnabled('confirmed', 'pay_settlement', true)).toBe(true)
+    expect(settlementActionEnabled('confirmed', 'confirm_settlement', true)).toBe(false)
+    expect(settlementActionEnabled('paid', 'pay_settlement', true)).toBe(false)
+    expect(settlementActionEnabled('confirmed', 'pay_settlement', false)).toBe(false)
+  })
+
+  it('待付金额走 formatCent，缺失显示 —', () => {
+    expect(closingText({ closing_unpaid_cent: 12_345 })).toBe('123.45')
+    expect(closingText({})).toBe('—')
+  })
+
+  it('结算对象 id 按种类取字段', () => {
+    expect(subjectIdOf({ salesperson_id: 7 }, 'commission')).toBe(7)
+    expect(subjectIdOf({ courier_id: 9 }, 'delivery-fee')).toBe(9)
+    expect(subjectIdOf({ courier_id: 9 }, 'commission')).toBeNull()
+  })
+
+  it('导出按钮需 export.execute + 查看授权', () => {
+    expect(exportEnabled(true, true)).toBe(true)
+    expect(exportEnabled(true, false)).toBe(false)
+    expect(exportEnabled(false, true)).toBe(false)
+  })
+
+  it('409 读顶层状态并刷新；403 只提示', () => {
+    const conflict = describeSettlementError(
+      new ApiError({
+        status: 409,
+        code: 'SETTLEMENT_PERIOD_OVERLAP',
+        message: '期间重叠',
+        requestId: 'req-settle-409',
+        currentStatus: 'draft',
+        allowedActions: ['confirm_settlement', 'void_settlement'],
+      }),
+      'commission',
+    )
+    expect(conflict.kind).toBe('conflict')
+    expect(conflict.refresh).toBe(true)
+
+    const forbidden = describeReconciliationError(
+      new ApiError({ status: 403, code: 'FORBIDDEN', message: '无权', requestId: 'req-403' }),
+    )
+    expect(forbidden.kind).toBe('forbidden')
+    expect(forbidden.message).toBe('无对账查看权限')
+    expect(forbidden.refresh).toBe(false)
+  })
+})

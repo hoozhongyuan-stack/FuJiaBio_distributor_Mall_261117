@@ -94,8 +94,33 @@ const router = createRouter({
         {
           path: 'aftersales',
           name: 'aftersales',
-          component: () => import('@/views/aftersales/AftersalesPlaceholderView.vue'),
-          meta: { permission: 'order.view' },
+          component: () => import('@/views/aftersales/AfterSaleListView.vue'),
+          meta: { permission: 'after_sale.view' },
+        },
+        {
+          path: 'invoices',
+          name: 'invoices',
+          component: () => import('@/views/invoice/InvoiceView.vue'),
+          meta: { permission: 'invoice.manage' },
+        },
+        {
+          path: 'purchase',
+          name: 'purchase',
+          component: () => import('@/views/purchase/PurchaseView.vue'),
+          meta: { permission: 'purchase.view' },
+        },
+        {
+          path: 'stock-ops',
+          name: 'stock-ops',
+          component: () => import('@/views/stockops/StockOpsView.vue'),
+          meta: { permission: 'stock.operate' },
+        },
+        {
+          // 结算与对账含三项独立授权（提成 / 配送费 / 对账），逐页签由后端 403 判定，
+          // 路由不设单一授权项，避免「只授其一」被整体挡在门外。
+          path: 'settlement',
+          name: 'settlement',
+          component: () => import('@/views/settlement/SettlementView.vue'),
         },
         {
           path: 'coupons',

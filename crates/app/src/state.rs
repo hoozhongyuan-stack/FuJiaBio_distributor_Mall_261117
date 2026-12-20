@@ -838,6 +838,7 @@ impl AppState {
             Arc::clone(&self.purchases),
             Arc::clone(&self.inventory),
             Arc::clone(&self.catalog),
+            Arc::clone(&self.invoices),
         )
     }
 

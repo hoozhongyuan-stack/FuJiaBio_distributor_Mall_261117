@@ -323,6 +323,15 @@ impl SignWorkflow {
                     allowed_actions: allowed_actions_for(&order.status),
                 });
             }
+            // R2（M4-04 复评门禁）：在途订单已全额退款（含 refund_only）时禁止签收——
+            // 钱已退、货不能再签；命中返回 409 顶层 `current_status` + 空 `allowed_actions`，
+            // 不落签收 / 代收 / 回收 / 券核销。
+            if crate::order::order_is_fully_refunded(&order) {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
 
             let lines = self
                 .signs

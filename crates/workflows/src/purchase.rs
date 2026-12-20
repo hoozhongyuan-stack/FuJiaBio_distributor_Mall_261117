@@ -23,15 +23,16 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{
     AuditEntry, AuditResult, CatalogFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
-    NewDocStatusLog, NewLedgerEntry, NewPurchaseOrder, NewPurchaseOrderItem, NewPurchaseReceipt,
-    NewPurchaseReceiptItem, NewPurchaseReturn, NewPurchaseReturnItem, NewSupplier,
-    NewSupplierPayment, NewSupplierSettlement, PlatformFacade, PurchaseDocFilter, PurchaseFacade,
-    PurchaseInLine, PurchaseOrderItemRecord, PurchaseReceiptItemRecord, PurchaseReturnOutLine,
-    SessionView, SupplierLedgerFilter, SupplierListFilter, SupplierPaymentFilter, SupplierUpdate,
-    purchase_order_allowed_actions, purchase_order_json, purchase_receipt_allowed_actions,
-    purchase_receipt_json, purchase_return_allowed_actions, purchase_return_json, supplier_json,
-    supplier_ledger_entry_json, supplier_payment_json, supplier_payment_json_with_hints,
-    supplier_reconciliation_json, supplier_settlement_allowed_actions, supplier_settlement_json,
+    InvoiceFacade, NewDocStatusLog, NewLedgerEntry, NewPurchaseOrder, NewPurchaseOrderItem,
+    NewPurchaseReceipt, NewPurchaseReceiptItem, NewPurchaseReturn, NewPurchaseReturnItem,
+    NewSupplier, NewSupplierPayment, NewSupplierSettlement, PlatformFacade, PurchaseDocFilter,
+    PurchaseFacade, PurchaseInLine, PurchaseOrderItemRecord, PurchaseReceiptItemRecord,
+    PurchaseReturnOutLine, SessionView, SupplierLedgerFilter, SupplierListFilter,
+    SupplierPaymentFilter, SupplierUpdate, purchase_order_allowed_actions, purchase_order_json,
+    purchase_receipt_allowed_actions, purchase_receipt_json, purchase_return_allowed_actions,
+    purchase_return_json, supplier_json, supplier_ledger_entry_json, supplier_payment_json,
+    supplier_payment_json_with_hints, supplier_reconciliation_json,
+    supplier_settlement_allowed_actions, supplier_settlement_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -307,10 +308,13 @@ pub struct PurchaseWorkflow {
     purchases: Arc<PurchaseFacade>,
     inventory: Arc<InventoryFacade>,
     catalog: Arc<CatalogFacade>,
+    /// 附件归属守卫（P2-3）：只经门面读写 `files`，本模块不直接碰该表（R2）。
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl PurchaseWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
@@ -319,6 +323,7 @@ impl PurchaseWorkflow {
         purchases: Arc<PurchaseFacade>,
         inventory: Arc<InventoryFacade>,
         catalog: Arc<CatalogFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -328,6 +333,7 @@ impl PurchaseWorkflow {
             purchases,
             inventory,
             catalog,
+            invoices,
         }
     }
 
@@ -2038,6 +2044,16 @@ impl PurchaseWorkflow {
 
             let total_qty_base: i64 = items.iter().map(|item| item.qty_base).sum();
             let total_amount_cent: i64 = items.iter().map(|item| item.amount_cent).sum();
+            // P2-3：退货证据附件归属校验（存在 / 私有 / 未被占用 / 本人上传）。
+            ensure_claimable_attachment(
+                &self.invoices,
+                &mut *tx,
+                session,
+                request.evidence_file_id,
+                "evidence_file_id",
+                "purchase_return",
+            )
+            .await?;
             let return_no = self
                 .platform
                 .next_document_no(&mut *tx, PURCHASE_RETURN_PREFIX, business_date)
@@ -2063,6 +2079,15 @@ impl PurchaseWorkflow {
                     &items,
                 )
                 .await?;
+            claim_attachment(
+                &self.invoices,
+                &mut *tx,
+                request.evidence_file_id,
+                "evidence_file_id",
+                "purchase_return",
+                return_id,
+            )
+            .await?;
             self.purchases
                 .insert_doc_status_log(
                     &mut *tx,
@@ -2476,6 +2501,16 @@ impl PurchaseWorkflow {
                 business_date,
             )
             .await?;
+            // P2-3：付款凭证附件归属校验（存在 / 私有 / 未被占用 / 本人上传）。
+            ensure_claimable_attachment(
+                &self.invoices,
+                &mut *tx,
+                session,
+                request.voucher_file_id,
+                "voucher_file_id",
+                "supplier_payment",
+            )
+            .await?;
             let payment_no = self
                 .platform
                 .next_document_no(&mut *tx, SUPPLIER_PAYMENT_PREFIX, business_date)
@@ -2499,6 +2534,15 @@ impl PurchaseWorkflow {
                     },
                 )
                 .await?;
+            claim_attachment(
+                &self.invoices,
+                &mut *tx,
+                request.voucher_file_id,
+                "voucher_file_id",
+                "supplier_payment",
+                payment_id,
+            )
+            .await?;
             self.purchases
                 .insert_doc_status_log(
                     &mut *tx,
@@ -3356,6 +3400,76 @@ fn validate_idempotency_key(key: &str, action: &str) -> Result<(), AppError> {
         return Err(AppError::Validation(vec![FieldError::new(
             "Idempotency-Key",
             format!("{action}必须携带幂等键"),
+        )]));
+    }
+    Ok(())
+}
+
+/// P2-3：附件归属守卫（与 M4-05 B1 同口径）——文件必须存在、私有、未被任何单据占用，
+/// 且必须是**本人上传**的（避免引用他人私有附件）；占用判重由 `claim_file_for_owner`
+/// 的条件更新兜底，本函数只做前置校验。
+async fn ensure_claimable_attachment(
+    invoices: &InvoiceFacade,
+    tx: &mut dyn b2b_core::TransactionHandle,
+    session: &SessionView,
+    file_id: Option<i64>,
+    field: &str,
+    owner_type: &str,
+) -> Result<(), AppError> {
+    let Some(file_id) = file_id.filter(|id| *id > 0) else {
+        return Ok(());
+    };
+    let Some(file) = invoices.find_file_basic(tx, file_id).await? else {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            format!("附件文件 {file_id} 不存在"),
+        )]));
+    };
+    if file.visibility != "private" {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "附件必须是私有文件",
+        )]));
+    }
+    let occupied = file.owner_id.is_some()
+        || file
+            .owner_type
+            .as_deref()
+            .is_some_and(|kind| kind != owner_type);
+    if occupied {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "该附件已被其它单据占用，不得复用",
+        )]));
+    }
+    if file
+        .created_by
+        .is_some_and(|owner| owner != session.session.user_id.get())
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+/// P2-3：建单后把附件归属到本单据（条件更新，0 行说明已被并发占用 → 422，事务回滚）。
+async fn claim_attachment(
+    invoices: &InvoiceFacade,
+    tx: &mut dyn b2b_core::TransactionHandle,
+    file_id: Option<i64>,
+    field: &str,
+    owner_type: &str,
+    owner_id: i64,
+) -> Result<(), AppError> {
+    let Some(file_id) = file_id.filter(|id| *id > 0) else {
+        return Ok(());
+    };
+    if !invoices
+        .claim_file_for_owner(tx, file_id, owner_type, owner_id)
+        .await?
+    {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "该附件已被其它单据占用，不得复用",
         )]));
     }
     Ok(())

@@ -4342,6 +4342,12 @@ paths:
     post:
       tags: [aftersale, finance, invoice]
       summary: 附件上传（C26 统一文件接口；类型/大小/魔数校验，固定 private，归属上传人）
+      description: |
+        员工（业务员/后台）需授权项 `file.upload`；客户与配送员自助上传（售后举证 / 签收凭证）不受此限。
+        限频：按身份固定窗口 60s 内 10 次，超限 429 `RATE_LIMITED`（带 `retry_after_seconds`）。
+        配额：按上传人 24h 内最多 200 个文件 / 200 MiB，超限 422。
+        落盘：先写临时文件 → 入库 → rename 到最终 key，任一步失败都清理磁盘文件；
+        上传前顺带清理历史孤儿（超过 1 小时的临时文件、无库行且超过 24 小时的落盘文件）。
       requestBody:
         required: true
         content:
@@ -4365,6 +4371,7 @@ paths:
               schema: { $ref: '#/components/schemas/FileUpload' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /files/{file_id}:
     get:

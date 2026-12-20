@@ -15,15 +15,18 @@
 
 use b2b_core::ports::{ChannelRefundNotification, UnitOfWork};
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, UserId};
+use b2b_core::{
+    AppError, ChannelNotification, FieldError, FundsTx, PaymentId, ShopTimeZone, UserId,
+};
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
     DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, InvoiceFacade,
     NewDocStatusLog, NewLedgerEntry, NewOutboxEvent, NewRefundNotification, PaymentFacade,
     PlatformFacade, PurchaseFacade, RefundExecutionFacade, RefundLineSettlement, RefundRecord,
-    SessionView, TradeFacade, after_sale_allowed_actions, refund_allowed_actions,
-    supplier_payment_allowed_actions, supplier_payment_json_with_hints,
+    SessionView, SettlementFacade, TradeFacade, after_sale_allowed_actions,
+    commission_settlement_json, delivery_fee_settlement_json, refund_allowed_actions,
+    settlement_allowed_actions, supplier_payment_allowed_actions, supplier_payment_json_with_hints,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -1293,6 +1296,205 @@ pub(crate) async fn confirm_supplier_payment(
         Err(err) => {
             if let Err(rollback_err) = tx.rollback().await {
                 warn!(error = %rollback_err, "供应商付款确认失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+/// 结算付款资金用例依赖（M4-09 G4）。
+#[derive(Clone, Copy)]
+pub(crate) struct SettlementFundsDeps<'a> {
+    pub settlements: &'a SettlementFacade,
+    pub platform: &'a PlatformFacade,
+    pub shop_tz: ShopTimeZone,
+}
+
+/// 结算付款（M4-06 U155 / M4-09 G4）：**必须走资金事务**——结算付款是外部已发生的
+/// 资金动作，`synchronous_commit=off` 下普通事务可能「钱已付、单回 confirmed」。
+///
+/// 锁序（AGENTS.md R3，M4-06 登记）：结算单（`FOR UPDATE`）→ 条件更新 → 审计。
+/// 返回 `(replayed, response)`；同键重放返回首次结果，不产生第二笔付款。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pay_settlement(
+    uow: &dyn UnitOfWork,
+    deps: SettlementFundsDeps<'_>,
+    session: &SessionView,
+    kind: crate::settlement::Kind,
+    settlement_no: &str,
+    amount_cent: Option<i64>,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({
+            "settlement_no": settlement_no,
+            "action": "pay",
+            "amount_cent": amount_cent,
+        }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                kind.pay_scope(),
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        let (settlement_id, subject_id, period_end, status, closing) = match kind {
+            crate::settlement::Kind::Commission => {
+                let record = deps
+                    .settlements
+                    .lock_commission_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                (
+                    record.settlement_id,
+                    record.salesperson_id.get(),
+                    record.period_end,
+                    record.status,
+                    record.closing_unpaid_cent,
+                )
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                let record = deps
+                    .settlements
+                    .lock_delivery_fee_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                (
+                    record.settlement_id,
+                    record.courier_id,
+                    record.period_end,
+                    record.status,
+                    record.closing_unpaid_cent,
+                )
+            }
+        };
+        crate::settlement::ensure_settlement_subject_scope(
+            session,
+            deps.shop_tz,
+            kind,
+            subject_id,
+            period_end,
+            now,
+        )?;
+        if status != "confirmed" {
+            // 已付款/未确认都不允许再登记付款：重复付款不生成第二笔（U155）。
+            let allowed_actions = settlement_allowed_actions(&status);
+            return Err(AppError::StateConflict {
+                current_status: status,
+                allowed_actions,
+            });
+        }
+        // 负向/零待付（冲减多于计提）只允许以 0 元结清，避免永久挂死；
+        // 结转下期抵扣由人工处理，审计留痕（评审 P2-1）。
+        let amount = match amount_cent {
+            Some(value) => value,
+            None if closing > 0 => closing,
+            None => 0,
+        };
+        if closing <= 0 {
+            if amount != 0 {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "amount_cent",
+                    format!("待付为 {closing} 分（负向或已结清），只允许以 0 元结清"),
+                )]));
+            }
+        } else if amount <= 0 || amount > closing {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "amount_cent",
+                format!("付款金额必须大于 0 且不超过待付 {closing} 分"),
+            )]));
+        }
+
+        let updated = match kind {
+            crate::settlement::Kind::Commission => {
+                deps.settlements
+                    .mark_commission_paid_in_funds(&mut tx, settlement_id, amount, now)
+                    .await?
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                deps.settlements
+                    .mark_delivery_fee_paid_in_funds(&mut tx, settlement_id, amount, now)
+                    .await?
+            }
+        };
+        if !updated {
+            return Err(AppError::StateConflict {
+                current_status: "confirmed".to_owned(),
+                allowed_actions: vec!["pay_settlement".to_owned()],
+            });
+        }
+
+        let response = match kind {
+            crate::settlement::Kind::Commission => {
+                let record = deps
+                    .settlements
+                    .find_commission_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                commission_settlement_json(&record)
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                let record = deps
+                    .settlements
+                    .find_delivery_fee_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                delivery_fee_settlement_json(&record)
+            }
+        };
+
+        let mut audit = AuditEntry::ok("settlement.paid", kind.object_type(), Some(settlement_id));
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "settlement_no": settlement_no,
+            "amount_cent": amount,
+            "closing_before_cent": closing,
+        }));
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &audit).await?;
+
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                kind.pay_scope(),
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "结算付款失败后回滚也失败");
             }
             Err(err)
         }

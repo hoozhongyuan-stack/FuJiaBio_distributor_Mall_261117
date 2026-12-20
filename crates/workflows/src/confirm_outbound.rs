@@ -146,6 +146,15 @@ impl ConfirmOutboundWorkflow {
                     allowed_actions: Vec::new(),
                 });
             }
+            // R3（M4-04 复评门禁）：未出库订单存在**部分退款**（已成功退款但未退满）时
+            // 不得直接确认出库——已退款/已退货的行不得随单发出，必须先人工处理
+            // （改单 / 关单 / 重新下单）。命中返回 409 顶层 `current_status` + 空 `allowed_actions`。
+            if order.refunded_cent > 0 {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
             // O8 前置：只有待出库可出库；待打印（未确认出纸）一律 409（U87）。
             if order.status != "pending_outbound" {
                 return Err(AppError::StateConflict {

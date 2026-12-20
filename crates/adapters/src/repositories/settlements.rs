@@ -1,7 +1,7 @@
 //! 结算仓库（PostgreSQL）：提成结算（JS）、配送费结算（JZ）与对账口径。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, IdentityId, TransactionHandle};
+use b2b_core::{AppError, FundsTx, IdentityId, TransactionHandle};
 use b2b_modules::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
@@ -901,15 +901,15 @@ impl SettlementRepository for PgSettlements {
         })
     }
 
-    fn mark_commission_paid<'a>(
+    fn mark_commission_paid_in_funds<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
+        tx: &'a mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
-            let tx = downcast_tx(tx)?;
+            let tx = downcast_tx(tx.handle())?;
             // 恒等式：closing = accrual − reversal + adjustment − paid；结清后转 paid。
             // 负向/零待付允许以 0 元结清（不得永久挂死），金额必须显式为 0。
             let affected = sqlx::query(
@@ -966,15 +966,15 @@ impl SettlementRepository for PgSettlements {
         })
     }
 
-    fn mark_delivery_fee_paid<'a>(
+    fn mark_delivery_fee_paid_in_funds<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
+        tx: &'a mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
-            let tx = downcast_tx(tx)?;
+            let tx = downcast_tx(tx.handle())?;
             let affected = sqlx::query(
                 "UPDATE delivery_fee_settlements
                     SET paid_cent = paid_cent + $2,

@@ -240,6 +240,9 @@ fn funds_use_cases_never_open_plain_transactions() {
         // M4-07：供应商付款 / 收回退款确认同样只能经资金事务写（评审 P1-1）。
         "mark_supplier_payment_confirmed_in_funds",
         "insert_ledger_entry_in_funds",
+        // M4-09 G4：结算付款同样只能经资金事务写（M4-07 评审 P1-1 同类）。
+        "mark_commission_paid_in_funds",
+        "mark_delivery_fee_paid_in_funds",
     ] {
         assert!(
             source.contains(required),
@@ -325,6 +328,36 @@ fn plain_transaction_supplier_payment_confirm_is_removed() {
 }
 
 #[test]
+fn plain_transaction_settlement_payment_is_removed() {
+    // M4-09 G4：非资金版 `mark_commission_paid` / `mark_delivery_fee_paid` 已删除，
+    // trait / 门面 / 适配器 / 用例四层都不得再出现，否则结算付款仍可跑在普通事务里。
+    // 只认「名字后紧跟 `(` 或 `<`」的写法，`*_in_funds` 不受影响。
+    let root = workspace_root();
+
+    for crate_src in [
+        "crates/modules/src",
+        "crates/adapters/src",
+        "crates/workflows/src",
+        "crates/app/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            for needle in [
+                "mark_commission_paid(",
+                "mark_commission_paid<",
+                "mark_delivery_fee_paid(",
+                "mark_delivery_fee_paid<",
+            ] {
+                assert!(
+                    !source.contains(needle),
+                    "{} 出现 {needle}：结算付款只能走资金事务（AGENTS.md R5 / L10 / G4）",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn funds_writes_only_appear_in_funds_use_case() {
     // 安全复核 L10：三个只接受 `&mut FundsTx` 的资金写入方法只允许在 funds.rs 里调用。
     // 其他用例出现同名调用，说明资金写入跑进了普通事务（持久性档位不受控）。
@@ -343,6 +376,9 @@ fn funds_writes_only_appear_in_funds_use_case() {
             // M4-07：供应商付款的资金写入同样只允许在 funds.rs。
             "mark_supplier_payment_confirmed_in_funds",
             "insert_ledger_entry_in_funds",
+            // M4-09 G4：结算付款的资金写入同样只允许在 funds.rs。
+            "mark_commission_paid_in_funds",
+            "mark_delivery_fee_paid_in_funds",
         ] {
             assert!(
                 !source.contains(forbidden),

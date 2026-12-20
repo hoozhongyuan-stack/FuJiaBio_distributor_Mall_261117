@@ -42,13 +42,13 @@ pub const EXPORT_PERMISSION: &str = "export.execute";
 
 /// 结算种类（两项授权严格分离）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Commission,
     DeliveryFee,
 }
 
 impl Kind {
-    fn permission(self) -> &'static str {
+    pub(crate) fn permission(self) -> &'static str {
         match self {
             Self::Commission => "commission.settle",
             Self::DeliveryFee => "delivery_fee.settle",
@@ -73,7 +73,7 @@ impl Kind {
         }
     }
 
-    fn pay_scope(self) -> &'static str {
+    pub(crate) fn pay_scope(self) -> &'static str {
         match self {
             Self::Commission => "commission.pay",
             Self::DeliveryFee => "delivery_fee.pay",
@@ -87,7 +87,7 @@ impl Kind {
         }
     }
 
-    fn object_type(self) -> &'static str {
+    pub(crate) fn object_type(self) -> &'static str {
         match self {
             Self::Commission => "commission_settlement",
             Self::DeliveryFee => "delivery_fee_settlement",
@@ -974,159 +974,25 @@ impl SettlementWorkflow {
         ensure_finance_permission(session, kind.permission())?;
         validate_idempotency_key(&request.idempotency_key)?;
         let now = self.clock.now();
-        let hash = quote_version_hash(&json!({
-            "settlement_no": request.settlement_no,
-            "action": "pay",
-            "amount_cent": request.amount_cent,
-        }));
-        let mut tx = self.uow.begin().await?;
-        let result = async {
-            match self
-                .platform
-                .claim_idempotency(
-                    &mut *tx,
-                    session.session.identity_id,
-                    kind.pay_scope(),
-                    &request.idempotency_key,
-                    &hash,
-                )
-                .await?
-            {
-                IdempotencyOutcome::Replay { response_body, .. } => {
-                    return Ok(SettlementResult {
-                        replayed: true,
-                        response: response_body,
-                    });
-                }
-                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
-                IdempotencyOutcome::Proceed => {}
-            }
-            let (settlement_id, subject_id, period_end, status, closing) = match kind {
-                Kind::Commission => {
-                    let record = self
-                        .settlements
-                        .lock_commission_by_no(&mut *tx, &request.settlement_no)
-                        .await?
-                        .ok_or(AppError::NotFound)?;
-                    (
-                        record.settlement_id,
-                        record.salesperson_id.get(),
-                        record.period_end,
-                        record.status,
-                        record.closing_unpaid_cent,
-                    )
-                }
-                Kind::DeliveryFee => {
-                    let record = self
-                        .settlements
-                        .lock_delivery_fee_by_no(&mut *tx, &request.settlement_no)
-                        .await?
-                        .ok_or(AppError::NotFound)?;
-                    (
-                        record.settlement_id,
-                        record.courier_id,
-                        record.period_end,
-                        record.status,
-                        record.closing_unpaid_cent,
-                    )
-                }
-            };
-            self.ensure_subject_scope(session, kind, subject_id, period_end, now)?;
-            if status != "confirmed" {
-                // 已付款/未确认都不允许再登记付款：重复付款不生成第二笔（U155）。
-                let allowed_actions = settlement_allowed_actions(&status);
-                return Err(AppError::StateConflict {
-                    current_status: status,
-                    allowed_actions,
-                });
-            }
-            // 负向/零待付（冲减多于计提）只允许以 0 元结清，避免永久挂死；
-            // 结转下期抵扣由人工处理，审计留痕（评审 P2-1）。
-            let amount = match request.amount_cent {
-                Some(value) => value,
-                None if closing > 0 => closing,
-                None => 0,
-            };
-            if closing <= 0 {
-                if amount != 0 {
-                    return Err(AppError::Validation(vec![FieldError::new(
-                        "amount_cent",
-                        format!("待付为 {closing} 分（负向或已结清），只允许以 0 元结清"),
-                    )]));
-                }
-            } else if amount <= 0 || amount > closing {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "amount_cent",
-                    format!("付款金额必须大于 0 且不超过待付 {closing} 分"),
-                )]));
-            }
-            let updated = match kind {
-                Kind::Commission => {
-                    self.settlements
-                        .mark_commission_paid(&mut *tx, settlement_id, amount, now)
-                        .await?
-                }
-                Kind::DeliveryFee => {
-                    self.settlements
-                        .mark_delivery_fee_paid(&mut *tx, settlement_id, amount, now)
-                        .await?
-                }
-            };
-            if !updated {
-                return Err(AppError::StateConflict {
-                    current_status: "confirmed".to_owned(),
-                    allowed_actions: vec!["pay_settlement".to_owned()],
-                });
-            }
-            let response = match kind {
-                Kind::Commission => {
-                    let record = self
-                        .settlements
-                        .find_commission_by_no(&mut *tx, &request.settlement_no)
-                        .await?
-                        .ok_or(AppError::NotFound)?;
-                    commission_settlement_json(&record)
-                }
-                Kind::DeliveryFee => {
-                    let record = self
-                        .settlements
-                        .find_delivery_fee_by_no(&mut *tx, &request.settlement_no)
-                        .await?
-                        .ok_or(AppError::NotFound)?;
-                    delivery_fee_settlement_json(&record)
-                }
-            };
-            self.append_audit(
-                &mut *tx,
-                session,
-                "settlement.paid",
-                kind.object_type(),
-                Some(settlement_id),
-                json!({
-                    "settlement_no": request.settlement_no,
-                    "amount_cent": amount,
-                    "closing_before_cent": closing,
-                }),
-                request.request_id.as_deref(),
-            )
-            .await?;
-            self.platform
-                .save_idempotent_response(
-                    &mut *tx,
-                    session.session.identity_id,
-                    kind.pay_scope(),
-                    &request.idempotency_key,
-                    200,
-                    &response,
-                )
-                .await?;
-            Ok(SettlementResult {
-                replayed: false,
-                response,
-            })
-        }
-        .await;
-        finish(tx, result).await
+        // G4（M4-07 评审 P1-1 同类）：结算付款是外部已发生的资金动作，
+        // 统一在 `funds.rs` 的资金事务（`begin_funds()`）里写，普通事务写不了钱。
+        let (replayed, response) = crate::funds::pay_settlement(
+            self.uow.as_ref(),
+            crate::funds::SettlementFundsDeps {
+                settlements: self.settlements.as_ref(),
+                platform: self.platform.as_ref(),
+                shop_tz: self.shop_tz,
+            },
+            session,
+            kind,
+            &request.settlement_no,
+            request.amount_cent,
+            &request.idempotency_key,
+            now,
+            request.request_id.as_deref(),
+        )
+        .await?;
+        Ok(SettlementResult { replayed, response })
     }
 
     // ---------------------------------------------------------------- 作废草稿
@@ -1621,26 +1487,7 @@ impl SettlementWorkflow {
         period_end: NaiveDate,
         now: DateTime<Utc>,
     ) -> Result<(), AppError> {
-        ensure_finance_permission(session, kind.permission())?;
-        let scope = finance_scope_of(session, now)?;
-        if scope.empty_warehouses {
-            return Err(AppError::Forbidden);
-        }
-        if let Some(owner) = scope.owner_salesperson {
-            if kind == Kind::Commission && owner != subject_id {
-                return Err(AppError::Forbidden);
-            }
-        }
-        if let Some(after) = scope.months_after {
-            let end = self
-                .shop_tz
-                .business_day_start_utc(period_end)
-                .ok_or(AppError::Forbidden)?;
-            if end < after {
-                return Err(AppError::Forbidden);
-            }
-        }
-        Ok(())
+        ensure_settlement_subject_scope(session, self.shop_tz, kind, subject_id, period_end, now)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1674,6 +1521,36 @@ fn validate_idempotency_key(key: &str) -> Result<(), AppError> {
             "Idempotency-Key",
             "结算操作必须携带幂等键",
         )]));
+    }
+    Ok(())
+}
+
+/// 结算对象四维范围判定（生成 / 确认 / 付款共用；资金用例也调它）。
+pub(crate) fn ensure_settlement_subject_scope(
+    session: &SessionView,
+    shop_tz: ShopTimeZone,
+    kind: Kind,
+    subject_id: i64,
+    period_end: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    ensure_finance_permission(session, kind.permission())?;
+    let scope = finance_scope_of(session, now)?;
+    if scope.empty_warehouses {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(owner) = scope.owner_salesperson {
+        if kind == Kind::Commission && owner != subject_id {
+            return Err(AppError::Forbidden);
+        }
+    }
+    if let Some(after) = scope.months_after {
+        let end = shop_tz
+            .business_day_start_utc(period_end)
+            .ok_or(AppError::Forbidden)?;
+        if end < after {
+            return Err(AppError::Forbidden);
+        }
     }
     Ok(())
 }

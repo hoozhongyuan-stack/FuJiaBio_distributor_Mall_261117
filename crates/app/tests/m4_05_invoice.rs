@@ -534,6 +534,8 @@ async fn fixture(tag: &str) -> Option<Fixture> {
             "invoice.manage".to_owned(),
             "refund.execute".to_owned(),
             "order.view".to_owned(),
+            // P2-R2：员工上传附件需独立授权项 `file.upload`。
+            "file.upload".to_owned(),
         ],
         true,
         Vec::new(),

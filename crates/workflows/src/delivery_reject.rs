@@ -206,6 +206,14 @@ impl DeliveryRejectWorkflow {
             if order.status != "delivering" {
                 return Err(order_conflict(&order.status));
             }
+            // R2（M4-04 复评门禁）：在途订单已全额退款（含 refund_only）时禁止拒收 / 重派——
+            // 命中返回 409 顶层 `current_status` + 空 `allowed_actions`。
+            if crate::order::order_is_fully_refunded(&order) {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
 
             let (updated, return_inbound_no) = match request.action {
                 RejectAction::Retry => {

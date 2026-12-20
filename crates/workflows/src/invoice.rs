@@ -112,6 +112,15 @@ pub struct FileDownload {
 /// 附件上传大小上限（字节，C26 统一文件接口）。
 pub const UPLOAD_MAX_BYTES: i64 = 5 * 1024 * 1024;
 
+/// 上传限频（P2-R2）：按身份固定窗口 60s 内 10 次（沿用 M0 口径）。
+const UPLOAD_RATE_ACTION: &str = "file.upload";
+const UPLOAD_WINDOW_SECONDS: u64 = 60;
+const UPLOAD_RATE_LIMIT: i32 = 10;
+
+/// 上传配额（P2-R2）：按上传人 24h 内最多 200 个文件 / 200 MiB。
+const UPLOAD_DAILY_MAX_FILES: i64 = 200;
+const UPLOAD_DAILY_MAX_BYTES: i64 = 200 * 1024 * 1024;
+
 /// 允许上传的类型（声明 mime → 存储扩展名）；内容魔数必须与声明一致。
 const ALLOWED_UPLOAD_MIMES: [(&str, &str); 3] = [
     ("application/pdf", "pdf"),
@@ -1161,6 +1170,10 @@ impl InvoiceWorkflow {
     }
 
     /// 附件上传（C26 统一文件接口）：类型/大小/魔数校验，固定 `private`，归属上传人。
+    ///
+    /// P2-R1：先写临时文件 → 入库 → rename 到最终 key，任一步失败都清理磁盘文件；
+    /// 上传前顺带清理历史孤儿（过期临时文件、无库行的落盘文件）。
+    /// P2-R2：员工需 `file.upload` 授权项；按身份限频（60s 10 次）与 24h 配额。
     pub async fn upload_file(
         &self,
         session: Option<&SessionView>,
@@ -1169,6 +1182,7 @@ impl InvoiceWorkflow {
         request_id: Option<&str>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_upload_permission(session)?;
         let mime = content_type
             .and_then(|raw| raw.split(';').next())
             .map(str::trim)
@@ -1206,6 +1220,27 @@ impl InvoiceWorkflow {
             )]));
         }
         let now = self.clock.now();
+
+        // P2-R2：限频——按身份维度固定窗口 60s 10 次（沿用 M0 口径）。
+        let subject = format!("upload:{}", session.session.identity_id.get());
+        let outcome = self
+            .platform
+            .hit_rate_limit(
+                &subject,
+                UPLOAD_RATE_ACTION,
+                UPLOAD_WINDOW_SECONDS,
+                UPLOAD_RATE_LIMIT,
+            )
+            .await?;
+        if !outcome.allowed {
+            return Err(AppError::RateLimited {
+                retry_after_seconds: outcome.retry_after_seconds,
+            });
+        }
+
+        // P2-R1：上传前清理历史孤儿（失败只告警，不阻断本次上传）。
+        self.sweep_orphan_uploads().await;
+
         let sha256 = sha256_hex(bytes);
         let unique = sha256_hex(
             format!(
@@ -1216,9 +1251,26 @@ impl InvoiceWorkflow {
             .as_bytes(),
         );
         let storage_key = format!("upload/{}/{}.{ext}", now.format("%Y%m%d"), &unique[..32]);
-        write_stored_file(&storage_key, bytes)?;
+        let temp_key = format!("upload/tmp/{}.tmp", &unique[..32]);
+        write_stored_file(&temp_key, bytes)?;
+
         let mut tx = self.uow.begin().await?;
         let result = async {
+            // P2-R2：按上传人 24h 配额（条数 + 字节）。
+            let (count, used_bytes) = self
+                .invoices
+                .upload_usage(
+                    &mut *tx,
+                    session.session.user_id.get(),
+                    now - chrono::Duration::hours(24),
+                )
+                .await?;
+            if count + 1 > UPLOAD_DAILY_MAX_FILES || used_bytes + size > UPLOAD_DAILY_MAX_BYTES {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "file",
+                    "上传配额已用尽，请稍后再试",
+                )]));
+            }
             let file_id = self
                 .invoices
                 .insert_file(
@@ -1245,6 +1297,8 @@ impl InvoiceWorkflow {
                 request_id,
             )
             .await?;
+            // 提交前把临时文件提升为最终 key：已提交的库行必定有对应文件。
+            promote_stored_file(&temp_key, &storage_key)?;
             Ok(json!({
                 "id": file_id,
                 "mime": mime,
@@ -1255,7 +1309,106 @@ impl InvoiceWorkflow {
             }))
         }
         .await;
-        finish(tx, result, now).await
+
+        match result {
+            Ok(value) => {
+                if let Err(err) = tx.commit().await {
+                    remove_stored_file(&storage_key);
+                    remove_stored_file(&temp_key);
+                    return Err(err);
+                }
+                Ok(value)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    warn!(error = %rollback_err, "上传失败后回滚也失败");
+                }
+                remove_stored_file(&temp_key);
+                remove_stored_file(&storage_key);
+                Err(err)
+            }
+        }
+    }
+
+    /// P2-R1：清理历史孤儿——`upload/tmp/*.tmp` 超过 1 小时、`upload/**` 下无库行且
+    /// 超过 24 小时的落盘文件。只删过期文件，失败只告警，不阻断上传。
+    async fn sweep_orphan_uploads(&self) {
+        let Some(root) = storage_root() else {
+            return;
+        };
+        let upload_root = root.join("upload");
+        let Ok(entries) = std::fs::read_dir(&upload_root) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        let mut expired: Vec<(std::path::PathBuf, String, bool)> = Vec::new();
+        let mut collect = |path: std::path::PathBuf| {
+            let Ok(meta) = std::fs::metadata(&path) else {
+                return;
+            };
+            if !meta.is_file() {
+                return;
+            }
+            let Ok(modified) = meta.modified() else {
+                return;
+            };
+            let Ok(age) = now.duration_since(modified) else {
+                return;
+            };
+            let Some(key) = storage_key_of(&root, &path) else {
+                return;
+            };
+            let is_temp = key.starts_with("upload/tmp/");
+            let limit = if is_temp {
+                std::time::Duration::from_secs(3600)
+            } else {
+                std::time::Duration::from_secs(24 * 3600)
+            };
+            if age > limit {
+                expired.push((path, key, is_temp));
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(children) = std::fs::read_dir(&path) {
+                    for child in children.flatten() {
+                        collect(child.path());
+                    }
+                }
+            } else {
+                collect(path);
+            }
+        }
+        if expired.is_empty() {
+            return;
+        }
+        if !expired.iter().any(|(_, _, is_temp)| !*is_temp) {
+            for (path, _, _) in expired {
+                remove_path(&path);
+            }
+            return;
+        }
+        let Ok(mut tx) = self.uow.begin().await else {
+            warn!("孤儿清理：开启事务失败，跳过");
+            return;
+        };
+        for (path, key, is_temp) in expired {
+            if !is_temp {
+                match self.invoices.storage_key_exists(&mut *tx, &key).await {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(err) => {
+                        warn!(error = %err, key = %key, "孤儿清理查询失败，跳过");
+                        continue;
+                    }
+                }
+            }
+            remove_path(&path);
+        }
+        if let Err(err) = tx.commit().await {
+            warn!(error = %err, "孤儿清理事务提交失败");
+        }
     }
 
     /// 私有附件下载（U153 / U104：按发票/售后主体与四维范围鉴权）。
@@ -1559,6 +1712,69 @@ fn write_stored_file(storage_key: &str, bytes: &[u8]) -> Result<(), AppError> {
     }
     std::fs::write(&path, bytes)
         .map_err(|err| AppError::Internal(format!("写入附件失败：{:?}", err.kind())))
+}
+
+/// P2-R1：把临时文件提升为最终存储键（提交前完成，保证已提交库行必有文件）。
+fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError> {
+    let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
+        return Err(AppError::Internal("文件存储目录未配置".to_owned()));
+    };
+    let root = std::path::Path::new(&dir);
+    let target = root.join(storage_key);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| AppError::Internal(format!("创建存储目录失败：{:?}", err.kind())))?;
+    }
+    std::fs::rename(root.join(temp_key), &target)
+        .map_err(|err| AppError::Internal(format!("附件落盘失败：{:?}", err.kind())))
+}
+
+/// P2-R1：失败路径清理磁盘文件（不存在不算错）。
+fn remove_stored_file(storage_key: &str) {
+    let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
+        return;
+    };
+    remove_path(&std::path::Path::new(&dir).join(storage_key));
+}
+
+fn remove_path(path: &std::path::Path) {
+    if let Err(err) = std::fs::remove_file(path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            warn!(error = %err, path = %path.display(), "清理上传文件失败");
+        }
+    }
+}
+
+fn storage_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("FILE_STORAGE_DIR").map(std::path::PathBuf::from)
+}
+
+/// 磁盘路径 → 存储键（相对存储根、`/` 分隔）。
+fn storage_key_of(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let mut key = String::new();
+    for part in relative.components() {
+        let text = part.as_os_str().to_str()?;
+        if !key.is_empty() {
+            key.push('/');
+        }
+        key.push_str(text);
+    }
+    Some(key)
+}
+
+/// P2-R2：客户与配送员自助上传（售后举证 / 签收凭证）；业务员与后台员工需 `file.upload`。
+fn ensure_upload_permission(session: &SessionView) -> Result<(), AppError> {
+    match session.session.identity_kind {
+        IdentityKind::Customer | IdentityKind::Courier => Ok(()),
+        IdentityKind::Salesperson | IdentityKind::Staff => {
+            if session.group.has_permission("file.upload") {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden)
+            }
+        }
+    }
 }
 
 /// B1：附件认领前的归属判重——已被任何发票占用的附件不得复用、不得改写归属。

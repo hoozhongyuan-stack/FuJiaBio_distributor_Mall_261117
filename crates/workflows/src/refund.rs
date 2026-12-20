@@ -26,10 +26,10 @@ use b2b_core::{
 use b2b_modules::payment::NotificationResult;
 use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CustomerFacade, DeliveryFacade,
-    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
-    InvoiceFacade, NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade,
-    RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView, TradeFacade,
-    TwoPhaseClaimOutcome, after_sale_allowed_actions, refund_allowed_actions, refund_json,
+    DocumentFacade, FinanceLiteFacade, IdentityKind, InventoryFacade, InvoiceFacade,
+    NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade, RefundExecutionFacade,
+    RefundListFilter, RefundRecord, SessionView, TradeFacade, TwoPhaseClaimOutcome,
+    after_sale_allowed_actions, refund_allowed_actions, refund_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -540,7 +540,7 @@ impl RefundWorkflow {
         let prepared = async {
             match self
                 .platform
-                .claim_idempotency(
+                .claim_idempotency_two_phase(
                     &mut *tx,
                     session.session.identity_id,
                     REFUND_QUERY_SCOPE,
@@ -549,11 +549,29 @@ impl RefundWorkflow {
                 )
                 .await?
             {
-                IdempotencyOutcome::Replay { response_body, .. } => {
+                TwoPhaseClaimOutcome::Replay { response_body, .. } => {
                     return Ok(QueryPrepared::Replayed(response_body));
                 }
-                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
-                IdempotencyOutcome::Proceed => {}
+                TwoPhaseClaimOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                TwoPhaseClaimOutcome::InFlight => {
+                    // R1：跨事务窗口（首次事务已占位、渠道查单/回填尚未完成）——
+                    // 同键同参回读当前退款单返回 200，不得 500。
+                    let record = self
+                        .refunds
+                        .find_by_no(&mut *tx, refund_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    crate::collection::ensure_finance_scope(
+                        session,
+                        "refund.execute",
+                        record.scope_warehouse_id,
+                        record.customer_salesperson_id,
+                        Some(record.order_placed_at),
+                        now,
+                    )?;
+                    return Ok(QueryPrepared::Replayed(refund_json(&record)));
+                }
+                TwoPhaseClaimOutcome::Proceed => {}
             }
             let record = self
                 .refunds
@@ -648,6 +666,23 @@ impl RefundWorkflow {
                 let (fresh, _) = match settled {
                     Ok(value) => value,
                     Err(err) => {
+                        // R1：不同键并发查单——败者入账时退款单已被胜者推进到 succeeded，
+                        // 幂等收敛回读返回 200，不得 409。
+                        if let Some(converged) = self.converged_succeeded_refund(refund_no).await? {
+                            let response = refund_json(&converged);
+                            self.save_idempotent_response(
+                                session.session.identity_id,
+                                REFUND_QUERY_SCOPE,
+                                idempotency_key,
+                                200,
+                                &response,
+                            )
+                            .await?;
+                            return Ok(RefundResult {
+                                replayed: true,
+                                response,
+                            });
+                        }
                         self.release_idempotency_best_effort(
                             session.session.identity_id,
                             REFUND_QUERY_SCOPE,
@@ -1240,6 +1275,17 @@ impl RefundWorkflow {
         }
         .await;
         finish(tx, result).await
+    }
+
+    /// R1：入账失败后回读退款单；已被并发请求推进到 `succeeded` 时返回该单用于幂等收敛。
+    async fn converged_succeeded_refund(
+        &self,
+        refund_no: &str,
+    ) -> Result<Option<RefundRecord>, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let record = self.refunds.find_by_no(&mut *tx, refund_no).await?;
+        tx.commit().await?;
+        Ok(record.filter(|record| record.status == "succeeded"))
     }
 
     async fn release_idempotency_best_effort(
