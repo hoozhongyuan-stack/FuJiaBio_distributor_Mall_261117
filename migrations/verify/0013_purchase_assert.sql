@@ -258,10 +258,27 @@ ROLLBACK TO append_only;
 RESET ROLE;
 
 -- 6) 单据状态流水：doc_type 闭集 + 只追加
-SELECT pg_temp.expect_sqlstate('23514', $sql$
-  INSERT INTO doc_status_logs (doc_type, doc_id, to_status, event)
-  VALUES ('stock_count', 1, 'draft', 'created')
-$sql$, '0013_doc_log_type_enum');
+-- 0014_stock_ops 扩充了 doc_type 闭集（新增库存作业四类），本断言按版本分支：
+--   - 仅 0013 的库：'stock_count' 必须被拒（23514，保持原断言）；
+--   - 已应用 0014 的库：'stock_count' 必须可写（00000），且闭集外类型仍被拒（23514）。
+DO $do$
+BEGIN
+  IF to_regclass('public.stock_counts') IS NOT NULL THEN
+    PERFORM pg_temp.expect_sqlstate('00000', $sql$
+      INSERT INTO doc_status_logs (doc_type, doc_id, to_status, event)
+      VALUES ('stock_count', 1, 'draft', 'created')
+    $sql$, '0013_doc_log_type_extended_by_0014');
+    PERFORM pg_temp.expect_sqlstate('23514', $sql$
+      INSERT INTO doc_status_logs (doc_type, doc_id, to_status, event)
+      VALUES ('stock_unknown', 1, 'draft', 'created')
+    $sql$, '0013_doc_log_type_closed_set');
+  ELSE
+    PERFORM pg_temp.expect_sqlstate('23514', $sql$
+      INSERT INTO doc_status_logs (doc_type, doc_id, to_status, event)
+      VALUES ('stock_count', 1, 'draft', 'created')
+    $sql$, '0013_doc_log_type_enum');
+  END IF;
+END $do$;
 
 -- 供应商启停归属（评审 B1）：doc_type='supplier' 允许，doc_id = suppliers.id
 SELECT pg_temp.expect_sqlstate('00000', $sql$
