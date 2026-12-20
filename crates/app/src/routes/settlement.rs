@@ -11,6 +11,7 @@ use b2b_core::AppError;
 use b2b_workflows::{
     ConfirmSettlementRequest, CreateSettlementRequest, ListReconciliationRequest,
     ListSettlementItemsRequest, ListSettlementsRequest, PaySettlementRequest,
+    VoidSettlementRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -96,6 +97,26 @@ fn reconciliation_request(query: ReconciliationQuery) -> ListReconciliationReque
         period_end: query.period_end,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
+    }
+}
+
+/// 导出请求：`page_size` 缺省交给用例层取导出上限（不再固定 1000 行静默截断）。
+fn export_settlements_request(query: SettlementsQuery) -> ListSettlementsRequest {
+    ListSettlementsRequest {
+        subject_id: query.subject_id,
+        status: query.status,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(0),
+    }
+}
+
+fn export_reconciliation_request(query: ReconciliationQuery) -> ListReconciliationRequest {
+    ListReconciliationRequest {
+        subject_id: query.subject_id,
+        period_start: query.period_start,
+        period_end: query.period_end,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(0),
     }
 }
 
@@ -380,7 +401,7 @@ pub async fn export_commission_settlements(
 ) -> Result<Response, ApiError> {
     let csv = state
         .settlement_workflow()
-        .export_commission_settlements(Some(&view), &settlements_request(query))
+        .export_commission_settlements(Some(&view), &export_settlements_request(query))
         .await
         .map_err(ApiError)?;
     Ok(csv_response("commission-settlements.csv", csv))
@@ -394,7 +415,7 @@ pub async fn export_delivery_fee_settlements(
 ) -> Result<Response, ApiError> {
     let csv = state
         .settlement_workflow()
-        .export_delivery_fee_settlements(Some(&view), &settlements_request(query))
+        .export_delivery_fee_settlements(Some(&view), &export_settlements_request(query))
         .await
         .map_err(ApiError)?;
     Ok(csv_response("delivery-fee-settlements.csv", csv))
@@ -408,8 +429,50 @@ pub async fn export_customer_reconciliation(
 ) -> Result<Response, ApiError> {
     let csv = state
         .settlement_workflow()
-        .export_customer_reconciliation(Some(&view), &reconciliation_request(query))
+        .export_customer_reconciliation(Some(&view), &export_reconciliation_request(query))
         .await
         .map_err(ApiError)?;
     Ok(csv_response("customer-reconciliation.csv", csv))
+}
+
+/// `POST /api/v1/admin/commission/settlements/{settlement_no}/void`
+pub async fn void_commission(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(settlement_no): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency(&headers, "作废提成结算必须携带 Idempotency-Key")?;
+    let request = VoidSettlementRequest {
+        settlement_no,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .settlement_workflow()
+        .void_commission(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// `POST /api/v1/admin/delivery-fee/settlements/{settlement_no}/void`
+pub async fn void_delivery_fee(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(settlement_no): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency(&headers, "作废配送费结算必须携带 Idempotency-Key")?;
+    let request = VoidSettlementRequest {
+        settlement_no,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .settlement_workflow()
+        .void_delivery_fee(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
 }

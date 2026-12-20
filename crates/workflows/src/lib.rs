@@ -149,7 +149,7 @@ pub use session_check::SessionAuthenticator;
 pub use settlement::{
     COMMISSION_PREFIX, ConfirmSettlementRequest, CreateSettlementRequest, DELIVERY_FEE_PREFIX,
     ListReconciliationRequest, ListSettlementItemsRequest, ListSettlementsRequest,
-    PaySettlementRequest, SettlementResult, SettlementWorkflow,
+    PaySettlementRequest, SettlementResult, SettlementWorkflow, VoidSettlementRequest,
 };
 pub use sign::{
     RecoveryItemInput, SHORTAGE_INBOUND_PREFIX, SIGN_TASK_SCOPE, SignItemInput, SignLinePlan,

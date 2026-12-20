@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 
 /// 待结算计提候选（订单行 id、净额、单号）。
 pub type PendingCommissionAccrual = (i64, i64, String);
-/// 待结算三元组候选（冲减：售后明细 id / 行 id / 冲减额；配送费：任务 id / 金额 / 实收量）。
+/// 待结算三元组候选（配送费：任务 id / 金额 / 实收量）。
 pub type PendingAmountTriple = (i64, i64, i64);
+/// 待结算冲减候选（售后明细 id / 订单行 id / 冲减额 / 原结算单号）。
+pub type PendingCommissionReversal = (i64, i64, i64, String);
 
 /// 可结算提成明细行（`GET /admin/commission/items`）。
 #[derive(Debug, Clone)]
@@ -106,11 +108,17 @@ pub struct SettlementItemFilter {
     pub page_size: i64,
 }
 
-/// 结算单列表筛选。
+/// 结算单列表筛选（含四维数据范围）。
 #[derive(Debug, Clone, Default)]
 pub struct SettlementListFilter {
     pub subject_id: Option<i64>,
     pub status: Option<String>,
+    /// 受限仓库集合；`Some([])` 由适配器 fail-closed 返回空页。
+    pub scope_warehouse_ids: Option<Vec<i64>>,
+    /// 客户归属业务员（`customer_scope=own` 收敛为本人）。
+    pub scope_owner_salesperson: Option<i64>,
+    /// 期间下限（近 N 月，按店铺时区业务日）。
+    pub scope_after_date: Option<NaiveDate>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -271,11 +279,12 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// 取「已结算」（所属结算单仅 `confirmed`/`paid`，草稿不算）行上尚未入账的冲减候选。
     fn pending_commission_reversals<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _salesperson_id: i64,
-    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionReversal>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::pending_commission_reversals",
@@ -471,6 +480,32 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// 作废草稿结算单（仅 `draft`）：删除结算单与明细，释放该 `(对象, 期间)` 以便重新生成。
+    /// 受影响行数为 0 表示状态已不是 `draft`（`confirmed` / `paid` 不可作废）。
+    fn void_commission_draft<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::void_commission_draft",
+            ))
+        })
+    }
+
+    fn void_delivery_fee_draft<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::void_delivery_fee_draft",
+            ))
+        })
+    }
+
     fn list_customer_reconciliation<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -580,7 +615,7 @@ impl SettlementFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         salesperson_id: i64,
-    ) -> Result<Vec<PendingAmountTriple>, AppError> {
+    ) -> Result<Vec<PendingCommissionReversal>, AppError> {
         self.repo
             .pending_commission_reversals(tx, salesperson_id)
             .await
@@ -732,6 +767,23 @@ impl SettlementFacade {
             .await
     }
 
+    /// 作废草稿结算单（仅 `draft`），释放该 `(对象, 期间)` 以便重新生成。
+    pub async fn void_commission_draft(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo.void_commission_draft(tx, settlement_id).await
+    }
+
+    pub async fn void_delivery_fee_draft(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo.void_delivery_fee_draft(tx, settlement_id).await
+    }
+
     pub async fn list_customer_reconciliation(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -753,7 +805,10 @@ impl SettlementFacade {
 #[must_use]
 pub fn settlement_allowed_actions(status: &str) -> Vec<String> {
     match status {
-        "draft" => vec!["confirm_settlement".to_owned()],
+        "draft" => vec![
+            "confirm_settlement".to_owned(),
+            "void_settlement".to_owned(),
+        ],
         "confirmed" => vec!["pay_settlement".to_owned()],
         _ => Vec::new(),
     }
@@ -872,7 +927,10 @@ mod tests {
     fn allowed_actions_follow_status() {
         assert_eq!(
             settlement_allowed_actions("draft"),
-            vec!["confirm_settlement".to_owned()]
+            vec![
+                "confirm_settlement".to_owned(),
+                "void_settlement".to_owned()
+            ]
         );
         assert_eq!(
             settlement_allowed_actions("confirmed"),

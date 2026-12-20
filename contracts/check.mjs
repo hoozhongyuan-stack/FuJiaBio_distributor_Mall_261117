@@ -296,7 +296,7 @@ check(
   }
 }
 
-// ---------- 3d. M4 逆向与账务：22 个错误码 + 81 条路径 + 关键字段 ----------
+// ---------- 3d. M4 逆向与账务：22 个错误码 + 83 条路径 + 关键字段 ----------
 const M4_ERROR_CODES = [
   'AFTER_SALE_QTY_EXCEEDS',
   'AFTER_SALE_AMOUNT_EXCEEDS',
@@ -365,11 +365,13 @@ const M4_PATHS = [
   '/admin/commission/settlements/{settlement_no}',
   '/admin/commission/settlements/{settlement_no}/confirm',
   '/admin/commission/settlements/{settlement_no}/pay',
+  '/admin/commission/settlements/{settlement_no}/void',
   '/admin/delivery-fee/items',
   '/admin/delivery-fee/settlements',
   '/admin/delivery-fee/settlements/{settlement_no}',
   '/admin/delivery-fee/settlements/{settlement_no}/confirm',
   '/admin/delivery-fee/settlements/{settlement_no}/pay',
+  '/admin/delivery-fee/settlements/{settlement_no}/void',
   '/admin/reconciliations/customers',
   '/admin/reconciliations/couriers',
   '/admin/reconciliations/suppliers',
@@ -609,4 +611,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、81 条路径与关键字段齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，$ref 无悬空')

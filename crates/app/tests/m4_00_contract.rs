@@ -1,6 +1,6 @@
 //! M4-00 底座断言（R10 契约先行）。
 //!
-//! 用 `serde_yaml` 解析契约（不靠换行/字面量匹配）：守住 M4 81 条路径、
+//! 用 `serde_yaml` 解析契约（不靠换行/字面量匹配）：守住 M4 83 条路径、
 //! 全部 M4 2xx 响应均有 content.schema、通用 required ⊆ properties、
 //! 9 个授权项、22 个错误码及 403/409/422 渲染形状。
 
@@ -149,11 +149,13 @@ const M4_PATHS: &[&str] = &[
     "/admin/commission/settlements/{settlement_no}",
     "/admin/commission/settlements/{settlement_no}/confirm",
     "/admin/commission/settlements/{settlement_no}/pay",
+    "/admin/commission/settlements/{settlement_no}/void",
     "/admin/delivery-fee/items",
     "/admin/delivery-fee/settlements",
     "/admin/delivery-fee/settlements/{settlement_no}",
     "/admin/delivery-fee/settlements/{settlement_no}/confirm",
     "/admin/delivery-fee/settlements/{settlement_no}/pay",
+    "/admin/delivery-fee/settlements/{settlement_no}/void",
     "/admin/reconciliations/customers",
     "/admin/reconciliations/couriers",
     "/admin/reconciliations/suppliers",

@@ -410,6 +410,10 @@ pub fn build_router(state: AppState) -> Router {
             post(settlement::pay_commission),
         )
         .route(
+            "/admin/commission/settlements/{settlement_no}/void",
+            post(settlement::void_commission),
+        )
+        .route(
             "/admin/delivery-fee/items",
             get(settlement::delivery_fee_items),
         )
@@ -433,6 +437,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/delivery-fee/settlements/{settlement_no}/pay",
             post(settlement::pay_delivery_fee),
+        )
+        .route(
+            "/admin/delivery-fee/settlements/{settlement_no}/void",
+            post(settlement::void_delivery_fee),
         )
         .route(
             "/admin/reconciliations/customers",

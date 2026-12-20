@@ -5,8 +5,9 @@ use b2b_core::{AppError, IdentityId, TransactionHandle};
 use b2b_modules::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
-    NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual, ReconciliationFilter,
-    SettlementItemFilter, SettlementItemRecord, SettlementListFilter, SettlementRepository,
+    NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual, PendingCommissionReversal,
+    ReconciliationFilter, SettlementItemFilter, SettlementItemRecord, SettlementListFilter,
+    SettlementRepository,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::Row;
@@ -32,6 +33,9 @@ SELECT id AS settlement_id, settlement_no, courier_id, period_start, period_end,
 /// 售后已成立（冲减生效）的状态闭集。
 const REVERSAL_EFFECTIVE_STATUSES: &str =
     "('approved','awaiting_goods','refund_pending','refunding','refunded','closed')";
+
+/// 判定「已结算」的结算单状态闭集：草稿不算已结算（评审 P2-1 / P2-2）。
+const SETTLED_STATUSES: &str = "('confirmed','paid')";
 
 async fn load_commission_items(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -137,25 +141,30 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<(Vec<CommissionItemView>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            const WHERE_CLAUSE: &str = r#"
-                WHERE cu.salesperson_id IS NOT NULL
-                  AND ($1::bigint IS NULL OR cu.salesperson_id = $1)
-                  AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
-                  AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
-                  AND (NOT $4 OR NOT EXISTS (
-                        SELECT 1 FROM commission_settlement_items csi
-                         WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'))
-                  AND ($5::bigint[] IS NULL OR o.warehouse_id = ANY($5))
-                  AND ($6::bigint IS NULL OR cu.salesperson_id = $6)
-                  AND ($7::timestamptz IS NULL OR dt.signed_at >= $7)
-            "#;
             const FROM_CLAUSE: &str = r#"
                 FROM order_items oi
                 JOIN orders o ON o.id = oi.order_id
                 JOIN customers cu ON cu.id = o.customer_id
                 JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
             "#;
-            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {WHERE_CLAUSE}");
+            // 已结算判定只看 confirmed/paid：草稿不算已结算（评审 P2-1 / P2-2）。
+            let where_clause = format!(
+                r#"
+                WHERE cu.salesperson_id IS NOT NULL
+                  AND ($1::bigint IS NULL OR cu.salesperson_id = $1)
+                  AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                  AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                  AND (NOT $4 OR NOT EXISTS (
+                        SELECT 1 FROM commission_settlement_items csi
+                          JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                         WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                           AND cs.status IN {SETTLED_STATUSES}))
+                  AND ($5::bigint[] IS NULL OR o.warehouse_id = ANY($5))
+                  AND ($6::bigint IS NULL OR cu.salesperson_id = $6)
+                  AND ($7::timestamptz IS NULL OR dt.signed_at >= $7)
+            "#
+            );
+            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {where_clause}");
             let total: i64 = sqlx::query_scalar(&count_sql)
                 .bind(filter.subject_id)
                 .bind(filter.signed_from)
@@ -172,9 +181,11 @@ impl SettlementRepository for PgSettlements {
                         cu.salesperson_id, oi.commission_kind, oi.commission_cent, dt.signed_at,
                         EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
                            WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES}
                         ) AS settled
-                 {FROM_CLAUSE} {WHERE_CLAUSE}
+                 {FROM_CLAUSE} {where_clause}
                  ORDER BY dt.signed_at DESC, oi.id DESC LIMIT $8 OFFSET $9"
             );
             let rows = sqlx::query(&sql)
@@ -218,22 +229,26 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<(Vec<DeliveryFeeItemView>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            const WHERE_CLAUSE: &str = r#"
+            const FROM_CLAUSE: &str = r#"
+                FROM delivery_tasks dt
+                JOIN orders o ON o.id = dt.order_id
+            "#;
+            let where_clause = format!(
+                r#"
                 WHERE dt.status = 'completed' AND dt.courier_id IS NOT NULL
                   AND ($1::bigint IS NULL OR dt.courier_id = $1)
                   AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
                   AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
                   AND (NOT $4 OR NOT EXISTS (
                         SELECT 1 FROM delivery_fee_settlement_items dsi
-                         WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'))
+                          JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                         WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                           AND ds.status IN {SETTLED_STATUSES}))
                   AND ($5::bigint[] IS NULL OR dt.warehouse_id = ANY($5))
                   AND ($6::timestamptz IS NULL OR dt.signed_at >= $6)
-            "#;
-            const FROM_CLAUSE: &str = r#"
-                FROM delivery_tasks dt
-                JOIN orders o ON o.id = dt.order_id
-            "#;
-            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {WHERE_CLAUSE}");
+            "#
+            );
+            let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {where_clause}");
             let total: i64 = sqlx::query_scalar(&count_sql)
                 .bind(filter.subject_id)
                 .bind(filter.signed_from)
@@ -253,9 +268,11 @@ impl SettlementRepository for PgSettlements {
                                    WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base,
                         EXISTS (
                           SELECT 1 FROM delivery_fee_settlement_items dsi
+                            JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
                            WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                             AND ds.status IN {SETTLED_STATUSES}
                         ) AS settled
-                 {FROM_CLAUSE} {WHERE_CLAUSE}
+                 {FROM_CLAUSE} {where_clause}
                  ORDER BY dt.signed_at DESC, dt.id DESC LIMIT $7 OFFSET $8"
             );
             let rows = sqlx::query(&sql)
@@ -384,7 +401,7 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 未结算重算：计提额扣除该行尚未结算的售后冲减。
+            // 未结算重算：计提额扣除该行尚未入账的售后冲减；「已结算」只看 confirmed/paid。
             let sql = format!(
                 "SELECT oi.id AS order_item_id,
                         (oi.commission_cent - COALESCE((
@@ -395,9 +412,11 @@ impl SettlementRepository for PgSettlements {
                              AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
                              AND NOT EXISTS (
                                    SELECT 1 FROM commission_settlement_items csi
+                                     JOIN commission_settlements cs ON cs.id = csi.settlement_id
                                     WHERE csi.kind = 'refund_reversal'
                                       AND csi.source_type = 'after_sale'
-                                      AND csi.source_id = asi.id)
+                                      AND csi.source_id = asi.id
+                                      AND cs.status IN {SETTLED_STATUSES})
                         ), 0))::bigint AS net_cent,
                         o.order_no
                    FROM order_items oi
@@ -409,7 +428,9 @@ impl SettlementRepository for PgSettlements {
                     AND oi.commission_cent > 0
                     AND NOT EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
-                           WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual')
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES})
                   ORDER BY oi.id"
             );
             let rows = sqlx::query(&sql)
@@ -437,12 +458,20 @@ impl SettlementRepository for PgSettlements {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         salesperson_id: i64,
-    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionReversal>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 已结算的行：追加负向明细，不覆盖已付记录。
+            // 已结算（所属结算单仅 confirmed/paid）的行：追加负向明细，不覆盖已付记录；
+            // 同时带出原结算单号，便于事后追溯冲减来源（评审 P2-1）。
             let sql = format!(
-                "SELECT asi.id AS after_sale_item_id, asi.order_item_id, asi.commission_reversal_cent
+                "SELECT asi.id AS after_sale_item_id, asi.order_item_id, asi.commission_reversal_cent,
+                        COALESCE((
+                          SELECT MIN(cs.settlement_no)
+                            FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = asi.order_item_id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES}
+                        ), '') AS origin_settlement_no
                    FROM after_sale_items asi
                    JOIN after_sales s ON s.id = asi.after_sale_id
                    JOIN orders o ON o.id = s.order_id
@@ -452,12 +481,16 @@ impl SettlementRepository for PgSettlements {
                     AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
                     AND EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
-                           WHERE csi.order_item_id = asi.order_item_id AND csi.kind = 'accrual')
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                           WHERE csi.order_item_id = asi.order_item_id AND csi.kind = 'accrual'
+                             AND cs.status IN {SETTLED_STATUSES})
                     AND NOT EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
+                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
                            WHERE csi.kind = 'refund_reversal'
                              AND csi.source_type = 'after_sale'
-                             AND csi.source_id = asi.id)
+                             AND csi.source_id = asi.id
+                             AND cs.status IN {SETTLED_STATUSES})
                   ORDER BY asi.id"
             );
             let rows = sqlx::query(&sql)
@@ -473,6 +506,8 @@ impl SettlementRepository for PgSettlements {
                         row.try_get::<i64, _>("order_item_id")
                             .map_err(map_sqlx_error)?,
                         row.try_get::<i64, _>("commission_reversal_cent")
+                            .map_err(map_sqlx_error)?,
+                        row.try_get::<String, _>("origin_settlement_no")
                             .map_err(map_sqlx_error)?,
                     ))
                 })
@@ -502,7 +537,9 @@ impl SettlementRepository for PgSettlements {
                     AND dt.delivery_fee_cent > 0
                     AND NOT EXISTS (
                           SELECT 1 FROM delivery_fee_settlement_items dsi
-                           WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual')
+                            JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                           WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
+                             AND ds.status IN ('confirmed','paid'))
                   ORDER BY dt.id",
             )
             .bind(courier_id)
@@ -728,14 +765,28 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<(Vec<CommissionSettlementRecord>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 四维数据范围（评审 B2）：客户归属 + 近 N 月 + 仓库集合（明细关联订单仓库）。
             const WHERE_CLAUSE: &str = r#"
                 WHERE ($1::bigint IS NULL OR salesperson_id = $1)
                   AND ($2::text IS NULL OR status = $2)
+                  AND ($5::bigint IS NULL OR salesperson_id = $5)
+                  AND ($6::date IS NULL OR period_end >= $6)
+                  AND ($7::bigint[] IS NULL OR EXISTS (
+                        SELECT 1 FROM commission_settlement_items csi
+                          JOIN order_items oi ON oi.id = csi.order_item_id
+                          JOIN orders o ON o.id = oi.order_id
+                         WHERE csi.settlement_id = commission_settlements.id
+                           AND o.warehouse_id = ANY($7)))
             "#;
             let count_sql = format!("SELECT count(*) FROM commission_settlements {WHERE_CLAUSE}");
             let total: i64 = sqlx::query_scalar(&count_sql)
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -747,6 +798,9 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
                 .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -767,14 +821,33 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<(Vec<DeliveryFeeSettlementRecord>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 四维数据范围（评审 B2）：近 N 月 + 仓库集合 + 客户归属（经明细关联任务/订单）。
             const WHERE_CLAUSE: &str = r#"
                 WHERE ($1::bigint IS NULL OR courier_id = $1)
                   AND ($2::text IS NULL OR status = $2)
+                  AND ($5::date IS NULL OR period_end >= $5)
+                  AND ($6::bigint[] IS NULL OR EXISTS (
+                        SELECT 1 FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
+                         WHERE dsi.settlement_id = delivery_fee_settlements.id
+                           AND dt.warehouse_id = ANY($6)))
+                  AND ($7::bigint IS NULL OR EXISTS (
+                        SELECT 1 FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
+                          JOIN orders o ON o.id = dt.order_id
+                          JOIN customers cu ON cu.id = o.customer_id
+                         WHERE dsi.settlement_id = delivery_fee_settlements.id
+                           AND cu.salesperson_id = $7))
             "#;
             let count_sql = format!("SELECT count(*) FROM delivery_fee_settlements {WHERE_CLAUSE}");
             let total: i64 = sqlx::query_scalar(&count_sql)
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
+                .bind(filter.page_size)
+                .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -786,6 +859,9 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
                 .bind((filter.page - 1) * filter.page_size)
+                .bind(filter.scope_after_date)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_owner_salesperson)
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -835,20 +911,23 @@ impl SettlementRepository for PgSettlements {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 恒等式：closing = accrual − reversal + adjustment − paid；结清后转 paid。
+            // 负向/零待付允许以 0 元结清（不得永久挂死），金额必须显式为 0。
             let affected = sqlx::query(
                 "UPDATE commission_settlements
                     SET paid_cent = paid_cent + $2,
                         closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent
                                               - (paid_cent + $2),
                         status = CASE
-                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) = 0
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
                           THEN 'paid' ELSE status END,
                         paid_at = CASE
-                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) = 0
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
                           THEN $3 ELSE paid_at END,
                         version = version + 1
-                  WHERE id = $1 AND status = 'confirmed' AND $2 > 0
-                    AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent",
+                  WHERE id = $1 AND status = 'confirmed' AND $2 >= 0
+                    AND (($2 > 0 AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent)
+                         OR ($2 = 0
+                             AND accrual_cent - reversal_cent + adjustment_cent - paid_cent <= 0))",
             )
             .bind(settlement_id)
             .bind(amount_cent)
@@ -902,18 +981,59 @@ impl SettlementRepository for PgSettlements {
                         closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent
                                               - (paid_cent + $2),
                         status = CASE
-                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) = 0
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
                           THEN 'paid' ELSE status END,
                         paid_at = CASE
-                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) = 0
+                          WHEN accrual_cent - reversal_cent + adjustment_cent - (paid_cent + $2) <= 0
                           THEN $3 ELSE paid_at END,
                         version = version + 1
-                  WHERE id = $1 AND status = 'confirmed' AND $2 > 0
-                    AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent",
+                  WHERE id = $1 AND status = 'confirmed' AND $2 >= 0
+                    AND (($2 > 0 AND paid_cent + $2 <= accrual_cent - reversal_cent + adjustment_cent)
+                         OR ($2 = 0
+                             AND accrual_cent - reversal_cent + adjustment_cent - paid_cent <= 0))",
             )
             .bind(settlement_id)
             .bind(amount_cent)
             .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn void_commission_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 仅草稿可作废：条件删除结算单，明细随外键 CASCADE 一并释放该期间。
+            let affected = sqlx::query(
+                "DELETE FROM commission_settlements WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn void_delivery_fee_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                "DELETE FROM delivery_fee_settlements WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(settlement_id)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -997,10 +1117,22 @@ impl SettlementRepository for PgSettlements {
             let tx = downcast_tx(tx)?;
             // 代收口径以 `cash_collections` 为准：代收 = receivable，已上交 = confirmed，
             // 待上交 = receivable − confirmed；三轴不写回订单。
-            let count_sql =
-                "SELECT count(*) FROM couriers c WHERE ($1::bigint IS NULL OR c.id = $1)";
+            // total 与行同源（评审 P2-4）：只有范围内有任务的配送员才可见，跨仓不泄漏姓名。
+            let count_sql = "
+                SELECT count(DISTINCT c.id)
+                  FROM couriers c
+                  JOIN delivery_tasks dt ON dt.courier_id = c.id
+                 WHERE ($1::bigint IS NULL OR c.id = $1)
+                   AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
+                   AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
+                   AND ($4::bigint[] IS NULL OR dt.warehouse_id = ANY($4))
+                   AND ($5::timestamptz IS NULL OR dt.signed_at >= $5)";
             let total: i64 = sqlx::query_scalar(count_sql)
                 .bind(filter.subject_id)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -1011,22 +1143,24 @@ impl SettlementRepository for PgSettlements {
                        0::bigint AS refund_offset_cent,
                        COALESCE(SUM(cc.receivable_cent - cc.confirmed_cent), 0)::bigint AS outstanding_cent
                   FROM couriers c
-                  LEFT JOIN delivery_tasks dt
+                  JOIN delivery_tasks dt
                     ON dt.courier_id = c.id
                    AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
                    AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
                    AND ($4::bigint[] IS NULL OR dt.warehouse_id = ANY($4))
+                   AND ($5::timestamptz IS NULL OR dt.signed_at >= $5)
                   LEFT JOIN cash_collections cc ON cc.task_id = dt.id
                  WHERE ($1::bigint IS NULL OR c.id = $1)
                  GROUP BY c.id, c.name
                  ORDER BY c.id
-                 LIMIT $5 OFFSET $6
+                 LIMIT $6 OFFSET $7
             "#;
             let rows = sqlx::query(sql)
                 .bind(filter.subject_id)
                 .bind(filter.from)
                 .bind(filter.to)
                 .bind(filter.scope_warehouse_ids.clone())
+                .bind(filter.scope_after)
                 .bind(filter.page_size)
                 .bind((filter.page - 1) * filter.page_size)
                 .fetch_all(&mut **tx)

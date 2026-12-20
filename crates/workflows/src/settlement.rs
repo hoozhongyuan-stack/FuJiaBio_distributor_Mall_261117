@@ -19,11 +19,11 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{
     AuditEntry, AuditResult, IdempotencyOutcome, NewSettlement, NewSettlementItem,
-    PendingAmountTriple, PendingCommissionAccrual, PlatformFacade, ReconciliationFilter,
-    SessionView, SettlementFacade, SettlementItemFilter, SettlementListFilter,
-    commission_item_json, commission_settlement_json, courier_reconciliation_json,
-    customer_reconciliation_json, delivery_fee_item_json, delivery_fee_settlement_json,
-    settlement_allowed_actions,
+    PendingAmountTriple, PendingCommissionAccrual, PendingCommissionReversal, PlatformFacade,
+    ReconciliationFilter, SessionView, SettlementFacade, SettlementItemFilter,
+    SettlementListFilter, commission_item_json, commission_settlement_json,
+    courier_reconciliation_json, customer_reconciliation_json, delivery_fee_item_json,
+    delivery_fee_settlement_json, settlement_allowed_actions,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -80,6 +80,13 @@ impl Kind {
         }
     }
 
+    fn void_scope(self) -> &'static str {
+        match self {
+            Self::Commission => "commission.void",
+            Self::DeliveryFee => "delivery_fee.void",
+        }
+    }
+
     fn object_type(self) -> &'static str {
         match self {
             Self::Commission => "commission_settlement",
@@ -92,13 +99,25 @@ impl Kind {
 enum PendingItems {
     Commission {
         accruals: Vec<PendingCommissionAccrual>,
-        reversals: Vec<PendingAmountTriple>,
+        reversals: Vec<PendingCommissionReversal>,
     },
     DeliveryFee(Vec<PendingAmountTriple>),
 }
 
 /// 业务日区间对应的 UTC 半开区间。
 type PeriodRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+/// 作废草稿前锁内读到的结算单事实（两种结算单同构）。
+struct VoidTarget {
+    settlement_id: i64,
+    subject_id: i64,
+    period_start: NaiveDate,
+    period_end: NaiveDate,
+    status: String,
+    accrual_cent: i64,
+    reversal_cent: i64,
+    items: usize,
+}
 
 /// 明细列表请求。
 #[derive(Debug, Clone, Default)]
@@ -143,6 +162,14 @@ pub struct ConfirmSettlementRequest {
 pub struct PaySettlementRequest {
     pub settlement_no: String,
     pub amount_cent: Option<i64>,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 作废草稿结算单请求（仅 `draft` 可作废，作废后该期间可重新生成）。
+#[derive(Debug, Clone)]
+pub struct VoidSettlementRequest {
+    pub settlement_no: String,
     pub idempotency_key: String,
     pub request_id: Option<String>,
 }
@@ -422,7 +449,7 @@ impl SettlementWorkflow {
                         .pending_commission_reversals(&mut *tx, request.subject_id)
                         .await?;
                     let accrual_sum: i64 = accruals.iter().map(|(_, net, _)| (*net).max(0)).sum();
-                    let reversal_sum: i64 = reversals.iter().map(|(_, _, cent)| *cent).sum();
+                    let reversal_sum: i64 = reversals.iter().map(|(_, _, cent, _)| *cent).sum();
                     (
                         accrual_sum,
                         reversal_sum,
@@ -513,8 +540,12 @@ impl SettlementWorkflow {
                             )
                             .await?;
                     }
-                    for (after_sale_item_id, order_item_id, reversal) in reversals {
-                        let note = format!("售后冲减（行 {order_item_id}）");
+                    for (after_sale_item_id, order_item_id, reversal, origin_no) in reversals {
+                        let note = if origin_no.is_empty() {
+                            format!("售后冲减（行 {order_item_id}）")
+                        } else {
+                            format!("售后冲减（行 {order_item_id}，原结算单 {origin_no}）")
+                        };
                         self.settlements
                             .insert_commission_item(
                                 &mut *tx,
@@ -634,17 +665,21 @@ impl SettlementWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_finance_permission(session, kind.permission())?;
         let (page, page_size) = normalize_page(request.page, request.page_size);
-        if let Some(status) = request.status.as_deref() {
-            if !matches!(status, "draft" | "confirmed" | "paid") {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "status",
-                    "结算状态非法",
-                )]));
-            }
+        validate_status(request.status.as_deref())?;
+        // 四维数据范围（评审 B2）：空仓库集合 fail-closed 返回空页。
+        let now = self.clock.now();
+        let scope = finance_scope_of(session, now)?;
+        if scope.empty_warehouses {
+            return Ok(page_response(Vec::new(), page, page_size, 0));
         }
         let filter = SettlementListFilter {
             subject_id: request.subject_id,
             status: request.status.clone(),
+            scope_warehouse_ids: scope.warehouse_ids,
+            scope_owner_salesperson: scope.owner_salesperson,
+            scope_after_date: scope
+                .months_after
+                .map(|after| self.shop_tz.business_date(after)),
             page,
             page_size,
         };
@@ -1005,8 +1040,21 @@ impl SettlementWorkflow {
                     allowed_actions,
                 });
             }
-            let amount = request.amount_cent.unwrap_or(closing);
-            if amount <= 0 || amount > closing {
+            // 负向/零待付（冲减多于计提）只允许以 0 元结清，避免永久挂死；
+            // 结转下期抵扣由人工处理，审计留痕（评审 P2-1）。
+            let amount = match request.amount_cent {
+                Some(value) => value,
+                None if closing > 0 => closing,
+                None => 0,
+            };
+            if closing <= 0 {
+                if amount != 0 {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "amount_cent",
+                        format!("待付为 {closing} 分（负向或已结清），只允许以 0 元结清"),
+                    )]));
+                }
+            } else if amount <= 0 || amount > closing {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "amount_cent",
                     format!("付款金额必须大于 0 且不超过待付 {closing} 分"),
@@ -1054,7 +1102,11 @@ impl SettlementWorkflow {
                 "settlement.paid",
                 kind.object_type(),
                 Some(settlement_id),
-                json!({"settlement_no": request.settlement_no, "amount_cent": amount}),
+                json!({
+                    "settlement_no": request.settlement_no,
+                    "amount_cent": amount,
+                    "closing_before_cent": closing,
+                }),
                 request.request_id.as_deref(),
             )
             .await?;
@@ -1063,6 +1115,165 @@ impl SettlementWorkflow {
                     &mut *tx,
                     session.session.identity_id,
                     kind.pay_scope(),
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(SettlementResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    // ---------------------------------------------------------------- 作废草稿
+
+    pub async fn void_commission(
+        &self,
+        session: Option<&SessionView>,
+        request: &VoidSettlementRequest,
+    ) -> Result<SettlementResult, AppError> {
+        self.void(Kind::Commission, session, request).await
+    }
+
+    pub async fn void_delivery_fee(
+        &self,
+        session: Option<&SessionView>,
+        request: &VoidSettlementRequest,
+    ) -> Result<SettlementResult, AppError> {
+        self.void(Kind::DeliveryFee, session, request).await
+    }
+
+    /// 作废草稿结算单（评审 P2-2）：仅 `draft` 可作废，条件删除后释放该 `(对象, 期间)`，
+    /// 该期间可重新生成；`confirmed` / `paid` 一律 409。
+    async fn void(
+        &self,
+        kind: Kind,
+        session: Option<&SessionView>,
+        request: &VoidSettlementRequest,
+    ) -> Result<SettlementResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_finance_permission(session, kind.permission())?;
+        validate_idempotency_key(&request.idempotency_key)?;
+        let now = self.clock.now();
+        let hash = quote_version_hash(&json!({
+            "settlement_no": request.settlement_no,
+            "action": "void",
+        }));
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    session.session.identity_id,
+                    kind.void_scope(),
+                    &request.idempotency_key,
+                    &hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(SettlementResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let target = match kind {
+                Kind::Commission => {
+                    let record = self
+                        .settlements
+                        .lock_commission_by_no(&mut *tx, &request.settlement_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    VoidTarget {
+                        settlement_id: record.settlement_id,
+                        subject_id: record.salesperson_id.get(),
+                        period_start: record.period_start,
+                        period_end: record.period_end,
+                        status: record.status,
+                        accrual_cent: record.accrual_cent,
+                        reversal_cent: record.reversal_cent,
+                        items: record.items.len(),
+                    }
+                }
+                Kind::DeliveryFee => {
+                    let record = self
+                        .settlements
+                        .lock_delivery_fee_by_no(&mut *tx, &request.settlement_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    VoidTarget {
+                        settlement_id: record.settlement_id,
+                        subject_id: record.courier_id,
+                        period_start: record.period_start,
+                        period_end: record.period_end,
+                        status: record.status,
+                        accrual_cent: record.accrual_cent,
+                        reversal_cent: record.reversal_cent,
+                        items: record.items.len(),
+                    }
+                }
+            };
+            self.ensure_subject_scope(session, kind, target.subject_id, target.period_end, now)?;
+            if target.status != "draft" {
+                let allowed_actions = settlement_allowed_actions(&target.status);
+                return Err(AppError::StateConflict {
+                    current_status: target.status,
+                    allowed_actions,
+                });
+            }
+            let voided = match kind {
+                Kind::Commission => {
+                    self.settlements
+                        .void_commission_draft(&mut *tx, target.settlement_id)
+                        .await?
+                }
+                Kind::DeliveryFee => {
+                    self.settlements
+                        .void_delivery_fee_draft(&mut *tx, target.settlement_id)
+                        .await?
+                }
+            };
+            if !voided {
+                return Err(AppError::StateConflict {
+                    current_status: "draft".to_owned(),
+                    allowed_actions: settlement_allowed_actions("draft"),
+                });
+            }
+            let response = json!({
+                "settlement_no": request.settlement_no,
+                "status": "voided",
+            });
+            self.append_audit(
+                &mut *tx,
+                session,
+                "settlement.voided",
+                kind.object_type(),
+                Some(target.settlement_id),
+                json!({
+                    "settlement_no": request.settlement_no,
+                    "subject_id": target.subject_id,
+                    "period_start": target.period_start.format("%Y-%m-%d").to_string(),
+                    "period_end": target.period_end.format("%Y-%m-%d").to_string(),
+                    "accrual_cent": target.accrual_cent,
+                    "reversal_cent": target.reversal_cent,
+                    "items": target.items,
+                }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    session.session.identity_id,
+                    kind.void_scope(),
                     &request.idempotency_key,
                     200,
                     &response,
@@ -1197,61 +1408,97 @@ impl SettlementWorkflow {
         // 导出是独立授权项：未授权直接 403，不生成文件（T-07）。
         ensure_finance_permission(session, EXPORT_PERMISSION)?;
         ensure_finance_permission(session, kind.permission())?;
+        validate_status(request.status.as_deref())?;
+        let (page, page_size) = export_page(request.page, request.page_size)?;
+        // 四维数据范围（评审 B2）：空仓库集合 fail-closed 直接 403，不生成文件。
+        let now = self.clock.now();
+        let scope = finance_scope_of(session, now)?;
+        if scope.empty_warehouses {
+            return Err(AppError::Forbidden);
+        }
         let filter = SettlementListFilter {
             subject_id: request.subject_id,
             status: request.status.clone(),
-            page: 1,
-            page_size: 1000,
+            scope_warehouse_ids: scope.warehouse_ids,
+            scope_owner_salesperson: scope.owner_salesperson,
+            scope_after_date: scope
+                .months_after
+                .map(|after| self.shop_tz.business_date(after)),
+            page,
+            page_size,
         };
         let mut tx = self.uow.begin().await?;
         let result = async {
             let mut csv = String::from(
                 "settlement_no,subject_id,period_start,period_end,status,accrual_cent,reversal_cent,adjustment_cent,paid_cent,closing_unpaid_cent\n",
             );
-            match kind {
+            let mut rows = 0_i64;
+            let total = match kind {
                 Kind::Commission => {
-                    let (items, _) = self
+                    let (items, total) = self
                         .settlements
                         .list_commission_settlements(&mut *tx, &filter)
                         .await?;
                     for record in items {
                         csv.push_str(&format!(
                             "{},{},{},{},{},{},{},{},{},{}\n",
-                            record.settlement_no,
+                            csv_text(&record.settlement_no),
                             record.salesperson_id.get(),
                             record.period_start.format("%Y-%m-%d"),
                             record.period_end.format("%Y-%m-%d"),
-                            record.status,
+                            csv_text(&record.status),
                             record.accrual_cent,
                             record.reversal_cent,
                             record.adjustment_cent,
                             record.paid_cent,
                             record.closing_unpaid_cent,
                         ));
+                        rows += 1;
                     }
+                    total
                 }
                 Kind::DeliveryFee => {
-                    let (items, _) = self
+                    let (items, total) = self
                         .settlements
                         .list_delivery_fee_settlements(&mut *tx, &filter)
                         .await?;
                     for record in items {
                         csv.push_str(&format!(
                             "{},{},{},{},{},{},{},{},{},{}\n",
-                            record.settlement_no,
+                            csv_text(&record.settlement_no),
                             record.courier_id,
                             record.period_start.format("%Y-%m-%d"),
                             record.period_end.format("%Y-%m-%d"),
-                            record.status,
+                            csv_text(&record.status),
                             record.accrual_cent,
                             record.reversal_cent,
                             record.adjustment_cent,
                             record.paid_cent,
                             record.closing_unpaid_cent,
                         ));
+                        rows += 1;
                     }
+                    total
                 }
-            }
+            };
+            // 导出留审计（评审 P2-3）：筛选条件 + 分页 + 行数 + 操作者。
+            self.append_audit(
+                &mut *tx,
+                session,
+                "settlement.exported",
+                kind.object_type(),
+                None,
+                json!({
+                    "subject_id": request.subject_id,
+                    "status": request.status,
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "rows": rows,
+                }),
+                None,
+            )
+            .await?;
             Ok(csv)
         }
         .await;
@@ -1266,16 +1513,16 @@ impl SettlementWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_finance_permission(session, EXPORT_PERMISSION)?;
         ensure_finance_permission(session, RECONCILE_PERMISSION)?;
+        let (page, page_size) = export_page(request.page, request.page_size)?;
         let now = self.clock.now();
         let (from, to) = self.period_range(
             parse_date(request.period_start.as_deref(), "period_start")?,
             parse_date(request.period_end.as_deref(), "period_end")?,
         )?;
         let scope = finance_scope_of(session, now)?;
+        // 空仓库集合 fail-closed：导出直接 403，不生成文件（评审 B2）。
         if scope.empty_warehouses {
-            return Ok(
-                "order_id,order_no,customer_id,paid_cent,refunded_cent,net_paid_cent\n".to_owned(),
-            );
+            return Err(AppError::Forbidden);
         }
         let filter = ReconciliationFilter {
             subject_id: request.subject_id,
@@ -1284,29 +1531,49 @@ impl SettlementWorkflow {
             scope_warehouse_ids: scope.warehouse_ids,
             scope_owner_salesperson: scope.owner_salesperson,
             scope_after: scope.months_after,
-            page: 1,
-            page_size: 1000,
+            page,
+            page_size,
         };
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let (items, _) = self
+            let (items, total) = self
                 .settlements
                 .list_customer_reconciliation(&mut *tx, &filter)
                 .await?;
             let mut csv = String::from(
                 "order_id,order_no,customer_id,paid_cent,refunded_cent,net_paid_cent\n",
             );
+            let mut rows = 0_i64;
             for record in items {
                 csv.push_str(&format!(
                     "{},{},{},{},{},{}\n",
                     record.order_id,
-                    record.order_no,
+                    csv_text(&record.order_no),
                     record.customer_id,
                     record.paid_cent,
                     record.refunded_cent,
                     record.net_paid_cent,
                 ));
+                rows += 1;
             }
+            self.append_audit(
+                &mut *tx,
+                session,
+                "reconciliation.exported",
+                "customer_reconciliation",
+                None,
+                json!({
+                    "subject_id": request.subject_id,
+                    "period_start": request.period_start,
+                    "period_end": request.period_end,
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "rows": rows,
+                }),
+                None,
+            )
+            .await?;
             Ok(csv)
         }
         .await;
@@ -1409,6 +1676,59 @@ fn validate_idempotency_key(key: &str) -> Result<(), AppError> {
         )]));
     }
     Ok(())
+}
+
+/// 结算状态闭集校验（列表与导出同口径，非法值 422）。
+fn validate_status(status: Option<&str>) -> Result<(), AppError> {
+    if let Some(status) = status {
+        if !matches!(status, "draft" | "confirmed" | "paid") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "status",
+                "结算状态非法",
+            )]));
+        }
+    }
+    Ok(())
+}
+
+/// 导出分页（评审 P2-3）：显式按 `page` / `page_size` 拉取，不再固定 1000 行静默截断；
+/// 单页上限 1000，超限 422 提示收窄筛选或分页导出。
+fn export_page(page: i64, page_size: i64) -> Result<(i64, i64), AppError> {
+    const MAX_EXPORT_PAGE_SIZE: i64 = 1000;
+    if page_size > MAX_EXPORT_PAGE_SIZE {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "page_size",
+            format!("导出单页上限 {MAX_EXPORT_PAGE_SIZE} 行，请收窄筛选或按 page 分页导出"),
+        )]));
+    }
+    let page = page.max(1);
+    let page_size = if page_size <= 0 {
+        MAX_EXPORT_PAGE_SIZE
+    } else {
+        page_size
+    };
+    Ok((page, page_size))
+}
+
+/// CSV 文本字段转义（评审 P3-2）：首字符 `= + - @` 前置 `'` 防注入，含逗号/引号/换行加引号。
+fn csv_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    if value.starts_with(['=', '+', '-', '@']) {
+        out.push('\'');
+    }
+    if value.contains([',', '"', '\n', '\r']) {
+        out.push('"');
+        for ch in value.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+    } else {
+        out.push_str(value);
+    }
+    out
 }
 
 fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Value {
