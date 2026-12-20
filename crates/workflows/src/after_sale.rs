@@ -108,6 +108,7 @@ pub struct AfterSaleWorkflow {
     platform: Arc<PlatformFacade>,
     trade: Arc<TradeFacade>,
     customer: Arc<CustomerFacade>,
+    identity: Arc<IdentityFacade>,
     delivery: Arc<DeliveryFacade>,
     after_sales: Arc<AfterSaleFacade>,
 }
@@ -122,6 +123,7 @@ impl AfterSaleWorkflow {
         platform: Arc<PlatformFacade>,
         trade: Arc<TradeFacade>,
         customer: Arc<CustomerFacade>,
+        identity: Arc<IdentityFacade>,
         delivery: Arc<DeliveryFacade>,
         after_sales: Arc<AfterSaleFacade>,
     ) -> Self {
@@ -132,6 +134,7 @@ impl AfterSaleWorkflow {
             platform,
             trade,
             customer,
+            identity,
             delivery,
             after_sales,
         }
@@ -193,7 +196,7 @@ impl AfterSaleWorkflow {
             }
 
             let is_staff = session.session.identity_kind != IdentityKind::Customer;
-            let customer_id = self
+            let (customer_id, proof_owner_user_id) = self
                 .resolve_customer(&mut *tx, session, request.acting_customer_id)
                 .await?;
             if !is_staff && request.is_complaint {
@@ -210,6 +213,17 @@ impl AfterSaleWorkflow {
                 .ok_or(AppError::NotFound)?;
             if order.customer_id != customer_id {
                 return Err(AppError::Forbidden);
+            }
+            if is_staff {
+                // P2-1：后台代客发起与详情/审核同口径校验仓库/客户归属/近 N 月。
+                ensure_staff_scope(
+                    session,
+                    "after_sale.manage",
+                    order.warehouse_id.get(),
+                    order.customer_salesperson_id,
+                    order.placed_at,
+                    now,
+                )?;
             }
 
             // 订单状态与自助时限（C19 / U129）。
@@ -355,7 +369,12 @@ impl AfterSaleWorkflow {
                 )
                 .await?;
             self.after_sales
-                .bind_proof_files(&mut *tx, record.after_sale_id, &proof_files)
+                .bind_proof_files(
+                    &mut *tx,
+                    record.after_sale_id,
+                    &proof_files,
+                    proof_owner_user_id,
+                )
                 .await?;
 
             let response = after_sale_json(&record);
@@ -923,7 +942,7 @@ impl AfterSaleWorkflow {
         tx: &mut dyn b2b_core::TransactionHandle,
         session: &SessionView,
         acting_customer_id: Option<CustomerId>,
-    ) -> Result<CustomerId, AppError> {
+    ) -> Result<(CustomerId, i64), AppError> {
         if session.session.identity_kind == IdentityKind::Customer {
             let profile = self
                 .customer
@@ -933,7 +952,7 @@ impl AfterSaleWorkflow {
             if !profile.status.can_purchase() {
                 return Err(AppError::Forbidden);
             }
-            return Ok(profile.customer_id);
+            return Ok((profile.customer_id, session.session.user_id.get()));
         }
         if !session.group.has_permission("after_sale.manage") {
             return Err(AppError::Forbidden);
@@ -957,7 +976,13 @@ impl AfterSaleWorkflow {
         {
             return Err(AppError::Forbidden);
         }
-        Ok(profile.customer_id)
+        // P1-1：客服代客发起时，举证文件归属 acting customer 的 users.id。
+        let owner_user_id = self
+            .identity
+            .user_id_of_identity(tx, profile.identity_id)
+            .await?
+            .ok_or_else(|| AppError::Internal("客户身份缺少所属账号".to_owned()))?;
+        Ok((profile.customer_id, owner_user_id.get()))
     }
 
     async fn append_audit(

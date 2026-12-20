@@ -37,6 +37,10 @@ BEGIN
   ) OR NOT EXISTS (
     SELECT 1 FROM pg_constraint
      WHERE conrelid = 'after_sales'::regclass
+       AND conname = 'ck_after_sale_reviewed_status'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'after_sales'::regclass
        AND conname = 'ck_after_sale_rejected_reason'
   ) OR NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -58,6 +62,15 @@ BEGIN
      WHERE schemaname = 'public' AND indexname = 'ix_after_sale_items_order_item'
   ) THEN
     RAISE EXCEPTION '0010 升级断言失败：缺少售后列表/占用索引';
+  END IF;
+
+  -- P2-3 兼容核对：历史已审核/驳回行必须成对具备审核人与时间
+  SELECT count(*) INTO v_count
+    FROM after_sales
+   WHERE status IN ('approved', 'awaiting_goods', 'rejected')
+     AND (reviewed_by IS NULL OR reviewed_at IS NULL);
+  IF v_count > 0 THEN
+    RAISE EXCEPTION '0010 升级兼容失败：% 行已审核售后缺审核人/时间', v_count;
   END IF;
 
   -- 旧 M4-02 种子行（如有）不应被 0010 改写

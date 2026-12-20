@@ -738,6 +738,7 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.trade),
             Arc::clone(&self.customer),
+            Arc::clone(&self.identity),
             Arc::clone(&self.delivery),
             Arc::clone(&self.after_sales),
         )

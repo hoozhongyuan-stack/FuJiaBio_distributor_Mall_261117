@@ -194,6 +194,7 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &'a [i64],
+        owner_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
@@ -297,9 +298,10 @@ impl AfterSaleFacade {
         tx: &mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &[i64],
+        owner_user_id: i64,
     ) -> Result<(), AppError> {
         self.repo
-            .bind_proof_files(tx, after_sale_id, file_ids)
+            .bind_proof_files(tx, after_sale_id, file_ids, owner_user_id)
             .await
     }
 }
@@ -313,7 +315,8 @@ pub fn after_sale_allowed_actions(status: &str) -> Vec<String> {
             "review_after_sale".to_owned(),
         ],
         "approved" => vec!["initiate_refund".to_owned()],
-        "awaiting_goods" => vec!["receive_goods".to_owned(), "initiate_refund".to_owned()],
+        // 待收货只能登记实收；退款只能从 approved / refund_pending 发起（A6/A7）。
+        "awaiting_goods" => vec!["receive_goods".to_owned()],
         "refund_pending" => vec!["initiate_refund".to_owned()],
         "refunding" => vec!["query_refund".to_owned(), "confirm_refund".to_owned()],
         _ => Vec::new(),
@@ -383,6 +386,10 @@ mod tests {
                 "withdraw_after_sale".to_owned(),
                 "review_after_sale".to_owned()
             ]
+        );
+        assert_eq!(
+            after_sale_allowed_actions("awaiting_goods"),
+            vec!["receive_goods".to_owned()]
         );
         assert!(after_sale_allowed_actions("rejected").is_empty());
         assert!(after_sale_allowed_actions("cancelled").is_empty());

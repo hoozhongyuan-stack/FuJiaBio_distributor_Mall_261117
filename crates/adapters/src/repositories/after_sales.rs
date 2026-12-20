@@ -341,6 +341,7 @@ impl AfterSaleRepository for PgAfterSales {
         tx: &'a mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &'a [i64],
+        owner_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             if file_ids.is_empty() {
@@ -353,19 +354,21 @@ impl AfterSaleRepository for PgAfterSales {
                   FROM files
                  WHERE id = ANY($1)
                    AND visibility = 'private'
+                   AND (created_by IS NULL OR created_by = $3)
                    AND (owner_type IS NULL OR owner_type = 'after_sale_proof')
                    AND (owner_id IS NULL OR (owner_type = 'after_sale_proof' AND owner_id = $2))
                 "#,
             )
             .bind(file_ids.to_vec())
             .bind(after_sale_id)
+            .bind(owner_user_id)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
             if valid != file_ids.len() as i64 {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "proof_file_ids",
-                    "售后举证文件不存在、非私有或已归属其他单据",
+                    "售后举证文件不存在、非私有、非本人上传或已归属其他单据",
                 )]));
             }
             sqlx::query(

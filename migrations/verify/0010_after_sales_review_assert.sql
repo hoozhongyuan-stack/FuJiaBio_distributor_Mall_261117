@@ -84,12 +84,18 @@ INSERT INTO after_sales (after_sale_no, order_id, customer_id, kind, status, ini
 SELECT 'AS001001', o.id, o.customer_id, 'return_refund', 'pending_review', 'customer', '原因'
 FROM orders o WHERE o.order_no = 'XS001001';
 
--- 1) reviewed_at 非空必须有 reviewed_by
+-- 1) reviewed_by / reviewed_at 必须成对出现（双向）
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   UPDATE after_sales SET reviewed_at = now() WHERE after_sale_no = 'AS001001'
 $sql$, '0010_reviewed_at_requires_reviewed_by');
 
--- 2) pending_review 不得有 reviewed_at/reviewed_by
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE after_sales
+     SET reviewed_by = (SELECT id FROM users WHERE openid = 'o_0010_staff')
+   WHERE after_sale_no = 'AS001001'
+$sql$, '0010_reviewed_by_requires_reviewed_at');
+
+-- 2) pending_review 不得已有审核人/审核时间
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   UPDATE after_sales
      SET reviewed_by = (SELECT id FROM users WHERE openid = 'o_0010_staff'),
@@ -97,9 +103,28 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
    WHERE after_sale_no = 'AS001001'
 $sql$, '0010_pending_review_cannot_be_reviewed');
 
--- 3) rejected 必须有非空理由
+-- 3) approved / awaiting_goods / rejected ⇒ reviewed_by + reviewed_at 非空
 SELECT pg_temp.expect_sqlstate('23514', $sql$
-  UPDATE after_sales SET status = 'rejected' WHERE after_sale_no = 'AS001001'
+  UPDATE after_sales SET status = 'approved' WHERE after_sale_no = 'AS001001'
+$sql$, '0010_approved_requires_reviewer_and_time');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE after_sales SET status = 'awaiting_goods' WHERE after_sale_no = 'AS001001'
+$sql$, '0010_awaiting_goods_requires_reviewer_and_time');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE after_sales
+     SET status = 'rejected', reject_reason = '材料不全'
+   WHERE after_sale_no = 'AS001001'
+$sql$, '0010_rejected_requires_reviewer_and_time');
+
+-- 3b) rejected 必须有非空理由（审核人/时间已满足时仍校验理由）
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE after_sales
+     SET status = 'rejected', reject_reason = NULL,
+         reviewed_by = (SELECT id FROM users WHERE openid = 'o_0010_staff'),
+         reviewed_at = now()
+   WHERE after_sale_no = 'AS001001'
 $sql$, '0010_rejected_requires_reason');
 
 SELECT pg_temp.expect_sqlstate('23514', $sql$
@@ -116,7 +141,7 @@ SELECT pg_temp.expect_sqlstate('00000', $sql$
          reviewed_by = (SELECT id FROM users WHERE openid = 'o_0010_staff'),
          reviewed_at = now()
    WHERE after_sale_no = 'AS001001'
-$sql$, '0010_rejected_with_reason_allowed');
+$sql$, '0010_rejected_with_reason_and_reviewer_allowed');
 
 -- 4) 客诉代发起必须有 initiator_id
 SELECT pg_temp.expect_sqlstate('23514', $sql$

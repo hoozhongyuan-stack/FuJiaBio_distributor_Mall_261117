@@ -13,12 +13,13 @@
 --   审核状态不变量（数据完整性）与列表/占用查询所需索引，避免后续切片再补。
 --
 -- 内容（只加约束/索引，不改旧数据；历史行如需修复须先人工处理并留审计）：
---   1) ck_after_sale_reviewed_pair：reviewed_at 非空必须有 reviewed_by；
---   2) ck_after_sale_rejected_reason：rejected 必填非空 reject_reason；
---   3) ck_after_sale_review_clears_pending：pending_review 不得有 reviewed_at；
---   4) ck_after_sale_complaint_initiator：客诉代发起（is_complaint）必须有 initiator_id；
---   5) ix_after_sales_customer_created：客户侧「我的售后」按时间倒序分页；
---   6) ix_after_sale_items_order_item：审核通过时按订单行汇总处理中占用。
+--   1) ck_after_sale_reviewed_pair：reviewed_by / reviewed_at 必须同时为空或同时非空；
+--   2) ck_after_sale_reviewed_status：approved / awaiting_goods / rejected 必须有审核人 + 审核时间；
+--   3) ck_after_sale_rejected_reason：rejected 必填非空 reject_reason；
+--   4) ck_after_sale_review_clears_pending：pending_review 不得有 reviewed_at；
+--   5) ck_after_sale_complaint_initiator：客诉代发起（is_complaint）必须有 initiator_id；
+--   6) ix_after_sales_customer_created：客户侧「我的售后」按时间倒序分页；
+--   7) ix_after_sale_items_order_item：审核通过时按订单行汇总处理中占用。
 --
 -- 锁序（AGENTS.md R3，M4-02 登记）：
 --   提交/撤回只锁售后单行或只读；审核 = 订单（FOR UPDATE）→ 售后单（FOR UPDATE）
@@ -33,7 +34,11 @@ SET client_min_messages = warning;
 
 ALTER TABLE after_sales
   ADD CONSTRAINT ck_after_sale_reviewed_pair CHECK (
-    reviewed_at IS NULL OR reviewed_by IS NOT NULL
+    (reviewed_by IS NULL) = (reviewed_at IS NULL)
+  ),
+  ADD CONSTRAINT ck_after_sale_reviewed_status CHECK (
+    status NOT IN ('approved', 'awaiting_goods', 'rejected')
+    OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
   ),
   ADD CONSTRAINT ck_after_sale_rejected_reason CHECK (
     status <> 'rejected' OR btrim(COALESCE(reject_reason, '')) <> ''
@@ -46,7 +51,9 @@ ALTER TABLE after_sales
   );
 
 COMMENT ON CONSTRAINT ck_after_sale_reviewed_pair ON after_sales IS
-  '审核人/审核时间成对出现：reviewed_at 非空必须有 reviewed_by（M4-02）';
+  '审核人/审核时间成对出现：要么同时为空，要么同时非空（M4-02）';
+COMMENT ON CONSTRAINT ck_after_sale_reviewed_status ON after_sales IS
+  '审核通过/待收货/驳回必须同时有审核人与审核时间（M4-02 P2-3）';
 COMMENT ON CONSTRAINT ck_after_sale_rejected_reason ON after_sales IS
   '驳回必须带非空理由（U143 展示给客户）';
 COMMENT ON CONSTRAINT ck_after_sale_review_clears_pending ON after_sales IS

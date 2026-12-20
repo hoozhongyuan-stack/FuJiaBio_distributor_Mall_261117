@@ -42,6 +42,8 @@ struct Fixture {
     router: Router,
     warehouse_id: i64,
     customer_id: i64,
+    customer_user_id: i64,
+    other_user_id: i64,
     other_customer_token: String,
     customer_token: String,
     sku_id: i64,
@@ -55,6 +57,8 @@ struct Fixture {
     no_perm: String,
     /// 有 after_sale.view/manage，但仅可见另一个仓库。
     restricted: String,
+    /// 有 after_sale.view/manage 且全部仓库，但仅近 1 个月。
+    recent_only: String,
 }
 
 struct SeededOrder {
@@ -143,13 +147,14 @@ impl Fixture {
         }
     }
 
-    async fn seed_private_file(&self, suffix: &str) -> i64 {
+    async fn seed_private_file(&self, suffix: &str, created_by: Option<i64>) -> i64 {
         sqlx::query_scalar(
-            "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
-             VALUES ($1, 'private', 'image/jpeg', 1024, $2) RETURNING id",
+            "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+             VALUES ($1, 'private', 'image/jpeg', 1024, $2, $3) RETURNING id",
         )
         .bind(format!("m4-02-{}{suffix}", self.tag))
         .bind(format!("sha-{}{suffix}", self.tag))
+        .bind(created_by)
         .fetch_one(&self.pool)
         .await
         .expect("种私有文件")
@@ -243,7 +248,7 @@ fn run_suffix() -> String {
         .to_string()
 }
 
-async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, String) {
+async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, i64, String) {
     let token = format!("m4-02-{tag}-customer-{suffix}");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
@@ -281,7 +286,7 @@ async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, String) 
     .execute(pool)
     .await
     .expect("种客户会话");
-    (customer_id, token)
+    (customer_id, user_id, token)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -292,18 +297,20 @@ async fn add_staff(
     permissions: Vec<String>,
     all_warehouses: bool,
     warehouse_ids: Vec<i64>,
+    months_limit: Option<i32>,
 ) -> String {
     let group_id: i64 = sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
             permissions, can_view_cost, months_limit)
-         VALUES ($1, $2, $3, 'all', 'all', $4, false, NULL)
+         VALUES ($1, $2, $3, 'all', 'all', $4, false, $5)
          RETURNING id",
     )
     .bind(format!("M4-02-group-{suffix}-{tag}"))
     .bind(all_warehouses)
     .bind(warehouse_ids)
     .bind(permissions)
+    .bind(months_limit)
     .fetch_one(pool)
     .await
     .expect("种权限组");
@@ -442,8 +449,9 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     .await
     .expect("种配送员");
 
-    let (customer_id, customer_token) = seed_customer(&pool, tag, "a").await;
-    let (_other_customer_id, other_customer_token) = seed_customer(&pool, tag, "b").await;
+    let (customer_id, customer_user_id, customer_token) = seed_customer(&pool, tag, "a").await;
+    let (_other_customer_id, other_user_id, other_customer_token) =
+        seed_customer(&pool, tag, "b").await;
 
     let full = add_staff(
         &pool,
@@ -452,6 +460,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["after_sale.view".to_owned(), "after_sale.manage".to_owned()],
         true,
         Vec::new(),
+        None,
     )
     .await;
     let view_only = add_staff(
@@ -461,6 +470,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["after_sale.view".to_owned()],
         true,
         Vec::new(),
+        None,
     )
     .await;
     let no_perm = add_staff(
@@ -470,6 +480,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["order.view".to_owned()],
         true,
         Vec::new(),
+        None,
     )
     .await;
     let restricted = add_staff(
@@ -479,6 +490,17 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["after_sale.view".to_owned(), "after_sale.manage".to_owned()],
         false,
         vec![other_warehouse_id],
+        None,
+    )
+    .await;
+    let recent_only = add_staff(
+        &pool,
+        tag,
+        "recent",
+        vec!["after_sale.view".to_owned(), "after_sale.manage".to_owned()],
+        true,
+        Vec::new(),
+        Some(1),
     )
     .await;
 
@@ -493,6 +515,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let view_only = staff_login(&router, &view_only).await;
     let no_perm = staff_login(&router, &no_perm).await;
     let restricted = staff_login(&router, &restricted).await;
+    let recent_only = staff_login(&router, &recent_only).await;
 
     Some(Fixture {
         tag: tag.to_owned(),
@@ -500,6 +523,8 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         router,
         warehouse_id,
         customer_id,
+        customer_user_id,
+        other_user_id,
         other_customer_token,
         customer_token,
         sku_id,
@@ -509,6 +534,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         view_only,
         no_perm,
         restricted,
+        recent_only,
     })
 }
 
@@ -535,7 +561,7 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
         .await;
 
     // U127：客户提交退货退款 2 箱 = 10400 分。
-    let proof_file = fx.seed_private_file("proof").await;
+    let proof_file = fx.seed_private_file("proof", None).await;
     let body = json!({
         "kind": "return_refund",
         "reason": "破损",
@@ -603,6 +629,43 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
     assert!(file_owner.1.is_some());
     assert_eq!(fx.status_log_count(&after_sale_no).await, 1);
 
+    // P1-1：绑定他人上传的私有文件必须 422，且原文件归属不变。
+    let foreign_file = fx
+        .seed_private_file("foreign", Some(fx.other_user_id))
+        .await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.customer_token,
+        &format!("foreign-file-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "引用他人文件",
+            "proof_file_ids": [foreign_file],
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "绑定他人私有文件应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert!(
+        body["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "proof_file_ids")),
+        "details 应指出 proof_file_ids：{body}"
+    );
+    let foreign_owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_type FROM files WHERE id = $1")
+            .bind(foreign_file)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读他人文件归属");
+    assert_eq!(foreign_owner, None, "失败请求不得污染他人文件归属");
+
     // 客户列表 / 详情；跨客户 403。
     let (status, list) = get(
         &fx.router,
@@ -645,6 +708,20 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "跨仓应 403");
+    let (status, body) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.restricted,
+        &format!("restricted-create-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "跨仓代客",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "跨仓代客发起应 403：{body}");
     let (status, admin_list) = get(
         &fx.router,
         &format!(
@@ -853,6 +930,9 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "超期应 403：{body}");
     assert_eq!(body["code"], "AFTER_SALE_WINDOW_EXPIRED");
+    let proxy_file = fx
+        .seed_private_file("proxy-own", Some(fx.customer_user_id))
+        .await;
     let (status, proxy) = post_with_headers(
         &fx.router,
         &format!("/api/v1/orders/{}/after-sales", expired.order_no),
@@ -861,12 +941,21 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
         json!({
             "kind": "refund_only",
             "reason": "客诉补偿",
+            "proof_file_ids": [proxy_file],
             "items": [{"order_item_id": expired.order_item_id, "qty": 1, "refund_cent": 100}]
         }),
         &[("x-acting-customer-id", fx.customer_id.to_string())],
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "客服代客发起失败：{proxy}");
+    let proxy_owner: (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT owner_type, owner_id FROM files WHERE id = $1")
+            .bind(proxy_file)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读代客举证归属");
+    assert_eq!(proxy_owner.0.as_deref(), Some("after_sale_proof"));
+    assert!(proxy_owner.1.is_some());
     assert_eq!(proxy["initiated_by"], "staff");
     assert_eq!(proxy["initiated_channel"], "admin");
     assert_eq!(proxy["is_complaint"], true);
@@ -881,6 +970,34 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // P2-1：近 N 月范围外订单，客服代客发起同样 403。
+    let old_order = fx
+        .seed_order("old", "completed", Some(Utc::now()), fx.customer_id)
+        .await;
+    sqlx::query("UPDATE orders SET placed_at = now() - interval '2 months' WHERE id = $1")
+        .bind(old_order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改旧订单下单时间");
+    let (status, body) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", old_order.order_no),
+        &fx.recent_only,
+        &format!("recent-proxy-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "超近 N 月",
+            "items": [{"order_item_id": old_order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "超近 N 月范围代客发起应 403：{body}"
+    );
 
     // 未签收订单客户提交 → 409。
     let (status, body) = post(

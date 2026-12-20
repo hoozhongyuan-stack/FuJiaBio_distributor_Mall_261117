@@ -6066,6 +6066,9 @@ components:
             `recount`、`resolve_disposition`、`transfer_out`、`receive_transfer`、
             `writeoff_variance`、`create_settlement`、`confirm_settlement`、`pay_settlement`、
             `export`。新增取值必须先改本处再实现。
+            售后状态动作映射（M4-02/04）：`pending_review` → `withdraw_after_sale` / `review_after_sale`；
+            `approved` → `initiate_refund`；`awaiting_goods` → `receive_goods`（未收货不得发起退款）；
+            `refund_pending` → `initiate_refund`；`refunding` → `query_refund` / `confirm_refund`。
         details:
           type: array
           description: 422 类错误的字段明细；409 不使用该字段
