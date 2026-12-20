@@ -4377,7 +4377,7 @@ paths:
           schema: { type: integer, format: int64 }
       responses:
         '200':
-          description: 文件流（Content-Type 取文件记录的白名单类型，其余降级 application/octet-stream；带 Content-Disposition: attachment 与 X-Content-Type-Options: nosniff）
+          description: 文件流（Content-Type 取文件记录的白名单类型，其余降级为 application/octet-stream；响应带 attachment 下载头与 nosniff）
           content:
             application/octet-stream:
               schema:
