@@ -1,0 +1,1198 @@
+//! 售后申请与审核用例（M4-02，C19 / U127–U130 / U143 / U181）。
+//!
+//! - 客户自助：仅本人已签收订单且在 `signed_at + after_sale_days` 内；
+//! - 后台代客发起：`after_sale.manage` + 四维范围（客户归属），标注客诉代发起（`is_complaint=true`）；
+//! - 审核前 `pending_review` 不占用可退量/可退额；审核通过时在订单锁内复核并占用；
+//! - 审核 = 订单（`FOR UPDATE`）→ 售后单（`FOR UPDATE`）→ 占用聚合读 → 条件更新；
+//! - 撤回/审核幂等键按 `(scope,key,actor_identity_id)` 隔离，失败整体回滚。
+//!
+//! 锁序（AGENTS.md R3，M4-02 登记）：`订单 → 售后单 → 售后明细聚合读`；撤回/提交为单行/只读。
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use b2b_core::ports::UnitOfWork;
+use b2b_core::quote::quote_version_hash;
+use b2b_core::{AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone};
+use b2b_modules::{
+    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleRecord, AuditEntry,
+    AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
+    IdentityKind, NewAfterSale, NewAfterSaleItem, PlatformFacade, SessionView, TradeFacade,
+    after_sale_allowed_actions, after_sale_json,
+};
+use chrono::{DateTime, Duration, Months, Utc};
+use serde_json::{Value, json};
+
+/// 幂等作用域（与契约一致）。
+pub const AFTER_SALE_CREATE_SCOPE: &str = "after_sale.create";
+pub const AFTER_SALE_WITHDRAW_SCOPE: &str = "after_sale.withdraw";
+pub const AFTER_SALE_REVIEW_SCOPE: &str = "after_sale.review";
+/// 售后单号前缀（PRD §2.3 两位大写前缀）。
+pub const AFTER_SALE_PREFIX: &str = "AS";
+
+const AFTER_SALE_STATUSES: &[&str] = &[
+    "pending_review",
+    "approved",
+    "rejected",
+    "awaiting_goods",
+    "refund_pending",
+    "refunding",
+    "refunded",
+    "cancelled",
+    "closed",
+];
+
+/// 提交售后的一行明细（销售单位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateAfterSaleItem {
+    pub order_item_id: i64,
+    pub qty: i64,
+    pub refund_cent: i64,
+}
+
+/// 提交售后请求（`POST /orders/{order_no}/after-sales`）。
+#[derive(Debug, Clone)]
+pub struct CreateAfterSaleRequest {
+    pub order_no: String,
+    pub kind: String,
+    pub reason: String,
+    pub description: String,
+    pub is_complaint: bool,
+    pub proof_file_ids: Vec<i64>,
+    pub items: Vec<CreateAfterSaleItem>,
+    pub acting_customer_id: Option<CustomerId>,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 售后列表请求（客户本人 / 后台）。
+#[derive(Debug, Clone, Default)]
+pub struct AfterSaleListRequest {
+    pub status: Option<String>,
+    pub order_no: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 撤回售后请求。
+#[derive(Debug, Clone)]
+pub struct WithdrawAfterSaleRequest {
+    pub after_sale_no: String,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 审核售后请求。
+#[derive(Debug, Clone)]
+pub struct ReviewAfterSaleRequest {
+    pub after_sale_no: String,
+    pub decision: String,
+    pub reject_reason: Option<String>,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 提交/撤回/审核结果：`replayed` 区分首次与幂等重放。
+#[derive(Debug, Clone)]
+pub struct AfterSaleResult {
+    pub replayed: bool,
+    pub response: Value,
+}
+
+/// 售后用例。
+#[derive(Clone)]
+pub struct AfterSaleWorkflow {
+    uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
+    platform: Arc<PlatformFacade>,
+    trade: Arc<TradeFacade>,
+    customer: Arc<CustomerFacade>,
+    identity: Arc<IdentityFacade>,
+    delivery: Arc<DeliveryFacade>,
+    after_sales: Arc<AfterSaleFacade>,
+}
+
+impl AfterSaleWorkflow {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        uow: Arc<dyn UnitOfWork>,
+        clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
+        platform: Arc<PlatformFacade>,
+        trade: Arc<TradeFacade>,
+        customer: Arc<CustomerFacade>,
+        identity: Arc<IdentityFacade>,
+        delivery: Arc<DeliveryFacade>,
+        after_sales: Arc<AfterSaleFacade>,
+    ) -> Self {
+        Self {
+            uow,
+            clock,
+            shop_tz,
+            platform,
+            trade,
+            customer,
+            identity,
+            delivery,
+            after_sales,
+        }
+    }
+
+    /// 提交售后（客户本人或客服代客发起）。
+    pub async fn create(
+        &self,
+        session: Option<&SessionView>,
+        request: &CreateAfterSaleRequest,
+    ) -> Result<AfterSaleResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_create(request)?;
+        let now = self.clock.now();
+        let business_date = self.shop_tz.business_date(now);
+        let mut proof_files = request.proof_file_ids.clone();
+        proof_files.sort_unstable();
+        proof_files.dedup();
+
+        let mut sorted_items = request.items.clone();
+        sorted_items.sort_by_key(|item| item.order_item_id);
+        let request_hash = quote_version_hash(&json!({
+            "order_no": request.order_no,
+            "kind": request.kind,
+            "reason": request.reason,
+            "description": request.description,
+            "is_complaint": request.is_complaint,
+            "proof_file_ids": &proof_files,
+            "items": sorted_items.iter().map(|item| json!({
+                "order_item_id": item.order_item_id,
+                "qty": item.qty,
+                "refund_cent": item.refund_cent,
+            })).collect::<Vec<_>>(),
+            "acting_customer_id": request.acting_customer_id.map(CustomerId::get),
+        }));
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_CREATE_SCOPE,
+                    &request.idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(AfterSaleResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+
+            let is_staff = session.session.identity_kind != IdentityKind::Customer;
+            let (customer_id, proof_owner_user_id) = self
+                .resolve_customer(&mut *tx, session, request.acting_customer_id)
+                .await?;
+            if !is_staff && request.is_complaint {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "is_complaint",
+                    "仅后台代客发起可标注客诉代发起",
+                )]));
+            }
+
+            let order = self
+                .trade
+                .find_order_detail(&mut *tx, &request.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if order.customer_id != customer_id {
+                return Err(AppError::Forbidden);
+            }
+            if is_staff {
+                // P2-1：后台代客发起与详情/审核同口径校验仓库/客户归属/近 N 月。
+                ensure_staff_scope(
+                    session,
+                    "after_sale.manage",
+                    order.warehouse_id.get(),
+                    order.customer_salesperson_id,
+                    order.placed_at,
+                    now,
+                )?;
+            }
+
+            // 订单状态与自助时限（C19 / U129）。
+            if is_staff {
+                let proxy_allowed = order.status == "completed"
+                    || (request.kind == "refund_only"
+                        && matches!(
+                            order.status.as_str(),
+                            "pending_print"
+                                | "pending_outbound"
+                                | "pending_assign"
+                                | "pending_grab"
+                                | "pending_delivery"
+                                | "delivering"
+                        ));
+                if !proxy_allowed {
+                    return Err(AppError::StateConflict {
+                        current_status: order.status.clone(),
+                        allowed_actions: b2b_modules::trade::allowed_actions_for(&order.status),
+                    });
+                }
+            } else {
+                if order.status != "completed" {
+                    return Err(AppError::StateConflict {
+                        current_status: order.status.clone(),
+                        allowed_actions: b2b_modules::trade::allowed_actions_for(&order.status),
+                    });
+                }
+                let task = self
+                    .delivery
+                    .find_task_by_order(&mut *tx, &order.order_no)
+                    .await?;
+                let signed_at = task
+                    .as_ref()
+                    .and_then(|task| task.signed_at)
+                    .ok_or(AppError::AfterSaleWindowExpired)?;
+                let days = self.customer.shop_after_sale_days(&mut *tx).await?;
+                let deadline = signed_at + Duration::days(days);
+                if now > deadline {
+                    return Err(AppError::AfterSaleWindowExpired);
+                }
+            }
+
+            let occupied = self
+                .after_sales
+                .occupied_for_order(&mut *tx, order.order_id.get())
+                .await?;
+            let occupied_map: HashMap<i64, (i64, i64)> = occupied
+                .iter()
+                .map(|item| (item.order_item_id, (item.qty, item.refund_cent)))
+                .collect();
+            let line_map: HashMap<i64, &b2b_modules::OrderLineView> = order
+                .items
+                .iter()
+                .map(|item| (item.order_item_id, item))
+                .collect();
+
+            let mut qty_errors = Vec::new();
+            let mut amount_errors = Vec::new();
+            for (index, item) in request.items.iter().enumerate() {
+                let Some(line) = line_map.get(&item.order_item_id) else {
+                    return Err(AppError::Validation(vec![FieldError::at(
+                        index,
+                        format!("items[{index}].order_item_id"),
+                        "订单行不存在",
+                    )]));
+                };
+                let (occ_qty, occ_amount) = occupied_map
+                    .get(&item.order_item_id)
+                    .copied()
+                    .unwrap_or((0, 0));
+                let available_qty = line.qty - line.returned_qty - occ_qty;
+                if item.qty > available_qty {
+                    qty_errors.push(FieldError::at(
+                        index,
+                        format!("items[{index}].qty"),
+                        format!(
+                            "申请数量 {} 超过可申请数量 {}",
+                            item.qty,
+                            available_qty.max(0)
+                        ),
+                    ));
+                }
+                let available_amount = line.net_amount_cent - line.refunded_cent - occ_amount;
+                if item.refund_cent > available_amount {
+                    amount_errors.push(FieldError::at(
+                        index,
+                        format!("items[{index}].refund_cent"),
+                        format!(
+                            "申请退款 {} 分超过可退金额 {} 分",
+                            item.refund_cent,
+                            available_amount.max(0)
+                        ),
+                    ));
+                }
+            }
+            if !qty_errors.is_empty() {
+                return Err(AppError::AfterSaleQtyExceeds {
+                    details: qty_errors,
+                });
+            }
+            if !amount_errors.is_empty() {
+                return Err(AppError::AfterSaleAmountExceeds {
+                    details: amount_errors,
+                });
+            }
+
+            let after_sale_no = self
+                .platform
+                .next_document_no(&mut *tx, AFTER_SALE_PREFIX, business_date)
+                .await?
+                .as_str()
+                .to_owned();
+            let new_input = NewAfterSale {
+                after_sale_no,
+                order_id: order.order_id.get(),
+                customer_id,
+                kind: request.kind.clone(),
+                initiated_by: if is_staff { "staff" } else { "customer" }.to_owned(),
+                initiator_id: Some(session.session.user_id.get()),
+                initiated_channel: if is_staff { "admin" } else { "miniprogram" }.to_owned(),
+                // 后台代客发起统一标注「客诉代发起」（PRD §9.1 / U129）。
+                is_complaint: is_staff,
+                reason: request.reason.trim().to_owned(),
+                description: request.description.trim().to_owned(),
+                items: request
+                    .items
+                    .iter()
+                    .map(|item| NewAfterSaleItem {
+                        order_item_id: item.order_item_id,
+                        qty: item.qty,
+                        refund_cent: item.refund_cent,
+                    })
+                    .collect(),
+            };
+            let record = self
+                .after_sales
+                .create(
+                    &mut *tx,
+                    &new_input,
+                    session.session.user_id.get(),
+                    request.request_id.as_deref(),
+                )
+                .await?;
+            self.after_sales
+                .bind_proof_files(
+                    &mut *tx,
+                    record.after_sale_id,
+                    &proof_files,
+                    proof_owner_user_id,
+                )
+                .await?;
+
+            let response = after_sale_json(&record);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "after_sale.submitted",
+                record.after_sale_id,
+                json!({
+                    "after_sale_no": record.after_sale_no,
+                    "order_no": record.order_no,
+                    "kind": record.kind,
+                    "initiated_by": record.initiated_by,
+                    "is_complaint": record.is_complaint,
+                }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_CREATE_SCOPE,
+                    &request.idempotency_key,
+                    201,
+                    &response,
+                )
+                .await?;
+            Ok(AfterSaleResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 客户侧「我的售后」列表。
+    pub async fn list_mine(
+        &self,
+        session: Option<&SessionView>,
+        request: &AfterSaleListRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        if session.session.identity_kind != IdentityKind::Customer {
+            return Err(AppError::Forbidden);
+        }
+        validate_status_filter(request.status.as_deref())?;
+        let (page, page_size) = normalize_page(request.page, request.page_size);
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let profile = self
+                .customer
+                .find_by_identity(&mut *tx, session.session.identity_id)
+                .await?
+                .ok_or(AppError::Forbidden)?;
+            let filter = AfterSaleCustomerFilter {
+                customer_id: profile.customer_id,
+                status: request.status.clone(),
+                page,
+                page_size,
+            };
+            let (items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
+            Ok(list_response(&items, page, page_size, total))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 售后详情（客户本人或后台 `after_sale.view` + 四维范围）。
+    pub async fn detail(
+        &self,
+        session: Option<&SessionView>,
+        after_sale_no: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let now = self.clock.now();
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let record = self
+                .after_sales
+                .find_by_no(&mut *tx, after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if session.session.identity_kind == IdentityKind::Customer {
+                let profile = self
+                    .customer
+                    .find_by_identity(&mut *tx, session.session.identity_id)
+                    .await?
+                    .ok_or(AppError::Forbidden)?;
+                if profile.customer_id != record.customer_id {
+                    return Err(AppError::Forbidden);
+                }
+            } else {
+                ensure_staff_scope(
+                    session,
+                    "after_sale.view",
+                    record.scope_warehouse_id,
+                    record.customer_salesperson_id,
+                    record.order_placed_at,
+                    now,
+                )?;
+            }
+            Ok(after_sale_json(&record))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台售后列表（`after_sale.view` + 四维范围 SQL 注入）。
+    pub async fn admin_list(
+        &self,
+        session: Option<&SessionView>,
+        request: &AfterSaleListRequest,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        if session.session.identity_kind == IdentityKind::Customer
+            || !session.group.has_permission("after_sale.view")
+        {
+            return Err(AppError::Forbidden);
+        }
+        validate_status_filter(request.status.as_deref())?;
+        let (page, page_size) = normalize_page(request.page, request.page_size);
+        let now = self.clock.now();
+        let data = &session.group.data;
+        let scope_warehouse_ids = data.visible_warehouses().map(<[i64]>::to_vec);
+        let owner_salesperson = data
+            .customer_owner_filter(session.session.identity_id)
+            .map(IdentityId::get);
+        let placed_after = match data.months_limit {
+            Some(months) => {
+                let limit = u32::try_from(months).unwrap_or(u32::MAX);
+                now.checked_sub_months(Months::new(limit))
+            }
+            None => None,
+        };
+        let filter = AfterSaleAdminFilter {
+            status: request.status.clone(),
+            order_no: request
+                .order_no
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned),
+            scope_warehouse_ids,
+            owner_salesperson,
+            placed_after,
+            page,
+            page_size,
+        };
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let (items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
+            Ok(list_response(&items, page, page_size, total))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 客户撤回售后（仅 `pending_review`）。
+    pub async fn withdraw(
+        &self,
+        session: Option<&SessionView>,
+        request: &WithdrawAfterSaleRequest,
+    ) -> Result<AfterSaleResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_withdraw(request)?;
+        let now = self.clock.now();
+        let request_hash = quote_version_hash(&json!({ "after_sale_no": request.after_sale_no }));
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_WITHDRAW_SCOPE,
+                    &request.idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(AfterSaleResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+
+            if session.session.identity_kind != IdentityKind::Customer {
+                return Err(AppError::Forbidden);
+            }
+            let profile = self
+                .customer
+                .find_by_identity(&mut *tx, session.session.identity_id)
+                .await?
+                .ok_or(AppError::Forbidden)?;
+            let found = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if found.customer_id != profile.customer_id {
+                return Err(AppError::Forbidden);
+            }
+
+            // 锁序（R3/M4-02）：撤回只锁售后单行（不触碰订单/库存）。
+            let locked = self
+                .after_sales
+                .lock_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if locked.customer_id != profile.customer_id {
+                return Err(AppError::Forbidden);
+            }
+            if locked.status != "pending_review" {
+                return Err(AppError::StateConflict {
+                    current_status: locked.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&locked.status),
+                });
+            }
+            let moved = self
+                .after_sales
+                .transition(
+                    &mut *tx,
+                    locked.after_sale_id,
+                    "pending_review",
+                    "cancelled",
+                    "withdrawn",
+                    None,
+                    session.session.user_id.get(),
+                    now,
+                    request.request_id.as_deref(),
+                )
+                .await?;
+            if !moved {
+                let current = self
+                    .after_sales
+                    .find_by_no(&mut *tx, &request.after_sale_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                return Err(AppError::StateConflict {
+                    current_status: current.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&current.status),
+                });
+            }
+            let record = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let response = after_sale_json(&record);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "after_sale.withdrawn",
+                record.after_sale_id,
+                json!({ "after_sale_no": record.after_sale_no }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_WITHDRAW_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(AfterSaleResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 后台审核售后（通过／驳回；C19 全量审核 + 审核通过时复核占用）。
+    pub async fn review(
+        &self,
+        session: Option<&SessionView>,
+        request: &ReviewAfterSaleRequest,
+    ) -> Result<AfterSaleResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_review(request)?;
+        let now = self.clock.now();
+        let decision = request.decision.trim();
+        let reject_reason = request
+            .reject_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        let request_hash = quote_version_hash(&json!({
+            "after_sale_no": request.after_sale_no,
+            "decision": decision,
+            "reject_reason": reject_reason,
+        }));
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_REVIEW_SCOPE,
+                    &request.idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok(AfterSaleResult {
+                        replayed: true,
+                        response: response_body,
+                    });
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+
+            ensure_staff_permission(session, "after_sale.manage")?;
+            let found = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            // 锁序（R3/M4-02）：先锁订单，再锁售后单，再聚合读占用。
+            let order = self
+                .trade
+                .lock_order_by_no(&mut *tx, &found.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            ensure_staff_scope(
+                session,
+                "after_sale.manage",
+                order.warehouse_id.get(),
+                order.customer_salesperson_id,
+                order.placed_at,
+                now,
+            )?;
+
+            let locked = self
+                .after_sales
+                .lock_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if locked.customer_id != order.customer_id {
+                return Err(AppError::Internal("售后单与订单客户不一致".to_owned()));
+            }
+            if locked.status != "pending_review" {
+                return Err(AppError::StateConflict {
+                    current_status: locked.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&locked.status),
+                });
+            }
+
+            if decision == "reject" {
+                let reason = reject_reason.ok_or_else(|| {
+                    AppError::Validation(vec![FieldError::new("reject_reason", "驳回必须填写理由")])
+                })?;
+                let moved = self
+                    .after_sales
+                    .transition(
+                        &mut *tx,
+                        locked.after_sale_id,
+                        "pending_review",
+                        "rejected",
+                        "rejected",
+                        Some(reason),
+                        session.session.user_id.get(),
+                        now,
+                        request.request_id.as_deref(),
+                    )
+                    .await?;
+                if !moved {
+                    let current = self
+                        .after_sales
+                        .find_by_no(&mut *tx, &request.after_sale_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    return Err(AppError::StateConflict {
+                        current_status: current.status.clone(),
+                        allowed_actions: after_sale_allowed_actions(&current.status),
+                    });
+                }
+                let record = self
+                    .after_sales
+                    .find_by_no(&mut *tx, &request.after_sale_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                let response = after_sale_json(&record);
+                self.append_audit(
+                    &mut *tx,
+                    session,
+                    "after_sale.rejected",
+                    record.after_sale_id,
+                    json!({
+                        "after_sale_no": record.after_sale_no,
+                        "reject_reason": record.reject_reason,
+                    }),
+                    request.request_id.as_deref(),
+                )
+                .await?;
+                self.platform
+                    .save_idempotent_response(
+                        &mut *tx,
+                        actor,
+                        AFTER_SALE_REVIEW_SCOPE,
+                        &request.idempotency_key,
+                        200,
+                        &response,
+                    )
+                    .await?;
+                return Ok(AfterSaleResult {
+                    replayed: false,
+                    response,
+                });
+            }
+
+            // 通过：订单锁内复核可退量/可退额（C19 审核通过才占用）。
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, &locked.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let occupied = self
+                .after_sales
+                .occupied_for_order(&mut *tx, locked.order_id)
+                .await?;
+            let occupied_map: HashMap<i64, (i64, i64)> = occupied
+                .iter()
+                .map(|item| (item.order_item_id, (item.qty, item.refund_cent)))
+                .collect();
+            let line_map: HashMap<i64, &b2b_modules::OrderLineView> = detail
+                .items
+                .iter()
+                .map(|item| (item.order_item_id, item))
+                .collect();
+            let mut qty_errors = Vec::new();
+            let mut amount_errors = Vec::new();
+            for (index, item) in locked.items.iter().enumerate() {
+                let Some(line) = line_map.get(&item.order_item_id) else {
+                    return Err(AppError::Internal("订单明细缺失售后关联行".to_owned()));
+                };
+                let (occ_qty, occ_amount) = occupied_map
+                    .get(&item.order_item_id)
+                    .copied()
+                    .unwrap_or((0, 0));
+                let available_qty = line.qty - line.returned_qty - occ_qty;
+                if item.qty > available_qty {
+                    qty_errors.push(FieldError::at(
+                        index,
+                        format!("items[{index}].qty"),
+                        format!(
+                            "审核数量 {} 超过可申请数量 {}",
+                            item.qty,
+                            available_qty.max(0)
+                        ),
+                    ));
+                }
+                let available_amount = line.net_amount_cent - line.refunded_cent - occ_amount;
+                if item.refund_cent > available_amount {
+                    amount_errors.push(FieldError::at(
+                        index,
+                        format!("items[{index}].refund_cent"),
+                        format!(
+                            "审核退款 {} 分超过可退金额 {} 分",
+                            item.refund_cent,
+                            available_amount.max(0)
+                        ),
+                    ));
+                }
+            }
+            if !qty_errors.is_empty() {
+                return Err(AppError::AfterSaleQtyExceeds {
+                    details: qty_errors,
+                });
+            }
+            if !amount_errors.is_empty() {
+                return Err(AppError::AfterSaleAmountExceeds {
+                    details: amount_errors,
+                });
+            }
+
+            let (to_status, event) = if locked.kind == "refund_only" {
+                ("approved", "approved")
+            } else {
+                ("awaiting_goods", "awaiting_goods")
+            };
+            let moved = self
+                .after_sales
+                .transition(
+                    &mut *tx,
+                    locked.after_sale_id,
+                    "pending_review",
+                    to_status,
+                    event,
+                    None,
+                    session.session.user_id.get(),
+                    now,
+                    request.request_id.as_deref(),
+                )
+                .await?;
+            if !moved {
+                let current = self
+                    .after_sales
+                    .find_by_no(&mut *tx, &request.after_sale_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                return Err(AppError::StateConflict {
+                    current_status: current.status.clone(),
+                    allowed_actions: after_sale_allowed_actions(&current.status),
+                });
+            }
+            let record = self
+                .after_sales
+                .find_by_no(&mut *tx, &request.after_sale_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let response = after_sale_json(&record);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "after_sale.approved",
+                record.after_sale_id,
+                json!({
+                    "after_sale_no": record.after_sale_no,
+                    "status": record.status,
+                }),
+                request.request_id.as_deref(),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    AFTER_SALE_REVIEW_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(AfterSaleResult {
+                replayed: false,
+                response,
+            })
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    async fn resolve_customer(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        session: &SessionView,
+        acting_customer_id: Option<CustomerId>,
+    ) -> Result<(CustomerId, i64), AppError> {
+        if session.session.identity_kind == IdentityKind::Customer {
+            let profile = self
+                .customer
+                .find_by_identity(tx, session.session.identity_id)
+                .await?
+                .ok_or(AppError::Forbidden)?;
+            if !profile.status.can_purchase() {
+                return Err(AppError::Forbidden);
+            }
+            return Ok((profile.customer_id, session.session.user_id.get()));
+        }
+        if !session.group.has_permission("after_sale.manage") {
+            return Err(AppError::Forbidden);
+        }
+        let Some(customer_id) = acting_customer_id else {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "X-Acting-Customer-Id",
+                "后台代客发起售后必须指定客户",
+            )]));
+        };
+        let profile = self
+            .customer
+            .find_by_id(tx, customer_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if !profile.status.can_purchase() {
+            return Err(AppError::CustomerDisabled);
+        }
+        if session.group.data.customer_scope == CustomerScope::Own
+            && profile.salesperson_id != Some(session.session.identity_id)
+        {
+            return Err(AppError::Forbidden);
+        }
+        // P1-1：客服代客发起时，举证文件归属 acting customer 的 users.id。
+        let owner_user_id = self
+            .identity
+            .user_id_of_identity(tx, profile.identity_id)
+            .await?
+            .ok_or_else(|| AppError::Internal("客户身份缺少所属账号".to_owned()))?;
+        Ok((profile.customer_id, owner_user_id.get()))
+    }
+
+    async fn append_audit(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        session: &SessionView,
+        action: &str,
+        after_sale_id: i64,
+        after_data: Value,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let mut entry = AuditEntry::ok(action, "after_sale", Some(after_sale_id));
+        entry.actor_user_id = Some(session.session.user_id);
+        entry.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        entry.after_data = Some(after_data);
+        entry.result = AuditResult::Ok;
+        entry.request_id = request_id.map(str::to_owned);
+        self.platform.append_audit(tx, &entry).await
+    }
+}
+
+fn ensure_staff_permission(session: &SessionView, permission: &str) -> Result<(), AppError> {
+    if session.session.identity_kind == IdentityKind::Customer
+        || !session.group.has_permission(permission)
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+fn ensure_staff_scope(
+    session: &SessionView,
+    permission: &str,
+    warehouse_id: i64,
+    customer_salesperson_id: Option<IdentityId>,
+    order_placed_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    ensure_staff_permission(session, permission)?;
+    let data = &session.group.data;
+    if !data.all_warehouses && !data.warehouse_ids.contains(&warehouse_id) {
+        return Err(AppError::Forbidden);
+    }
+    if data.customer_scope == CustomerScope::Own
+        && customer_salesperson_id != Some(session.session.identity_id)
+    {
+        return Err(AppError::Forbidden);
+    }
+    if let Some(months) = data.months_limit {
+        let limit = u32::try_from(months).unwrap_or(u32::MAX);
+        let earliest = now
+            .checked_sub_months(Months::new(limit))
+            .ok_or(AppError::Forbidden)?;
+        if order_placed_at < earliest {
+            return Err(AppError::Forbidden);
+        }
+    }
+    Ok(())
+}
+
+fn validate_status_filter(status: Option<&str>) -> Result<(), AppError> {
+    if let Some(status) = status {
+        if !AFTER_SALE_STATUSES.contains(&status) {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "status",
+                "售后状态不合法",
+            )]));
+        }
+    }
+    Ok(())
+}
+
+fn validate_create(request: &CreateAfterSaleRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.order_no.trim().is_empty() {
+        errors.push(FieldError::new("order_no", "订单号不能为空"));
+    }
+    if !matches!(request.kind.as_str(), "refund_only" | "return_refund") {
+        errors.push(FieldError::new(
+            "kind",
+            "售后类型只能是 refund_only / return_refund",
+        ));
+    }
+    if request.reason.trim().is_empty() {
+        errors.push(FieldError::new("reason", "售后原因不能为空"));
+    } else if request.reason.chars().count() > 200 {
+        errors.push(FieldError::new("reason", "售后原因不能超过 200 字"));
+    }
+    if request.description.chars().count() > 1000 {
+        errors.push(FieldError::new("description", "售后说明不能超过 1000 字"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new("Idempotency-Key", "提交售后必须携带幂等键"));
+    }
+    if request.items.is_empty() {
+        errors.push(FieldError::new("items", "售后明细不能为空"));
+    }
+    let mut seen = BTreeSet::new();
+    for (index, item) in request.items.iter().enumerate() {
+        if item.qty < 1 {
+            errors.push(FieldError::at(
+                index,
+                format!("items[{index}].qty"),
+                "售后数量必须大于 0",
+            ));
+        }
+        if item.refund_cent < 0 {
+            errors.push(FieldError::at(
+                index,
+                format!("items[{index}].refund_cent"),
+                "退款金额不能为负",
+            ));
+        }
+        if !seen.insert(item.order_item_id) {
+            errors.push(FieldError::at(
+                index,
+                format!("items[{index}].order_item_id"),
+                "同一订单行不得重复上报",
+            ));
+        }
+    }
+    if request.proof_file_ids.iter().any(|id| *id <= 0) {
+        errors.push(FieldError::new("proof_file_ids", "举证文件 id 必须为正数"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn validate_withdraw(request: &WithdrawAfterSaleRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.after_sale_no.trim().is_empty() {
+        errors.push(FieldError::new("after_sale_no", "售后单号不能为空"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new("Idempotency-Key", "撤回售后必须携带幂等键"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn validate_review(request: &ReviewAfterSaleRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.after_sale_no.trim().is_empty() {
+        errors.push(FieldError::new("after_sale_no", "售后单号不能为空"));
+    }
+    if !matches!(request.decision.as_str(), "approve" | "reject") {
+        errors.push(FieldError::new(
+            "decision",
+            "审核结论只能是 approve / reject",
+        ));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new("Idempotency-Key", "审核售后必须携带幂等键"));
+    }
+    if request.decision == "reject" {
+        let reason = request.reject_reason.as_deref().unwrap_or("").trim();
+        if reason.is_empty() {
+            errors.push(FieldError::new("reject_reason", "驳回必须填写理由"));
+        } else if reason.chars().count() > 200 {
+            errors.push(FieldError::new("reject_reason", "驳回理由不能超过 200 字"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn list_response(records: &[AfterSaleRecord], page: i64, page_size: i64, total: i64) -> Value {
+    json!({
+        "items": records.iter().map(after_sale_json).collect::<Vec<_>>(),
+        "page": { "page": page, "page_size": page_size, "total": total },
+    })
+}
+
+fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {
+    let page = page.max(1);
+    let page_size = if page_size <= 0 {
+        20
+    } else {
+        page_size.min(100)
+    };
+    (page, page_size)
+}
+
+async fn finish<T>(
+    tx: Box<dyn b2b_core::TransactionHandle>,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                tracing::warn!(error = %rollback_err, "售后用例失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}

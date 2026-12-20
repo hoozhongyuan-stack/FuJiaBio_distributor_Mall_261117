@@ -1138,7 +1138,7 @@ async fn load_items(
         r#"
         SELECT oi.id, oi.product_name, oi.spec_text, oi.unit_name, oi.factor_to_base, oi.qty,
                oi.unit_price_cent, oi.price_source, oi.line_amount_cent, oi.discount_share_cent,
-               oi.net_amount_cent, oi.delivery_fee_cent, oi.returned_qty,
+               oi.net_amount_cent, oi.delivery_fee_cent, oi.returned_qty, oi.refunded_cent,
                sk.base_unit
           FROM order_items oi
           JOIN skus sk ON sk.id = oi.sku_id
@@ -1170,6 +1170,7 @@ async fn load_items(
                 net_amount_cent: row.try_get("net_amount_cent").map_err(map_sqlx_error)?,
                 delivery_fee_cent: row.try_get("delivery_fee_cent").map_err(map_sqlx_error)?,
                 returned_qty: row.try_get("returned_qty").map_err(map_sqlx_error)?,
+                refunded_cent: row.try_get("refunded_cent").map_err(map_sqlx_error)?,
             })
         })
         .collect()

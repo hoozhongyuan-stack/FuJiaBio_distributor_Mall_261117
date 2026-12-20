@@ -71,6 +71,20 @@ fn collect_schema_properties(
             props.insert(key.to_owned());
         }
     }
+    if let Some(reference) = field(node, "$ref").and_then(Value::as_str) {
+        if let Some(name) = reference.strip_prefix("#/components/schemas/") {
+            if seen.insert(name.to_owned()) {
+                if let Some(target) = field(
+                    field(doc, "components")
+                        .and_then(|c| field(c, "schemas"))
+                        .unwrap_or(doc),
+                    name,
+                ) {
+                    props.extend(collect_schema_properties(target, doc, seen));
+                }
+            }
+        }
+    }
     for keyword in ["allOf", "anyOf", "oneOf"] {
         if let Some(items) = field(node, keyword).and_then(Value::as_sequence) {
             for item in items {
@@ -241,9 +255,10 @@ fn collect_required_violations(node: &Value, path: &str, doc: &Value, out: &mut 
                 let has_properties = field(node, "properties")
                     .and_then(Value::as_mapping)
                     .is_some();
-                let has_composition = ["allOf", "anyOf", "oneOf"]
-                    .iter()
-                    .any(|keyword| matches!(field(node, keyword), Some(Value::Sequence(_))));
+                let has_composition = field(node, "$ref").and_then(Value::as_str).is_some()
+                    || ["allOf", "anyOf", "oneOf"]
+                        .iter()
+                        .any(|keyword| field(node, keyword).and_then(Value::as_sequence).is_some());
                 if has_properties || has_composition {
                     let props =
                         collect_schema_properties(node, doc, &mut std::collections::HashSet::new());
@@ -258,7 +273,7 @@ fn collect_required_violations(node: &Value, path: &str, doc: &Value, out: &mut 
                     }
                 } else {
                     out.push(format!(
-                        "{path}: 有 required 列表但缺少 properties（且无 allOf/anyOf/oneOf）"
+                        "{path}: 有 required 列表但缺少 properties（且无 $ref/allOf/anyOf/oneOf）"
                     ));
                 }
             }
@@ -283,6 +298,41 @@ fn all_schemas_required_subset_of_properties() {
     assert!(
         violations.is_empty(),
         "存在 required ⊄ properties：{violations:?}"
+    );
+}
+
+#[test]
+fn required_with_top_level_ref_is_not_false_positive() {
+    let synthetic: Value = serde_yaml::from_str(
+        r#"
+$ref: '#/components/schemas/Demo'
+required: [base_field]
+components:
+  schemas:
+    Demo:
+      type: object
+      properties:
+        base_field: { type: string }
+        other: { type: integer }
+"#,
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut violations = Vec::new();
+    collect_required_violations(&synthetic, "synthetic", &synthetic, &mut violations);
+    assert!(
+        violations.is_empty(),
+        "$ref 与 required 直接同级是合法写法，不得误报缺少 properties：{violations:?}"
+    );
+
+    let bad: Value = serde_yaml::from_str(
+        "$ref: '#/components/schemas/Demo'\nrequired: [missing]\ncomponents:\n  schemas:\n    Demo:\n      type: object\n      properties:\n        ok: { type: string }\n",
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut bad_violations = Vec::new();
+    collect_required_violations(&bad, "synthetic", &bad, &mut bad_violations);
+    assert!(
+        bad_violations.iter().any(|v| v.contains("missing")),
+        "$ref + required 引用目标 schema 不存在的字段仍应报错：{bad_violations:?}"
     );
 }
 

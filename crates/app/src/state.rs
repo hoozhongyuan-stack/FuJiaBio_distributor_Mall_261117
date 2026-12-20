@@ -8,23 +8,24 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCatalog, PgCoupons, PgCouriers,
-    PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency, PgImports,
-    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments,
-    PgPricing, PgPrintJobs, PgQuotes, PgRecoveryProducts, PgRefunds, PgReservations,
+    PgAfterSales, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCatalog, PgCoupons,
+    PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency,
+    PgImports, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts,
+    PgPayments, PgPricing, PgPrintJobs, PgQuotes, PgRecoveryProducts, PgRefunds, PgReservations,
     PgReturnInbounds, PgSessions, PgSigns, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
-    CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
-    FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade, NotificationFacade,
-    OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, QuoteFacade,
-    RecoveryProductFacade, ReturnInboundFacade, SignFacade, TradeFacade,
+    AfterSaleFacade, CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade,
+    DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade,
+    NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade,
+    PricingFacade, QuoteFacade, RecoveryProductFacade, ReturnInboundFacade, SignFacade,
+    TradeFacade,
 };
 use b2b_workflows::{
-    ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
+    AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
     CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow,
     CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow,
     DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow,
@@ -91,6 +92,8 @@ pub struct AppState {
     pub finance: Arc<FinanceLiteFacade>,
     /// 回收商品档案门面（M3-11）。
     pub recovery_products: Arc<RecoveryProductFacade>,
+    /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
+    pub after_sales: Arc<AfterSaleFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -140,6 +143,7 @@ impl AppState {
             finance,
             recovery_products,
             notifications,
+            after_sales,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -186,6 +190,7 @@ impl AppState {
                 )),
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
+                Arc::new(AfterSaleFacade::new(Arc::new(PgAfterSales))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -220,7 +225,8 @@ impl AppState {
                     Arc::new(ReturnInboundFacade::new(stub.clone())),
                     Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
-                    Arc::new(NotificationFacade::new(stub)),
+                    Arc::new(NotificationFacade::new(stub.clone())),
+                    Arc::new(AfterSaleFacade::new(stub)),
                 )
             }
         };
@@ -243,6 +249,7 @@ impl AppState {
             returns,
             finance,
             recovery_products,
+            after_sales,
             trade,
             customer,
             catalog,
@@ -718,6 +725,22 @@ impl AppState {
             Arc::clone(&self.trade),
             Arc::clone(&self.documents),
             Arc::clone(&self.finance),
+        )
+    }
+
+    /// 组装售后申请/审核用例（M4-02）。
+    #[must_use]
+    pub fn after_sale_workflow(&self) -> AfterSaleWorkflow {
+        AfterSaleWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.delivery),
+            Arc::clone(&self.after_sales),
         )
     }
 

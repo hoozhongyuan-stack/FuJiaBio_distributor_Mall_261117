@@ -73,6 +73,15 @@ BEGIN
     RAISE EXCEPTION '0009 兼容核对失败：% 行订单券回退额/状态不一致', v_bad;
   END IF;
 
+  SELECT count(*) INTO v_bad
+    FROM after_sales
+   WHERE status IN ('approved', 'awaiting_goods', 'rejected')
+     AND (reviewed_by IS NULL OR reviewed_at IS NULL
+          OR (reviewed_by IS NULL) <> (reviewed_at IS NULL));
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION '0009/0010 兼容核对失败：% 行已审核售后缺审核人/时间', v_bad;
+  END IF;
+
   SELECT count(*) INTO v_legacy_refunds
     FROM refunds
    WHERE after_sale_id IS NULL AND status = 'pending';

@@ -3997,18 +3997,34 @@ paths:
                       qty: { type: integer, format: int64 }
                       refund_cent: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放（同键同参返回首次售后单）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
         '201':
           description: 已创建
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AfterSale' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /customers/me/after-sales:
     get:
       tags: [aftersale]
       summary: 我的售后列表（M4，客户本人）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6050,6 +6066,9 @@ components:
             `recount`、`resolve_disposition`、`transfer_out`、`receive_transfer`、
             `writeoff_variance`、`create_settlement`、`confirm_settlement`、`pay_settlement`、
             `export`。新增取值必须先改本处再实现。
+            售后状态动作映射（M4-02/04）：`pending_review` → `withdraw_after_sale` / `review_after_sale`；
+            `approved` → `initiate_refund`；`awaiting_goods` → `receive_goods`（未收货不得发起退款）；
+            `refund_pending` → `initiate_refund`；`refunding` → `query_refund` / `confirm_refund`。
         details:
           type: array
           description: 422 类错误的字段明细；409 不使用该字段
@@ -6416,6 +6435,7 @@ components:
                   与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
+              refunded_cent: { type: integer, format: int64 }
               qty_received:
                 type: [integer, 'null']
                 format: int64
@@ -7474,6 +7494,7 @@ components:
         after_sale_no: { type: string }
         order_no: { type: string }
         customer_id: { type: integer, format: int64 }
+        company_name: { type: string }
         kind:
           type: string
           enum: [refund_only, return_refund]
@@ -7488,6 +7509,8 @@ components:
         description: { type: string }
         reason: { type: string }
         reject_reason: { type: [string, 'null'] }
+        reviewed_by: { type: [integer, 'null'], format: int64 }
+        reviewed_at: { type: [string, 'null'], format: date-time }
         warehouse_id: { type: [integer, 'null'], format: int64 }
         received_at: { type: [string, 'null'], format: date-time }
         received_mismatch: { type: boolean }
@@ -7504,6 +7527,10 @@ components:
       type: object
       properties:
         order_item_id: { type: integer, format: int64 }
+        product_name: { type: string }
+        spec_text: { type: string }
+        unit_name: { type: string }
+        factor_to_base: { type: integer }
         qty: { type: integer, format: int64 }
         refund_cent: { type: integer, format: int64 }
         received_qty: { type: integer, format: int64 }

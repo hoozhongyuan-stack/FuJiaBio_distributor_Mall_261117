@@ -629,6 +629,7 @@ pub fn order_detail_json(detail: &OrderDetailView, extra: &OrderDetailExtra) -> 
             "net_amount_cent": item.net_amount_cent,
             "delivery_fee_cent": item.delivery_fee_cent,
             "returned_qty": item.returned_qty,
+            "refunded_cent": item.refunded_cent,
             "qty_received": extra.received_qty.get(&item.order_item_id).copied(),
         })).collect::<Vec<_>>(),
         "coupons": detail.coupons.iter().map(|coupon| json!({

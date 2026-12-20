@@ -144,14 +144,19 @@ SQL
 step "3/8 快照（回滚点，不带 --create）"
 pg_dump --format=custom --file="$WORK/before.dump" "$DB_URL"
 
+mkdir -p "$WORK/m9"
+for f in migrations/000[1-9]_*.sql; do
+  cp "$f" "$WORK/m9/"
+done
+
 step "4/8 应用 0009 并断言（结构 / 升级 / 兼容）"
-DATABASE_URL="$DB_URL" "$BIN"
+MIGRATIONS_DIR="$WORK/m9" DATABASE_URL="$DB_URL" "$BIN"
 psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f migrations/verify/0009_after_sales_refund_assert.sql >/dev/null
 psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f migrations/verify/0009_upgrade_assert.sql >/dev/null
 psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f migrations/verify/0009_compat_check.sql >/dev/null
 
 step "5/8 幂等：二次执行必须全部跳过"
-out=$(DATABASE_URL="$DB_URL" "$BIN")
+out=$(MIGRATIONS_DIR="$WORK/m9" DATABASE_URL="$DB_URL" "$BIN")
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q '执行 \[\]' || { echo "FAIL：二次执行不是全部跳过" >&2; exit 1; }
 
@@ -176,7 +181,7 @@ seed=$(psql "$DB_URL" -tAc "SELECT count(*) FROM after_sales WHERE after_sale_no
 [ "$seed" = "1" ] || { echo "FAIL：回滚后种子售后行丢失" >&2; exit 1; }
 
 step "7/8 再次升级并断言（可重复）"
-DATABASE_URL="$DB_URL" "$BIN"
+MIGRATIONS_DIR="$WORK/m9" DATABASE_URL="$DB_URL" "$BIN"
 psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f migrations/verify/0009_upgrade_assert.sql >/dev/null
 psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f migrations/verify/0009_compat_check.sql >/dev/null
 backfill=$(psql "$DB_URL" -tAc "SELECT initiated_channel || '|' || status || '|' || reason FROM after_sales WHERE after_sale_no='AS0009UP'")

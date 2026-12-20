@@ -457,6 +457,15 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
     if (schema?.properties && typeof schema.properties === 'object') {
       for (const key of Object.keys(schema.properties)) props.add(key)
     }
+    // 顶层 $ref 可与 required 直接同级：解析目标 schema 的属性集后再校验。
+    if (typeof schema?.$ref === 'string') {
+      const m = schema.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
+      const target = m ? doc?.components?.schemas?.[m[1]] : null
+      if (m && target && !seen.has(m[1])) {
+        seen.add(m[1])
+        for (const key of collectSchemaProperties(target, seen)) props.add(key)
+      }
+    }
     const merge = (items) => {
       if (!Array.isArray(items)) return
       for (const item of items) {
@@ -486,7 +495,9 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
     if (!node || typeof node !== 'object') return
     if (Array.isArray(node.required)) {
       const hasProperties = node.properties && typeof node.properties === 'object'
-      const hasComposition = ['allOf', 'anyOf', 'oneOf'].some((key) => Array.isArray(node[key]))
+      const hasComposition =
+        typeof node.$ref === 'string' ||
+        ['allOf', 'anyOf', 'oneOf'].some((key) => Array.isArray(node[key]))
       if (hasProperties || hasComposition) {
         const props = collectSchemaProperties(node)
         for (const field of node.required) {
@@ -495,7 +506,7 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
           }
         }
       } else {
-        violations.push(`${path} 有 required 列表但缺少 properties（且无 allOf/anyOf/oneOf）`)
+        violations.push(`${path} 有 required 列表但缺少 properties（且无 $ref/allOf/anyOf/oneOf）`)
       }
     }
     for (const [key, value] of Object.entries(node)) walk(value, `${path}.${key}`)
