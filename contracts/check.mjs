@@ -444,6 +444,52 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
   }
 }
 
+// M4-00b 契约补全：Refund.required 用 order_no；M4 全部 2xx 响应必须带 schema；
+// StockShortageTicket / RefundNotification 不得零引用。
+check(
+  /^ {6}required: \[refund_no, order_no, amount_cent, channel, status, out_refund_no, attempt_no\]$/m.test(
+    (() => {
+      const at = raw.indexOf('\n    Refund:\n')
+      if (at < 0) return ''
+      const rest = raw.slice(at + '\n    Refund:\n'.length)
+      const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+      return next < 0 ? rest : rest.slice(0, next)
+    })(),
+  ),
+  'Refund.required 必须使用 order_no（properties 中不存在 order_id）',
+)
+check(
+  !/^ {6}required: \[[^\]]*order_id/m.test(
+    (() => {
+      const at = raw.indexOf('\n    Refund:\n')
+      if (at < 0) return ''
+      const rest = raw.slice(at + '\n    Refund:\n'.length)
+      const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+      return next < 0 ? rest : rest.slice(0, next)
+    })(),
+  ),
+  'Refund.required 不得引用不存在的 order_id',
+)
+{
+  const m4Start = raw.indexOf('\n  /orders/{order_no}/after-sales:\n')
+  const m4End = raw.indexOf('\ncomponents:\n')
+  check(m4Start >= 0 && m4End > m4Start, '定位 M4 paths 区块失败')
+  if (m4Start >= 0 && m4End > m4Start) {
+    const region = raw.slice(m4Start, m4End)
+    const inline2xx = [...region.matchAll(/^        '(2\d\d)': \{ description: [^\n]+ \}$/gm)]
+    check(
+      inline2xx.length === 0,
+      `M4 端点仍有 ${inline2xx.length} 个 2xx 响应缺响应 schema（应为多行 content/schema）`,
+    )
+  }
+}
+for (const name of ['StockShortageTicket', 'RefundNotification']) {
+  check(
+    raw.includes(`$ref: '#/components/schemas/${name}'`),
+    `M4 schema ${name} 未被任何路径/响应引用（不得留零引用死 schema）`,
+  )
+}
+
 if (failures.length > 0) {
   console.error('契约校验失败：')
   for (const failure of failures) console.error(`  - ${failure}`)

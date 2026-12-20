@@ -421,6 +421,28 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_upgrade_assert.sql
           psql "$UPGRADE_URL" -tAc \
             "SELECT node FROM notifications WHERE dedupe_key = 'upgrade:0008:legacy'" | grep -qx 'outbound_created'
+          # 3c) 0009 升级前落一条 staff 发起的售后行（0008 库无 initiated_channel 列；
+          #     0009 加列默认 miniprogram 后必须回填为 admin，且 status/reason 不变）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO warehouses (code, name) VALUES ('UPW0009', '升级测试仓');
+          INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+          SELECT c.id, 'self', w.id, 100, 100, now() + interval '30 minutes'
+          FROM customers c CROSS JOIN warehouses w
+          WHERE c.company_name = '0008升级公司' AND w.code = 'UPW0009';
+          INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                              payment_method, status, goods_amount_cent, payable_cent,
+                              receiver, receiver_phone, receiver_address)
+          SELECT 'XS0009UP', q.id, q.customer_id, u.id, 'self', q.warehouse_id, 'cod', 'completed',
+                 100, 100, '升级', '13900000809', '升级地址'
+          FROM quotes q
+          JOIN customers c ON c.id = q.customer_id
+          JOIN users u ON u.openid = 'o_0008_upgrade'
+          WHERE c.company_name = '0008升级公司'
+            AND q.warehouse_id = (SELECT id FROM warehouses WHERE code = 'UPW0009');
+          INSERT INTO after_sales (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason)
+          SELECT 'AS0009UP', o.id, o.customer_id, 'refund_only', 'pending_review', 'staff', '升级回填测试'
+          FROM orders o WHERE o.order_no = 'XS0009UP';
+          SQL
           # 4b) 0008 → 0009：只执行 0009，并跑 0009 升级断言
           out=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
@@ -430,6 +452,9 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9' ] || { echo "::error::版本表应为 1..9，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -tAc \
+            "SELECT initiated_channel || '|' || status || '|' || reason FROM after_sales WHERE after_sale_no = 'AS0009UP'" \
+            | grep -qx 'admin|pending_review|升级回填测试'
           # 5) 二次执行仍然全部跳过
           again=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"

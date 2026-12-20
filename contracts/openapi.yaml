@@ -3966,7 +3966,7 @@ paths:
   /orders/{order_no}/after-sales:
     post:
       tags: [aftersale]
-      summary: 提交售后（M4，客户本人或客服代客发起；C19）
+      summary: 提交售后（M4，客户本人或客服 after_sale.manage 代客发起；C19）
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4010,7 +4010,18 @@ paths:
       tags: [aftersale]
       summary: 我的售后列表（M4，客户本人）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AfterSale' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /after-sales/{after_sale_no}:
@@ -4042,7 +4053,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AfterSale'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4064,7 +4080,18 @@ paths:
           in: query
           schema: { type: integer }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AfterSale' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /after-sales/{after_sale_no}/review:
@@ -4174,7 +4201,7 @@ paths:
   /refunds/{refund_no}:
     get:
       tags: [aftersale, finance]
-      summary: 退款详情（M4）
+      summary: 退款详情（M4，客户本人或后台 refund.execute；含退款通知记录）
       parameters:
         - name: refund_no
           in: path
@@ -4226,11 +4253,12 @@ paths:
               schema: { $ref: '#/components/schemas/Refund' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /refunds/{refund_no}/retry:
     post:
       tags: [aftersale, finance]
-      summary: 失败退款核实后重试（M4，生成新单，旧单保留）
+      summary: 失败退款核实后重试（M4，refund.execute；生成新单，旧单保留）
       parameters:
         - name: refund_no
           in: path
@@ -4251,17 +4279,38 @@ paths:
       tags: [aftersale, finance]
       summary: 后台退款列表（M4，refund.execute）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Refund' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /callbacks/wechatpay/refund:
     post:
       tags: [aftersale, finance]
-      summary: 微信退款结果回调（M4，验签 + 通知唯一键幂等）
+      summary: 微信退款结果回调（M4，验签 + 通知唯一键幂等；重复通知返回 200）
       security: []
       responses:
-        '200': { description: 已受理 }
-        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '200':
+          description: 已受理（含重复通知幂等重放，不返回 409）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  notification_key: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
 
   /files/{file_id}:
     get:
@@ -4273,7 +4322,13 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '200': { description: 文件流 }
+        '200':
+          description: 文件流
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4282,7 +4337,18 @@ paths:
       tags: [finance]
       summary: 支付通知异常清单（M4，finance.reconcile）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PaymentNotification' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /customers/me/invoice-titles:
@@ -4290,7 +4356,18 @@ paths:
       tags: [invoice]
       summary: 我的发票抬头列表（M4）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/InvoiceTitle' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [invoice]
@@ -4326,7 +4403,12 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceTitle'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
@@ -4338,7 +4420,15 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '204': { description: 已删除 }
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: integer, format: int64 }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4373,13 +4463,24 @@ paths:
       tags: [invoice]
       summary: 我的发票申请列表（M4）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/InvoiceApplication' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /invoice-applications/{application_no}:
     get:
       tags: [invoice]
-      summary: 发票申请详情（M4）
+      summary: 发票申请详情（M4，客户本人或后台 invoice.manage）
       parameters:
         - name: application_no
           in: path
@@ -4399,7 +4500,18 @@ paths:
       tags: [invoice, admin]
       summary: 后台发票申请列表（M4，invoice.manage）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/InvoiceApplication' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/invoice-applications/{application_no}/review:
@@ -4467,7 +4579,7 @@ paths:
   /invoices/{invoice_no}:
     get:
       tags: [invoice]
-      summary: 发票详情（M4）
+      summary: 发票详情（M4，客户本人或后台 invoice.manage）
       parameters:
         - name: invoice_no
           in: path
@@ -4518,7 +4630,18 @@ paths:
       tags: [invoice, admin]
       summary: 后台发票列表（M4，invoice.manage）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invoice' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/commission/items:
@@ -4526,7 +4649,26 @@ paths:
       tags: [finance, admin]
       summary: 可结算提成明细（M4，commission.settle）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        order_item_id: { type: integer, format: int64 }
+                        order_no: { type: string }
+                        salesperson_id: { type: integer, format: int64 }
+                        commission_kind: { type: string, enum: [none, fixed, ratio] }
+                        commission_cent: { type: integer, format: int64 }
+                        settled: { type: boolean }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/commission/settlements:
@@ -4534,7 +4676,18 @@ paths:
       tags: [finance, admin]
       summary: 提成结算列表（M4，commission.settle）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CommissionSettlement' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [finance, admin]
@@ -4560,7 +4713,12 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommissionSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4575,7 +4733,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommissionSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4590,7 +4753,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommissionSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4599,7 +4767,25 @@ paths:
       tags: [finance, admin]
       summary: 可结算配送费明细（M4，delivery_fee.settle）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        task_no: { type: string }
+                        order_no: { type: string }
+                        courier_id: { type: integer, format: int64 }
+                        delivery_fee_cent: { type: integer, format: int64 }
+                        signed_at: { type: [string, 'null'], format: date-time }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/delivery-fee/settlements:
@@ -4607,7 +4793,18 @@ paths:
       tags: [finance, admin]
       summary: 配送费结算列表（M4，delivery_fee.settle）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DeliveryFeeSettlement' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [finance, admin]
@@ -4633,7 +4830,12 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryFeeSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4648,7 +4850,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryFeeSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4663,7 +4870,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryFeeSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4677,8 +4889,13 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/ReconciliationCustomer' }
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReconciliationCustomer' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/couriers:
@@ -4691,8 +4908,13 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/ReconciliationCourier' }
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReconciliationCourier' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/suppliers:
@@ -4705,8 +4927,13 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/ReconciliationSupplier' }
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReconciliationSupplier' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/supplier-settlements:
@@ -4714,7 +4941,18 @@ paths:
       tags: [finance, purchase, admin]
       summary: 供应商期间对账列表（M4，finance.reconcile）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SupplierSettlement' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [finance, purchase, admin]
@@ -4742,7 +4980,12 @@ paths:
           schema: { type: integer, format: int64 }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4751,7 +4994,18 @@ paths:
       tags: [purchase, admin]
       summary: 供应商列表（M4，purchase.view）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Supplier' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [purchase, admin]
@@ -4775,7 +5029,12 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4789,7 +5048,12 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4803,7 +5067,30 @@ paths:
           required: true
           schema: { type: integer, format: int64 }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, format: int64 }
+                        entry_date: { type: string, format: date }
+                        kind:
+                          type: string
+                          enum: [opening, receipt, return, payment, supplier_refund, adjustment]
+                        amount_cent: { type: integer, format: int64 }
+                        source_type: { type: string }
+                        source_id: { type: [integer, 'null'], format: int64 }
+                        source_no: { type: [string, 'null'] }
+                        note: { type: string }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/purchase-orders:
@@ -4811,7 +5098,18 @@ paths:
       tags: [purchase, admin]
       summary: 采购单列表（M4，purchase.view）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PurchaseOrder' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [purchase, admin]
@@ -4856,7 +5154,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4871,7 +5174,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4886,7 +5194,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -4895,7 +5208,18 @@ paths:
       tags: [purchase, admin]
       summary: 采购入库单列表（M4，purchase.view）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PurchaseReceipt' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [purchase, admin]
@@ -4940,7 +5264,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseReceipt'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -4950,7 +5279,18 @@ paths:
       tags: [purchase, admin]
       summary: 采购退货单列表（M4，purchase.view）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PurchaseReturn' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [purchase, admin]
@@ -4995,7 +5335,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseReturn'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5005,7 +5350,18 @@ paths:
       tags: [purchase, admin]
       summary: 供应商付款/收回退款列表（M4，purchase.view）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SupplierPayment' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [purchase, admin]
@@ -5032,7 +5388,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierPayment'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -5041,7 +5402,18 @@ paths:
       tags: [stock, admin]
       summary: 盘点单列表（M4，stock.operate + 仓库范围）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockCount' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
@@ -5078,7 +5450,7 @@ paths:
   /admin/stock-counts/{count_no}/start:
     post:
       tags: [stock, admin]
-      summary: 开始盘点（取账面快照，M4）
+      summary: 开始盘点（M4，stock.operate + 仓库范围；取账面快照）
       parameters:
         - name: count_no
           in: path
@@ -5086,14 +5458,19 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockCount'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/stock-counts/{count_no}/count:
     post:
       tags: [stock, admin]
-      summary: 录入实盘与处置方式（M4，C07）
+      summary: 录入实盘与处置方式（M4，stock.operate + 仓库范围；C07）
       parameters:
         - name: count_no
           in: path
@@ -5101,14 +5478,19 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockCount'
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/stock-counts/{count_no}/confirm:
     post:
       tags: [stock, admin]
-      summary: 确认盘点（复核账面、校验处置、过账差异，M4）
+      summary: 确认盘点（M4，stock.operate + 仓库范围；复核账面、校验处置、过账差异）
       parameters:
         - name: count_no
           in: path
@@ -5116,7 +5498,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockCount'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5126,13 +5513,24 @@ paths:
       tags: [stock, admin]
       summary: 缺货工单列表（M4，stock.operate）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockShortageTicket' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/stock-shortage-tickets/{ticket_id}/action:
     post:
       tags: [stock, admin]
-      summary: 缺货工单联系/处理/归档（M4，人工确认后才释放锁，C07）
+      summary: 缺货工单联系/处理/归档（M4，stock.operate；人工确认后才释放锁，C07）
       parameters:
         - name: ticket_id
           in: path
@@ -5140,7 +5538,12 @@ paths:
           schema: { type: integer, format: int64 }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockShortageTicket'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
@@ -5149,7 +5552,18 @@ paths:
       tags: [stock, admin]
       summary: 调拨单列表（M4，stock.operate）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Transfer' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
@@ -5186,7 +5600,7 @@ paths:
   /admin/transfers/{transfer_no}/confirm-out:
     post:
       tags: [stock, admin]
-      summary: 调出确认（M4，扣调出仓、记在途、不消耗锁定量）
+      summary: 调出确认（M4，stock.operate + 调出仓范围；扣调出仓、记在途、不消耗锁定量）
       parameters:
         - name: transfer_no
           in: path
@@ -5194,7 +5608,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5202,7 +5621,7 @@ paths:
   /admin/transfers/{transfer_no}/receive:
     post:
       tags: [stock, admin]
-      summary: 调拨接收（M4，支持部分接收，未收留在途）
+      summary: 调拨接收（M4，stock.operate + 调入仓范围；支持部分接收，未收留在途）
       parameters:
         - name: transfer_no
           in: path
@@ -5210,7 +5629,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5218,7 +5642,7 @@ paths:
   /admin/transfers/{transfer_no}/variances:
     post:
       tags: [stock, admin]
-      summary: 调拨差异核销（M4，仅 loss / return 两种，C09）
+      summary: 调拨差异核销（M4，stock.operate + 仓库范围；仅 loss / return 两种，C09）
       parameters:
         - name: transfer_no
           in: path
@@ -5226,7 +5650,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5236,7 +5665,27 @@ paths:
       tags: [stock, admin]
       summary: 在途与超期异常清单（M4，stock.operate）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        transfer_no: { type: string }
+                        from_warehouse_id: { type: integer, format: int64 }
+                        to_warehouse_id: { type: integer, format: int64 }
+                        sku_id: { type: integer, format: int64 }
+                        in_transit_base: { type: integer, format: int64 }
+                        days_in_transit: { type: integer }
+                        overdue: { type: boolean }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/stock-outbounds:
@@ -5244,7 +5693,18 @@ paths:
       tags: [stock, admin]
       summary: 报损/其他出库列表（M4，stock.operate）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockOutbound' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
@@ -5289,7 +5749,12 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockOutbound'
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -5299,7 +5764,25 @@ paths:
       tags: [stock, admin]
       summary: 损耗指标（M4，报损单列不进毛利；cost.view + can_view_cost）
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        warehouse_id: { type: integer, format: int64 }
+                        month: { type: string, format: date }
+                        doc_count: { type: integer, format: int64 }
+                        loss_qty_base: { type: integer, format: int64 }
+                        loss_value: { type: string }
+                  page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/orders/export:
@@ -5307,7 +5790,12 @@ paths:
       tags: [order, admin]
       summary: 订单导出（M4/T-07，独立授权 export.execute + 四维范围）
       responses:
-        '200': { description: CSV 流 }
+        '200':
+          description: CSV 流
+          content:
+            text/csv:
+              schema:
+                type: string
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/customers/export:
@@ -5315,7 +5803,12 @@ paths:
       tags: [finance, admin]
       summary: 客户对账导出（M4，export.execute + finance.reconcile）
       responses:
-        '200': { description: CSV 流 }
+        '200':
+          description: CSV 流
+          content:
+            text/csv:
+              schema:
+                type: string
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/suppliers/export:
@@ -5323,7 +5816,12 @@ paths:
       tags: [finance, purchase, admin]
       summary: 供应商对账导出（M4，export.execute + finance.reconcile）
       responses:
-        '200': { description: CSV 流 }
+        '200':
+          description: CSV 流
+          content:
+            text/csv:
+              schema:
+                type: string
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/commission/settlements/export:
@@ -5331,7 +5829,12 @@ paths:
       tags: [finance, admin]
       summary: 提成结算导出（M4，export.execute + commission.settle）
       responses:
-        '200': { description: CSV 流 }
+        '200':
+          description: CSV 流
+          content:
+            text/csv:
+              schema:
+                type: string
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/delivery-fee/settlements/export:
@@ -5339,7 +5842,12 @@ paths:
       tags: [finance, admin]
       summary: 配送费结算导出（M4，export.execute + delivery_fee.settle）
       responses:
-        '200': { description: CSV 流 }
+        '200':
+          description: CSV 流
+          content:
+            text/csv:
+              schema:
+                type: string
         '403': { $ref: '#/components/responses/Forbidden' }
 
 components:
@@ -5408,6 +5916,12 @@ components:
             $ref: '#/components/schemas/Error'
     Forbidden:
       description: 越权（不返回对象摘要）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: 请求格式错误或渠道验签失败（400；与 422 前置条件不满足区分）
       content:
         application/json:
           schema:
@@ -5517,7 +6031,9 @@ components:
           description: |
             409 类错误返回（`STATE_CONFLICT`、`QUOTE_EXPIRED`、`QUOTE_CHANGED`、
             `CANCELLATION_NOT_ALLOWED`、`PRINT_JOB_INFLIGHT`、`TRANSFER_NOT_ALLOWED`、
-            `NOTE_VERSION_VOID`），平铺顶层，不放 `details`
+            `NOTE_VERSION_VOID`、`PURCHASE_CANCEL_NOT_ALLOWED`、`RECEIPT_ALREADY_CONFIRMED`、
+            `STOCK_COUNT_BOOK_CHANGED`、`TRANSFER_VARIANCE_ALREADY_CLOSED`、
+            `INVOICE_ALREADY_ISSUED`、`SETTLEMENT_PERIOD_OVERLAP`），平铺顶层，不放 `details`
         allowed_actions:
           type: array
           items: { type: string }
@@ -6999,7 +7515,7 @@ components:
 
     Refund:
       type: object
-      required: [refund_no, order_id, amount_cent, channel, status, out_refund_no, attempt_no]
+      required: [refund_no, order_no, amount_cent, channel, status, out_refund_no, attempt_no]
       properties:
         refund_no: { type: string }
         order_no: { type: string }
@@ -7020,6 +7536,9 @@ components:
         confirmed_by: { type: [integer, 'null'], format: int64 }
         confirmed_at: { type: [string, 'null'], format: date-time }
         finished_at: { type: [string, 'null'], format: date-time }
+        notifications:
+          type: array
+          items: { $ref: '#/components/schemas/RefundNotification' }
 
     RefundNotification:
       type: object
@@ -7030,6 +7549,18 @@ components:
         verified: { type: boolean }
         result: { type: string, enum: [received, applied, duplicate, anomaly, rejected] }
         payload_sha256: { type: string }
+
+    PaymentNotification:
+      type: object
+      properties:
+        notification_key: { type: string }
+        payment_id: { type: [integer, 'null'], format: int64 }
+        out_trade_no: { type: string }
+        verified: { type: boolean }
+        result: { type: string, enum: [received, applied, duplicate, anomaly, rejected] }
+        payload_sha256: { type: string }
+        received_at: { type: string, format: date-time }
+        processed_at: { type: [string, 'null'], format: date-time }
 
     InvoiceTitle:
       type: object

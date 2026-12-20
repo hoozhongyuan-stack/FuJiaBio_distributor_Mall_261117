@@ -207,6 +207,35 @@ fn m4_schemas_follow_base_shape() {
 }
 
 #[test]
+fn refund_required_matches_properties() {
+    let start = CONTRACT
+        .find("\n    Refund:\n")
+        .expect("契约缺少 components.schemas.Refund");
+    let rest = &CONTRACT[start + "\n    Refund:\n".len()..];
+    let end = rest
+        .find("\n    RefundNotification:\n")
+        .unwrap_or(rest.len());
+    let block = &rest[..end];
+
+    let required_line = block
+        .lines()
+        .find(|line| line.trim_start().starts_with("required:"))
+        .expect("Refund 必须有 required");
+    assert!(
+        required_line.contains("order_no"),
+        "Refund.required 应声明 order_no：{required_line}"
+    );
+    assert!(
+        !required_line.contains("order_id"),
+        "Refund.required 不得引用不存在的 order_id：{required_line}"
+    );
+    assert!(
+        block.contains("notifications:"),
+        "Refund 详情应引用 RefundNotification（避免零引用 schema）"
+    );
+}
+
+#[test]
 fn m4_error_codes_are_registered_and_render_shapes() {
     let codes = [
         AppError::AfterSaleQtyExceeds {

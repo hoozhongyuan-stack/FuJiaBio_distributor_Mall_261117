@@ -58,23 +58,49 @@ BEGIN
        ('after_sales', 'is_complaint'),
        ('after_sales', 'warehouse_id'),
        ('after_sales', 'received_by'),
+       ('after_sales', 'received_remark'),
        ('after_sales', 'received_mismatch'),
        ('after_sales', 'invoice_check_required'),
+       ('after_sales', 'cancelled_at'),
        ('after_sales', 'closed_at'),
        ('after_sale_items', 'commission_reversal_cent'),
        ('after_sale_items', 'restock_unit_cost'),
        ('after_sale_items', 'restock_value'),
        ('refunds', 'attempt_no'),
        ('refunds', 'previous_refund_id'),
+       ('refunds', 'initiated_by'),
        ('refunds', 'refund_person'),
        ('refunds', 'payee'),
        ('refunds', 'voucher_file_id'),
+       ('refunds', 'offline_paid_date'),
+       ('refunds', 'remark'),
+       ('refunds', 'confirmed_by'),
+       ('refunds', 'confirmed_at'),
+       ('refunds', 'updated_at'),
        ('order_coupons', 'restored_cent'),
        ('order_coupons', 'restored_status'),
        ('order_coupons', 'restored_at')
      );
-  IF v_col <> 19 THEN
-    RAISE EXCEPTION '0009 升级断言失败：应有 19 个关键新增列，实际 %', v_col;
+  IF v_col <> 27 THEN
+    RAISE EXCEPTION '0009 升级断言失败：应有 27 个关键新增列，实际 %', v_col;
+  END IF;
+
+  -- 3b) 0009 唯一的数据改写：旧 staff 行渠道回填为 admin；其他字段不变
+  IF EXISTS (
+    SELECT 1 FROM after_sales
+     WHERE initiated_by = 'staff' AND initiated_channel <> 'admin'
+  ) THEN
+    RAISE EXCEPTION '0009 升级断言失败：存在 staff 发起但渠道未回填 admin 的售后行';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM after_sales
+     WHERE after_sale_no = 'AS0009UP'
+       AND (initiated_channel <> 'admin'
+            OR status <> 'pending_review'
+            OR reason <> '升级回填测试')
+  ) THEN
+    RAISE EXCEPTION '0009 升级断言失败：升级种子行 AS0009UP 的渠道回填错误或其它字段被改写';
   END IF;
 
   -- 4) 新表存在
