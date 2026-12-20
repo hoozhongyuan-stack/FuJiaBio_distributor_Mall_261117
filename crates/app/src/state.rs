@@ -853,6 +853,7 @@ impl AppState {
             Arc::clone(&self.inventory),
             Arc::clone(&self.outbounds),
             Arc::clone(&self.catalog),
+            Arc::clone(&self.trade),
         )
     }
 

@@ -974,16 +974,16 @@ pub fn transfer_allowed_actions(status: &str) -> Vec<String> {
     }
 }
 
-/// 盘点明细响应。
+/// 盘点明细响应（成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn stock_count_item_json(item: &StockCountItemRecord) -> Value {
+pub fn stock_count_item_json(item: &StockCountItemRecord, cost_visible: bool) -> Value {
     json!({
         "sku_id": item.sku_id,
         "book_qty": item.book_qty,
         "reserved_qty_snapshot": item.reserved_qty_snapshot,
         "counted_qty": item.counted_qty,
         "diff_qty": item.diff_qty(),
-        "unit_cost": item.unit_cost.map(|cost| cost.to_string()),
+        "unit_cost": if cost_visible { item.unit_cost.map(|cost| cost.to_string()) } else { None },
         "reason": item.reason,
         "disposition": item.disposition,
         "disposition_warehouse_id": item.disposition_warehouse_id,
@@ -992,9 +992,9 @@ pub fn stock_count_item_json(item: &StockCountItemRecord) -> Value {
     })
 }
 
-/// 盘点单响应（契约 `StockCount`）。
+/// 盘点单响应（契约 `StockCount`；成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn stock_count_json(record: &StockCountRecord) -> Value {
+pub fn stock_count_json(record: &StockCountRecord, cost_visible: bool) -> Value {
     json!({
         "count_no": record.count_no,
         "warehouse_id": record.warehouse_id,
@@ -1006,7 +1006,11 @@ pub fn stock_count_json(record: &StockCountRecord) -> Value {
         "remark": record.remark,
         "operator_id": record.operator_id,
         "allowed_actions": stock_count_allowed_actions(&record.status),
-        "items": record.items.iter().map(stock_count_item_json).collect::<Vec<_>>(),
+        "items": record
+            .items
+            .iter()
+            .map(|item| stock_count_item_json(item, cost_visible))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -1031,30 +1035,30 @@ pub fn stock_shortage_ticket_json(record: &StockShortageTicketRecord) -> Value {
     })
 }
 
-/// 调拨明细响应。
+/// 调拨明细响应（成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn transfer_item_json(item: &TransferItemRecord) -> Value {
+pub fn transfer_item_json(item: &TransferItemRecord, cost_visible: bool) -> Value {
     json!({
         "sku_id": item.sku_id,
         "qty": item.qty,
-        "unit_cost": item.unit_cost.to_string(),
-        "amount": item.amount.to_string(),
+        "unit_cost": if cost_visible { Some(item.unit_cost.to_string()) } else { None },
+        "amount": if cost_visible { Some(item.amount.to_string()) } else { None },
         "qty_received": item.qty_received,
         "qty_variance": item.qty_variance,
         "in_transit_base": item.in_transit(),
-        "received_amount": item.received_amount.to_string(),
+        "received_amount": if cost_visible { Some(item.received_amount.to_string()) } else { None },
     })
 }
 
-/// 差异核销行响应。
+/// 差异核销行响应（成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn transfer_variance_json(record: &TransferVarianceRecord) -> Value {
+pub fn transfer_variance_json(record: &TransferVarianceRecord, cost_visible: bool) -> Value {
     json!({
         "id": record.id,
         "kind": record.kind,
         "sku_id": record.sku_id,
         "qty": record.qty,
-        "amount": record.amount.to_string(),
+        "amount": if cost_visible { Some(record.amount.to_string()) } else { None },
         "reason": record.reason,
         "outbound_no": record.outbound_no,
         "reverse_transfer_no": record.reverse_transfer_no,
@@ -1062,9 +1066,9 @@ pub fn transfer_variance_json(record: &TransferVarianceRecord) -> Value {
     })
 }
 
-/// 调拨单响应（契约 `Transfer`）。
+/// 调拨单响应（契约 `Transfer`；成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn transfer_json(record: &TransferRecord) -> Value {
+pub fn transfer_json(record: &TransferRecord, cost_visible: bool) -> Value {
     json!({
         "transfer_no": record.transfer_no,
         "from_warehouse_id": record.from_warehouse_id,
@@ -1079,8 +1083,16 @@ pub fn transfer_json(record: &TransferRecord) -> Value {
         "variance_closed_at": record.variance_closed_at,
         "in_transit_base": record.in_transit_base(),
         "allowed_actions": transfer_allowed_actions(&record.status),
-        "items": record.items.iter().map(transfer_item_json).collect::<Vec<_>>(),
-        "variances": record.variances.iter().map(transfer_variance_json).collect::<Vec<_>>(),
+        "items": record
+            .items
+            .iter()
+            .map(|item| transfer_item_json(item, cost_visible))
+            .collect::<Vec<_>>(),
+        "variances": record
+            .variances
+            .iter()
+            .map(|row| transfer_variance_json(row, cost_visible))
+            .collect::<Vec<_>>(),
     })
 }
 

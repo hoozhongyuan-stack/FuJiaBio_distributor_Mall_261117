@@ -401,6 +401,16 @@ impl OrderRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
     }
+
+    fn set_order_warehouse<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_warehouse_id: WarehouseId,
+        _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::set_order_warehouse")) })
+    }
 }
 
 impl AfterSaleRepository for StubRepositories {
@@ -883,15 +893,65 @@ impl ReservationRepository for StubRepositories {
         })
     }
 
-    fn move_reservations<'a>(
+    fn list_active_order_ids<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::list_active_order_ids")) })
+    }
+
+    fn lock_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _order_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::ActiveReservation>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::lock_order_reservations",
+            ))
+        })
+    }
+
+    fn lock_balance_rows<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_id: SkuId,
+        _warehouse_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::lock_balance_rows")) })
+    }
+
+    fn move_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
         _from_warehouse_id: WarehouseId,
         _to_warehouse_id: WarehouseId,
-        _sku_id: SkuId,
-        _moves: &'a [b2b_modules::ReservationMove],
     ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("inventory::move_reservations")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::move_order_reservations",
+            ))
+        })
+    }
+
+    fn post_variance_loss_marker<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _outbound_item_id: i64,
+        _sku_id: SkuId,
+        _reason: &'a str,
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::post_variance_loss_marker",
+            ))
+        })
     }
 
     fn release_reservation_qty<'a>(

@@ -6314,9 +6314,11 @@ paths:
       description: |
         逐行复核账面快照（`on_hand` / `reserved`），任一变化返回 409 `STOCK_COUNT_BOOK_CHANGED`
         （`allowed_actions=['restart_count']`），不写任何差异流水；实存 < 锁定量未选处置返回 422
-        `STOCK_COUNT_DISPOSITION_REQUIRED`；`transfer` 处置在同事务内释放并重建预留（目标仓库存不足
-        422 `STOCK_INSUFFICIENT`），`shortage_ticket` 处置释放缺口预留并生成缺货工单，
-        **不自动取消订单**；重复确认 409 `STATE_CONFLICT`。
+        `STOCK_COUNT_DISPOSITION_REQUIRED`；`transfer` 处置以**订单**为单位整单换仓（迁移该订单在
+        本仓的**全部** active 预留并回写 `orders.warehouse_id`，保持「一单一仓」；目标仓任一 SKU
+        可用量不足则整单 422 `STOCK_INSUFFICIENT`，不得部分迁移；同一订单的换仓目标仓必须一致），
+        `shortage_ticket` 处置释放缺口预留并生成缺货工单，**不自动取消订单**；
+        重复确认 409 `STATE_CONFLICT`；确认时复查停用规格（422）。
       parameters:
         - name: count_no
           in: path
@@ -6594,9 +6596,10 @@ paths:
       tags: [stock, admin]
       summary: 调拨差异核销（M4-08，stock.operate + 仓库范围；仅 loss / return 两种，C09）
       description: |
-        不提供直接改在途的入口。`loss` 生成报损出库单冲减在途（不动任何仓余额）；
-        `return` 生成反向调拨把在途退回原调出仓。超过在途返回 422 `TRANSFER_QTY_EXCEEDED`；
-        在途已归零再核销返回 409 `TRANSFER_VARIANCE_ALREADY_CLOSED`。
+        不提供直接改在途的入口。`loss` 生成报损出库单冲减在途（**不动任何仓余额**，但补一条
+        零数量 `loss_out` 流水，保证「报损单 ↔ 流水」可 1:1 勾稽）；`return` 生成反向调拨把在途
+        退回原调出仓。超过在途返回 422 `TRANSFER_QTY_EXCEEDED`；在途已归零再核销返回 409
+        `TRANSFER_VARIANCE_ALREADY_CLOSED`；确认时复查停用规格（422）。
       parameters:
         - name: transfer_no
           in: path
@@ -7823,8 +7826,12 @@ components:
             properties:
               sku_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              unit_cost: { type: string }
-              amount: { type: string }
+              unit_cost:
+                type: [string, 'null']
+                description: 结转单位成本；成本不可见时为 `null`
+              amount:
+                type: [string, 'null']
+                description: 结转金额；成本不可见时为 `null`
 
     PrintView:
       type: object
@@ -9046,7 +9053,9 @@ components:
               reserved_qty_snapshot: { type: integer, format: int64 }
               counted_qty: { type: [integer, 'null'], format: int64 }
               diff_qty: { type: [integer, 'null'], format: int64 }
-              unit_cost: { type: [string, 'null'] }
+              unit_cost:
+                type: [string, 'null']
+                description: 录入/入账单位成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
               reason: { type: string }
               disposition: { type: string, enum: [none, transfer, shortage_ticket] }
               disposition_warehouse_id: { type: [integer, 'null'], format: int64 }
@@ -9114,12 +9123,18 @@ components:
             properties:
               sku_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              unit_cost: { type: string }
-              amount: { type: string }
+              unit_cost:
+                type: [string, 'null']
+                description: 调出成本快照；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
+              amount:
+                type: [string, 'null']
+                description: 调出结转金额；成本不可见时为 `null`
               qty_received: { type: integer, format: int64 }
               qty_variance: { type: integer, format: int64 }
               in_transit_base: { type: integer, format: int64 }
-              received_amount: { type: string }
+              received_amount:
+                type: [string, 'null']
+                description: 已接收金额；成本不可见时为 `null`
         variances:
           type: array
           items:
@@ -9129,7 +9144,9 @@ components:
               kind: { type: string, enum: [loss, return] }
               sku_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              amount: { type: string }
+              amount:
+                type: [string, 'null']
+                description: 核销金额；成本不可见时为 `null`
               reason: { type: string }
               outbound_no: { type: [string, 'null'] }
               reverse_transfer_no: { type: [string, 'null'] }
@@ -9148,7 +9165,9 @@ components:
             库存作业入口只写 `loss` / `other`；`sale` 由销售出库写，
             `purchase_return` / `transfer` 以各自单据明细过账、不落本表。
         status: { type: string, enum: [draft, confirmed] }
-        total_cost: { type: string }
+        total_cost:
+          type: [string, 'null']
+          description: 出库总成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
         confirmed_at: { type: [string, 'null'], format: date-time }
         confirmed_by: { type: [integer, 'null'], format: int64 }
         reason: { type: string }

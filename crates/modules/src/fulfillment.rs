@@ -578,15 +578,15 @@ pub fn stock_outbound_allowed_actions(status: &str) -> Vec<String> {
     }
 }
 
-/// 报损 / 其他出库单响应（契约 `StockOutbound`）。
+/// 报损 / 其他出库单响应（契约 `StockOutbound`；成本字段按 `cost_visible` 过滤，R12）。
 #[must_use]
-pub fn stock_outbound_json(record: &StockOutboundRecord) -> Value {
+pub fn stock_outbound_json(record: &StockOutboundRecord, cost_visible: bool) -> Value {
     json!({
         "outbound_no": record.outbound_no,
         "warehouse_id": record.warehouse_id,
         "kind": record.kind,
         "status": record.status,
-        "total_cost": record.total_cost.to_string(),
+        "total_cost": if cost_visible { Some(record.total_cost.to_string()) } else { None },
         "confirmed_at": record.confirmed_at,
         "confirmed_by": record.confirmed_by,
         "reason": record.reason,
@@ -599,8 +599,8 @@ pub fn stock_outbound_json(record: &StockOutboundRecord) -> Value {
             .map(|item| json!({
                 "sku_id": item.sku_id,
                 "qty": item.qty,
-                "unit_cost": item.unit_cost.to_string(),
-                "amount": item.amount.to_string(),
+                "unit_cost": if cost_visible { Some(item.unit_cost.to_string()) } else { None },
+                "amount": if cost_visible { Some(item.amount.to_string()) } else { None },
             }))
             .collect::<Vec<_>>(),
     })

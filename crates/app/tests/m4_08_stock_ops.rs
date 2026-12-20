@@ -40,6 +40,8 @@ struct Fixture {
     cost: String,
     no_cost: String,
     outsider: String,
+    /// 确认出库账号（`outbound.confirm`，全仓）。
+    outbound: String,
 }
 
 fn run_suffix() -> String {
@@ -273,6 +275,16 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         false,
     )
     .await;
+    let outbound_login = add_staff(
+        &pool,
+        "ob",
+        &suffix,
+        vec!["outbound.confirm".to_owned(), "stock.operate".to_owned()],
+        true,
+        Vec::new(),
+        false,
+    )
+    .await;
 
     let state = b2b_app::AppState::new(
         Some(Arc::clone(&adapter)),
@@ -286,6 +298,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let cost = staff_login(&router, &cost_login).await;
     let no_cost = staff_login(&router, &no_cost_login).await;
     let outsider = staff_login(&router, &outsider_login).await;
+    let outbound = staff_login(&router, &outbound_login).await;
 
     Some(Fixture {
         pool,
@@ -299,6 +312,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         cost,
         no_cost,
         outsider,
+        outbound,
     })
 }
 
@@ -434,6 +448,112 @@ async fn seed_order_with_reservation(
     .await
     .expect("种预留");
     order_id
+}
+
+/// 种一张多 SKU 订单 + 每个 SKU 一条 active 预留；返回 `(order_id, order_no)`。
+async fn seed_order_with_reservations(
+    pool: &PgPool,
+    tag: &str,
+    warehouse_id: i64,
+    lines: &[(i64, i64, i64)],
+) -> (i64, String) {
+    let suffix = run_suffix();
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_08_cust_{tag}_{suffix}"))
+        .fetch_one(pool)
+        .await
+        .expect("种客户用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("KH08M{suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("种客户身份");
+    let customer_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (identity_id, company_name, contact_name, phone, status)
+         VALUES ($1, 'M4 多 SKU 客户', '李经理', '13900009999', 'approved') RETURNING id",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await
+    .expect("种客户");
+    let quote_id: i64 = sqlx::query_scalar(
+        "INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+         VALUES ($1, 'self', $2, 2000, 2000, now() + interval '1 day') RETURNING id",
+    )
+    .bind(customer_id)
+    .bind(warehouse_id)
+    .fetch_one(pool)
+    .await
+    .expect("种报价");
+    let order_no = format!("XS08M{suffix}");
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                             payment_method, status, goods_amount_cent, payable_cent,
+                             receiver, receiver_phone, receiver_address)
+         VALUES ($1, $2, $3, $4, 'self', $5, 'cod', 'pending_outbound', 2000, 2000,
+                 '李经理', '13900009999', '测试地址') RETURNING id",
+    )
+    .bind(&order_no)
+    .bind(quote_id)
+    .bind(customer_id)
+    .bind(user_id)
+    .bind(warehouse_id)
+    .fetch_one(pool)
+    .await
+    .expect("种订单");
+    for (sku_id, sku_unit_id, qty) in lines {
+        sqlx::query(
+            "INSERT INTO order_items (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+                                      factor_to_base, qty, base_qty, unit_price_cent, price_source,
+                                      line_amount_cent, net_amount_cent)
+             VALUES ($1, $2, $3, 'M4 库存测试品', '330ml×12', '瓶', 1, $4, $4, 100, 'base', $5, $5)",
+        )
+        .bind(order_id)
+        .bind(sku_id)
+        .bind(sku_unit_id)
+        .bind(qty)
+        .bind(qty * 100)
+        .execute(pool)
+        .await
+        .expect("种订单明细");
+        sqlx::query(
+            "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+             VALUES ($1, $2, $3, $4, 'active')",
+        )
+        .bind(order_id)
+        .bind(warehouse_id)
+        .bind(sku_id)
+        .bind(qty)
+        .execute(pool)
+        .await
+        .expect("种预留");
+    }
+    (order_id, order_no)
+}
+
+/// 再种一个规格（与夹具主规格同商品），返回 `(sku_id, sku_unit_id)`。
+async fn seed_second_sku(pool: &PgPool, fx_sku_id: i64) -> (i64, i64) {
+    let sku_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, spec_text, base_unit, status)
+         SELECT product_id, $1, '500ml×6', '瓶', 'on' FROM skus WHERE id = $2 RETURNING id",
+    )
+    .bind(format!("M4S8X{}", run_suffix()))
+    .bind(fx_sku_id)
+    .fetch_one(pool)
+    .await
+    .expect("种第二个规格");
+    let unit_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent, sellable)
+         VALUES ($1, '瓶', 1, 480, true) RETURNING id",
+    )
+    .bind(sku_id)
+    .fetch_one(pool)
+    .await
+    .expect("种第二个单位");
+    (sku_id, unit_id)
 }
 
 async fn create_count(
@@ -1791,4 +1911,702 @@ async fn disabled_sku_is_rejected() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// B1：两 SKU 订单只对其中一个 SKU 做换仓 → 整单换仓 + 回写订单仓，出库确认必须 200（不再 500）。
+#[tokio::test]
+async fn b1_multi_sku_order_transfer_keeps_single_warehouse_and_outbound_works() {
+    let Some(fx) = fixture("b1m").await else {
+        return;
+    };
+    let (sku2, unit2) = seed_second_sku(&fx.pool, fx.sku_id).await;
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 100, 30, "325.00").await;
+    seed_balance(&fx.pool, fx.warehouse_id, sku2, 50, 20, "200.00").await;
+    seed_balance(&fx.pool, fx.other_warehouse_id, fx.sku_id, 50, 0, "162.50").await;
+    seed_balance(&fx.pool, fx.other_warehouse_id, sku2, 50, 0, "200.00").await;
+    let (order_id, order_no) = seed_order_with_reservations(
+        &fx.pool,
+        "b1m",
+        fx.warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30), (sku2, unit2, 20)],
+    )
+    .await;
+
+    let (_, body) = create_count(
+        &fx,
+        &fx.operator,
+        "b1m-create",
+        fx.warehouse_id,
+        "sku",
+        vec![fx.sku_id],
+    )
+    .await;
+    let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+    let _ = start_count(&fx, &fx.operator, "b1m-start", &count_no).await;
+    let (status, body) = record_count(
+        &fx,
+        &fx.operator,
+        "b1m-count",
+        &count_no,
+        json!([{
+            "sku_id": fx.sku_id,
+            "counted_qty": 20,
+            "disposition": "transfer",
+            "disposition_warehouse_id": fx.other_warehouse_id
+        }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = confirm_count(&fx, &fx.operator, "b1m-confirm", &count_no).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // 整单换仓：两个 SKU 的预留都在目标仓；订单出库仓已回写。
+    let moved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM reservations
+         WHERE order_id = $1 AND status = 'active' AND warehouse_id = $2",
+    )
+    .bind(order_id)
+    .bind(fx.other_warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读预留");
+    assert_eq!(moved, 2, "整单迁移（未盘点的 SKU 一并迁走）");
+    let order_warehouse: i64 = sqlx::query_scalar("SELECT warehouse_id FROM orders WHERE id = $1")
+        .bind(order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读订单仓");
+    assert_eq!(
+        order_warehouse, fx.other_warehouse_id,
+        "orders.warehouse_id 已回写"
+    );
+
+    let (a1, r1, _) = balance(&fx.pool, fx.warehouse_id, fx.sku_id).await;
+    assert_eq!((a1, r1), (20, 0));
+    let (a2, r2, _) = balance(&fx.pool, fx.warehouse_id, sku2).await;
+    assert_eq!((a2, r2), (50, 0), "未盘点的 SKU 只迁锁定、不动在手量");
+    let (_, r1b, _) = balance(&fx.pool, fx.other_warehouse_id, fx.sku_id).await;
+    let (_, r2b, _) = balance(&fx.pool, fx.other_warehouse_id, sku2).await;
+    assert_eq!((r1b, r2b), (30, 20));
+
+    // 出库确认必须成功（跨仓预留会让 plan_outbound 直接 500）。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/orders/{order_no}/outbound"),
+        &fx.outbound,
+        Some("b1m-outbound"),
+        None,
+    )
+    .await;
+    assert!(
+        status == StatusCode::OK || status == StatusCode::CREATED,
+        "换仓后出库确认必须成功：{status} {body}"
+    );
+}
+
+/// B1：目标仓任一 SKU 可用量不足 → 整单 422，不得部分迁移、不得留跨仓状态。
+#[tokio::test]
+async fn b1_transfer_target_insufficient_fails_whole_order() {
+    let Some(fx) = fixture("b1f").await else {
+        return;
+    };
+    let (sku2, unit2) = seed_second_sku(&fx.pool, fx.sku_id).await;
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 100, 30, "325.00").await;
+    seed_balance(&fx.pool, fx.warehouse_id, sku2, 50, 20, "200.00").await;
+    seed_balance(&fx.pool, fx.other_warehouse_id, fx.sku_id, 50, 0, "162.50").await;
+    // 目标仓 sku2 可用只有 10 < 20
+    seed_balance(&fx.pool, fx.other_warehouse_id, sku2, 10, 0, "40.00").await;
+    let (order_id, _) = seed_order_with_reservations(
+        &fx.pool,
+        "b1f",
+        fx.warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30), (sku2, unit2, 20)],
+    )
+    .await;
+
+    let (_, body) = create_count(
+        &fx,
+        &fx.operator,
+        "b1f-create",
+        fx.warehouse_id,
+        "sku",
+        vec![fx.sku_id],
+    )
+    .await;
+    let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+    let _ = start_count(&fx, &fx.operator, "b1f-start", &count_no).await;
+    let _ = record_count(
+        &fx,
+        &fx.operator,
+        "b1f-count",
+        &count_no,
+        json!([{
+            "sku_id": fx.sku_id,
+            "counted_qty": 20,
+            "disposition": "transfer",
+            "disposition_warehouse_id": fx.other_warehouse_id
+        }]),
+    )
+    .await;
+    let (status, body) = confirm_count(&fx, &fx.operator, "b1f-confirm", &count_no).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "STOCK_INSUFFICIENT", "{body}");
+
+    // 整单回滚：源仓预留与订单仓都不变，盘点单仍是待确认。
+    let source_holds: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM reservations WHERE order_id = $1 AND status = 'active' AND warehouse_id = $2",
+    )
+    .bind(order_id)
+    .bind(fx.warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读预留");
+    assert_eq!(source_holds, 2, "不得部分迁移");
+    let order_warehouse: i64 = sqlx::query_scalar("SELECT warehouse_id FROM orders WHERE id = $1")
+        .bind(order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读订单仓");
+    assert_eq!(order_warehouse, fx.warehouse_id);
+    let count_status: String =
+        sqlx::query_scalar("SELECT status FROM stock_counts WHERE count_no = $1")
+            .bind(&count_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读盘点单");
+    assert_eq!(count_status, "counting", "确认失败不得落终态");
+    let (on_hand, reserved, _) = balance(&fx.pool, fx.warehouse_id, fx.sku_id).await;
+    assert_eq!((on_hand, reserved), (100, 30), "账面与预留都不变");
+}
+
+/// B2：成本字段按 `cost_visible()` 过滤（`can_view_cost` 且 `cost.view` 双条件）。
+#[tokio::test]
+async fn b2_cost_fields_follow_cost_visibility() {
+    let Some(fx) = fixture("b2").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 100, 0, "325.00").await;
+    seed_balance(&fx.pool, fx.other_warehouse_id, fx.sku_id, 0, 0, "0").await;
+
+    // 调拨单（调出 → 核销 loss，产出差异行）
+    let (_, body) = create_transfer(
+        &fx,
+        &fx.operator,
+        "b2-transfer",
+        fx.warehouse_id,
+        fx.other_warehouse_id,
+        json!([{ "sku_id": fx.sku_id, "qty": 20 }]),
+    )
+    .await;
+    let transfer_no = body["transfer_no"]
+        .as_str()
+        .expect("transfer_no")
+        .to_owned();
+    let _ = confirm_transfer_out(&fx, &fx.operator, "b2-confirm", &transfer_no).await;
+    let (status, body) = close_variance(
+        &fx,
+        &fx.operator,
+        "b2-variance",
+        &transfer_no,
+        "loss",
+        "在途丢失",
+        json!([{ "sku_id": fx.sku_id, "qty": 20 }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for (token, visible) in [(&fx.no_cost, false), (&fx.cost, true)] {
+        let (status, body) = call(
+            &fx.router,
+            Method::GET,
+            &format!("/api/v1/admin/transfers/{transfer_no}"),
+            token,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let item = &body["items"][0];
+        let variance = &body["variances"][0];
+        assert_eq!(
+            item["unit_cost"].is_null(),
+            !visible,
+            "调拨明细成本：{body}"
+        );
+        assert_eq!(item["amount"].is_null(), !visible, "调拨明细金额：{body}");
+        assert_eq!(
+            item["received_amount"].is_null(),
+            !visible,
+            "已接收金额：{body}"
+        );
+        assert_eq!(variance["amount"].is_null(), !visible, "差异行金额：{body}");
+        // 数量与状态不受影响
+        assert_eq!(item["qty"], 20);
+        assert_eq!(variance["qty"], 20);
+    }
+
+    // 报损出库单详情
+    let outbound_no: String = sqlx::query_scalar(
+        "SELECT outbound_no FROM outbounds WHERE source_type = 'transfer_variance' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读报损单");
+    for (token, visible) in [(&fx.no_cost, false), (&fx.cost, true)] {
+        let (status, body) = call(
+            &fx.router,
+            Method::GET,
+            &format!("/api/v1/admin/stock-outbounds/{outbound_no}"),
+            token,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["total_cost"].is_null(),
+            !visible,
+            "出库单总成本：{body}"
+        );
+        assert_eq!(
+            body["items"][0]["unit_cost"].is_null(),
+            !visible,
+            "出库明细成本：{body}"
+        );
+        assert_eq!(body["items"][0]["qty"], 20);
+    }
+
+    // 盘点明细（盘盈录入成本）
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 0, 0, "0").await;
+    let (_, body) = create_count(
+        &fx,
+        &fx.operator,
+        "b2-count",
+        fx.warehouse_id,
+        "sku",
+        vec![fx.sku_id],
+    )
+    .await;
+    let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+    let _ = start_count(&fx, &fx.operator, "b2-start", &count_no).await;
+    let (status, _) = record_count(
+        &fx,
+        &fx.operator,
+        "b2-record",
+        &count_no,
+        json!([{ "sku_id": fx.sku_id, "counted_qty": 12, "unit_cost": "3.25" }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for (token, visible) in [(&fx.no_cost, false), (&fx.cost, true)] {
+        let (status, body) = call(
+            &fx.router,
+            Method::GET,
+            &format!("/api/v1/admin/stock-counts/{count_no}"),
+            token,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["items"][0]["unit_cost"].is_null(),
+            !visible,
+            "盘点明细成本：{body}"
+        );
+        assert_eq!(body["items"][0]["counted_qty"], 12);
+    }
+}
+
+/// P1：两个仓互相换仓的盘点并发确认，不得出现 40P01 / 500。
+#[tokio::test]
+async fn p1_cross_warehouse_concurrent_counts_never_deadlock() {
+    let Some(fx) = fixture("p1a").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 100, 30, "325.00").await;
+    seed_balance(
+        &fx.pool,
+        fx.other_warehouse_id,
+        fx.sku_id,
+        100,
+        30,
+        "325.00",
+    )
+    .await;
+    let _ = seed_order_with_reservations(
+        &fx.pool,
+        "p1a1",
+        fx.warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30)],
+    )
+    .await;
+    let _ = seed_order_with_reservations(
+        &fx.pool,
+        "p1a2",
+        fx.other_warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30)],
+    )
+    .await;
+
+    let mut count_nos = Vec::new();
+    for (index, (from, to)) in [
+        (fx.warehouse_id, fx.other_warehouse_id),
+        (fx.other_warehouse_id, fx.warehouse_id),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, body) = create_count(
+            &fx,
+            &fx.operator,
+            &format!("p1a-create-{index}"),
+            from,
+            "sku",
+            vec![fx.sku_id],
+        )
+        .await;
+        let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+        let _ = start_count(&fx, &fx.operator, &format!("p1a-start-{index}"), &count_no).await;
+        let (status, body) = record_count(
+            &fx,
+            &fx.operator,
+            &format!("p1a-count-{index}"),
+            &count_no,
+            json!([{
+                "sku_id": fx.sku_id,
+                "counted_qty": 20,
+                "disposition": "transfer",
+                "disposition_warehouse_id": to
+            }]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        count_nos.push(count_no);
+    }
+
+    let router_a = fx.router.clone();
+    let router_b = fx.router.clone();
+    let token_a = fx.operator.clone();
+    let token_b = fx.operator.clone();
+    let no_a = count_nos[0].clone();
+    let no_b = count_nos[1].clone();
+    let (left, right) = tokio::join!(
+        async move {
+            call(
+                &router_a,
+                Method::POST,
+                &format!("/api/v1/admin/stock-counts/{no_a}/confirm"),
+                &token_a,
+                Some("p1a-confirm-a"),
+                None,
+            )
+            .await
+        },
+        async move {
+            call(
+                &router_b,
+                Method::POST,
+                &format!("/api/v1/admin/stock-counts/{no_b}/confirm"),
+                &token_b,
+                Some("p1a-confirm-b"),
+                None,
+            )
+            .await
+        }
+    );
+    for (status, body) in [left, right] {
+        assert_ne!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "换仓并发不得死锁 / 500：{body}"
+        );
+    }
+    // 账实一致：两仓余额与预留都非负（库层 CHECK 兜底），且没有跨仓预留。
+    let cross: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (
+            SELECT order_id FROM reservations WHERE status = 'active'
+            GROUP BY order_id HAVING count(DISTINCT warehouse_id) > 1
+         ) t",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读跨仓预留");
+    assert_eq!(cross, 0, "不得留跨仓预留");
+}
+
+/// P1：盘点换仓与缺货工单改仓反向并发，不得死锁。
+#[tokio::test]
+async fn p1_count_and_ticket_transfer_concurrency_never_deadlocks() {
+    let Some(fx) = fixture("p1b").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 100, 30, "325.00").await;
+    seed_balance(
+        &fx.pool,
+        fx.other_warehouse_id,
+        fx.sku_id,
+        100,
+        30,
+        "325.00",
+    )
+    .await;
+    let (order_a, _) = seed_order_with_reservations(
+        &fx.pool,
+        "p1b1",
+        fx.warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30)],
+    )
+    .await;
+    let (order_b, _) = seed_order_with_reservations(
+        &fx.pool,
+        "p1b2",
+        fx.other_warehouse_id,
+        &[(fx.sku_id, fx.sku_unit_id, 30)],
+    )
+    .await;
+    // 直接种一张待处理工单（订单 B 在另一仓），用于反向改仓
+    let ticket_id: i64 = sqlx::query_scalar(
+        "INSERT INTO stock_shortage_tickets (order_id, warehouse_id, sku_id, shortage_qty, status)
+         VALUES ($1, $2, $3, 10, 'contacting') RETURNING id",
+    )
+    .bind(order_b)
+    .bind(fx.other_warehouse_id)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种工单");
+    let _ = order_a;
+
+    let (_, body) = create_count(
+        &fx,
+        &fx.operator,
+        "p1b-create",
+        fx.warehouse_id,
+        "sku",
+        vec![fx.sku_id],
+    )
+    .await;
+    let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+    let _ = start_count(&fx, &fx.operator, "p1b-start", &count_no).await;
+    let _ = record_count(
+        &fx,
+        &fx.operator,
+        "p1b-count",
+        &count_no,
+        json!([{
+            "sku_id": fx.sku_id,
+            "counted_qty": 20,
+            "disposition": "transfer",
+            "disposition_warehouse_id": fx.other_warehouse_id
+        }]),
+    )
+    .await;
+
+    let router_a = fx.router.clone();
+    let router_b = fx.router.clone();
+    let token_a = fx.operator.clone();
+    let token_b = fx.operator.clone();
+    let no_a = count_no.clone();
+    let (left, right) = tokio::join!(
+        async move {
+            call(
+                &router_a,
+                Method::POST,
+                &format!("/api/v1/admin/stock-counts/{no_a}/confirm"),
+                &token_a,
+                Some("p1b-confirm"),
+                None,
+            )
+            .await
+        },
+        async move {
+            call(
+                &router_b,
+                Method::POST,
+                &format!("/api/v1/admin/stock-shortage-tickets/{ticket_id}/action"),
+                &token_b,
+                Some("p1b-ticket"),
+                Some(json!({
+                    "action": "resolve",
+                    "resolution": "transfer",
+                    "to_warehouse_id": fx.other_warehouse_id,
+                    "result": "反向改仓"
+                })),
+            )
+            .await
+        }
+    );
+    for (status, body) in [left, right] {
+        assert_ne!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "盘点 ↔ 工单改仓并发不得死锁 / 500：{body}"
+        );
+    }
+}
+
+/// P2：差异核销 `loss` 的报损单必须有一条零数量 `loss_out` 流水（单据 ↔ 流水可勾稽），余额不变。
+#[tokio::test]
+async fn p2_variance_loss_outbound_has_zero_qty_movement() {
+    let Some(fx) = fixture("p2z").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 60, 0, "195.00").await;
+    let (_, body) = create_transfer(
+        &fx,
+        &fx.operator,
+        "p2z-create",
+        fx.warehouse_id,
+        fx.other_warehouse_id,
+        json!([{ "sku_id": fx.sku_id, "qty": 40 }]),
+    )
+    .await;
+    let transfer_no = body["transfer_no"]
+        .as_str()
+        .expect("transfer_no")
+        .to_owned();
+    let _ = confirm_transfer_out(&fx, &fx.operator, "p2z-confirm", &transfer_no).await;
+    let _ = receive_transfer(
+        &fx,
+        &fx.operator,
+        "p2z-receive",
+        &transfer_no,
+        Some(json!([{ "sku_id": fx.sku_id, "qty": 20 }])),
+    )
+    .await;
+    let (status, body) = close_variance(
+        &fx,
+        &fx.operator,
+        "p2z-loss",
+        &transfer_no,
+        "loss",
+        "在途丢失",
+        json!([{ "sku_id": fx.sku_id, "qty": 20 }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let marker: (i64, i64) = sqlx::query_as(
+        "SELECT m.qty_delta, m.amount_delta::bigint
+           FROM stock_movements m
+           JOIN outbound_items oi ON oi.id = m.ref_id
+           JOIN outbounds o ON o.id = oi.outbound_id
+          WHERE m.ref_type = 'outbound_item' AND o.source_type = 'transfer_variance'",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读零数量流水");
+    assert_eq!(marker, (0, 0), "零数量、零金额");
+    let (target_on_hand, _, _) = balance(&fx.pool, fx.other_warehouse_id, fx.sku_id).await;
+    assert_eq!(target_on_hand, 20, "差异核销不动仓余额");
+}
+
+/// P2：调拨单侧可见时的范围判定（详情/接收/调出确认各不相同）。
+#[tokio::test]
+async fn p2_transfer_single_side_scope_is_enforced() {
+    let Some(fx) = fixture("p2s").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 60, 0, "195.00").await;
+    let (_, body) = create_transfer(
+        &fx,
+        &fx.operator,
+        "p2s-create",
+        fx.warehouse_id,
+        fx.other_warehouse_id,
+        json!([{ "sku_id": fx.sku_id, "qty": 20 }]),
+    )
+    .await;
+    let transfer_no = body["transfer_no"]
+        .as_str()
+        .expect("transfer_no")
+        .to_owned();
+
+    // 受限账号只看得到目标仓：详情可见、调出确认（源仓）403
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/transfers/{transfer_no}"),
+        &fx.restricted,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) =
+        confirm_transfer_out(&fx, &fx.restricted, "p2s-confirm", &transfer_no).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 源仓账号确认调出后，目标仓账号才能接收
+    let (status, _) = confirm_transfer_out(&fx, &fx.operator, "p2s-confirm-ok", &transfer_no).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = receive_transfer(
+        &fx,
+        &fx.restricted,
+        "p2s-receive",
+        &transfer_no,
+        Some(json!([{ "sku_id": fx.sku_id, "qty": 20 }])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// P3：确认环节复查停用规格（建单后被停用不得继续确认）。
+#[tokio::test]
+async fn p3_disabled_sku_is_rechecked_at_confirm() {
+    let Some(fx) = fixture("p3").await else {
+        return;
+    };
+    seed_balance(&fx.pool, fx.warehouse_id, fx.sku_id, 60, 0, "195.00").await;
+    let (_, body) = create_count(
+        &fx,
+        &fx.operator,
+        "p3-create",
+        fx.warehouse_id,
+        "sku",
+        vec![fx.sku_id],
+    )
+    .await;
+    let count_no = body["count_no"].as_str().expect("count_no").to_owned();
+    let _ = start_count(&fx, &fx.operator, "p3-start", &count_no).await;
+    let (status, _) = record_count(
+        &fx,
+        &fx.operator,
+        "p3-count",
+        &count_no,
+        json!([{ "sku_id": fx.sku_id, "counted_qty": 50 }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, body) = create_transfer(
+        &fx,
+        &fx.operator,
+        "p3-transfer",
+        fx.warehouse_id,
+        fx.other_warehouse_id,
+        json!([{ "sku_id": fx.sku_id, "qty": 10 }]),
+    )
+    .await;
+    let transfer_no = body["transfer_no"]
+        .as_str()
+        .expect("transfer_no")
+        .to_owned();
+
+    sqlx::query("UPDATE skus SET status = 'off' WHERE id = $1")
+        .bind(fx.sku_id)
+        .execute(&fx.pool)
+        .await
+        .expect("停用规格");
+
+    let (status, body) = confirm_count(&fx, &fx.operator, "p3-confirm", &count_no).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "VALIDATION_FAILED", "{body}");
+    let (status, body) =
+        confirm_transfer_out(&fx, &fx.operator, "p3-confirm-out", &transfer_no).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (on_hand, _, _) = balance(&fx.pool, fx.warehouse_id, fx.sku_id).await;
+    assert_eq!(on_hand, 60, "确认被拒不得动库存");
 }

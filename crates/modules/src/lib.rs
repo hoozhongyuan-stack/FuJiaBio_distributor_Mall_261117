@@ -91,8 +91,8 @@ pub use inventory::{
     ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,
     CountPostLine, CountPostResult, InventoryFacade, OpeningStockLine, OpeningStockRepository,
     OutboundCostLine, OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, ReservationLine, ReservationMove, ReservationRepository,
-    ReservationTake, ReturnRestockLine, StockBalanceView, StockMovementView, StockOutboundPostCost,
+    PurchaseReturnOutLine, ReservationLine, ReservationRepository, ReservationTake,
+    ReturnRestockLine, StockBalanceView, StockMovementView, StockOutboundPostCost,
     StockOutboundPostLine, TransferInLine, TransferOutCost, TransferOutLine,
 };
 pub use invoice::{

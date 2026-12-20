@@ -13,27 +13,26 @@
 //!   差异核销 = 调拨单头 → 调拨明细 → 库存行（`return` 退回原调出仓）→ 报损单 / 反向调拨 → 差异行；
 //!   报损 / 其他出库确认 = 出库单头 → 出库明细（id 升序）→ 库存行（sku_id 升序）→ 流水 → 条件更新。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{
-    AppError, Clock, FieldError, OrderId, Quantity, ShopTimeZone, SkuId, TransactionHandle,
-    WarehouseId,
+    AppError, Clock, FieldError, OrderId, ShopTimeZone, SkuId, TransactionHandle, WarehouseId,
 };
 use b2b_modules::{
     AuditEntry, AuditResult, CatalogFacade, CountEntry, CountPostLine, IdempotencyOutcome,
     IdentityKind, InTransitFilter, InventoryFacade, LossSummaryFilter, NewShortageTicket,
     NewStockCount, NewStockCountItem, NewStockDocLog, NewStockOutbound, NewStockOutboundItem,
     NewTransfer, NewTransferItem, NewTransferVariance, OutboundFacade, PlatformFacade,
-    ReservationLine, ReservationMove, ReservationTake, SessionView, ShortageTicketFilter,
-    StockCountFilter, StockCountItemRecord, StockOpsFacade, StockOutboundFilter,
-    StockOutboundPostLine, TransferFilter, TransferInLine, TransferItemRecord, TransferOutLine,
-    in_transit_json, loss_summary_json, shortage_ticket_allowed_actions,
-    stock_count_allowed_actions, stock_count_json, stock_outbound_allowed_actions,
-    stock_outbound_json, stock_shortage_ticket_json, transfer_allowed_actions, transfer_json,
+    ReservationTake, SessionView, ShortageTicketFilter, StockCountFilter, StockCountItemRecord,
+    StockOpsFacade, StockOutboundFilter, StockOutboundPostLine, TradeFacade, TransferFilter,
+    TransferInLine, TransferItemRecord, TransferOutLine, in_transit_json, loss_summary_json,
+    shortage_ticket_allowed_actions, stock_count_allowed_actions, stock_count_json,
+    stock_outbound_allowed_actions, stock_outbound_json, stock_shortage_ticket_json,
+    transfer_allowed_actions, transfer_json,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -280,6 +279,8 @@ pub struct StockOpsWorkflow {
     inventory: Arc<InventoryFacade>,
     outbounds: Arc<OutboundFacade>,
     catalog: Arc<CatalogFacade>,
+    /// 订单门面（评审 B1）：换仓时锁订单行并回写 `orders.warehouse_id`。
+    trade: Arc<TradeFacade>,
 }
 
 impl StockOpsWorkflow {
@@ -294,6 +295,7 @@ impl StockOpsWorkflow {
         inventory: Arc<InventoryFacade>,
         outbounds: Arc<OutboundFacade>,
         catalog: Arc<CatalogFacade>,
+        trade: Arc<TradeFacade>,
     ) -> Self {
         Self {
             uow,
@@ -304,6 +306,7 @@ impl StockOpsWorkflow {
             inventory,
             outbounds,
             catalog,
+            trade,
         }
     }
 
@@ -337,7 +340,10 @@ impl StockOpsWorkflow {
         let result = async {
             let (items, total) = self.stock_ops.list_stock_counts(&mut *tx, &filter).await?;
             Ok(page_response(
-                items.iter().map(stock_count_json).collect(),
+                items
+                    .iter()
+                    .map(|record| stock_count_json(record, session.group.cost_visible()))
+                    .collect(),
                 page,
                 page_size,
                 total,
@@ -362,7 +368,7 @@ impl StockOpsWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             ensure_warehouse_scope(session, count.warehouse_id)?;
-            Ok(stock_count_json(&count))
+            Ok(stock_count_json(&count, session.group.cost_visible()))
         }
         .await;
         finish(tx, result).await
@@ -489,7 +495,7 @@ impl StockOpsWorkflow {
                 .find_stock_count_by_no(&mut *tx, &count_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("盘点单创建后读不到".to_owned()))?;
-            let response = stock_count_json(&created);
+            let response = stock_count_json(&created, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -677,7 +683,7 @@ impl StockOpsWorkflow {
                 .find_stock_count_by_no(&mut *tx, &count.count_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("盘点单开始后读不到".to_owned()))?;
-            let response = stock_count_json(&updated);
+            let response = stock_count_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -923,7 +929,7 @@ impl StockOpsWorkflow {
                 .find_stock_count_by_no(&mut *tx, &count.count_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("录入实盘后读不到盘点单".to_owned()))?;
-            let response = stock_count_json(&latest);
+            let response = stock_count_json(&latest, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1055,26 +1061,130 @@ impl StockOpsWorkflow {
             let mut ordered: Vec<&StockCountItemRecord> = items.iter().collect();
             ordered.sort_by_key(|item| item.sku_id);
 
-            let mut post_lines: Vec<CountPostLine> = Vec::new();
-            let mut tickets: Vec<(i64, NewShortageTicket)> = Vec::new();
-            for item in &ordered {
-                let counted = item.counted_qty.unwrap_or_default();
-                let deficit = item.reserved_qty_snapshot - counted;
-                let sku = SkuId::new(item.sku_id);
+            // 停用规格复查（评审 P3）：建单后被停用的规格不得继续确认。
+            let confirm_sku_ids: Vec<i64> = ordered.iter().map(|item| item.sku_id).collect();
+            self.ensure_active_skus(&mut *tx, &confirm_sku_ids).await?;
 
-                // 1) 预留行（order_id、id 升序）——先于库存行加锁。
-                let holds = if deficit > 0 {
-                    self.inventory
-                        .lock_active_holds(&mut *tx, warehouse, sku)
+            let deficit_of = |item: &StockCountItemRecord| {
+                item.reserved_qty_snapshot - item.counted_qty.unwrap_or_default()
+            };
+            let transfer_targets: HashMap<i64, i64> = ordered
+                .iter()
+                .filter(|item| deficit_of(item) > 0 && item.disposition == "transfer")
+                .map(|item| {
+                    (
+                        item.sku_id,
+                        item.disposition_warehouse_id.unwrap_or_default(),
+                    )
+                })
+                .collect();
+
+            // ---- 阶段 A：订单行 → 预留行（R3：订单 → 预留 → 库存）----
+            let mut transfer_orders: Vec<(i64, i64)> = Vec::new();
+            let mut transfer_holds: Vec<b2b_modules::ActiveReservation> = Vec::new();
+            if !transfer_targets.is_empty() {
+                let sku_ids: Vec<i64> = transfer_targets.keys().copied().collect();
+                let order_ids = self
+                    .inventory
+                    .list_active_order_ids(&mut *tx, warehouse, &sku_ids)
+                    .await?;
+                for order_id in &order_ids {
+                    let order = self
+                        .trade
+                        .lock_order_by_id(&mut *tx, OrderId::new(*order_id))
                         .await?
-                } else {
-                    Vec::new()
-                };
+                        .ok_or_else(|| AppError::Internal(format!("订单 {order_id} 不存在")))?;
+                    if order.warehouse_id.get() != count.warehouse_id {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "disposition_warehouse_id",
+                            format!("订单 {} 当前出库仓不是盘点仓，无法换仓", order.order_no),
+                        )]));
+                    }
+                    if !matches!(
+                        order.status.as_str(),
+                        "pending_payment" | "pending_print" | "pending_outbound"
+                    ) {
+                        return Err(AppError::StateConflict {
+                            current_status: order.status.clone(),
+                            allowed_actions: Vec::new(),
+                        });
+                    }
+                }
+                transfer_holds = self
+                    .inventory
+                    .lock_order_holds(&mut *tx, warehouse, &order_ids)
+                    .await?;
+                // 同一订单的换仓 SKU 必须指向同一目标仓（不得留跨仓状态）。
+                let mut target_by_order: HashMap<i64, i64> = HashMap::new();
+                for hold in &transfer_holds {
+                    if let Some(target) = transfer_targets.get(&hold.sku_id) {
+                        match target_by_order.get(&hold.order_id) {
+                            Some(existing) if existing != target => {
+                                return Err(AppError::Validation(vec![FieldError::new(
+                                    "disposition_warehouse_id",
+                                    format!(
+                                        "订单 {} 的换仓目标仓不一致，无法整单换仓",
+                                        hold.order_id
+                                    ),
+                                )]));
+                            }
+                            _ => {
+                                target_by_order.insert(hold.order_id, *target);
+                            }
+                        }
+                    }
+                }
+                let mut pairs: Vec<(i64, i64)> = target_by_order.into_iter().collect();
+                pairs.sort_unstable();
+                transfer_orders = pairs;
+            }
+            let moved_orders: HashSet<i64> = transfer_orders.iter().map(|(id, _)| *id).collect();
 
-                // 2) 库存行 + 账面复核：任一变化即 409，不写任何差异流水。
+            // 缺货处置的预留行同样先于库存行加锁。
+            let mut shortage_holds: HashMap<i64, Vec<b2b_modules::ActiveReservation>> =
+                HashMap::new();
+            for item in &ordered {
+                if deficit_of(item) > 0 && item.disposition == "shortage_ticket" {
+                    let holds = self
+                        .inventory
+                        .lock_active_holds(&mut *tx, warehouse, SkuId::new(item.sku_id))
+                        .await?;
+                    shortage_holds.insert(item.sku_id, holds);
+                }
+            }
+
+            // ---- 阶段 B：库存行按 (sku_id, warehouse_id) 升序统一加锁（评审 P1）----
+            let mut rows_by_sku: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+            for item in &ordered {
+                let entry = rows_by_sku.entry(item.sku_id).or_default();
+                entry.insert(count.warehouse_id);
+                if deficit_of(item) > 0 && item.disposition == "transfer" {
+                    entry.insert(item.disposition_warehouse_id.unwrap_or_default());
+                }
+            }
+            for hold in &transfer_holds {
+                let entry = rows_by_sku.entry(hold.sku_id).or_default();
+                entry.insert(count.warehouse_id);
+                if let Some((_, target)) = transfer_orders
+                    .iter()
+                    .find(|(order_id, _)| *order_id == hold.order_id)
+                {
+                    entry.insert(*target);
+                }
+            }
+            for (sku_id, warehouses) in &rows_by_sku {
+                let ids: Vec<i64> = warehouses.iter().copied().collect();
+                self.inventory
+                    .lock_balance_rows(&mut *tx, SkuId::new(*sku_id), &ids)
+                    .await?;
+            }
+
+            // ---- 阶段 C：账面复核（任一变化即 409，不写任何差异流水）----
+            let mut book: HashMap<i64, (i64, i64)> = HashMap::new();
+            for item in &ordered {
                 let balance = self
                     .inventory
-                    .lock_balance(&mut *tx, warehouse, sku)
+                    .lock_balance(&mut *tx, warehouse, SkuId::new(item.sku_id))
                     .await?;
                 let (on_hand, reserved) = balance
                     .as_ref()
@@ -1086,85 +1196,98 @@ impl StockOpsWorkflow {
                         allowed_actions: vec!["restart_count".to_owned()],
                     });
                 }
+                book.insert(item.sku_id, (on_hand, reserved));
+            }
 
-                // 3) 处置：换仓（释放并重建预留）/ 缺货工单（释放缺口预留，不自动取消订单）。
-                if deficit > 0 {
-                    match item.disposition.as_str() {
-                        "transfer" => {
-                            let target =
-                                WarehouseId::new(item.disposition_warehouse_id.unwrap_or_default());
-                            let mut covered = 0_i64;
-                            let mut moves: Vec<ReservationMove> = Vec::new();
-                            for reservation in &holds {
-                                if covered >= deficit {
-                                    break;
-                                }
-                                covered += reservation.qty;
-                                moves.push(ReservationMove {
-                                    reservation_id: reservation.id,
-                                    order_id: reservation.order_id,
-                                    qty: reservation.qty,
-                                });
+            // ---- 阶段 D：换仓（以订单为单位整单迁移 + 回写订单出库仓，评审 B1）----
+            for (order_id, target) in &transfer_orders {
+                self.inventory
+                    .move_order_holds_for_order(
+                        &mut *tx,
+                        *order_id,
+                        warehouse,
+                        WarehouseId::new(*target),
+                    )
+                    .await?;
+                let moved = self
+                    .trade
+                    .set_order_warehouse(
+                        &mut *tx,
+                        OrderId::new(*order_id),
+                        warehouse,
+                        WarehouseId::new(*target),
+                    )
+                    .await?;
+                if !moved {
+                    return Err(AppError::StateConflict {
+                        current_status: count.status.clone(),
+                        allowed_actions: vec!["restart_count".to_owned()],
+                    });
+                }
+            }
+
+            // ---- 阶段 E：缺货工单（释放缺口预留，不自动取消订单）+ 差异过账行 ----
+            let mut post_lines: Vec<CountPostLine> = Vec::new();
+            let mut tickets: Vec<(i64, NewShortageTicket)> = Vec::new();
+            for item in &ordered {
+                let counted = item.counted_qty.unwrap_or_default();
+                let sku = SkuId::new(item.sku_id);
+                let (on_hand, reserved_now) = book.get(&item.sku_id).copied().unwrap_or((0, 0));
+
+                if item.disposition == "shortage_ticket" {
+                    // 换仓已把部分订单的预留整单迁走：按当前源仓余额重算缺口。
+                    let moved_qty: i64 = shortage_holds
+                        .get(&item.sku_id)
+                        .map(|holds| {
+                            holds
+                                .iter()
+                                .filter(|hold| moved_orders.contains(&hold.order_id))
+                                .map(|hold| hold.qty)
+                                .sum()
+                        })
+                        .unwrap_or(0);
+                    let mut remaining = reserved_now - moved_qty - counted;
+                    if remaining > 0 {
+                        let mut takes: Vec<ReservationTake> = Vec::new();
+                        for hold in shortage_holds.get(&item.sku_id).into_iter().flatten() {
+                            if remaining <= 0 {
+                                break;
                             }
-                            if covered < deficit {
-                                return Err(AppError::StockCountBookChanged {
-                                    current_status: count.status.clone(),
-                                    allowed_actions: vec!["restart_count".to_owned()],
-                                });
+                            if moved_orders.contains(&hold.order_id) {
+                                continue;
                             }
-                            self.inventory
-                                .move_order_holds(&mut *tx, warehouse, target, sku, &moves)
-                                .await?;
+                            let take = remaining.min(hold.qty);
+                            remaining -= take;
+                            takes.push(ReservationTake {
+                                reservation_id: hold.id,
+                                order_id: hold.order_id,
+                                qty: take,
+                            });
+                            tickets.push((
+                                item.id,
+                                NewShortageTicket {
+                                    count_id: Some(count.id),
+                                    count_item_id: Some(item.id),
+                                    order_id: hold.order_id,
+                                    order_item_id: None,
+                                    warehouse_id: count.warehouse_id,
+                                    sku_id: item.sku_id,
+                                    shortage_qty: take,
+                                },
+                            ));
                         }
-                        "shortage_ticket" => {
-                            let mut remaining = deficit;
-                            let mut takes: Vec<ReservationTake> = Vec::new();
-                            for reservation in &holds {
-                                if remaining <= 0 {
-                                    break;
-                                }
-                                let take = remaining.min(reservation.qty);
-                                remaining -= take;
-                                takes.push(ReservationTake {
-                                    reservation_id: reservation.id,
-                                    order_id: reservation.order_id,
-                                    qty: take,
-                                });
-                                tickets.push((
-                                    item.id,
-                                    NewShortageTicket {
-                                        count_id: Some(count.id),
-                                        count_item_id: Some(item.id),
-                                        order_id: reservation.order_id,
-                                        order_item_id: None,
-                                        warehouse_id: count.warehouse_id,
-                                        sku_id: item.sku_id,
-                                        shortage_qty: take,
-                                    },
-                                ));
-                            }
-                            if remaining > 0 {
-                                return Err(AppError::StockCountBookChanged {
-                                    current_status: count.status.clone(),
-                                    allowed_actions: vec!["restart_count".to_owned()],
-                                });
-                            }
-                            self.inventory
-                                .release_order_hold_qty(&mut *tx, warehouse, sku, &takes)
-                                .await?;
-                        }
-                        _ => {
-                            return Err(AppError::StockCountDispositionRequired {
-                                details: vec![FieldError::new(
-                                    "disposition",
-                                    "实存小于锁定量，必须先选择处置方式",
-                                )],
+                        if remaining > 0 {
+                            return Err(AppError::StockCountBookChanged {
+                                current_status: count.status.clone(),
+                                allowed_actions: vec!["restart_count".to_owned()],
                             });
                         }
+                        self.inventory
+                            .release_order_hold_qty(&mut *tx, warehouse, sku, &takes)
+                            .await?;
                     }
                 }
 
-                // 4) 差异过账（差异为 0 的行不入账）。
                 let diff = counted - on_hand;
                 if diff != 0 {
                     post_lines.push(CountPostLine {
@@ -1249,7 +1372,7 @@ impl StockOpsWorkflow {
                 .find_stock_count_by_no(&mut *tx, &count.count_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("盘点确认后读不到".to_owned()))?;
-            let response = stock_count_json(&updated);
+            let response = stock_count_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1400,7 +1523,8 @@ impl StockOpsWorkflow {
                 }
             };
 
-            // `resolved_transfer`：把该订单在本仓的预留迁到补货仓（无 active 行时按缺口量重建）。
+            // `resolved_transfer`：以**订单**为单位把该订单在本仓的全部预留迁到补货仓（评审 B1 / P3-2），
+            // 同时回写 `orders.warehouse_id`；本仓已无锁定时 422（不再新建预留行，避免撞「同订单同 SKU 唯一 active」的部分唯一索引）。
             if to_status == "resolved_transfer" {
                 let target = request.to_warehouse_id.ok_or_else(|| {
                     AppError::Validation(vec![FieldError::new(
@@ -1416,39 +1540,61 @@ impl StockOpsWorkflow {
 
                 let from = WarehouseId::new(ticket.warehouse_id);
                 let to = WarehouseId::new(target);
-                let sku = SkuId::new(ticket.sku_id);
+                // 锁序：订单行 → 预留行 → 库存行（sku 升序、仓 id 升序）。
+                let order = self
+                    .trade
+                    .lock_order_by_id(&mut *tx, OrderId::new(ticket.order_id))
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                if order.warehouse_id.get() != ticket.warehouse_id {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "to_warehouse_id",
+                        format!("订单 {} 当前出库仓不是本工单仓库，无法换仓", order.order_no),
+                    )]));
+                }
+                if !matches!(
+                    order.status.as_str(),
+                    "pending_payment" | "pending_print" | "pending_outbound"
+                ) {
+                    return Err(AppError::StateConflict {
+                        current_status: order.status.clone(),
+                        allowed_actions: Vec::new(),
+                    });
+                }
                 let holds = self
                     .inventory
-                    .lock_active_holds(&mut *tx, from, sku)
+                    .lock_order_holds(&mut *tx, from, &[ticket.order_id])
                     .await?;
-                let mine: Vec<&b2b_modules::ActiveReservation> = holds
-                    .iter()
-                    .filter(|row| row.order_id == ticket.order_id)
-                    .collect();
-                if mine.is_empty() {
+                if holds.is_empty() {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "to_warehouse_id",
+                        "该订单在本仓已无锁定，无法换仓，请改用其它处置",
+                    )]));
+                }
+                let mut rows_by_sku: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+                for hold in &holds {
+                    let entry = rows_by_sku.entry(hold.sku_id).or_default();
+                    entry.insert(ticket.warehouse_id);
+                    entry.insert(target);
+                }
+                for (sku_id, warehouses) in &rows_by_sku {
+                    let ids: Vec<i64> = warehouses.iter().copied().collect();
                     self.inventory
-                        .reserve(
-                            &mut *tx,
-                            OrderId::new(ticket.order_id),
-                            to,
-                            &[ReservationLine {
-                                sku_id: sku,
-                                qty: Quantity::new(ticket.shortage_qty),
-                            }],
-                        )
+                        .lock_balance_rows(&mut *tx, SkuId::new(*sku_id), &ids)
                         .await?;
-                } else {
-                    let moves: Vec<ReservationMove> = mine
-                        .iter()
-                        .map(|row| ReservationMove {
-                            reservation_id: row.id,
-                            order_id: row.order_id,
-                            qty: row.qty,
-                        })
-                        .collect();
-                    self.inventory
-                        .move_order_holds(&mut *tx, from, to, sku, &moves)
-                        .await?;
+                }
+                self.inventory
+                    .move_order_holds_for_order(&mut *tx, ticket.order_id, from, to)
+                    .await?;
+                let moved_order = self
+                    .trade
+                    .set_order_warehouse(&mut *tx, OrderId::new(ticket.order_id), from, to)
+                    .await?;
+                if !moved_order {
+                    return Err(AppError::StateConflict {
+                        current_status: order.status.clone(),
+                        allowed_actions: Vec::new(),
+                    });
                 }
             }
 
@@ -1555,7 +1701,10 @@ impl StockOpsWorkflow {
         let result = async {
             let (items, total) = self.stock_ops.list_transfers(&mut *tx, &filter).await?;
             Ok(page_response(
-                items.iter().map(transfer_json).collect(),
+                items
+                    .iter()
+                    .map(|record| transfer_json(record, session.group.cost_visible()))
+                    .collect(),
                 page,
                 page_size,
                 total,
@@ -1580,7 +1729,7 @@ impl StockOpsWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             ensure_transfer_scope(session, &transfer)?;
-            Ok(transfer_json(&transfer))
+            Ok(transfer_json(&transfer, session.group.cost_visible()))
         }
         .await;
         finish(tx, result).await
@@ -1711,7 +1860,7 @@ impl StockOpsWorkflow {
                 .find_transfer_by_no(&mut *tx, &transfer_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("调拨单创建后读不到".to_owned()))?;
-            let response = transfer_json(&created);
+            let response = transfer_json(&created, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1802,6 +1951,9 @@ impl StockOpsWorkflow {
             if items.is_empty() {
                 return Err(AppError::Internal("调拨单没有明细".to_owned()));
             }
+            // 停用规格复查（评审 P3）：建单后被停用的规格不得继续确认。
+            let sku_ids: Vec<i64> = items.iter().map(|item| item.sku_id).collect();
+            self.ensure_active_skus(&mut *tx, &sku_ids).await?;
             let mut lines: Vec<TransferOutLine> = items
                 .iter()
                 .map(|item| TransferOutLine {
@@ -1863,7 +2015,7 @@ impl StockOpsWorkflow {
                 .find_transfer_by_no(&mut *tx, &transfer.transfer_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("调出确认后读不到".to_owned()))?;
-            let response = transfer_json(&updated);
+            let response = transfer_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1956,11 +2108,18 @@ impl StockOpsWorkflow {
                 .await?;
             let by_sku: HashMap<i64, &TransferItemRecord> =
                 items.iter().map(|item| (item.sku_id, item)).collect();
+            // 停用规格复查（评审 P3）。
+            let sku_ids: Vec<i64> = items.iter().map(|item| item.sku_id).collect();
+            self.ensure_active_skus(&mut *tx, &sku_ids).await?;
 
             // 本次接收量：显式指定，或一次接收全部在途。
             let mut plan: Vec<(i64, i64)> = Vec::new();
             if request.items.is_empty() {
                 for item in &items {
+                    // 评审 P2-3：空 items 只取**未接收过**的明细，避免撞 `ux_movements_transfer_in_item`。
+                    if item.qty_received > 0 {
+                        continue;
+                    }
                     let in_transit = item.in_transit();
                     if in_transit > 0 {
                         plan.push((item.sku_id, in_transit));
@@ -2098,7 +2257,7 @@ impl StockOpsWorkflow {
                 .find_transfer_by_no(&mut *tx, &transfer.transfer_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("接收后读不到调拨单".to_owned()))?;
-            let response = transfer_json(&updated);
+            let response = transfer_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -2159,6 +2318,7 @@ impl StockOpsWorkflow {
             "transfer_no": request.transfer_no,
             "action": "variance",
             "kind": request.kind,
+            "reason": request.reason.trim(),
             "items": request.items.iter().map(|item| json!({"sku_id": item.sku_id, "qty": item.qty})).collect::<Vec<_>>(),
         }));
         let mut tx = self.uow.begin().await?;
@@ -2206,6 +2366,9 @@ impl StockOpsWorkflow {
                 .await?;
             let by_sku: HashMap<i64, &TransferItemRecord> =
                 items.iter().map(|item| (item.sku_id, item)).collect();
+            // 停用规格复查（评审 P3）。
+            let sku_ids: Vec<i64> = items.iter().map(|item| item.sku_id).collect();
+            self.ensure_active_skus(&mut *tx, &sku_ids).await?;
 
             let mut plan: Vec<(&TransferItemRecord, i64)> = Vec::new();
             let mut exceeded: Vec<FieldError> = Vec::new();
@@ -2338,6 +2501,19 @@ impl StockOpsWorkflow {
                                 allowed_actions: stock_outbound_allowed_actions("draft"),
                             });
                         }
+                        // 评审 P2-1：差异报损单不动余额，但补零数量流水让「单据 ↔ 流水」可 1:1 勾稽。
+                        for outbound_item in &created.items {
+                            self.inventory
+                                .post_variance_loss_marker(
+                                    &mut *tx,
+                                    WarehouseId::new(transfer.to_warehouse_id),
+                                    outbound_item.id,
+                                    SkuId::new(outbound_item.sku_id),
+                                    request.reason.trim(),
+                                    session.session.user_id.get(),
+                                )
+                                .await?;
+                        }
                     }
                     _ => {
                         // return：生成反向调拨把在途退回原调出仓（`transfer_in` 流水）。
@@ -2468,7 +2644,7 @@ impl StockOpsWorkflow {
                 .find_transfer_by_no(&mut *tx, &transfer.transfer_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("核销后读不到调拨单".to_owned()))?;
-            let response = transfer_json(&updated);
+            let response = transfer_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -2574,7 +2750,10 @@ impl StockOpsWorkflow {
                 .list_stock_outbounds(&mut *tx, &filter)
                 .await?;
             Ok(page_response(
-                items.iter().map(stock_outbound_json).collect(),
+                items
+                    .iter()
+                    .map(|record| stock_outbound_json(record, session.group.cost_visible()))
+                    .collect(),
                 page,
                 page_size,
                 total,
@@ -2599,7 +2778,7 @@ impl StockOpsWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             ensure_warehouse_scope(session, record.warehouse_id)?;
-            Ok(stock_outbound_json(&record))
+            Ok(stock_outbound_json(&record, session.group.cost_visible()))
         }
         .await;
         finish(tx, result).await
@@ -2731,7 +2910,7 @@ impl StockOpsWorkflow {
                 .find_stock_outbound_by_no(&mut *tx, &outbound_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("出库单创建后读不到".to_owned()))?;
-            let response = stock_outbound_json(&created);
+            let response = stock_outbound_json(&created, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,
@@ -2819,6 +2998,9 @@ impl StockOpsWorkflow {
                     details: vec![FieldError::new("reason", "报损或调整出库必须填写原因")],
                 });
             }
+            // 停用规格复查（评审 P3）。
+            let sku_ids: Vec<i64> = outbound.items.iter().map(|item| item.sku_id).collect();
+            self.ensure_active_skus(&mut *tx, &sku_ids).await?;
             let mut lines: Vec<StockOutboundPostLine> = outbound
                 .items
                 .iter()
@@ -2896,7 +3078,7 @@ impl StockOpsWorkflow {
                 .find_stock_outbound_by_no(&mut *tx, &outbound.outbound_no)
                 .await?
                 .ok_or_else(|| AppError::Internal("出库确认后读不到".to_owned()))?;
-            let response = stock_outbound_json(&updated);
+            let response = stock_outbound_json(&updated, session.group.cost_visible());
             self.append_audit(
                 &mut *tx,
                 session,

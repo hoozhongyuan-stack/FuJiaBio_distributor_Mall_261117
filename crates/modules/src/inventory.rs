@@ -144,19 +144,12 @@ pub struct BalanceSnapshot {
     pub cost_value: Decimal,
 }
 
-/// 一条 active 预留行（`order_id` 升序、`id` 升序锁读，R3）。
+/// 一条 active 预留行（`order_id` 升序、`sku_id` 升序锁读，R3）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveReservation {
     pub id: i64,
     pub order_id: i64,
-    pub qty: i64,
-}
-
-/// 预留换仓的一行（盘点处置 `transfer`：整行迁移并释放/重建两侧锁定）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReservationMove {
-    pub reservation_id: i64,
-    pub order_id: i64,
+    pub sku_id: i64,
     pub qty: i64,
 }
 
@@ -378,15 +371,50 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         _sku_id: SkuId,
     ) -> BoxFuture<'a, Result<Vec<ActiveReservation>, AppError>>;
 
-    /// 预留换仓（盘点处置 `transfer`，D-M4-15）：整行迁移，释放调出仓锁定并在目标仓重建；
-    /// 目标仓可用库存不足返回 `STOCK_INSUFFICIENT`。
-    fn move_reservations<'a>(
+    /// 受影响订单 id（只读、不加锁）：指定仓、指定 SKU 上有 active 预留的订单（升序去重）。
+    fn list_active_order_ids<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>>;
+
+    /// 订单在指定仓的**全部** active 预留行锁读（`FOR UPDATE`，`order_id` 升序、`sku_id` 升序，R3）。
+    fn lock_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _order_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<ActiveReservation>, AppError>>;
+
+    /// 指定仓的余额行按 `warehouse_id` **升序**加锁（评审 P1：换仓前置，避免「源仓 id > 目标仓」时乱序成环）。
+    fn lock_balance_rows<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_id: SkuId,
+        _warehouse_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 以**订单**为单位换仓（评审 B1）：把该订单在源仓的全部 active 预留迁到目标仓，
+    /// 逐 SKU 校验目标仓可用量，任一不足**整单失败**（`STOCK_INSUFFICIENT`），不得部分迁移；
+    /// 保持「一单一仓」不变式（`plan_outbound` 不再读到跨仓预留）。
+    fn move_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
         _from_warehouse_id: WarehouseId,
         _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 差异核销报损单的**零数量流水**（评审 P2-1）：不动余额，只让「报损单 ↔ 流水」可 1:1 勾稽。
+    fn post_variance_loss_marker<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _outbound_item_id: i64,
         _sku_id: SkuId,
-        _moves: &'a [ReservationMove],
+        _reason: &'a str,
+        _operator_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
     /// 预留缺口释放（盘点处置 `shortage_ticket`）：按行扣减或整行释放，追加 `release` 流水。
@@ -669,34 +697,93 @@ impl InventoryFacade {
             .await
     }
 
-    /// 预留换仓（盘点处置 `transfer`）：整行迁移，释放调出仓锁定并在目标仓重建。
-    ///
-    /// 门面方法名刻意避开库存表名（用例层与 HTTP 层的架构断言按表名子串扫描）。
-    pub async fn move_order_holds(
+    /// 受影响订单 id（只读）：指定仓、指定 SKU 上有 active 预留的订单。
+    pub async fn list_active_order_ids(
         &self,
         tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_ids: &[i64],
+    ) -> Result<Vec<i64>, AppError> {
+        self.reservations
+            .list_active_order_ids(tx, warehouse_id, sku_ids)
+            .await
+    }
+
+    /// 订单在指定仓的全部 active 预留行锁读（`order_id` 升序、`sku_id` 升序，R3）。
+    ///
+    /// 门面方法名刻意避开库存表名（用例层与 HTTP 层的架构断言按表名子串扫描）。
+    pub async fn lock_order_holds(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        order_ids: &[i64],
+    ) -> Result<Vec<ActiveReservation>, AppError> {
+        self.reservations
+            .lock_order_reservations(tx, warehouse_id, order_ids)
+            .await
+    }
+
+    /// 指定仓的余额行按 `warehouse_id` 升序加锁（评审 P1）。
+    pub async fn lock_balance_rows(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        sku_id: SkuId,
+        warehouse_ids: &[i64],
+    ) -> Result<(), AppError> {
+        if warehouse_ids.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "warehouse_id",
+                "至少需要一个仓库",
+            )]));
+        }
+        self.reservations
+            .lock_balance_rows(tx, sku_id, warehouse_ids)
+            .await
+    }
+
+    /// 以**订单**为单位换仓（评审 B1）：整单迁移 + 目标仓逐 SKU 校验，不足整单 422。
+    pub async fn move_order_holds_for_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: i64,
         from_warehouse_id: WarehouseId,
         to_warehouse_id: WarehouseId,
-        sku_id: SkuId,
-        moves: &[ReservationMove],
     ) -> Result<(), AppError> {
         if from_warehouse_id == to_warehouse_id {
             return Err(AppError::TransferSameWarehouse);
         }
-        if moves.is_empty() {
-            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
-                "disposition",
-                "换仓处置至少需要一条预留行",
-            )]));
-        }
-        if moves.iter().any(|item| item.qty <= 0) {
-            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
-                "qty",
-                "换仓数量必须大于 0",
-            )]));
+        self.reservations
+            .move_order_reservations(tx, order_id, from_warehouse_id, to_warehouse_id)
+            .await
+    }
+
+    /// 差异核销报损单的零数量流水（评审 P2-1）：不动余额，只保证单据与流水可勾稽。
+    pub async fn post_variance_loss_marker(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        outbound_item_id: i64,
+        sku_id: SkuId,
+        reason: &str,
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        if reason.trim().is_empty() {
+            return Err(AppError::OutboundLossReasonRequired {
+                details: vec![b2b_core::FieldError::new(
+                    "reason",
+                    "报损或调整出库必须填写原因",
+                )],
+            });
         }
         self.reservations
-            .move_reservations(tx, from_warehouse_id, to_warehouse_id, sku_id, moves)
+            .post_variance_loss_marker(
+                tx,
+                warehouse_id,
+                outbound_item_id,
+                sku_id,
+                reason,
+                operator_user_id,
+            )
             .await
     }
 

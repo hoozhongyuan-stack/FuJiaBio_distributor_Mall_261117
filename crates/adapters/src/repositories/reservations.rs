@@ -19,9 +19,9 @@ use sqlx::Row;
 use b2b_modules::{
     ActiveReservation, AfterSaleRestockLine, BalanceSnapshot, ConsumedOutboundLine, CountPostLine,
     CountPostResult, OutboundCostLine, OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, ReservationLine, ReservationMove, ReservationRepository,
-    ReservationTake, ReturnRestockLine, StockOutboundPostCost, StockOutboundPostLine,
-    TransferInLine, TransferOutCost, TransferOutLine,
+    PurchaseReturnOutLine, ReservationLine, ReservationRepository, ReservationTake,
+    ReturnRestockLine, StockOutboundPostCost, StockOutboundPostLine, TransferInLine,
+    TransferOutCost, TransferOutLine,
 };
 
 use crate::cost::{COST_SCALE, allocate};
@@ -826,9 +826,9 @@ impl ReservationRepository for PgReservations {
             // 锁序（R3 / M4-08）：预留行按 order_id、id 升序，先于库存行。
             let rows = sqlx::query(
                 r#"
-                SELECT id, order_id, qty FROM reservations
+                SELECT id, order_id, sku_id, qty FROM reservations
                  WHERE warehouse_id = $1 AND sku_id = $2 AND status = 'active'
-                 ORDER BY order_id, id
+                 ORDER BY order_id, sku_id
                  FOR UPDATE
                 "#,
             )
@@ -842,6 +842,7 @@ impl ReservationRepository for PgReservations {
                     Ok(ActiveReservation {
                         id: row.try_get("id").map_err(map_sqlx_error)?,
                         order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
+                        sku_id: row.try_get("sku_id").map_err(map_sqlx_error)?,
                         qty: row.try_get("qty").map_err(map_sqlx_error)?,
                     })
                 })
@@ -849,17 +850,86 @@ impl ReservationRepository for PgReservations {
         })
     }
 
-    fn move_reservations<'a>(
+    fn list_active_order_ids<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        from_warehouse_id: WarehouseId,
-        to_warehouse_id: WarehouseId,
+        warehouse_id: WarehouseId,
+        sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if sku_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            // 只读、不加锁：换仓前先找出受影响订单，再按订单行锁串行化（评审 B1）。
+            let rows = sqlx::query(
+                r#"
+                SELECT DISTINCT order_id FROM reservations
+                 WHERE warehouse_id = $1 AND sku_id = ANY($2) AND status = 'active'
+                 ORDER BY order_id
+                "#,
+            )
+            .bind(warehouse_id.get())
+            .bind(sku_ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| row.try_get("order_id").map_err(map_sqlx_error))
+                .collect()
+        })
+    }
+
+    fn lock_order_reservations<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        order_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<ActiveReservation>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if order_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            // 锁序（R3 / M4-08）：预留行按 order_id、sku_id 升序，先于库存行。
+            let rows = sqlx::query(
+                r#"
+                SELECT id, order_id, sku_id, qty FROM reservations
+                 WHERE warehouse_id = $1 AND order_id = ANY($2) AND status = 'active'
+                 ORDER BY order_id, sku_id
+                 FOR UPDATE
+                "#,
+            )
+            .bind(warehouse_id.get())
+            .bind(order_ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(ActiveReservation {
+                        id: row.try_get("id").map_err(map_sqlx_error)?,
+                        order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
+                        sku_id: row.try_get("sku_id").map_err(map_sqlx_error)?,
+                        qty: row.try_get("qty").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn lock_balance_rows<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
         sku_id: SkuId,
-        moves: &'a [ReservationMove],
+        warehouse_ids: &'a [i64],
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 两仓余额行按 warehouse_id 升序加锁（确定性锁序，R3 / M4-08）。
+            // 评审 P1：余额行必须按 warehouse_id 升序取锁，避免「源仓 id > 目标仓」时反向成环。
+            let mut ids: Vec<i64> = warehouse_ids.to_vec();
+            ids.sort_unstable();
+            ids.dedup();
             sqlx::query(
                 r#"
                 SELECT warehouse_id FROM stock_balances
@@ -869,13 +939,62 @@ impl ReservationRepository for PgReservations {
                 "#,
             )
             .bind(sku_id.get())
-            .bind(vec![from_warehouse_id.get(), to_warehouse_id.get()])
+            .bind(ids)
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
+    fn move_order_reservations<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: i64,
+        from_warehouse_id: WarehouseId,
+        to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 评审 B1：以订单为单位迁移**全部** active 预留，保持「一单一仓」。
+            let rows = sqlx::query(
+                r#"
+                SELECT id, sku_id, qty FROM reservations
+                 WHERE order_id = $1 AND warehouse_id = $2 AND status = 'active'
+                 ORDER BY sku_id
+                 FOR UPDATE
+                "#,
+            )
+            .bind(order_id)
+            .bind(from_warehouse_id.get())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if rows.is_empty() {
+                return Ok(());
+            }
 
             let mut gaps: Vec<FieldError> = Vec::new();
-            for item in moves {
+            for row in &rows {
+                let reservation_id: i64 = row.try_get("id").map_err(map_sqlx_error)?;
+                let sku: i64 = row.try_get("sku_id").map_err(map_sqlx_error)?;
+                let qty: i64 = row.try_get("qty").map_err(map_sqlx_error)?;
+
+                // 两仓余额行按 warehouse_id 升序取锁（与 lock_balance_pair 同序）。
+                sqlx::query(
+                    r#"
+                    SELECT warehouse_id FROM stock_balances
+                     WHERE sku_id = $1 AND warehouse_id = ANY($2)
+                     ORDER BY warehouse_id
+                     FOR UPDATE
+                    "#,
+                )
+                .bind(sku)
+                .bind(vec![from_warehouse_id.get(), to_warehouse_id.get()])
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
                 let released = sqlx::query(
                     r#"
                     UPDATE stock_balances
@@ -885,17 +1004,15 @@ impl ReservationRepository for PgReservations {
                     "#,
                 )
                 .bind(from_warehouse_id.get())
-                .bind(sku_id.get())
-                .bind(item.qty)
+                .bind(sku)
+                .bind(qty)
                 .fetch_optional(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
                 if released.is_none() {
                     return Err(AppError::Internal(format!(
-                        "换仓释放锁定时余额不足：warehouse={} sku={} qty={}",
-                        from_warehouse_id.get(),
-                        sku_id.get(),
-                        item.qty
+                        "换仓释放锁定时余额不足：order={order_id} warehouse={} sku={sku} qty={qty}",
+                        from_warehouse_id.get()
                     )));
                 }
 
@@ -908,15 +1025,16 @@ impl ReservationRepository for PgReservations {
                     "#,
                 )
                 .bind(to_warehouse_id.get())
-                .bind(sku_id.get())
-                .bind(item.qty)
+                .bind(sku)
+                .bind(qty)
                 .fetch_optional(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
                 if reserved.is_none() {
+                    // 目标仓该 SKU 可用不足：整单失败（调用方回滚），不得部分迁移。
                     gaps.push(FieldError::new(
                         "disposition_warehouse_id",
-                        format!("目标仓可用库存不足，缺 {} 件（基础单位）", item.qty),
+                        format!("目标仓 sku={sku} 可用库存不足，缺 {qty} 件（基础单位）"),
                     ));
                     continue;
                 }
@@ -928,7 +1046,7 @@ impl ReservationRepository for PgReservations {
                      WHERE id = $1 AND status = 'active' AND warehouse_id = $3
                     "#,
                 )
-                .bind(item.reservation_id)
+                .bind(reservation_id)
                 .bind(to_warehouse_id.get())
                 .bind(from_warehouse_id.get())
                 .execute(&mut **tx)
@@ -936,8 +1054,7 @@ impl ReservationRepository for PgReservations {
                 .map_err(map_sqlx_error)?;
                 if moved.rows_affected() != 1 {
                     return Err(AppError::Internal(format!(
-                        "换仓时预留行状态已变更：reservation={}",
-                        item.reservation_id
+                        "换仓时预留行状态已变更：reservation={reservation_id}"
                     )));
                 }
 
@@ -949,9 +1066,9 @@ impl ReservationRepository for PgReservations {
                     "#,
                 )
                 .bind(from_warehouse_id.get())
-                .bind(sku_id.get())
-                .bind(-item.qty)
-                .bind(item.order_id)
+                .bind(sku)
+                .bind(-qty)
+                .bind(order_id)
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -964,9 +1081,9 @@ impl ReservationRepository for PgReservations {
                     "#,
                 )
                 .bind(to_warehouse_id.get())
-                .bind(sku_id.get())
-                .bind(item.qty)
-                .bind(item.order_id)
+                .bind(sku)
+                .bind(qty)
+                .bind(order_id)
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -975,9 +1092,56 @@ impl ReservationRepository for PgReservations {
             if gaps.is_empty() {
                 Ok(())
             } else {
-                // 整单失败：目标仓不足的行由调用方事务回滚，不留半截锁定。
                 Err(AppError::StockInsufficient(gaps))
             }
+        })
+    }
+
+    fn post_variance_loss_marker<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        outbound_item_id: i64,
+        sku_id: SkuId,
+        reason: &'a str,
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 评审 P2-1：差异核销报损单不动余额，但补一条**零数量**流水，
+            // 让「报损单 ↔ 流水」可 1:1 勾稽；`ux_movements_outbound_item` 兜底不重复。
+            // 余额行不存在时先建零行（满足 `(on_hand = 0) = (cost_value = 0)` 不变式）。
+            sqlx::query(
+                r#"
+                INSERT INTO stock_balances
+                  (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
+                VALUES ($1, $2, 0, 0, 0, 1)
+                ON CONFLICT (warehouse_id, sku_id) DO NOTHING
+                "#,
+            )
+            .bind(warehouse_id.get())
+            .bind(sku_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            sqlx::query(
+                r#"
+                INSERT INTO stock_movements
+                  (warehouse_id, sku_id, kind, qty_delta, reserved_delta, amount_delta,
+                   ref_type, ref_id, reason, created_by)
+                VALUES ($1, $2, 'loss_out', 0, 0, 0, 'outbound_item', $3, $4, $5)
+                "#,
+            )
+            .bind(warehouse_id.get())
+            .bind(sku_id.get())
+            .bind(outbound_item_id)
+            .bind(reason)
+            .bind(operator_user_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
         })
     }
 

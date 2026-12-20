@@ -441,6 +441,31 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    fn set_order_warehouse<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_warehouse_id: WarehouseId,
+        to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let updated = sqlx::query(
+                r#"
+                UPDATE orders SET warehouse_id = $3
+                 WHERE id = $1 AND warehouse_id = $2
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(from_warehouse_id.get())
+            .bind(to_warehouse_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(updated.rows_affected() == 1)
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn cancel_order<'a>(
         &'a self,
