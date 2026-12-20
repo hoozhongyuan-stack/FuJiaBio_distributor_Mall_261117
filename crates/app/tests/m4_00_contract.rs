@@ -45,6 +45,57 @@ fn schema_properties(name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn contract_error_codes() -> Vec<String> {
+    field(schema("Error"), "properties")
+        .and_then(|props| field(props, "code"))
+        .and_then(|code| field(code, "enum"))
+        .and_then(Value::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_schema_properties(
+    node: &Value,
+    doc: &Value,
+    seen: &mut std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    let mut props = std::collections::HashSet::new();
+    if let Some(properties) = field(node, "properties").and_then(Value::as_mapping) {
+        for key in properties.keys().filter_map(Value::as_str) {
+            props.insert(key.to_owned());
+        }
+    }
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        if let Some(items) = field(node, keyword).and_then(Value::as_sequence) {
+            for item in items {
+                if let Some(reference) = field(item, "$ref").and_then(Value::as_str) {
+                    if let Some(name) = reference.strip_prefix("#/components/schemas/") {
+                        if seen.insert(name.to_owned()) {
+                            if let Some(target) = field(
+                                field(doc, "components")
+                                    .and_then(|c| field(c, "schemas"))
+                                    .unwrap_or(doc),
+                                name,
+                            ) {
+                                props.extend(collect_schema_properties(target, doc, seen));
+                            }
+                        }
+                    }
+                } else {
+                    props.extend(collect_schema_properties(item, doc, seen));
+                }
+            }
+        }
+    }
+    props
+}
+
 fn has_path(path: &str) -> bool {
     field(contract(), "paths")
         .and_then(|paths| field(paths, path))
@@ -183,33 +234,42 @@ fn m4_2xx_responses_all_have_content_schema() {
     }
 }
 
-fn collect_required_violations(node: &Value, path: &str, out: &mut Vec<String>) {
+fn collect_required_violations(node: &Value, path: &str, doc: &Value, out: &mut Vec<String>) {
     match node {
         Value::Mapping(map) => {
             if let Some(required) = field(node, "required").and_then(Value::as_sequence) {
-                match field(node, "properties").and_then(Value::as_mapping) {
-                    Some(props) => {
-                        for item in required {
-                            let Some(name) = item.as_str() else {
-                                out.push(format!("{path}: required 项不是字符串"));
-                                continue;
-                            };
-                            if !props.keys().any(|key| key.as_str() == Some(name)) {
-                                out.push(format!("{path}: required `{name}` 不在 properties 中"));
-                            }
+                let has_properties = field(node, "properties")
+                    .and_then(Value::as_mapping)
+                    .is_some();
+                let has_composition = ["allOf", "anyOf", "oneOf"]
+                    .iter()
+                    .any(|keyword| matches!(field(node, keyword), Some(Value::Sequence(_))));
+                if has_properties || has_composition {
+                    let props =
+                        collect_schema_properties(node, doc, &mut std::collections::HashSet::new());
+                    for item in required {
+                        let Some(name) = item.as_str() else {
+                            out.push(format!("{path}: required 项不是字符串"));
+                            continue;
+                        };
+                        if !props.contains(name) {
+                            out.push(format!("{path}: required `{name}` 不在 properties 中"));
                         }
                     }
-                    None => out.push(format!("{path}: 有 required 列表但缺少 properties")),
+                } else {
+                    out.push(format!(
+                        "{path}: 有 required 列表但缺少 properties（且无 allOf/anyOf/oneOf）"
+                    ));
                 }
             }
             for (key, value) in map {
                 let key = key.as_str().unwrap_or("?");
-                collect_required_violations(value, &format!("{path}.{key}"), out);
+                collect_required_violations(value, &format!("{path}.{key}"), doc, out);
             }
         }
         Value::Sequence(items) => {
             for (index, item) in items.iter().enumerate() {
-                collect_required_violations(item, &format!("{path}[{index}]"), out);
+                collect_required_violations(item, &format!("{path}[{index}]"), doc, out);
             }
         }
         _ => {}
@@ -219,10 +279,49 @@ fn collect_required_violations(node: &Value, path: &str, out: &mut Vec<String>) 
 #[test]
 fn all_schemas_required_subset_of_properties() {
     let mut violations = Vec::new();
-    collect_required_violations(contract(), "openapi", &mut violations);
+    collect_required_violations(contract(), "openapi", contract(), &mut violations);
     assert!(
         violations.is_empty(),
         "存在 required ⊄ properties：{violations:?}"
+    );
+}
+
+#[test]
+fn required_with_allof_composition_is_not_false_positive() {
+    let synthetic: Value = serde_yaml::from_str(
+        r#"
+type: object
+allOf:
+  - $ref: '#/components/schemas/Demo'
+  - type: object
+    properties:
+      written_count: { type: integer }
+required: [written_count, base_field]
+components:
+  schemas:
+    Demo:
+      type: object
+      properties:
+        base_field: { type: string }
+"#,
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut violations = Vec::new();
+    collect_required_violations(&synthetic, "synthetic", &synthetic, &mut violations);
+    assert!(
+        violations.is_empty(),
+        "required 与 allOf 同级是合法写法，不得误报：{violations:?}"
+    );
+
+    let bad: Value = serde_yaml::from_str(
+        "type: object\nallOf:\n  - properties:\n      ok: { type: string }\nrequired: [missing]\n",
+    )
+    .expect("合成 YAML 必须可解析");
+    let mut bad_violations = Vec::new();
+    collect_required_violations(&bad, "synthetic", &bad, &mut bad_violations);
+    assert!(
+        bad_violations.iter().any(|v| v.contains("missing")),
+        "allOf 场景下 required 引用不存在的字段仍应报错：{bad_violations:?}"
     );
 }
 
@@ -422,12 +521,14 @@ fn m4_error_codes_are_registered_and_render_shapes() {
         ("RECON_AMOUNT_MISMATCH", 422),
     ];
 
+    let contract_codes = contract_error_codes();
+    assert!(!contract_codes.is_empty(), "契约 Error.code 枚举为空");
     assert_eq!(codes.len(), expected.len());
     for (err, (code, status)) in codes.iter().zip(expected.iter()) {
         assert_eq!(err.code(), *code, "错误码不匹配");
         assert_eq!(err.http_status(), *status, "{code} 的 HTTP 状态码不匹配");
         assert!(
-            CONTRACT.contains(&format!("            - {code}\n")),
+            contract_codes.iter().any(|declared| declared == code),
             "契约 Error.code 缺少 {code}"
         );
         match *status {

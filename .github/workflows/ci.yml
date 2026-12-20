@@ -140,7 +140,9 @@ jobs:
 
       # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）。
       - name: 契约校验
-        run: node contracts/check.mjs
+        run: |
+          node contracts/check.mjs
+          node contracts/yaml-mini.test.mjs
 
       # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
       - name: 库存表名越层检查（B8）

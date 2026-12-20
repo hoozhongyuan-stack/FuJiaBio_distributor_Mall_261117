@@ -449,8 +449,35 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
 }
 
 // N2：通用 required ⊆ properties（遍历整份解析后的 YAML，不依赖格式/字面量）
+// 支持 required 与 allOf/anyOf/oneOf 同级：合并直接 properties、组合子 schema 与 $ref 目标。
 {
   const violations = []
+  const collectSchemaProperties = (schema, seen = new Set()) => {
+    const props = new Set()
+    if (schema?.properties && typeof schema.properties === 'object') {
+      for (const key of Object.keys(schema.properties)) props.add(key)
+    }
+    const merge = (items) => {
+      if (!Array.isArray(items)) return
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue
+        if (typeof item.$ref === 'string') {
+          const m = item.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
+          const target = m ? doc?.components?.schemas?.[m[1]] : null
+          if (m && target && !seen.has(m[1])) {
+            seen.add(m[1])
+            for (const key of collectSchemaProperties(target, seen)) props.add(key)
+          }
+        } else {
+          for (const key of collectSchemaProperties(item, seen)) props.add(key)
+        }
+      }
+    }
+    merge(schema?.allOf)
+    merge(schema?.anyOf)
+    merge(schema?.oneOf)
+    return props
+  }
   const walk = (node, path) => {
     if (Array.isArray(node)) {
       node.forEach((item, index) => walk(item, `${path}[${index}]`))
@@ -458,14 +485,17 @@ for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
     }
     if (!node || typeof node !== 'object') return
     if (Array.isArray(node.required)) {
-      if (node.properties && typeof node.properties === 'object') {
+      const hasProperties = node.properties && typeof node.properties === 'object'
+      const hasComposition = ['allOf', 'anyOf', 'oneOf'].some((key) => Array.isArray(node[key]))
+      if (hasProperties || hasComposition) {
+        const props = collectSchemaProperties(node)
         for (const field of node.required) {
-          if (typeof field !== 'string' || !(field in node.properties)) {
+          if (typeof field !== 'string' || !props.has(field)) {
             violations.push(`${path}.required 含未知字段 ${String(field)}`)
           }
         }
       } else {
-        violations.push(`${path} 有 required 列表但缺少 properties`)
+        violations.push(`${path} 有 required 列表但缺少 properties（且无 allOf/anyOf/oneOf）`)
       }
     }
     for (const [key, value] of Object.entries(node)) walk(value, `${path}.${key}`)

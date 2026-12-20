@@ -7,42 +7,90 @@
 #
 #   1) 只迁到 0008（模拟 M3 收口基线）
 #   2) 落兼容核对种子：staff 发起的售后行 AS0009UP + M3-09 待办退款行 TK0009UP
-#   3) pg_dump 快照 = 回滚点
+#   3) pg_dump 快照 = 回滚点（不带 --create）
 #   4) 应用 0009 并跑结构断言 + 升级断言 + 兼容核对
 #   5) 二次执行必须全部跳过（幂等）
-#   6) 删库 → pg_restore 快照（回到 0008）
-#   7) 回滚后校验：版本=8、0009 对象消失、种子行仍保留在旧结构
-#   8) 再次升级 0009 并断言（回滚后可重放，渠道回填与待办退款兼容仍成立）
+#   6) 回滚：显式 DROP/CREATE 演练库 → pg_restore --dbname="$DB_URL" 恢复快照，并校验版本=8、0009 对象消失、种子保留
+#   7) 再次升级 0009 并断言（回滚后可重放，渠道回填与待办退款兼容仍成立）
+#   8) 清理演练库
 #
 # 用法（仅本地 / 手动触发；CI 不自动跑，避免拖长门禁）：
 #   ADMIN_DATABASE_URL='postgres://b2b_migrator:***@127.0.0.1:5432/postgres' \
 #   DRILL_DB=b2b_drill_0009 \
+#   DRILL_CONFIRM=1 \
 #   sh scripts/db/0009_rollback_drill.sh
 #
-# 前提：
+# 前提与守卫：
 #   - `cargo build --bin b2b-migrate` 已产出 B2B_MIGRATE_BIN（默认 ./target/debug/b2b-migrate）；
 #   - ADMIN_DATABASE_URL 指向**维护库**（如 postgres），账号需能建/删库；
-#   - 演练库名由 DRILL_DB 决定，脚本会先 DROP 同名库，**不得指向业务库**。
+#   - 演练库名由 DRILL_DB 决定（必须匹配 b2b_drill*，且不得含 prod/dev/ci/business）；
+#   - DRILL_DATABASE_URL 可选，但其连接串库名必须与 DRILL_DB 完全一致；
+#   - 必须显式设置 DRILL_CONFIRM=1；任何校验失败都发生在建/删/恢复之前。
 # =============================================================================
 set -eu
 
 : "${ADMIN_DATABASE_URL:?需要 ADMIN_DATABASE_URL（维护库连接，用于建/删演练库）}"
 DRILL_DB=${DRILL_DB:-b2b_drill_0009}
 BIN=${B2B_MIGRATE_BIN:-./target/debug/b2b-migrate}
+DB_URL=${DRILL_DATABASE_URL:-${ADMIN_DATABASE_URL%/*}/$DRILL_DB}
 
-case "$DRILL_DB" in
-  *prod*|*b2b_dev*|*b2b_ci*)
-    echo "拒绝在疑似业务库名上演练：$DRILL_DB" >&2
-    exit 1
-    ;;
-esac
+db_name_from_url() {
+  url=$1
+  case "$url" in
+    *://*) ;;
+    *) return 1 ;;
+  esac
+  rest=${url#*://}
+  case "$rest" in
+    */*) path=${rest#*/} ;;
+    *) path='' ;;
+  esac
+  path=${path%%\?*}
+  path=${path%%/*}
+  printf '%s' "$path"
+}
+
+validate_drill_db_name() {
+  name=$1
+  case "$name" in
+    '')
+      echo "拒绝：演练库名为空" >&2
+      exit 1
+      ;;
+    b2b_drill*) ;;
+    *)
+      echo "拒绝：演练库名必须匹配 b2b_drill*，实际：$name" >&2
+      exit 1
+      ;;
+  esac
+  case "$name" in
+    *prod*|*b2b_dev*|*b2b_ci*|*business*)
+      echo "拒绝在疑似业务库名上演练：$name" >&2
+      exit 1
+      ;;
+  esac
+}
+
+validate_drill_db_name "$DRILL_DB"
+URL_DB=$(db_name_from_url "$DB_URL") || {
+  echo "拒绝：连接串不是 postgresql:// URL，无法校验库名" >&2
+  exit 1
+}
+[ -n "$URL_DB" ] || { echo "拒绝：连接串未包含库名：$DB_URL" >&2; exit 1; }
+[ "$URL_DB" = "$DRILL_DB" ] || {
+  echo "拒绝：连接串库名（$URL_DB）与 DRILL_DB（$DRILL_DB）不一致" >&2
+  exit 1
+}
+validate_drill_db_name "$URL_DB"
+[ "${DRILL_CONFIRM:-}" = "1" ] || {
+  echo "拒绝：需显式设置 DRILL_CONFIRM=1 确认在一次性演练库上执行" >&2
+  exit 1
+}
 
 [ -x "$BIN" ] || { echo "找不到迁移执行器：$BIN（先 cargo build --bin b2b-migrate）" >&2; exit 1; }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-
-DB_URL=${DRILL_DATABASE_URL:-${ADMIN_DATABASE_URL%/*}/$DRILL_DB}
 step() { printf '\n== %s\n' "$1"; }
 
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS \"$DRILL_DB\""
@@ -93,8 +141,8 @@ SELECT 'TK0009UP', o.id, NULL, 100, 'wechat', 'pending', 'OR0009UP'
 FROM orders o WHERE o.order_no = 'XS0009DR';
 SQL
 
-step "3/8 快照（回滚点）"
-pg_dump --format=custom --create --file="$WORK/before.dump" "$DB_URL"
+step "3/8 快照（回滚点，不带 --create）"
+pg_dump --format=custom --file="$WORK/before.dump" "$DB_URL"
 
 step "4/8 应用 0009 并断言（结构 / 升级 / 兼容）"
 DATABASE_URL="$DB_URL" "$BIN"
@@ -109,7 +157,15 @@ printf '%s\n' "$out" | grep -q '执行 \[\]' || { echo "FAIL：二次执行不�
 
 step "6/8 回滚 = 恢复快照（无 down 迁移）"
 psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE \"$DRILL_DB\""
-pg_restore --create --clean --if-exists --dbname="$ADMIN_DATABASE_URL" "$WORK/before.dump" >/dev/null
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \"$DRILL_DB\""
+psql "$ADMIN_DRILL_URL" -v ON_ERROR_STOP=1 -q \
+  -c "GRANT USAGE, CREATE ON SCHEMA public TO b2b_migrator"
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -q \
+  -c "GRANT b2b_app TO b2b_migrator WITH ADMIN OPTION"
+# 显式 --dbname 指向已建好的演练库（不再用 dump 头 --create 隐式建库）；
+# 保留属主与授权（不加 --no-owner/--no-privileges），与应用/迁移账号的实际权限一致，
+# 否则 schema_migrations 会因缺 SELECT 而读不了。
+pg_restore --clean --if-exists --dbname="$DB_URL" "$WORK/before.dump" >/dev/null
 version=$(psql "$DB_URL" -tAc "SELECT max(version) FROM schema_migrations")
 [ "$version" = "8" ] || { echo "FAIL：回滚后版本应为 8，实际 $version" >&2; exit 1; }
 removed=$(psql "$DB_URL" -tAc "SELECT to_regclass('public.refund_notifications') IS NULL AND to_regclass('public.after_sale_status_logs') IS NULL")

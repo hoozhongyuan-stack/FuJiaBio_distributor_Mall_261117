@@ -31,7 +31,7 @@ function splitKey(text) {
       }
     }
   }
-  return [text.trim(), '']
+  return null
 }
 
 function unquote(text) {
@@ -255,7 +255,11 @@ export function parseYaml(text) {
       if (ind > indent) throw new Error(`缩进异常 line ${idx + 1}: ${line}`)
       const trimmed = line.trim()
       if (trimmed === '-' || trimmed.startsWith('- ')) break
-      const [keyRaw, rest] = splitKey(trimmed)
+      const split = splitKey(trimmed)
+      if (!split) {
+        throw new Error(`不是合法的键值行（超出 YAML 子集或等缩进多行纯量）line ${idx + 1}: ${line}`)
+      }
+      const [keyRaw, rest] = split
       const key = unquote(keyRaw)
       idx++
       if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
@@ -321,8 +325,8 @@ export function parseYaml(text) {
         continue
       }
       // `- key: value`：把当前行改写成与后续行同缩进的映射行，再交给 parseMap
-      const colon = splitKey(content)[0] !== content && content.includes(':')
-      if (colon) {
+      const split = splitKey(content)
+      if (split) {
         const itemIndent = indent + 2
         lines[idx] = ' '.repeat(itemIndent) + content
         const [value, nextIdx] = parseMap(idx, itemIndent)
