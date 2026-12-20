@@ -1,0 +1,227 @@
+[
+ {
+  "id": 12291341545,
+  "ref": "refs/heads/feat/m0-scaffold",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-c0c7d69d",
+  "size_in_bytes": 379291211,
+  "created_at": "2026-12-17T10:28:31.185738Z",
+  "last_accessed_at": "2026-12-17T11:21:19.535640Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12294214197,
+  "ref": "refs/heads/main",
+  "key": "node-cache-Linux-x64-npm-399576c3f3edc84cd2fb2f04d31b8e922034c31e365c2b9ca9d9e69101e89e2f",
+  "size_in_bytes": 4805432,
+  "created_at": "2026-12-17T11:26:17.633870Z",
+  "last_accessed_at": "2026-12-19T20:07:22.157071Z",
+  "action": "KEEP"
+ },
+ {
+  "id": 12294227294,
+  "ref": "refs/heads/main",
+  "key": "node-cache-Linux-x64-npm-f23625054b3188d894cd7f5df6f2b36849258211c295c0ffcd20c4bafc9e786b",
+  "size_in_bytes": 28063981,
+  "created_at": "2026-12-17T11:26:34.200902Z",
+  "last_accessed_at": "2026-12-19T20:07:23.017600Z",
+  "action": "KEEP"
+ },
+ {
+  "id": 12294333223,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-c0c7d69d",
+  "size_in_bytes": 374153526,
+  "created_at": "2026-12-17T11:28:49.735495Z",
+  "last_accessed_at": "2026-12-18T07:15:19.541263Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12294488097,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-c0c7d69d",
+  "size_in_bytes": 379317965,
+  "created_at": "2026-12-17T11:32:05.687425Z",
+  "last_accessed_at": "2026-12-18T07:15:46.078791Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12344855943,
+  "ref": "refs/heads/feat/m3-02",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-61416131",
+  "size_in_bytes": 422147875,
+  "created_at": "2026-12-18T06:43:07.700708Z",
+  "last_accessed_at": "2026-12-18T07:06:15.465688Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12345246045,
+  "ref": "refs/heads/feat/m3-02",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-61416131",
+  "size_in_bytes": 471414569,
+  "created_at": "2026-12-18T06:54:57.765780Z",
+  "last_accessed_at": "2026-12-18T07:06:41.808357Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346011674,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-61416131",
+  "size_in_bytes": 422151912,
+  "created_at": "2026-12-18T07:17:15.794339Z",
+  "last_accessed_at": "2026-12-18T08:36:13.022818Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346143637,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-61416131",
+  "size_in_bytes": 471410416,
+  "created_at": "2026-12-18T07:21:05.847739Z",
+  "last_accessed_at": "2026-12-18T08:36:45.152444Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346600055,
+  "ref": "refs/heads/feat/security-hardening",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-9d182fdd",
+  "size_in_bytes": 422114972,
+  "created_at": "2026-12-18T07:34:36.947596Z",
+  "last_accessed_at": "2026-12-18T07:37:01.915108Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346603888,
+  "ref": "refs/heads/feat/security-hardening",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-9d182fdd",
+  "size_in_bytes": 501142925,
+  "created_at": "2026-12-18T07:34:43.713048Z",
+  "last_accessed_at": "2026-12-18T07:37:28.544634Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346736548,
+  "ref": "refs/heads/feat/security-hardening",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-c861b141",
+  "size_in_bytes": 422125397,
+  "created_at": "2026-12-18T07:38:37.379519Z",
+  "last_accessed_at": "2026-12-18T08:20:14.775458Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12346823656,
+  "ref": "refs/heads/feat/security-hardening",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-c861b141",
+  "size_in_bytes": 501143864,
+  "created_at": "2026-12-18T07:41:05.228622Z",
+  "last_accessed_at": "2026-12-18T08:20:48.817407Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12349024676,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-c861b141",
+  "size_in_bytes": 422649001,
+  "created_at": "2026-12-18T08:37:53.841429Z",
+  "last_accessed_at": "2026-12-19T05:07:49.262991Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12349075643,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-c861b141",
+  "size_in_bytes": 471383381,
+  "created_at": "2026-12-18T08:39:07.029620Z",
+  "last_accessed_at": "2026-12-19T05:08:22.255850Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12350388382,
+  "ref": "refs/heads/feat/v4b-wechatpay",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-73e008cb",
+  "size_in_bytes": 526536719,
+  "created_at": "2026-12-18T09:10:14.889381Z",
+  "last_accessed_at": "2026-12-19T05:35:07.199008Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12350595432,
+  "ref": "refs/heads/feat/v4b-wechatpay",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-73e008cb",
+  "size_in_bytes": 653831768,
+  "created_at": "2026-12-18T09:14:58.007358Z",
+  "last_accessed_at": "2026-12-19T05:35:32.104002Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12394845441,
+  "ref": "refs/heads/feat/m3-08",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-d1c0bb30",
+  "size_in_bytes": 422148463,
+  "created_at": "2026-12-19T03:31:06.098833Z",
+  "last_accessed_at": "2026-12-19T04:53:00.417168Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12395084489,
+  "ref": "refs/heads/feat/m3-08",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-d1c0bb30",
+  "size_in_bytes": 471389577,
+  "created_at": "2026-12-19T03:41:13.751817Z",
+  "last_accessed_at": "2026-12-19T04:53:25.512580Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12397045839,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-d1c0bb30",
+  "size_in_bytes": 422149260,
+  "created_at": "2026-12-19T05:09:55.082488Z",
+  "last_accessed_at": "2026-12-19T05:48:51.750951Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12397092513,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-d1c0bb30",
+  "size_in_bytes": 471379367,
+  "created_at": "2026-12-19T05:12:04.277668Z",
+  "last_accessed_at": "2026-12-19T05:49:20.032868Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12397684595,
+  "ref": "refs/heads/feat/v4b-wechatpay",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-23a17436",
+  "size_in_bytes": 526490836,
+  "created_at": "2026-12-19T05:39:18.876656Z",
+  "last_accessed_at": "2026-12-19T05:39:18.876656Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12397732570,
+  "ref": "refs/heads/feat/v4b-wechatpay",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-23a17436",
+  "size_in_bytes": 653810350,
+  "created_at": "2026-12-19T05:41:31.676406Z",
+  "last_accessed_at": "2026-12-19T05:41:31.676406Z",
+  "action": "DELETE"
+ },
+ {
+  "id": 12397946705,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-rust-Linux-x64-09fccb12-23a17436",
+  "size_in_bytes": 526509473,
+  "created_at": "2026-12-19T05:51:08.240926Z",
+  "last_accessed_at": "2026-12-19T20:07:34.497762Z",
+  "action": "KEEP"
+ },
+ {
+  "id": 12398094630,
+  "ref": "refs/heads/main",
+  "key": "v0-rust-sqlx-Linux-x64-09fccb12-23a17436",
+  "size_in_bytes": 653836417,
+  "created_at": "2026-12-19T05:57:54.941537Z",
+  "last_accessed_at": "2026-12-19T20:08:02.219364Z",
+  "action": "KEEP"
+ }
+]
