@@ -4428,6 +4428,18 @@ paths:
           in: path
           required: true
           schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title_type, title_name]
+              properties:
+                title_type: { type: string, enum: [personal, company] }
+                title_name: { type: string }
+                tax_no: { type: [string, 'null'] }
+                contact_phone: { type: string }
       responses:
         '200':
           description: OK
@@ -4476,12 +4488,18 @@ paths:
                 title_id: { type: integer, format: int64 }
                 amount_cent: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回已有申请
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceApplication' }
         '201':
           description: 已申请
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceApplication' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /customers/me/invoice-applications:
@@ -4593,12 +4611,18 @@ paths:
                 issued_date: { type: string, format: date }
                 file_id: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回已登记发票
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
         '201':
           description: 已登记
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -4649,6 +4673,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/invoices:

@@ -217,6 +217,15 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
+    /// 已开票订单退货退款归档时置 `invoice_check_required=true`（M4-05 / U139）。
+    fn mark_invoice_check_required<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::invoice_check")) })
+    }
+
     /// 收货登记：条件迁移 `awaiting_goods → refund_pending` 并回写逐行实收/回库/破损与成本快照，
     /// 同时追加售后状态流水。返回 `false` 表示状态已被并发推进。
     fn receive<'a>(
@@ -303,6 +312,17 @@ impl AfterSaleFacade {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// 标记售后单需要核对已开发票（M4-05 / U139）。
+    pub async fn mark_invoice_check_required(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        after_sale_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .mark_invoice_check_required(tx, after_sale_id)
+            .await
+    }
+
     pub async fn transition(
         &self,
         tx: &mut dyn TransactionHandle,

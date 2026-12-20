@@ -279,6 +279,24 @@ impl AfterSaleRepository for PgAfterSales {
         })
     }
 
+    fn mark_invoice_check_required<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected =
+                sqlx::query("UPDATE after_sales SET invoice_check_required = true WHERE id = $1")
+                    .bind(after_sale_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
     fn transition<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

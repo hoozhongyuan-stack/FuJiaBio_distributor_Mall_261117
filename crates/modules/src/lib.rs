@@ -20,6 +20,7 @@ pub mod finance_lite;
 pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
+pub mod invoice;
 pub mod marketing;
 pub mod notify;
 pub mod payment;
@@ -85,6 +86,13 @@ pub use inventory::{
     AfterSaleRestockLine, ConsumedOutboundLine, InventoryFacade, OpeningStockLine,
     OpeningStockRepository, OutboundCostLine, OutboundCostPlan, ReservationLine,
     ReservationRepository, ReturnRestockLine, StockBalanceView, StockMovementView,
+};
+pub use invoice::{
+    FileAuthRecord, FileBasicRecord, InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter,
+    InvoiceQuotaRecord, InvoiceRecord, InvoiceRedFlushRecord, InvoiceRepository,
+    InvoiceTitleRecord, NewInvoice, NewInvoiceApplication, NewRedFlush, invoice_allowed_actions,
+    invoice_application_allowed_actions, invoice_application_json, invoice_json,
+    invoice_title_json,
 };
 pub use marketing::{
     ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,

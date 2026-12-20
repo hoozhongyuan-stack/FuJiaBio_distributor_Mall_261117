@@ -23,6 +23,7 @@ pub mod delivery_transfer;
 pub mod disable_identity;
 pub mod funds;
 pub mod inventory_report;
+pub mod invoice;
 pub mod issue_document_no;
 pub mod login;
 pub mod logout;
@@ -100,6 +101,12 @@ pub use disable_identity::{
     DisableIdentityOutcome, DisableIdentityWorkflow, DisableRejection, ensure_disable_allowed,
 };
 pub use inventory_report::{InventoryReportWorkflow, StockReport};
+pub use invoice::{
+    CreateInvoiceApplicationRequest, CreateInvoiceTitleRequest, FileDownload, INVOICE_APPLY_SCOPE,
+    INVOICE_ISSUE_SCOPE, INVOICE_PREFIX, INVOICE_RED_FLUSH_SCOPE, INVOICE_REVIEW_SCOPE,
+    InvoiceResult, InvoiceWorkflow, IssueInvoiceRequest, ListInvoiceRequest,
+    RedFlushInvoiceRequest, ReviewInvoiceApplicationRequest, UpdateInvoiceTitleRequest,
+};
 pub use issue_document_no::{
     DOCUMENT_ISSUE_SCOPE, DocumentNoIssued, IssueDocumentNoRequest, IssueDocumentNoWorkflow,
 };
