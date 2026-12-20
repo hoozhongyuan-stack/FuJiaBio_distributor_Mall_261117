@@ -106,6 +106,14 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   WHERE c.company_name = '0015断言公司' AND o.order_no = 'XS001501'
 $sql$, '0015_app_personal_no_tax');
 
+-- 种子：已开 3000、申请中 1000 → available = 9000 - 500 - 3000 - 1000 = 4500
+INSERT INTO invoice_applications (application_no, customer_id, order_id, title_type, title_name,
+                                  tax_no, amount_requested_cent, status, created_by)
+SELECT 'FP001501', c.id, o.id, 'company', '0015断言公司',
+       '91310000MA1FL0XX9K', 3000, 'submitted', u.id
+FROM customers c CROSS JOIN orders o CROSS JOIN users u
+WHERE c.company_name = '0015断言公司' AND o.order_no = 'XS001501' AND u.openid = 'o_0015_staff';
+
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   UPDATE invoice_applications SET status = 'rejected', reject_reason = NULL,
          reviewed_by = (SELECT id FROM users WHERE openid = 'o_0015_staff'), reviewed_at = now()
@@ -118,13 +126,11 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
   WHERE application_no = 'FP001501'
 $sql$, '0015_app_reject_reviewer_required');
 
--- 种子：已开 3000、申请中 1000 → available = 9000 - 500 - 3000 - 1000 = 4500
-INSERT INTO invoice_applications (application_no, customer_id, order_id, title_type, title_name,
-                                  tax_no, amount_requested_cent, status, created_by)
-SELECT 'FP001501', c.id, o.id, 'company', '0015断言公司',
-       '91310000MA1FL0XX9K', 3000, 'accepted', u.id
-FROM customers c CROSS JOIN orders o CROSS JOIN users u
-WHERE c.company_name = '0015断言公司' AND o.order_no = 'XS001501' AND u.openid = 'o_0015_staff';
+UPDATE invoice_applications
+   SET status = 'accepted',
+       reviewed_by = (SELECT id FROM users WHERE openid = 'o_0015_staff'),
+       reviewed_at = now()
+ WHERE application_no = 'FP001501';
 INSERT INTO invoice_applications (application_no, customer_id, order_id, title_type, title_name,
                                   amount_requested_cent, status, created_by)
 SELECT 'FP001502', c.id, o.id, 'personal', '个人', 1000, 'submitted', u.id
