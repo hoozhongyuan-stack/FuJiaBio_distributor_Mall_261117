@@ -7826,12 +7826,8 @@ components:
             properties:
               sku_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              unit_cost:
-                type: [string, 'null']
-                description: 结转单位成本；成本不可见时为 `null`
-              amount:
-                type: [string, 'null']
-                description: 结转金额；成本不可见时为 `null`
+              unit_cost: { type: string }
+              amount: { type: string }
 
     PrintView:
       type: object
@@ -9186,8 +9182,12 @@ components:
             properties:
               sku_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              unit_cost: { type: string }
-              amount: { type: string }
+              unit_cost:
+                type: [string, 'null']
+                description: 结转单位成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
+              amount:
+                type: [string, 'null']
+                description: 结转金额；成本不可见时为 `null`
 
     ReconciliationCustomer:
       type: object

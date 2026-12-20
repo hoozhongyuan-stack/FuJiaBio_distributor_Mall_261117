@@ -2431,7 +2431,8 @@ async fn p1_count_and_ticket_transfer_concurrency_never_deadlocks() {
                 Some(json!({
                     "action": "resolve",
                     "resolution": "transfer",
-                    "to_warehouse_id": fx.other_warehouse_id,
+                    // 目标仓必须与工单仓不同：否则会在加锁前 422 TRANSFER_SAME_WAREHOUSE 空转
+                    "to_warehouse_id": fx.warehouse_id,
                     "result": "反向改仓"
                 })),
             )
@@ -2444,7 +2445,29 @@ async fn p1_count_and_ticket_transfer_concurrency_never_deadlocks() {
             StatusCode::INTERNAL_SERVER_ERROR,
             "盘点 ↔ 工单改仓并发不得死锁 / 500：{body}"
         );
+        assert_ne!(
+            body["code"], "TRANSFER_SAME_WAREHOUSE",
+            "必须真正走到加锁路径（不得在加锁前 422 空转）：{body}"
+        );
+        assert!(
+            !body["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("deadlock"),
+            "不得出现 40P01：{body}"
+        );
     }
+    // 账实：不得留跨仓预留。
+    let cross: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (
+            SELECT order_id FROM reservations WHERE status = 'active'
+            GROUP BY order_id HAVING count(DISTINCT warehouse_id) > 1
+         ) t",
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读跨仓预留");
+    assert_eq!(cross, 0, "不得留跨仓预留");
 }
 
 /// P2：差异核销 `loss` 的报损单必须有一条零数量 `loss_out` 流水（单据 ↔ 流水可勾稽），余额不变。
