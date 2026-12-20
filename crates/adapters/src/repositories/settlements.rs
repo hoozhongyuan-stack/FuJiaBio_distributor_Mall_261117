@@ -402,6 +402,8 @@ impl SettlementRepository for PgSettlements {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 未结算重算：计提额扣除该行尚未入账的售后冲减；「已结算」只看 confirmed/paid。
+            // 冲减「已捕获」守卫不看结算单状态（复评 B3）：任何未作废结算单（含草稿）捕获过
+            // 的冲减都不得被后续期间再次捕获；作废是物理删除，明细随外键 CASCADE 释放。
             let sql = format!(
                 "SELECT oi.id AS order_item_id,
                         (oi.commission_cent - COALESCE((
@@ -412,11 +414,9 @@ impl SettlementRepository for PgSettlements {
                              AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
                              AND NOT EXISTS (
                                    SELECT 1 FROM commission_settlement_items csi
-                                     JOIN commission_settlements cs ON cs.id = csi.settlement_id
                                     WHERE csi.kind = 'refund_reversal'
                                       AND csi.source_type = 'after_sale'
-                                      AND csi.source_id = asi.id
-                                      AND cs.status IN {SETTLED_STATUSES})
+                                      AND csi.source_id = asi.id)
                         ), 0))::bigint AS net_cent,
                         o.order_no
                    FROM order_items oi
@@ -463,6 +463,8 @@ impl SettlementRepository for PgSettlements {
             let tx = downcast_tx(tx)?;
             // 已结算（所属结算单仅 confirmed/paid）的行：追加负向明细，不覆盖已付记录；
             // 同时带出原结算单号，便于事后追溯冲减来源（评审 P2-1）。
+            // 「已捕获」守卫不看结算单状态（复评 B3）：草稿里已捕获的冲减同样不得被后续
+            // 期间再次捕获，否则两张草稿确认后会把同一笔冲减扣两次；作废即物理删除，自然释放。
             let sql = format!(
                 "SELECT asi.id AS after_sale_item_id, asi.order_item_id, asi.commission_reversal_cent,
                         COALESCE((
@@ -486,11 +488,9 @@ impl SettlementRepository for PgSettlements {
                              AND cs.status IN {SETTLED_STATUSES})
                     AND NOT EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
-                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
                            WHERE csi.kind = 'refund_reversal'
                              AND csi.source_type = 'after_sale'
-                             AND csi.source_id = asi.id
-                             AND cs.status IN {SETTLED_STATUSES})
+                             AND csi.source_id = asi.id)
                   ORDER BY asi.id"
             );
             let rows = sqlx::query(&sql)

@@ -14,8 +14,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
+use b2b_adapters::repositories::PgAfterSales;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::hash_password;
+use b2b_core::ports::UnitOfWork;
+use b2b_modules::AfterSaleFacade;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -26,6 +29,7 @@ const PASSWORD: &str = "M4-06-pass";
 struct Fixture {
     tag: String,
     pool: PgPool,
+    adapter: Arc<PgAdapter>,
     router: Router,
     customer_id: i64,
     salesperson_id: i64,
@@ -324,6 +328,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     Some(Fixture {
         tag: tag.to_owned(),
         pool,
+        adapter,
         router,
         customer_id,
         salesperson_id,
@@ -776,19 +781,50 @@ async fn seed_return_after_sale(
     qty: i64,
     refund_cent: i64,
 ) -> String {
+    seed_after_sale_on(
+        fx,
+        order,
+        suffix,
+        "return_refund",
+        "refund_pending",
+        qty,
+        refund_cent,
+    )
+    .await
+}
+
+/// 在既有订单行上种一张售后单：退货退款落实收/回库，仅退款不退货则无实收。
+#[allow(clippy::too_many_arguments)]
+async fn seed_after_sale_on(
+    fx: &Fixture,
+    order: &SeededOrder,
+    suffix: &str,
+    kind: &str,
+    status: &str,
+    qty: i64,
+    refund_cent: i64,
+) -> String {
     let after_sale_no = format!("AS2026{}{suffix}", fx.tag);
+    let is_return = kind == "return_refund";
     let after_sale_id: i64 = sqlx::query_scalar(
         "INSERT INTO after_sales
            (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason,
             reviewed_by, reviewed_at, warehouse_id, received_by, received_at, received_mismatch)
-         VALUES ($1, $2, $3, 'return_refund', 'refund_pending', 'customer', '退货退款',
-                 $4, now(), $5, $4, now(), false)
+         VALUES ($1, $2, $3, $4::text, $5::text, 'customer', 'M4-06 售后',
+                 $6, now(),
+                 CASE WHEN $7::boolean THEN $8::bigint ELSE NULL END,
+                 CASE WHEN $7::boolean THEN $6 ELSE NULL END,
+                 CASE WHEN $7::boolean THEN now() ELSE NULL END,
+                 false)
          RETURNING id",
     )
     .bind(&after_sale_no)
     .bind(order.order_id)
     .bind(fx.customer_id)
+    .bind(kind)
+    .bind(status)
     .bind(fx.settle_finance_user_id)
+    .bind(is_return)
     .bind(fx.warehouse_id)
     .fetch_one(&fx.pool)
     .await
@@ -797,12 +833,18 @@ async fn seed_return_after_sale(
         "INSERT INTO after_sale_items
            (after_sale_id, order_item_id, qty, refund_cent, received_qty, restock_qty,
             damage_qty, restock_unit_cost, restock_value)
-         VALUES ($1, $2, $3, $4, $3, $3, 0, 0::numeric, 0)",
+         VALUES ($1, $2, $3, $4,
+                 CASE WHEN $5::boolean THEN $3 ELSE 0 END,
+                 CASE WHEN $5::boolean THEN $3 ELSE 0 END,
+                 0,
+                 CASE WHEN $5::boolean THEN 0::numeric ELSE NULL END,
+                 0)",
     )
     .bind(after_sale_id)
     .bind(order.order_item_id)
     .bind(qty)
     .bind(refund_cent)
+    .bind(is_return)
     .execute(&fx.pool)
     .await
     .expect("种售后明细");
@@ -1567,4 +1609,346 @@ async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
         csv.contains(&format!("'=1+1{tag}")),
         "CSV 注入必须被转义：{csv}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// 复评修复用例（B3 冲减重复捕获 / P2 比例零净额与累计封顶 / P2 refund_only 口径）
+// ---------------------------------------------------------------------------
+
+/// 种一行订单（不建配送任务与支付），专供直接调用门面验证冲减公式。
+async fn seed_minimal_order_line(
+    fx: &Fixture,
+    suffix: &str,
+    commission_kind: &str,
+    commission_amount_cent: Option<i64>,
+    commission_cent: i64,
+    net_amount_cent: i64,
+) -> SeededOrder {
+    let order_no = format!("XS2026{}{suffix}", fx.tag);
+    let quote_id: i64 = sqlx::query_scalar(
+        "INSERT INTO quotes
+           (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+         VALUES ($1, 'self', $2, $3, $3, now() + interval '1 day') RETURNING id",
+    )
+    .bind(fx.customer_id)
+    .bind(fx.warehouse_id)
+    .bind(net_amount_cent)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种报价");
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+            payment_method, status, goods_amount_cent, payable_cent, paid_cent,
+            receiver, receiver_phone, receiver_address)
+         VALUES ($1, $2, $3,
+                 (SELECT user_id FROM identities WHERE id =
+                    (SELECT identity_id FROM customers WHERE id = $3)),
+                 'self', $4, 'online', 'completed', $5, $5, $5, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
+         RETURNING id",
+    )
+    .bind(&order_no)
+    .bind(quote_id)
+    .bind(fx.customer_id)
+    .bind(fx.warehouse_id)
+    .bind(net_amount_cent)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种订单");
+    let order_item_id: i64 = sqlx::query_scalar(
+        "INSERT INTO order_items
+           (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+            factor_to_base, qty, base_qty, unit_price_cent, price_source,
+            line_amount_cent, net_amount_cent, delivery_fee_cent,
+            commission_kind, commission_amount_cent, commission_cent)
+         VALUES ($1,
+                 (SELECT id FROM skus WHERE code = $2),
+                 (SELECT id FROM sku_units WHERE sku_id =
+                    (SELECT id FROM skus WHERE code = $2) LIMIT 1),
+                 'M4 结算测试品', '500ml×12', '箱', 12, 10, 120, 900, 'base',
+                 $3, $3, 0, $4::text, $5, $6)
+         RETURNING id",
+    )
+    .bind(order_id)
+    .bind(format!("M4S6{}", fx.tag))
+    .bind(net_amount_cent)
+    .bind(commission_kind)
+    .bind(commission_amount_cent)
+    .bind(commission_cent)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种订单行");
+    SeededOrder {
+        order_id,
+        order_item_id,
+        task_id: 0,
+    }
+}
+
+/// 直接经门面写冲减（真库；绕开 HTTP 可退额校验，专测公式 / 封顶 / 零净额）。
+async fn apply_reversal_direct(fx: &Fixture, after_sale_no: &str) -> i64 {
+    let after_sale_id: i64 =
+        sqlx::query_scalar("SELECT id FROM after_sales WHERE after_sale_no = $1")
+            .bind(after_sale_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读售后单 id");
+    let uow = fx.adapter.unit_of_work();
+    let mut tx = uow.begin().await.expect("开事务");
+    let facade = AfterSaleFacade::new(Arc::new(PgAfterSales));
+    let total = facade
+        .apply_commission_reversal(&mut *tx, after_sale_id)
+        .await
+        .expect("写提成冲减");
+    tx.commit().await.expect("提交事务");
+    total
+}
+
+/// 复评 B3：草稿已捕获的冲减不得被后续期间再次捕获，两张草稿确认后也不得双冲。
+#[tokio::test]
+async fn b3_draft_capture_blocks_second_capture_and_double_confirm() {
+    let tag = format!("m406i{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let order = seed_signed_order_at(&fx, "i", Some("2026-12-15 10:00:00+08")).await;
+
+    // S1：12 月结算确认并付款（提成 2000 已结清）。
+    let (status, first) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3-s1",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "S1 生成失败：{first}");
+    let first_no = first["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_settlement(&fx, "commission", &first_no, "cs-b3-s1-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = pay_settlement(&fx, "commission", &first_no, "cs-b3-s1-pay", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 退货退款 2 箱 → 冲减 400。
+    let after_sale_no = seed_return_after_sale(&fx, &order, "i", 2, 1800).await;
+    refund_success(&fx, &after_sale_no, "i").await;
+    assert_eq!(commission_reversal_of(&fx, &after_sale_no).await, 400);
+
+    // S2：2027-01 草稿捕获 -400。
+    let (status, second) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3-s2",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "S2 应捕获冲减：{second}");
+    assert_eq!(second["reversal_cent"], 400);
+    let second_no = second["settlement_no"].as_str().expect("单号").to_owned();
+
+    // S3：2027-02（自带另一张单的计提）不得再次捕获同一笔冲减。
+    seed_signed_order_at(&fx, "i2", Some("2027-02-15 10:00:00+08")).await;
+    let (status, third) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3-s3",
+        fx.salesperson_id,
+        "2027-02-01",
+        "2027-02-28",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "S3 应可生成：{third}");
+    assert_eq!(third["accrual_cent"], 2000);
+    assert_eq!(
+        third["reversal_cent"], 0,
+        "草稿已捕获的冲减不得被后续期间重复捕获：{third}"
+    );
+    let kinds: Vec<&str> = third["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["kind"].as_str())
+        .collect();
+    assert!(!kinds.contains(&"refund_reversal"), "{kinds:?}");
+    let third_no = third["settlement_no"].as_str().expect("单号").to_owned();
+
+    // 两张草稿都确认后，冲减合计仍只有一笔 -400。
+    let (status, _) = confirm_settlement(&fx, "commission", &second_no, "cs-b3-s2-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = confirm_settlement(&fx, "commission", &third_no, "cs-b3-s3-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let reversed: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(csi.amount_cent), 0)::bigint
+           FROM commission_settlement_items csi
+           JOIN commission_settlements cs ON cs.id = csi.settlement_id
+          WHERE cs.salesperson_id = $1 AND csi.kind = 'refund_reversal'",
+    )
+    .bind(fx.salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读冲减合计");
+    assert_eq!(reversed, -400, "两张草稿不得双确认双冲");
+}
+
+/// 复评 B3：作废草稿后（明细随外键删除），冲减才可被重新捕获。
+#[tokio::test]
+async fn b3_void_releases_capture_for_next_settlement() {
+    let tag = format!("m406k{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let order = seed_signed_order_at(&fx, "k", Some("2026-12-15 10:00:00+08")).await;
+
+    let (status, first) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3v-s1",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "S1 生成失败：{first}");
+    let first_no = first["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_settlement(&fx, "commission", &first_no, "cs-b3v-s1-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = pay_settlement(&fx, "commission", &first_no, "cs-b3v-s1-pay", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let after_sale_no = seed_return_after_sale(&fx, &order, "k", 2, 1800).await;
+    refund_success(&fx, &after_sale_no, "k").await;
+    assert_eq!(commission_reversal_of(&fx, &after_sale_no).await, 400);
+
+    // S2 草稿捕获 -400，随后作废。
+    let (status, second) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3v-s2",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "S2 应捕获冲减：{second}");
+    assert_eq!(second["reversal_cent"], 400);
+    let second_no = second["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, voided) = void_settlement(&fx, "commission", &second_no, "cs-b3v-s2-void").await;
+    assert_eq!(status, StatusCode::OK, "作废草稿失败：{voided}");
+
+    // 作废后同一期间可重新生成，并重新捕获 -400。
+    let (status, third) = create_settlement(
+        &fx,
+        "commission",
+        "cs-b3v-s3",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "作废后应可重新捕获：{third}");
+    assert_eq!(third["reversal_cent"], 400);
+    assert_eq!(third["items"][0]["kind"], "refund_reversal");
+    assert_eq!(third["items"][0]["amount_cent"], -400);
+}
+
+/// 复评 P2：比例提成部分退款按比例冲减、多次售后累计封顶原提成、零净额明确写 0。
+#[tokio::test]
+async fn p2_ratio_partial_cap_and_zero_net_are_explicit() {
+    let tag = format!("m406l{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    // 部分退款：行净额 9000、比例提成 900，退 1800 → round(900 × 1800 ÷ 9000) = 180。
+    let partial = seed_minimal_order_line(&fx, "l1", "ratio", None, 900, 9000).await;
+    let partial_no = seed_after_sale_on(
+        &fx,
+        &partial,
+        "l1",
+        "return_refund",
+        "refund_pending",
+        2,
+        1800,
+    )
+    .await;
+    assert_eq!(apply_reversal_direct(&fx, &partial_no).await, 180);
+
+    // 累计封顶：提成 500；第一张退 4500 → round(500 × 4500 ÷ 9000) = 250；
+    // 第二张退 9000 → 算 500，但同一订单行封顶 500 − 250 = 250（无封顶会是 750）。
+    let capped = seed_minimal_order_line(&fx, "l2", "ratio", None, 500, 9000).await;
+    let first_no = seed_after_sale_on(
+        &fx,
+        &capped,
+        "l2a",
+        "return_refund",
+        "refund_pending",
+        5,
+        4500,
+    )
+    .await;
+    assert_eq!(apply_reversal_direct(&fx, &first_no).await, 250);
+    let second_no = seed_after_sale_on(
+        &fx,
+        &capped,
+        "l2b",
+        "return_refund",
+        "refund_pending",
+        5,
+        9000,
+    )
+    .await;
+    assert_eq!(
+        apply_reversal_direct(&fx, &second_no).await,
+        250,
+        "同一订单行累计不得超原提成"
+    );
+    let capped_total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(asi.commission_reversal_cent), 0)::bigint
+           FROM after_sale_items asi
+           JOIN after_sales s ON s.id = asi.after_sale_id
+          WHERE s.after_sale_no IN ($1, $2)",
+    )
+    .bind(&first_no)
+    .bind(&second_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读累计冲减");
+    assert_eq!(capped_total, 500);
+
+    // 零净额：比例提成 + 行净额 0 → 明确写 0（不报错，也不按封顶全额冲减）。
+    let zero = seed_minimal_order_line(&fx, "l3", "ratio", None, 300, 0).await;
+    let zero_no =
+        seed_after_sale_on(&fx, &zero, "l3", "return_refund", "refund_pending", 1, 100).await;
+    assert_eq!(apply_reversal_direct(&fx, &zero_no).await, 0);
+}
+
+/// 复评 P2：仅退款不退货（`refund_only`）没有退回数量，固定提成按退款额占行净额比例冲减。
+#[tokio::test]
+async fn p2_refund_only_fixed_commission_reverses_by_amount_ratio() {
+    let tag = format!("m406m{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let order = seed_signed_order_at(&fx, "m", Some("2026-12-15 10:00:00+08")).await;
+
+    // 申请数量 2 箱但只退 900 分（半价补偿）：按 qty 冲会冲 400，按金额比例是 200。
+    let after_sale_no =
+        seed_after_sale_on(&fx, &order, "m", "refund_only", "approved", 2, 900).await;
+    refund_success(&fx, &after_sale_no, "m").await;
+    assert_eq!(
+        commission_reversal_of(&fx, &after_sale_no).await,
+        200,
+        "仅退款不退货应按退款额比例冲减"
+    );
+    // 仅退款不退货：订单行不记退回数量。
+    let returned_qty: i64 =
+        sqlx::query_scalar("SELECT returned_qty FROM order_items WHERE id = $1")
+            .bind(order.order_item_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读退回量");
+    assert_eq!(returned_qty, 0);
 }
