@@ -68,8 +68,8 @@ WHERE c.company_name = '0015断言公司';
 INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no, paid_at)
 SELECT 'ZF001501', o.id, 'wechat', 9000, 'succeeded', 'B2BZF001501', now()
 FROM orders o WHERE o.order_no = 'XS001501';
-INSERT INTO refunds (refund_no, order_id, amount_cent, channel, status, out_refund_no)
-SELECT 'TK001501', o.id, 500, 'offline', 'succeeded', 'B2BTK001501'
+INSERT INTO refunds (refund_no, order_id, amount_cent, channel, status, out_refund_no, finished_at)
+SELECT 'TK001501', o.id, 500, 'wechat', 'succeeded', 'B2BTK001501', now()
 FROM orders o WHERE o.order_no = 'XS001501';
 INSERT INTO files (storage_key, visibility, owner_type, mime, size_bytes, sha256)
 VALUES ('invoice/0015/test.pdf', 'private', 'invoice', 'application/pdf', 256, repeat('c', 64));
