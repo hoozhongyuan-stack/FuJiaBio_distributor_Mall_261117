@@ -132,6 +132,23 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0001_init_assert.sql   #
 psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql   # 新增迁移各自一份断言
 ```
 
+### CI 分层（2026-12-20 起，成本治理）
+
+`.github/workflows/ci.yml` 分两层，**门禁强度不变，只是不再每次 push 都全量**：
+
+| 层 | 何时跑 | job | 预期计费分钟 |
+|---|---|---|---|
+| 快检 | 每次 push 到 `main` / `feat/**` / `fix/**` | `rust`（fmt + clippy + 单测 + 契约校验 + B8 越层检查）、`web`（admin 与 miniprogram 合一个 job） | **约 6 分钟**（3 + 2 + 1 gate） |
+| 全量 | `main` 上**有代码变更**的 push；`workflow_dispatch`（默认 `full=true`）；提交信息含 `[ci-full]` | `sqlx`（真库迁移/断言/端到端/升级路径/.sqlx 漂移）、`docker`（compose 断言 + buildx 镜像构建） | **约 16 分钟** |
+
+- **门禁**：分支保护只挂 `ci-gate`（`needs` 汇总全部 job，`if: always()`）。任何 job 失败/取消即红；重 job 被跳过视为通过。新增/调整 job 时同步确认 `ci-gate` 的 `needs` 列表，别让门禁「看不见」新 job。
+- **`[ci-full]` 用法**：在提交信息里写标记即可强制全量，例如
+  `git commit -m "feat(m3-16): ... [ci-full]"`。**每个切片合并前必须在分支上跑一次带 `[ci-full]` 的全量 CI，并把 run id 记进交接说明**；不得用分层或 paths 过滤把真库、`.sqlx`、契约门禁从合并证据里去掉。
+- **纯文档提交**：变更文件全是 `*.md` 或 `docs/` 下的非 `.sql` 产物时，`main` 上跳过重 job（`ci-gate` 报成功），其余分支本来就只有快检。`docs/` 下被 CI 直接执行的 `.sql`（如 `docs/m3/账实核对-§5.9.sql`）**不算**纯文档，照常触发全量。
+- **缓存**：`Swatinem/rust-cache` 用 `shared-key: cargo-shared`（`rust` 与 `sqlx` 共用一份），且 `save-if` 只在 `main` 回写，feature/fix 分支只读不写；docker 用 buildx `type=gha`（scope `b2b-app`，同样只在 `main` 回写）；npm 缓存按 `admin/` 与 `miniprogram/` 的 `package-lock.json` 一起做 key。
+- **不做的事**：不再配 `pull_request` 触发器（当前流程不开 PR，双触发只会重复计费），合并走 fast-forward/squash 后由 `main` 的 push 兜底；`concurrency` 仍按 `${{ github.ref }}` + `cancel-in-progress`。
+- 本地检查项（上一节）不变；CI 只做补充，不能替代本地 `cargo test`。
+
 人工确认项：
 
 - [ ] 没有把调试用的 `dbg!` / `console.log` / 临时路由留在代码里

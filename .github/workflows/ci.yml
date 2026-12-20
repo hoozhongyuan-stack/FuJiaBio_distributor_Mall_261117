@@ -1,9 +1,29 @@
+# CI 分层（成本治理，2026-12-20）
+#
+# 快检（每次 push 到 main / feat/** / fix/** 都跑，约 6 计费分钟）
+#   rust：rustfmt + clippy + 单测（SQLX_OFFLINE）+ 契约校验 + 库存表名越层检查
+#   web ：admin 与 miniprogram 合并为一个 job（typecheck / test / build），减少计费取整
+# 全量（main 有代码变更 / workflow_dispatch / 提交信息含 [ci-full]，约 16 计费分钟）
+#   sqlx  ：真库迁移 + 行为断言 + M2/M3 端到端 + 升级路径 + .sqlx 漂移
+#   docker：compose 渲染与断言 + Dockerfile 断言 + buildx 构建镜像并校验镜像内容
+# 门禁：ci-gate 汇总所有 job（含被跳过的），作为分支保护唯一必需项。
+#
+# 纯文档提交（变更文件全是 *.md 或 docs/ 下的非 .sql 产物）在 main 上会跳过重 job，
+# 由 ci-gate 报成功；显式 [ci-full] 或 workflow_dispatch 永远全量，任何代码变更的 main 推送也永远全量。
+# 注意：docs/ 下被 CI 直接执行的 .sql（如 docs/m3/账实核对-§5.9.sql）不算纯文档。
+
 name: ci
 
 on:
   push:
     branches: [main, "feat/**", "fix/**"]
-  pull_request:
+  # 手动跑全量（默认 full=true）；full=false 时等价一次快检
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "是否跑全量（真库 / .sqlx / docker）"
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -14,15 +34,95 @@ env:
   SQLX_OFFLINE: "true"
 
 jobs:
+  changes:
+    name: 变更判定（docs-only / 是否全量）
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+      heavy: ${{ steps.detect.outputs.heavy }}
+      reason: ${{ steps.detect.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: 计算变更范围与全量触发
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          MSG: ${{ github.event.head_commit.message }}
+          FULL_INPUT: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+
+          # 1) 是否有「会影响编译/迁移/契约」的变更（纯文档视为否）
+          code=true
+          changed=""
+          if [ "$EVENT" = "push" ]; then
+            if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+              code=false
+              while IFS= read -r f; do
+                [ -z "$f" ] && continue
+                if [[ "$f" == *.md ]]; then
+                  continue                                  # markdown：评审/说明，不参与编译与迁移
+                elif [[ "$f" == docs/* && "$f" != *.sql ]]; then
+                  continue                                  # docs 下的 html/svg 等产物；.sql 例外（CI 会执行）
+                fi
+                code=true                                   # 其余一律算代码变更
+              done <<< "$changed"
+            fi
+          fi
+
+          # 2) 是否跑重 job：手动触发 / 提交信息 [ci-full] / main 且有代码变更
+          heavy=false
+          reason="快检即可"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "${FULL_INPUT:-true}" = "true" ]; then
+              heavy=true; reason="workflow_dispatch(full=true)"
+            else
+              reason="workflow_dispatch(full=false)"
+            fi
+          elif printf '%s' "${MSG:-}" | grep -qF '[ci-full]'; then
+            heavy=true; reason="提交信息含 [ci-full]"
+          elif [ "$REF" = "refs/heads/main" ] && [ "$code" = "true" ]; then
+            heavy=true; reason="main 分支有代码变更"
+          elif [ "$REF" = "refs/heads/main" ]; then
+            if [ -z "$changed" ]; then
+              reason="main 分支无文件差异（重推同一提交），重 job 跳过"
+            else
+              reason="main 分支纯文档提交（重 job 跳过，ci-gate 报成功）"
+            fi
+          fi
+
+          {
+            echo "code=$code"
+            echo "heavy=$heavy"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### 变更判定"
+            echo "- 事件：\`$EVENT\` / ref：\`$REF\`"
+            echo "- 变更文件数：$(printf '%s' "$changed" | grep -c . || true)"
+            echo "- 代码级变更：\`$code\`"
+            echo "- 跑重 job：\`$heavy\`（$reason）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   rust:
-    name: rust fmt / clippy / test
+    name: rust fmt / clippy / test（快检）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # 共享 key：rust 与 sqlx 两个 job 复用同一份编译缓存；只有 main 保存，feature 分支只读
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-shared
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -50,8 +150,49 @@ jobs:
           fi
           echo "OK：app/src、workflows/src 无库存表名；modules/src 无库存表 SQL"
 
+  web:
+    name: admin + miniprogram typecheck / test / build（快检）
+    # 两个前端合成一个 job：单 job 计费取整只收一次，步骤仍分开，失败点一眼可见。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            admin/package-lock.json
+            miniprogram/package-lock.json
+
+      - name: admin npm ci
+        working-directory: admin
+        run: npm ci --no-audit --no-fund
+      - name: admin typecheck
+        working-directory: admin
+        run: npm run typecheck
+      # 改 JS/TS 必须跑测试：typecheck 只覆盖类型，不覆盖行为。
+      - name: admin test
+        working-directory: admin
+        run: npm run test
+      - name: admin build
+        working-directory: admin
+        run: npm run build
+
+      - name: miniprogram npm ci
+        working-directory: miniprogram
+        run: npm ci --no-audit --no-fund
+      - name: miniprogram typecheck
+        working-directory: miniprogram
+        run: npm run typecheck
+      # 行为断言（快速切 Tab 请求序号守卫等）：typecheck 只覆盖类型。
+      - name: miniprogram test
+        working-directory: miniprogram
+        run: npm run test
+
   sqlx:
-    name: 迁移+断言 / .sqlx 漂移
+    name: 迁移+断言 / .sqlx 漂移（全量）
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -74,6 +215,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-shared
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # 建表前必须有角色：执行器会 SET ROLE b2b_migrator，角色不存在会直接 42501。
       # 与 compose 的 initdb 用同一份脚本，避免两套角色定义。
@@ -293,11 +437,15 @@ jobs:
       - name: .sqlx 漂移检查
         run: cargo sqlx prepare --check --workspace -- --all-targets
 
-  compose:
-    name: compose config / 镜像与卷检查
+  docker:
+    name: compose 断言 + docker build（全量）
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # compose 与镜像校验都是十几秒的轻量检查，合进本 job，少一个 job 就少一次计费取整。
       - name: 准备仅用于校验的 .env（占位值，不是凭据）
         run: cp deploy/.env.example deploy/.env
       - name: 渲染 compose 配置
@@ -309,7 +457,7 @@ jobs:
           echo "$rendered" | grep -q 'synchronous_commit=off' || { echo "::error::compose 必须显式声明 synchronous_commit=off"; exit 1; }
           echo "$rendered" | grep -q 'attachments'          || { echo "::error::缺少附件卷"; exit 1; }
           echo "$rendered" | grep -q 'b2b_login'            || { echo "::error::应用必须用 b2b_login 连库"; exit 1; }
-          echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式 APP_ENV=production"; exit 1; }
+          echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式声明 APP_ENV=production"; exit 1; }
           # P0-1：迁移只能有一条路径——一次性 migrate 服务；initdb 不得再挂 0001
           echo "$rendered" | grep -q 'b2b-migrate'                       || { echo "::error::缺少一次性 migrate 服务"; exit 1; }
           echo "$rendered" | grep -q 'service_completed_successfully'    || { echo "::error::app 必须等 migrate 成功后再起"; exit 1; }
@@ -325,52 +473,47 @@ jobs:
           grep -q 'SQLX_OFFLINE=true' deploy/Dockerfile || { echo "::error::构建必须走得 .sqlx 离线模式"; exit 1; }
           grep -q 'b2b-migrate' deploy/Dockerfile || { echo "::error::镜像必须同时产出 b2b-migrate"; exit 1; }
 
-  docker:
-    name: docker build（app 镜像）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: 构建镜像（离线 .sqlx + --locked）
-        run: docker build -f deploy/Dockerfile -t b2b/app:ci .
+      - uses: docker/setup-buildx-action@v3
+      # type=gha：层缓存存到 Actions 缓存，冷启动也要拉一次基础镜像；
+      # 只有 main 回写（cache-to），feature/fix 分支只读，避免分支各存一份。
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          tags: b2b/app:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=b2b-app
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=b2b-app' || '' }}
       - name: 镜像内两个二进制与迁移目录齐全
         run: |
           set -euo pipefail
           docker run --rm --entrypoint /usr/local/bin/b2b-migrate b2b/app:ci --help >/dev/null 2>&1 || true
           docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
 
-  admin:
-    name: admin typecheck / test / build
+  gate:
+    name: ci-gate（分支保护必需项）
+    needs: [changes, rust, web, sqlx, docker]
+    if: always()
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: admin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: admin/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
-      # 改 JS/TS 必须跑测试：typecheck 只覆盖类型，不覆盖行为。
-      - run: npm run test
-      - run: npm run build
-
-  miniprogram:
-    name: miniprogram typecheck / test
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: miniprogram
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: miniprogram/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
-      # 行为断言（快速切 Tab 请求序号守卫等）：typecheck 只覆盖类型。
-      - run: npm run test
+      - name: 汇总各 job 结果
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key)=\(.value.result)"'
+          heavy=$(echo "$NEEDS" | jq -r '.changes.outputs.heavy // "false"')
+          reason=$(echo "$NEEDS" | jq -r '.changes.outputs.reason // "-"')
+          bad=$(echo "$NEEDS" | jq -r '[to_entries[]
+            | select(.value.result == "failure" or .value.result == "cancelled")] | length')
+          {
+            echo "### ci-gate"
+            echo "- 重 job：\`$heavy\`（$reason）"
+            echo "- 失败/取消的 job 数：\`$bad\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$bad" != "0" ]; then
+            echo "::error::存在失败或取消的 job，门禁不通过"
+            exit 1
+          fi
+          echo "通过：没有失败或取消的 job（被跳过的重 job 视为可接受）"
