@@ -194,6 +194,25 @@ pub struct SkuUnitRef {
     pub base_price_cent: i64,
 }
 
+/// 规格状态引用（M4-08：停用规格 / 商品拦截，关闭 M4-07 N3）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkuStatusRef {
+    pub sku_id: i64,
+    pub code: String,
+    /// `skus.status`：`on` / `off`。
+    pub status: String,
+    /// `products.status`。
+    pub product_status: String,
+}
+
+impl SkuStatusRef {
+    /// 规格与商品都必须在启用中。
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.status == "on" && self.product_status == "on"
+    }
+}
+
 /// catalog 数据入口。
 pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
     fn categories<'a>(
@@ -271,6 +290,20 @@ pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<Vec<WarehouseView>, AppError>>;
+
+    /// 按规格 id 批量读规格 / 商品状态（M4-08 停用拦截；只读）。
+    fn sku_statuses<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<SkuStatusRef>, AppError>>;
+
+    /// 分类下的全部规格（盘点 `scope=category` 取快照范围；只读）。
+    fn skus_in_category<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _category_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<SkuStatusRef>, AppError>>;
 }
 
 /// 仓库视图（契约 `GET /warehouses`）。
@@ -323,6 +356,24 @@ impl CatalogFacade {
         tx: &mut dyn TransactionHandle,
     ) -> Result<Vec<WarehouseView>, AppError> {
         self.repo.warehouses(tx).await
+    }
+
+    /// 规格 / 商品状态（停用拦截用；只读）。
+    pub async fn sku_statuses(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        sku_ids: &[i64],
+    ) -> Result<Vec<SkuStatusRef>, AppError> {
+        self.repo.sku_statuses(tx, sku_ids).await
+    }
+
+    /// 分类下的全部规格（只读）。
+    pub async fn skus_in_category(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        category_id: i64,
+    ) -> Result<Vec<SkuStatusRef>, AppError> {
+        self.repo.skus_in_category(tx, category_id).await
     }
 
     pub async fn create_category(

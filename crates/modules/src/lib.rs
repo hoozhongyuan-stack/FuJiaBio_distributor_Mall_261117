@@ -29,6 +29,7 @@ pub mod pricing;
 pub mod purchase;
 pub mod refund;
 pub mod settlement;
+pub mod stock_ops;
 pub mod trade;
 
 pub use after_sales::{
@@ -40,8 +41,8 @@ pub use after_sales::{
 pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
 pub use catalog::{
     CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput,
-    ProductStatus, ProductView, SkuInput, SkuUnitInput, SkuUnitRef, SkuUnitView, SkuView,
-    WarehouseView,
+    ProductStatus, ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitView,
+    SkuView, WarehouseView,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
@@ -74,8 +75,10 @@ pub use finance_lite::{
 pub use fulfillment::{
     AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewCancellationInbound,
     NewCancellationInboundItem, NewRejectedInbound, NewRejectedInboundItem, NewSaleOutbound,
-    OutboundFacade, OutboundRepository, ReturnInboundFacade, ReturnInboundItemRecord,
-    ReturnInboundRecord, ReturnInboundRepository, SaleOutboundCost, SaleOutboundLine,
+    NewStockOutbound, NewStockOutboundItem, OutboundFacade, OutboundRepository,
+    ReturnInboundFacade, ReturnInboundItemRecord, ReturnInboundRecord, ReturnInboundRepository,
+    SaleOutboundCost, SaleOutboundLine, StockOutboundFilter, StockOutboundItemRecord,
+    StockOutboundRecord, stock_outbound_allowed_actions, stock_outbound_json,
 };
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
@@ -85,10 +88,12 @@ pub use identity::{
     WarehouseTarget,
 };
 pub use inventory::{
-    AfterSaleRestockLine, ConsumedOutboundLine, InventoryFacade, OpeningStockLine,
-    OpeningStockRepository, OutboundCostLine, OutboundCostPlan, PurchaseInLine,
-    PurchaseReturnOutCost, PurchaseReturnOutLine, ReservationLine, ReservationRepository,
-    ReturnRestockLine, StockBalanceView, StockMovementView,
+    ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,
+    CountPostLine, CountPostResult, InventoryFacade, OpeningStockLine, OpeningStockRepository,
+    OutboundCostLine, OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost,
+    PurchaseReturnOutLine, ReservationLine, ReservationMove, ReservationRepository,
+    ReservationTake, ReturnRestockLine, StockBalanceView, StockMovementView, StockOutboundPostCost,
+    StockOutboundPostLine, TransferInLine, TransferOutCost, TransferOutLine,
 };
 pub use invoice::{
     FileAuthRecord, FileBasicRecord, InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter,
@@ -151,6 +156,17 @@ pub use settlement::{
     SettlementListFilter, SettlementRepository, commission_item_json, commission_settlement_json,
     courier_reconciliation_json, customer_reconciliation_json, delivery_fee_item_json,
     delivery_fee_settlement_json, settlement_allowed_actions,
+};
+pub use stock_ops::{
+    CountEntry, InTransitFilter, InTransitRow, LossSummaryFilter, LossSummaryRow,
+    NewShortageTicket, NewStockCount, NewStockCountItem, NewStockDocLog, NewTransfer,
+    NewTransferItem, NewTransferVariance, ShortageTicketFilter, StockCountFilter,
+    StockCountItemRecord, StockCountRecord, StockOpsFacade, StockOpsRepository,
+    StockShortageTicketRecord, TransferFilter, TransferItemRecord, TransferRecord,
+    TransferVarianceRecord, in_transit_json, loss_summary_json, shortage_ticket_allowed_actions,
+    stock_count_allowed_actions, stock_count_item_json, stock_count_json,
+    stock_shortage_ticket_json, transfer_allowed_actions, transfer_item_json, transfer_json,
+    transfer_variance_json,
 };
 pub use trade::{
     AdminOrderFilter, CancellationItemRecord, CancellationRecord, CancellationRepository,

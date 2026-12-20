@@ -50,6 +50,12 @@ impl ShopTimeZone {
         instant.with_timezone(&self.offset).date_naive()
     }
 
+    /// 店铺时区相对 UTC 的偏移分钟数（损耗指标按店铺时区归集自然月时用）。
+    #[must_use]
+    pub fn offset_minutes(&self) -> i32 {
+        self.offset.local_minus_utc() / 60
+    }
+
     /// 某一业务日在店铺时区的起点（00:00:00）对应的 UTC 时刻。
     ///
     /// 用于把业务日筛选转成 `[from_start, to_next_start)` 的 UTC 区间，避免依赖

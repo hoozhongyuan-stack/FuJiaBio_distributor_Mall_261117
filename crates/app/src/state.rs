@@ -12,7 +12,7 @@ use b2b_adapters::repositories::{
     PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency,
     PgImports, PgInvoices, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox,
     PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts,
-    PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSettlements, PgSigns,
+    PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgStockOps,
     PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
@@ -23,7 +23,8 @@ use b2b_modules::{
     DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade,
     InvoiceFacade, NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository,
     PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade, RecoveryProductFacade,
-    RefundExecutionFacade, ReturnInboundFacade, SettlementFacade, SignFacade, TradeFacade,
+    RefundExecutionFacade, ReturnInboundFacade, SettlementFacade, SignFacade, StockOpsFacade,
+    TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
@@ -34,7 +35,7 @@ use b2b_workflows::{
     LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher,
     OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow,
     PurchaseWorkflow, QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow,
-    ReturnAcceptWorkflow, SessionAuthenticator, SettlementWorkflow, SignWorkflow,
+    ReturnAcceptWorkflow, SessionAuthenticator, SettlementWorkflow, SignWorkflow, StockOpsWorkflow,
     SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
@@ -104,6 +105,8 @@ pub struct AppState {
     pub settlements: Arc<SettlementFacade>,
     /// 采购门面（M4-07）：供应商 / 采购单 / 入库 / 退货 / 付款 / 往来 / 对账单的唯一写入口。
     pub purchases: Arc<PurchaseFacade>,
+    /// 库存作业门面（M4-08）：盘点 / 缺货工单 / 调拨 / 差异核销的唯一写入口。
+    pub stock_ops: Arc<StockOpsFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -158,6 +161,7 @@ impl AppState {
             invoices,
             settlements,
             purchases,
+            stock_ops,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -209,6 +213,7 @@ impl AppState {
                 Arc::new(InvoiceFacade::new(Arc::new(PgInvoices))),
                 Arc::new(SettlementFacade::new(Arc::new(PgSettlements))),
                 Arc::new(PurchaseFacade::new(Arc::new(PgPurchases))),
+                Arc::new(StockOpsFacade::new(Arc::new(PgStockOps))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -248,7 +253,8 @@ impl AppState {
                     Arc::new(RefundExecutionFacade::new(stub.clone())),
                     Arc::new(InvoiceFacade::new(stub.clone())),
                     Arc::new(SettlementFacade::new(stub.clone())),
-                    Arc::new(PurchaseFacade::new(stub)),
+                    Arc::new(PurchaseFacade::new(stub.clone())),
+                    Arc::new(StockOpsFacade::new(stub)),
                 )
             }
         };
@@ -276,6 +282,7 @@ impl AppState {
             invoices,
             settlements,
             purchases,
+            stock_ops,
             trade,
             customer,
             catalog,
@@ -830,6 +837,21 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.purchases),
             Arc::clone(&self.inventory),
+            Arc::clone(&self.catalog),
+        )
+    }
+
+    /// 组装库存作业用例（M4-08）。
+    #[must_use]
+    pub fn stock_ops_workflow(&self) -> StockOpsWorkflow {
+        StockOpsWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.stock_ops),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.outbounds),
             Arc::clone(&self.catalog),
         )
     }

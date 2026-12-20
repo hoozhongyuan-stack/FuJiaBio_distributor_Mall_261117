@@ -34,6 +34,7 @@ mod return_inbounds;
 mod sessions;
 mod settlements;
 mod sign_records;
+mod stock_ops;
 mod transfer_requests;
 
 pub use after_sales::PgAfterSales;
@@ -67,4 +68,5 @@ pub use return_inbounds::PgReturnInbounds;
 pub use sessions::PgSessions;
 pub use settlements::PgSettlements;
 pub use sign_records::PgSigns;
+pub use stock_ops::PgStockOps;
 pub use transfer_requests::PgTransferRequests;

@@ -20,7 +20,7 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
     delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
-    platform, purchase, quotes, refunds, sales, settlement,
+    platform, purchase, quotes, refunds, sales, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -543,6 +543,72 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/reconciliations/suppliers/export",
             get(purchase::export_supplier_reconciliation),
         )
+        // 库存作业（M4-08）：盘点 / 缺货工单 / 调拨 / 报损与其他出库 / 损耗指标
+        .route(
+            "/admin/stock-counts",
+            get(stock_ops::list_stock_counts).post(stock_ops::create_stock_count),
+        )
+        .route(
+            "/admin/stock-counts/{count_no}",
+            get(stock_ops::stock_count_detail),
+        )
+        .route(
+            "/admin/stock-counts/{count_no}/start",
+            post(stock_ops::start_stock_count),
+        )
+        .route(
+            "/admin/stock-counts/{count_no}/count",
+            post(stock_ops::record_count),
+        )
+        .route(
+            "/admin/stock-counts/{count_no}/confirm",
+            post(stock_ops::confirm_stock_count),
+        )
+        .route(
+            "/admin/stock-shortage-tickets",
+            get(stock_ops::list_shortage_tickets),
+        )
+        .route(
+            "/admin/stock-shortage-tickets/{ticket_id}/action",
+            post(stock_ops::shortage_ticket_action),
+        )
+        .route(
+            "/admin/transfers",
+            get(stock_ops::list_transfers).post(stock_ops::create_transfer),
+        )
+        .route(
+            "/admin/transfers/in-transit",
+            get(stock_ops::list_in_transit),
+        )
+        .route(
+            "/admin/transfers/{transfer_no}",
+            get(stock_ops::transfer_detail),
+        )
+        .route(
+            "/admin/transfers/{transfer_no}/confirm-out",
+            post(stock_ops::confirm_transfer_out),
+        )
+        .route(
+            "/admin/transfers/{transfer_no}/receive",
+            post(stock_ops::receive_transfer),
+        )
+        .route(
+            "/admin/transfers/{transfer_no}/variances",
+            post(stock_ops::close_transfer_variance),
+        )
+        .route(
+            "/admin/stock-outbounds",
+            get(stock_ops::list_stock_outbounds).post(stock_ops::create_stock_outbound),
+        )
+        .route(
+            "/admin/stock-outbounds/{outbound_no}",
+            get(stock_ops::stock_outbound_detail),
+        )
+        .route(
+            "/admin/stock-outbounds/{outbound_no}/confirm",
+            post(stock_ops::confirm_stock_outbound),
+        )
+        .route("/admin/loss-summary", get(stock_ops::loss_summary))
         .route(
             "/files",
             post(invoice::upload_file).layer(axum::extract::DefaultBodyLimit::max(
