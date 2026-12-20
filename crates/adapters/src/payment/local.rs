@@ -16,7 +16,8 @@ use std::sync::Arc;
 use b2b_core::ports::{BoxFuture, PaymentGateway};
 use b2b_core::{
     AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
-    ChannelQueryResult, PrepayParams, PrepayRequest,
+    ChannelQueryResult, ChannelRefundNotification, ChannelRefundResult, ChannelRefundState,
+    PrepayParams, PrepayRequest, RefundRequest,
 };
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -171,6 +172,94 @@ impl PaymentGateway for LocalGateway {
                 transaction_id: None,
                 amount_cent: None,
                 paid_at: None,
+            })
+        })
+    }
+
+    fn refund<'a>(
+        &'a self,
+        request: &'a RefundRequest,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async move {
+            if request.amount_cent <= 0 {
+                return Err(AppError::Internal("退款金额必须大于零".to_owned()));
+            }
+            Ok(ChannelRefundResult {
+                state: ChannelRefundState::Processing,
+                channel_refund_id: Some(format!("LOCAL-{}", request.out_refund_no)),
+                fail_reason: None,
+            })
+        })
+    }
+
+    fn query_refund<'a>(
+        &'a self,
+        _out_refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async move {
+            // 本地网关没有渠道侧退款状态：保持处理中，等待回调/人工确认。
+            Ok(ChannelRefundResult {
+                state: ChannelRefundState::Processing,
+                channel_refund_id: None,
+                fail_reason: None,
+            })
+        })
+    }
+
+    fn verify_refund_notification<'a>(
+        &'a self,
+        headers: &'a ChannelNotificationHeaders,
+        raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelRefundNotification, AppError>> {
+        Box::pin(async move {
+            let (Some(timestamp), Some(nonce), Some(signature)) = (
+                headers.timestamp.as_deref(),
+                headers.nonce.as_deref(),
+                headers.signature.as_deref(),
+            ) else {
+                return Err(AppError::AuthRequired);
+            };
+            if self.sign(timestamp, nonce, raw_body) != signature {
+                return Err(AppError::AuthRequired);
+            }
+            let envelope: serde_json::Value = serde_json::from_slice(raw_body)
+                .map_err(|err| AppError::Internal(format!("本地退款回调体不是合法 JSON：{err}")))?;
+            let notification_key = envelope["id"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| AppError::Internal("本地退款回调体缺少 id".to_owned()))?;
+            let ciphertext = envelope["resource"]["ciphertext"].as_str().ok_or_else(|| {
+                AppError::Internal("本地退款回调体缺少 resource.ciphertext".to_owned())
+            })?;
+            let plain = hex_decode(ciphertext)
+                .ok_or_else(|| AppError::Internal("本地退款回调密文不是合法十六进制".to_owned()))?;
+            let resource: serde_json::Value = serde_json::from_slice(&plain).map_err(|err| {
+                AppError::Internal(format!("本地退款回调密文不是合法 JSON：{err}"))
+            })?;
+            let out_refund_no = resource["out_refund_no"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| AppError::Internal("本地退款回调缺少 out_refund_no".to_owned()))?;
+            let refund_status = resource["refund_status"].as_str().unwrap_or_default();
+            let finished_at = resource["success_time"]
+                .as_str()
+                .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+                .map(|value| value.with_timezone(&Utc));
+            Ok(ChannelRefundNotification {
+                notification_key: notification_key.to_owned(),
+                out_refund_no: out_refund_no.to_owned(),
+                channel_refund_id: resource["refund_id"].as_str().map(str::to_owned),
+                amount_cent: resource["amount_cent"].as_i64(),
+                mchid: resource["mchid"].as_str().unwrap_or_default().to_owned(),
+                appid: resource["appid"].as_str().unwrap_or_default().to_owned(),
+                success: refund_status == "SUCCESS",
+                failed: matches!(refund_status, "CLOSED" | "ABNORMAL"),
+                finished_at,
+                fail_reason: if matches!(refund_status, "CLOSED" | "ABNORMAL") {
+                    Some(refund_status.to_owned())
+                } else {
+                    None
+                },
             })
         })
     }

@@ -21,4 +21,5 @@ pub mod orders;
 pub mod payments;
 pub mod platform;
 pub mod quotes;
+pub mod refunds;
 pub mod sales;

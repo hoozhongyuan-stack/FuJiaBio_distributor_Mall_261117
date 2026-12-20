@@ -8,7 +8,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use b2b_core::ChannelNotificationHeaders;
+use b2b_core::{AppError, ChannelNotificationHeaders};
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
@@ -38,6 +38,40 @@ pub async fn wechatpay_order(
         StatusCode::OK,
         Json(json!({"code": "SUCCESS", "message": "成功"})),
     ))
+}
+
+/// `POST /api/v1/callbacks/wechatpay/refund`
+pub async fn wechatpay_refund(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let channel_headers = ChannelNotificationHeaders {
+        serial: header(&headers, "wechatpay-serial"),
+        signature: header(&headers, "wechatpay-signature"),
+        timestamp: header(&headers, "wechatpay-timestamp"),
+        nonce: header(&headers, "wechatpay-nonce"),
+    };
+    match state
+        .refund_notify_workflow()
+        .handle(&channel_headers, &body)
+        .await
+    {
+        Ok((notification_key, _)) => Ok((
+            StatusCode::OK,
+            Json(json!({
+                "code": "SUCCESS",
+                "message": "成功",
+                "notification_key": notification_key,
+            })),
+        )),
+        // 契约退款回调验签失败返回 400（与订单回调的 401 分开，避免重投风暴）。
+        Err(AppError::AuthRequired) => Ok((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"code": "FAIL", "message": "验签失败"})),
+        )),
+        Err(err) => Err(ApiError(err)),
+    }
 }
 
 fn header(headers: &HeaderMap, name: &'static str) -> Option<String> {

@@ -15,7 +15,7 @@ use sqlx::postgres::PgPool;
 
 use b2b_modules::{
     AuditEntry, AuditRepository, IdempotencyOutcome, IdempotencyRepository, NewOutboxEvent,
-    OutboxEvent, OutboxRepository, RateLimitOutcome, RateLimitRepository,
+    OutboxEvent, OutboxRepository, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -135,6 +135,74 @@ impl IdempotencyRepository for PgIdempotency {
                 }),
                 // 占位与回填在同一事务内完成；读到空响应说明有事务没按约定回填。
                 _ => Err(AppError::Internal("幂等占位缺少首次响应".to_owned())),
+            }
+        })
+    }
+
+    fn claim_two_phase<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+    ) -> BoxFuture<'a, Result<TwoPhaseClaimOutcome, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "DELETE FROM idempotency_keys
+                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                    AND expires_at <= now()",
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let inserted: Option<i64> = sqlx::query_scalar(
+                r#"
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
+                RETURNING id
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if inserted.is_some() {
+                return Ok(TwoPhaseClaimOutcome::Proceed);
+            }
+            let existing: Option<(String, Option<i32>, Option<Value>)> = sqlx::query_as(
+                "SELECT request_hash, response_code, response_body
+                   FROM idempotency_keys
+                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                    AND expires_at > now()",
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some((stored_hash, response_code, response_body)) = existing else {
+                return Err(AppError::Internal("幂等占位冲突但读不到原记录".to_owned()));
+            };
+            if stored_hash != request_hash {
+                return Ok(TwoPhaseClaimOutcome::Conflict);
+            }
+            match (response_code, response_body) {
+                (Some(code), Some(body)) => Ok(TwoPhaseClaimOutcome::Replay {
+                    response_code: code,
+                    response_body: body,
+                }),
+                _ => Ok(TwoPhaseClaimOutcome::InFlight),
             }
         })
     }

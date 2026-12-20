@@ -6,6 +6,7 @@
 //! 锁定顺序（AGENTS.md R3）：券实例一律按 `coupon_instance_id` **升序**加锁；
 //! 抵扣顺序（面额/到期/创建）只决定 `sort_no` 与回退顺序，不改变加锁顺序。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use b2b_core::coupon::{
@@ -113,6 +114,41 @@ pub struct OrderCouponDraft {
     pub sort_no: i32,
 }
 
+/// 订单券回退输入行（M4-04 退款成功时锁定与计算用）。
+#[derive(Debug, Clone)]
+pub struct CouponRefundFact {
+    pub order_coupon_id: i64,
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub face_cent: i64,
+    pub discount_cent: i64,
+    pub sort_no: i32,
+    pub restored_cent: i64,
+    pub restorable: bool,
+    /// 券实例当前状态（`used`/`occupied`/`available`/`expired`/`void`）。
+    pub instance_status: String,
+    /// 券实例核销归属订单（可能已被其它订单核销，B1）。
+    pub used_order_id: Option<OrderId>,
+    /// 券实例占用归属订单（可能已被其它订单占用，B1）。
+    pub occupied_order_id: Option<OrderId>,
+}
+
+/// 退款券回退结果（B1：绑定已转移的券只累计账务额、不改实例并交审计）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CouponRestoreOutcome {
+    pub restored_cent: i64,
+    pub skipped: Vec<CouponRestoreSkip>,
+}
+
+/// 被跳过恢复的券（已被其它订单占用/核销或状态不匹配）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CouponRestoreSkip {
+    pub coupon_instance_id: i64,
+    pub coupon_id: i64,
+    pub skipped_cent: i64,
+    pub reason: String,
+}
+
 /// 券仓库端口（`coupons` / `coupon_instances` 的唯一写入口）。
 pub trait CouponRepository: Send + Sync + std::fmt::Debug {
     fn list_customer_coupons<'a>(
@@ -162,6 +198,29 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
         coupon_instance_ids: &'a [i64],
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 退款成功时锁定订单券（`coupon_instances` 按 id 升序 `FOR UPDATE`）并读取回退事实。
+    fn lock_refund_coupons<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<CouponRefundFact>, AppError>>;
+
+    /// 回写一张券的累计回退额/状态；仅当券实例仍绑定本订单
+    /// （`used_order_id = 本单` 且占用为空/本单，或 `occupied_order_id = 本单` 且未核销）
+    /// 时恢复 `available`/`expired` 并清归属；返回 `true` 表示实例已恢复，`false` 表示跳过。
+    #[allow(clippy::too_many_arguments)]
+    fn apply_coupon_restore<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        order_coupon_id: i64,
+        coupon_instance_id: i64,
+        add_cent: i64,
+        restored_status: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 释放该订单占用的券（取消/关单）：未过期回 `available`，过期置 `expired`。
     fn release<'a>(
@@ -529,6 +588,119 @@ impl CouponFacade {
         refund_cent: i64,
     ) -> Vec<b2b_core::CouponRefundPlan> {
         plan_coupon_refund(rows, payable_cent, refund_cent)
+    }
+
+    /// 退款成功时执行券回退（M4-04 / D-M4-06）。
+    ///
+    /// 调用 M2 纯函数 `plan_coupon_refund` 计算本次回退；每张券以剩余分摊额
+    /// `min(face_cent, discount_cent) - restored_cent` 为上限，累计不超上限；
+    /// 锁序由仓库层按 `coupon_instance_id` 升序 `FOR UPDATE` 保证。
+    /// 返回本次实际累计回退金额（分，用于审计）。
+    pub async fn restore_on_refund(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        payable_cent: i64,
+        refund_cent: i64,
+        now: DateTime<Utc>,
+    ) -> Result<CouponRestoreOutcome, AppError> {
+        let facts = self.repo.lock_refund_coupons(tx, order_id, now).await?;
+        if facts.is_empty() {
+            return Ok(CouponRestoreOutcome::default());
+        }
+        let rows: Vec<OrderCouponRow> = facts
+            .iter()
+            .map(|fact| OrderCouponRow {
+                coupon_instance_id: fact.coupon_instance_id,
+                coupon_id: fact.coupon_id,
+                face_cent: fact.face_cent,
+                discount_cent: fact.discount_cent,
+                sort_no: fact.sort_no,
+                restorable: fact.restorable,
+            })
+            .collect();
+        let mut plans = plan_coupon_refund(&rows, payable_cent, refund_cent);
+        let fact_map: HashMap<i64, &CouponRefundFact> = facts
+            .iter()
+            .map(|fact| (fact.coupon_instance_id, fact))
+            .collect();
+        let mut outcome = CouponRestoreOutcome::default();
+        for plan in &mut plans {
+            let Some(fact) = fact_map.get(&plan.coupon_instance_id).copied() else {
+                continue;
+            };
+            let cap = fact.face_cent.min(fact.discount_cent);
+            let remaining = (cap - fact.restored_cent).max(0);
+            plan.refund_cent = plan.refund_cent.min(remaining);
+            if plan.refund_cent <= 0 {
+                continue;
+            }
+            let bound_to_order = fact_bound_to_order(fact, order_id);
+            let bound_elsewhere = fact_bound_elsewhere(fact, order_id);
+            let applied = self
+                .repo
+                .apply_coupon_restore(
+                    tx,
+                    order_id,
+                    fact.order_coupon_id,
+                    fact.coupon_instance_id,
+                    plan.refund_cent,
+                    plan.restored_status,
+                    now,
+                )
+                .await?;
+            if !applied && bound_elsewhere {
+                outcome.skipped.push(CouponRestoreSkip {
+                    coupon_instance_id: fact.coupon_instance_id,
+                    coupon_id: fact.coupon_id,
+                    skipped_cent: plan.refund_cent,
+                    reason: format!(
+                        "coupon instance bound to another order (status={})",
+                        fact.instance_status
+                    ),
+                });
+            } else if !applied && bound_to_order {
+                return Err(AppError::Internal(format!(
+                    "券实例归属于本单但恢复未生效：coupon_instance={}",
+                    fact.coupon_instance_id
+                )));
+            }
+            outcome.restored_cent = outcome
+                .restored_cent
+                .checked_add(plan.refund_cent)
+                .ok_or_else(|| AppError::Internal("券回退金额溢出".to_owned()))?;
+        }
+        Ok(outcome)
+    }
+}
+
+/// B1：券实例是否仍绑定本订单。
+fn fact_bound_to_order(fact: &CouponRefundFact, order_id: OrderId) -> bool {
+    match fact.instance_status.as_str() {
+        "used" => {
+            fact.used_order_id == Some(order_id)
+                && match fact.occupied_order_id {
+                    None => true,
+                    Some(id) => id == order_id,
+                }
+        }
+        "occupied" => fact.occupied_order_id == Some(order_id) && fact.used_order_id.is_none(),
+        _ => false,
+    }
+}
+
+/// B1：券实例是否已被其它订单占用/核销（跳过恢复并交审计）。
+fn fact_bound_elsewhere(fact: &CouponRefundFact, order_id: OrderId) -> bool {
+    match fact.instance_status.as_str() {
+        "used" => {
+            matches!(fact.used_order_id, Some(id) if id != order_id)
+                || matches!(fact.occupied_order_id, Some(id) if id != order_id)
+        }
+        "occupied" => {
+            matches!(fact.occupied_order_id, Some(id) if id != order_id)
+                || matches!(fact.used_order_id, Some(id) if id != order_id)
+        }
+        _ => false,
     }
 }
 

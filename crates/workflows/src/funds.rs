@@ -13,13 +13,16 @@
 //!   → 券实例（`id` 升序）；
 //! - 迟到到账（订单已 `closed`/`cancelled`）不写任何订单/券事实，只回 `Anomaly`。
 
-use b2b_core::ports::UnitOfWork;
+use b2b_core::ports::{ChannelRefundNotification, UnitOfWork};
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, UserId};
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
-    AuditEntry, AuditResult, CouponFacade, FinanceLiteFacade, IdempotencyOutcome, NewOutboxEvent,
-    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
+    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
+    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, NewOutboxEvent,
+    NewRefundNotification, PaymentFacade, PlatformFacade, RefundExecutionFacade,
+    RefundLineSettlement, RefundRecord, SessionView, TradeFacade, after_sale_allowed_actions,
+    refund_allowed_actions,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -41,6 +44,22 @@ pub(crate) struct FundsDeps<'a> {
 pub(crate) struct CollectionDeps<'a> {
     pub finance: &'a FinanceLiteFacade,
     pub platform: &'a PlatformFacade,
+}
+
+/// 退款资金用例依赖（M4-04）。
+#[derive(Clone, Copy)]
+pub(crate) struct RefundFundsDeps<'a> {
+    pub refunds: &'a RefundExecutionFacade,
+    pub trade: &'a TradeFacade,
+    pub after_sales: &'a AfterSaleFacade,
+    pub coupons: &'a CouponFacade,
+    pub platform: &'a PlatformFacade,
+    /// B2 / D-05：未出库全额退款时释放预留。
+    pub inventory: &'a InventoryFacade,
+    /// B2 / D-05：未出库全额退款时作废纸单/打印任务。
+    pub documents: &'a DocumentFacade,
+    /// B2 / D-05：未出库全额退款时取消配送任务。
+    pub delivery: &'a DeliveryFacade,
 }
 
 /// 登记代收交款（M3-10，D-M3-06：必须走 `begin_funds()`）。
@@ -452,6 +471,554 @@ async fn settle(
         )
         .await?;
     Ok(true)
+}
+
+/// 退款成功入账核心（M4-04 / P3-9 / D-M4-06）：必须在资金事务内调用。
+///
+/// 调用前已持退款单锁；本函数按锁序继续：订单（`FOR UPDATE`）→ 售后单（`FOR UPDATE`）
+/// → 券实例（id 升序）→ `order_coupons` 更新 → 订单行/订单/售后单条件更新。
+#[allow(clippy::too_many_arguments)]
+async fn settle_refund_success_in_tx(
+    tx: &mut FundsTx,
+    deps: &RefundFundsDeps<'_>,
+    refund: &RefundRecord,
+    channel_refund_id: Option<&str>,
+    confirmed_by: Option<i64>,
+    operator_user_id: Option<i64>,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(RefundRecord, i64), AppError> {
+    if !matches!(refund.status.as_str(), "pending" | "processing" | "unknown") {
+        return Err(AppError::StateConflict {
+            current_status: refund.status.clone(),
+            allowed_actions: refund_allowed_actions(&refund.status),
+        });
+    }
+
+    let order = deps
+        .trade
+        .lock_order_by_id(tx.handle(), refund.order_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("退款单关联订单不存在".to_owned()))?;
+    let paid_basis = if order.payment_method == "cod" {
+        order.collected_cent
+    } else {
+        order.paid_cent
+    };
+    let available = (paid_basis - order.refunded_cent).max(0);
+    if refund.amount_cent > available {
+        return Err(AppError::RefundAmountExceeds {
+            details: vec![FieldError::new(
+                "amount_cent",
+                format!(
+                    "退款金额 {} 分超过订单可退金额 {} 分",
+                    refund.amount_cent, available
+                ),
+            )],
+        });
+    }
+
+    let mut lines: Vec<RefundLineSettlement> = Vec::new();
+    let mut after_sale: Option<AfterSaleRecord> = None;
+    if let Some(after_sale_id) = refund.after_sale_id {
+        let after_sale_no = refund
+            .after_sale_no
+            .as_deref()
+            .ok_or_else(|| AppError::Internal("退款单缺少关联售后单号".to_owned()))?;
+        let locked = deps
+            .after_sales
+            .lock_by_no(tx.handle(), after_sale_no)
+            .await?
+            .ok_or_else(|| AppError::Internal("退款单关联售后单不存在".to_owned()))?;
+        if locked.after_sale_id != after_sale_id || locked.customer_id != order.customer_id {
+            return Err(AppError::Internal("退款单与售后单/订单不一致".to_owned()));
+        }
+        if locked.status != "refunding" {
+            return Err(AppError::StateConflict {
+                current_status: locked.status.clone(),
+                allowed_actions: after_sale_allowed_actions(&locked.status),
+            });
+        }
+        let item_total = locked.items.iter().try_fold(0_i64, |sum, item| {
+            sum.checked_add(item.refund_cent)
+                .ok_or_else(|| AppError::Internal("售后退款金额溢出".to_owned()))
+        })?;
+        if item_total != refund.amount_cent {
+            return Err(AppError::RefundAmountExceeds {
+                details: vec![FieldError::new(
+                    "amount_cent",
+                    format!(
+                        "退款金额 {} 分与售后明细合计 {} 分不一致",
+                        refund.amount_cent, item_total
+                    ),
+                )],
+            });
+        }
+        let detail = deps
+            .trade
+            .find_order_detail(tx.handle(), &order.order_no)
+            .await?
+            .ok_or_else(|| AppError::Internal("退款单关联订单明细缺失".to_owned()))?;
+        for item in &locked.items {
+            let Some(line) = detail
+                .items
+                .iter()
+                .find(|line| line.order_item_id == item.order_item_id)
+            else {
+                return Err(AppError::Internal(format!(
+                    "订单明细缺失售后关联行：{}",
+                    item.order_item_id
+                )));
+            };
+            let returned_qty = if locked.kind == "return_refund" {
+                item.qty
+            } else {
+                0
+            };
+            if returned_qty > 0 && line.returned_qty + returned_qty > line.qty {
+                return Err(AppError::AfterSaleQtyExceeds {
+                    details: vec![FieldError::new(
+                        format!("order_item_id={}", item.order_item_id),
+                        format!("退货数量超过订单行可退数量（行 {}）", item.order_item_id),
+                    )],
+                });
+            }
+            if line.refunded_cent + item.refund_cent > line.net_amount_cent {
+                return Err(AppError::RefundAmountExceeds {
+                    details: vec![FieldError::new(
+                        format!("order_item_id={}", item.order_item_id),
+                        format!("退款金额超过订单行可退净额（行 {}）", item.order_item_id),
+                    )],
+                });
+            }
+            lines.push(RefundLineSettlement {
+                order_item_id: item.order_item_id,
+                returned_qty,
+                refund_cent: item.refund_cent,
+            });
+        }
+        after_sale = Some(locked);
+    }
+
+    let marked = deps
+        .refunds
+        .mark_succeeded_in_funds(tx, refund.refund_id, channel_refund_id, confirmed_by, now)
+        .await?;
+    if marked != 1 {
+        return Err(AppError::StateConflict {
+            current_status: refund.status.clone(),
+            allowed_actions: refund_allowed_actions(&refund.status),
+        });
+    }
+
+    let updated = deps
+        .trade
+        .apply_refund_success_in_funds(
+            tx,
+            order.order_id,
+            refund.amount_cent,
+            &lines,
+            operator_user_id.map(UserId::new),
+            now,
+            request_id,
+        )
+        .await?;
+    if updated != 1 {
+        return Err(AppError::RefundAmountExceeds {
+            details: vec![FieldError::new(
+                "amount_cent",
+                "退款金额超过订单可退金额（并发）",
+            )],
+        });
+    }
+
+    let coupon_outcome = deps
+        .coupons
+        .restore_on_refund(
+            tx.handle(),
+            order.order_id,
+            order.payable_cent,
+            refund.amount_cent,
+            now,
+        )
+        .await?;
+    let restored_cent = coupon_outcome.restored_cent;
+
+    // B1：绑定已转到其它订单的券不改实例事实，逐张落 coupon.restore_skipped 审计。
+    for skip in &coupon_outcome.skipped {
+        let mut skip_audit = AuditEntry::ok(
+            "coupon.restore_skipped",
+            "coupon_instance",
+            Some(skip.coupon_instance_id),
+        );
+        skip_audit.actor_user_id = operator_user_id.map(UserId::new);
+        skip_audit.after_data = Some(json!({
+            "refund_no": refund.refund_no,
+            "order_no": refund.order_no,
+            "coupon_id": skip.coupon_id,
+            "skipped_cent": skip.skipped_cent,
+            "reason": skip.reason,
+        }));
+        skip_audit.result = AuditResult::Ok;
+        skip_audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &skip_audit).await?;
+    }
+
+    // B2 / D-05 / U138：已付款未出库订单全额退款成功，同资金事务落订单终态、
+    // 释放预留、作废纸单/打印任务与配送任务，阻断后续打印/出库。
+    let mut before_outbound_close: Option<(Option<String>, u64)> = None;
+    let full_refund = refund.amount_cent > 0
+        && order.refunded_cent.saturating_add(refund.amount_cent) >= paid_basis;
+    if full_refund && matches!(order.status.as_str(), "pending_print" | "pending_outbound") {
+        let affected = deps
+            .trade
+            .close_refunded_before_outbound(
+                tx.handle(),
+                order.order_id,
+                &order.status,
+                "refunded_before_outbound",
+                operator_user_id.map(UserId::new),
+                request_id,
+            )
+            .await?;
+        if affected != 1 {
+            return Err(AppError::StateConflict {
+                current_status: order.status.clone(),
+                allowed_actions: Vec::new(),
+            });
+        }
+        deps.inventory.release(tx.handle(), order.order_id).await?;
+        let note = deps
+            .documents
+            .void_note_for_order(tx.handle(), &order.order_no, "refunded_before_outbound")
+            .await?;
+        let tasks = deps
+            .delivery
+            .cancel_for_order(tx.handle(), &order.order_no, "refunded_before_outbound")
+            .await?;
+        before_outbound_close = Some((note, tasks));
+    }
+
+    if let Some(record) = &after_sale {
+        let moved = deps
+            .after_sales
+            .transition(
+                tx.handle(),
+                record.after_sale_id,
+                "refunding",
+                "refunded",
+                "refund_succeeded",
+                None,
+                operator_user_id,
+                now,
+                request_id,
+            )
+            .await?;
+        if !moved {
+            return Err(AppError::StateConflict {
+                current_status: "refunding".to_owned(),
+                allowed_actions: after_sale_allowed_actions("refunding"),
+            });
+        }
+        let closed = deps
+            .after_sales
+            .transition(
+                tx.handle(),
+                record.after_sale_id,
+                "refunded",
+                "closed",
+                "closed",
+                Some("refund_succeeded"),
+                operator_user_id,
+                now,
+                request_id,
+            )
+            .await?;
+        if !closed {
+            return Err(AppError::StateConflict {
+                current_status: "refunded".to_owned(),
+                allowed_actions: Vec::new(),
+            });
+        }
+    }
+
+    let mut audit = AuditEntry::ok("refund.succeeded", "refund", Some(refund.refund_id));
+    audit.actor_user_id = operator_user_id.map(UserId::new);
+    audit.after_data = Some(json!({
+        "refund_no": refund.refund_no,
+        "order_no": refund.order_no,
+        "after_sale_no": refund.after_sale_no,
+        "amount_cent": refund.amount_cent,
+        "channel": refund.channel,
+        "coupon_restored_cent": restored_cent,
+        "coupon_restore_skipped": coupon_outcome.skipped.len(),
+        "closed_before_outbound": before_outbound_close.is_some(),
+        "void_note_no": before_outbound_close
+            .as_ref()
+            .and_then(|(note, _)| note.clone()),
+        "cancelled_tasks": before_outbound_close
+            .as_ref()
+            .map(|(_, tasks)| *tasks)
+            .unwrap_or(0),
+    }));
+    audit.result = AuditResult::Ok;
+    audit.request_id = request_id.map(str::to_owned);
+    deps.platform.append_audit(tx.handle(), &audit).await?;
+
+    let fresh = deps
+        .refunds
+        .find_by_no(tx.handle(), &refund.refund_no)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok((fresh, restored_cent))
+}
+
+/// 线下退款确认（M4-04 U134）：`begin_funds()` 内锁退款单 → 校验线下渠道与四维范围
+/// → 入账（拼接订单/行/券/售后状态）→ 回填幂等响应。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn confirm_refund(
+    uow: &dyn UnitOfWork,
+    deps: RefundFundsDeps<'_>,
+    session: &SessionView,
+    refund_no: &str,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({ "refund_no": refund_no }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                crate::refund::REFUND_CONFIRM_SCOPE,
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        let locked = deps
+            .refunds
+            .lock_by_no(tx.handle(), refund_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        crate::collection::ensure_finance_scope(
+            session,
+            "refund.execute",
+            locked.scope_warehouse_id,
+            locked.customer_salesperson_id,
+            Some(locked.order_placed_at),
+            now,
+        )?;
+        if locked.channel != "offline" {
+            return Err(AppError::StateConflict {
+                current_status: locked.status.clone(),
+                allowed_actions: refund_allowed_actions(&locked.status),
+            });
+        }
+        let (fresh, _) = settle_refund_success_in_tx(
+            &mut tx,
+            &deps,
+            &locked,
+            None,
+            Some(session.session.user_id.get()),
+            Some(session.session.user_id.get()),
+            now,
+            request_id,
+        )
+        .await?;
+        let response = b2b_modules::refund_json(&fresh);
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                crate::refund::REFUND_CONFIRM_SCOPE,
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "退款确认失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+/// 查单确认渠道退款成功（M4-04 U140）：在资金事务内锁退款单并入账。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn apply_refund_success_by_no(
+    uow: &dyn UnitOfWork,
+    deps: RefundFundsDeps<'_>,
+    refund_no: &str,
+    channel_refund_id: Option<&str>,
+    operator_user_id: Option<i64>,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(RefundRecord, i64), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let locked = deps
+            .refunds
+            .lock_by_no(tx.handle(), refund_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        settle_refund_success_in_tx(
+            &mut tx,
+            &deps,
+            &locked,
+            channel_refund_id,
+            None,
+            operator_user_id,
+            now,
+            request_id,
+        )
+        .await
+    }
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            tx.commit().await?;
+            Ok(outcome)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "退款查单入账失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+/// 处理一条退款回调（M4-04 U142）：先插通知唯一键 → 锁退款单 → 入账 → 回填通知结论。
+pub(crate) async fn apply_refund_notification(
+    uow: &dyn UnitOfWork,
+    deps: RefundFundsDeps<'_>,
+    notification: &ChannelRefundNotification,
+    payload_sha256: String,
+    now: DateTime<Utc>,
+) -> Result<NotificationResult, AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let mut refund_id: Option<i64> = None;
+    let result = async {
+        let inserted = deps
+            .refunds
+            .insert_notification(
+                tx.handle(),
+                &NewRefundNotification {
+                    notification_key: notification.notification_key.clone(),
+                    out_refund_no: notification.out_refund_no.clone(),
+                    refund_id: None,
+                    verified: true,
+                    payload_sha256,
+                },
+            )
+            .await?;
+        if !inserted {
+            return Ok(NotificationResult::Duplicate);
+        }
+        let Some(locked) = deps
+            .refunds
+            .lock_by_out_refund_no(tx.handle(), &notification.out_refund_no)
+            .await?
+        else {
+            return Ok(NotificationResult::Anomaly);
+        };
+        refund_id = Some(locked.refund_id);
+        if let Some(amount) = notification.amount_cent {
+            if amount != locked.amount_cent {
+                return Ok(NotificationResult::Anomaly);
+            }
+        }
+        if notification.failed {
+            let updated = deps
+                .refunds
+                .mark_channel_result(
+                    tx.handle(),
+                    locked.refund_id,
+                    &["pending", "processing", "unknown"],
+                    "failed",
+                    notification.channel_refund_id.as_deref(),
+                    Some(
+                        notification
+                            .fail_reason
+                            .as_deref()
+                            .unwrap_or("渠道退款失败"),
+                    ),
+                    now,
+                )
+                .await?;
+            return Ok(if updated == 1 {
+                NotificationResult::Applied
+            } else {
+                NotificationResult::Duplicate
+            });
+        }
+        if !notification.success {
+            return Ok(NotificationResult::Anomaly);
+        }
+        if locked.status == "succeeded" {
+            return Ok(NotificationResult::Duplicate);
+        }
+        if locked.status == "failed" {
+            return Ok(NotificationResult::Anomaly);
+        }
+        let _ = settle_refund_success_in_tx(
+            &mut tx,
+            &deps,
+            &locked,
+            notification.channel_refund_id.as_deref(),
+            None,
+            locked.initiated_by,
+            now,
+            None,
+        )
+        .await?;
+        Ok(NotificationResult::Applied)
+    }
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            deps.refunds
+                .finish_notification(
+                    tx.handle(),
+                    &notification.notification_key,
+                    refund_id,
+                    outcome,
+                )
+                .await?;
+            tx.commit().await?;
+            Ok(outcome)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "退款回调入账失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
 }
 
 /// 商户号 / AppID / 金额一致性（P3 前置）。

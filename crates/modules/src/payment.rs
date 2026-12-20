@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use b2b_core::ports::{
-    ChannelNotification, ChannelNotificationHeaders, ChannelQueryResult, PaymentGateway,
-    PrepayParams, PrepayRequest,
+    ChannelNotification, ChannelNotificationHeaders, ChannelQueryResult, ChannelRefundNotification,
+    ChannelRefundResult, PaymentGateway, PrepayParams, PrepayRequest, RefundRequest,
 };
 use b2b_core::{AppError, BoxFuture, CustomerId, FundsTx, OrderId, PaymentId, TransactionHandle};
 use chrono::{DateTime, Utc};
@@ -162,6 +162,13 @@ pub trait PaymentRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 该订单最近一笔成功支付（在线退款向渠道提供原支付单号/交易号，只读）。
+    fn find_succeeded_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>>;
 }
 
 /// payment 门面：包装仓库端口 + 渠道网关（渠道实现只在 adapters）。
@@ -236,6 +243,39 @@ impl PaymentFacade {
         raw_body: &[u8],
     ) -> Result<ChannelNotification, AppError> {
         self.gateway.verify_and_decrypt(headers, raw_body).await
+    }
+
+    /// 发起渠道退款（外部 IO，必须在资金事务外完成）。
+    pub async fn refund(&self, request: &RefundRequest) -> Result<ChannelRefundResult, AppError> {
+        let request = RefundRequest {
+            notify_url: request.notify_url.clone().or_else(|| {
+                self.notify_url.as_deref().map(|url| {
+                    if let Some(prefix) = url.strip_suffix("/order") {
+                        format!("{prefix}/refund")
+                    } else {
+                        url.to_owned()
+                    }
+                })
+            }),
+            ..request.clone()
+        };
+        self.gateway.refund(&request).await
+    }
+
+    /// 查询渠道退款结果（外部 IO）。
+    pub async fn query_refund(&self, out_refund_no: &str) -> Result<ChannelRefundResult, AppError> {
+        self.gateway.query_refund(out_refund_no).await
+    }
+
+    /// 验签并解密退款结果回调（外部 IO）。
+    pub async fn verify_refund_notification(
+        &self,
+        headers: &ChannelNotificationHeaders,
+        raw_body: &[u8],
+    ) -> Result<ChannelRefundNotification, AppError> {
+        self.gateway
+            .verify_refund_notification(headers, raw_body)
+            .await
     }
 
     pub async fn find_inflight(
@@ -382,6 +422,14 @@ impl PaymentFacade {
         order_id: OrderId,
     ) -> Result<bool, AppError> {
         self.repo.has_succeeded(tx, order_id).await
+    }
+
+    pub async fn find_succeeded_by_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<Option<PaymentRecord>, AppError> {
+        self.repo.find_succeeded_by_order(tx, order_id).await
     }
 }
 

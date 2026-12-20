@@ -33,7 +33,8 @@ pub use id::{
 pub use money::{Money, Quantity};
 pub use ports::{
     BoxFuture, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
-    ChannelQueryResult, FundsTx, PaymentGateway, PrepayParams, PrepayRequest, TransactionHandle,
+    ChannelQueryResult, ChannelRefundNotification, ChannelRefundResult, ChannelRefundState,
+    FundsTx, PaymentGateway, PrepayParams, PrepayRequest, RefundRequest, TransactionHandle,
     UnitOfWork,
 };
 pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};

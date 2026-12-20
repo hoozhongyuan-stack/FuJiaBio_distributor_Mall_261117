@@ -26,7 +26,7 @@ use b2b_modules::{
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::order::ensure_staff_scope;
+use crate::order::{ensure_staff_scope, order_is_fully_refunded};
 
 /// 幂等作用域（与契约 `outbound.confirm` 一致）。
 pub const CONFIRM_OUTBOUND_SCOPE: &str = "outbound.confirm";
@@ -137,6 +137,15 @@ impl ConfirmOutboundWorkflow {
                 now,
             )?;
 
+            // M4-04 B2：已终态/已全额退款的订单不得出库（U138）。
+            if matches!(order.status.as_str(), "cancelled" | "closed")
+                || order_is_fully_refunded(&order)
+            {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
             // O8 前置：只有待出库可出库；待打印（未确认出纸）一律 409（U87）。
             if order.status != "pending_outbound" {
                 return Err(AppError::StateConflict {

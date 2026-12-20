@@ -212,7 +212,7 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
         to_status: &'a str,
         event: &'a str,
         reject_reason: Option<&'a str>,
-        operator_user_id: i64,
+        operator_user_id: Option<i64>,
         now: DateTime<Utc>,
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
@@ -311,7 +311,7 @@ impl AfterSaleFacade {
         to_status: &str,
         event: &str,
         reject_reason: Option<&str>,
-        operator_user_id: i64,
+        operator_user_id: Option<i64>,
         now: DateTime<Utc>,
         request_id: Option<&str>,
     ) -> Result<bool, AppError> {

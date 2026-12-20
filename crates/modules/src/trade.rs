@@ -234,6 +234,14 @@ pub struct OrderSnapshot {
     pub pay_deadline_at: Option<DateTime<Utc>>,
 }
 
+/// 退款成功入账时逐订单行回写的退款退货事实（P3-9：同资金事务更新）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefundLineSettlement {
+    pub order_item_id: i64,
+    pub returned_qty: i64,
+    pub refund_cent: i64,
+}
+
 /// 新建退款待办入参（验收关闭已实付订单时落 `refunds(status='pending')`）。
 #[derive(Debug, Clone)]
 pub struct NewPendingRefund {
@@ -477,6 +485,34 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
+        reason: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 退款成功入账（M4-04 / P3-9）：订单 `refunded_cent` 累加，订单行
+    /// `refunded_cent`/`returned_qty` 累加并追加时间线，全部为条件更新。
+    #[allow(clippy::too_many_arguments)]
+    fn apply_refund_success<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        refund_cent: i64,
+        lines: &'a [RefundLineSettlement],
+        operator_user_id: Option<UserId>,
+        now: DateTime<Utc>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 已付款未出库订单全额退款成功（M4-04 B2 / D-05 / U138）：
+    /// 条件更新 `pending_print` / `pending_outbound` → `closed` 并写
+    /// `closed_reason='refunded_before_outbound'`，追加时间线。
+    #[allow(clippy::too_many_arguments)]
+    fn close_refunded_before_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
         reason: &'a str,
         operator_user_id: Option<UserId>,
         request_id: Option<&'a str>,
@@ -797,6 +833,29 @@ impl TradeFacade {
             .await
     }
 
+    /// 已付款未出库订单全额退款成功：条件更新 `pending_print`/`pending_outbound → closed`（M4-04 B2）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn close_refunded_before_outbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &str,
+        reason: &str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .close_refunded_before_outbound(
+                tx,
+                order_id,
+                from_status,
+                reason,
+                operator_user_id,
+                request_id,
+            )
+            .await
+    }
+
     /// 整单拒收验收完成：`delivering → closed`（M3-08 O14）。
     pub async fn close_after_rejection(
         &self,
@@ -808,6 +867,31 @@ impl TradeFacade {
     ) -> Result<u64, AppError> {
         self.orders
             .close_after_rejection(tx, order_id, reason, operator_user_id, request_id)
+            .await
+    }
+
+    /// 退款成功入账（P3-9）：只接受 [`FundsTx`]，必须在退款资金事务内调用。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_refund_success_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        order_id: OrderId,
+        refund_cent: i64,
+        lines: &[RefundLineSettlement],
+        operator_user_id: Option<UserId>,
+        now: DateTime<Utc>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .apply_refund_success(
+                tx.handle(),
+                order_id,
+                refund_cent,
+                lines,
+                operator_user_id,
+                now,
+                request_id,
+            )
             .await
     }
 

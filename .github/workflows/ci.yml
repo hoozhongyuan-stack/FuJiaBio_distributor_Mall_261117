@@ -271,6 +271,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_compat_check.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0010_after_sales_review_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_after_sales_receive_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_refund_execution_assert.sql
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -329,6 +330,13 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_03_after_sale_receive -- --nocapture
+
+      # M4-04 退款执行（真库）：U132 / U133 负例 / U134 / U136 / U140–U142 / U145 / U181。
+      - name: M4-04 退款执行（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_04_refund_execution -- --nocapture
 
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
@@ -389,7 +397,7 @@ jobs:
             B2B_LOGIN_PASSWORD=ci_login_only B2B_MIGRATOR_PASSWORD=ci_migrator_only \
             sh deploy/postgres/10_bootstrap_roles.sh
           # 1) 只迁到 0005
-          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009 /tmp/migrations-0010 /tmp/migrations-0011
+          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009 /tmp/migrations-0010 /tmp/migrations-0011 /tmp/migrations-0012
           cp migrations/000[1-5]_*.sql /tmp/migrations-0005/
           cp migrations/000[1-6]_*.sql /tmp/migrations-0006/
           cp migrations/000[1-7]_*.sql /tmp/migrations-0007/
@@ -397,6 +405,7 @@ jobs:
           cp migrations/000[1-9]_*.sql /tmp/migrations-0009/
           cp migrations/000[1-9]_*.sql migrations/0010_*.sql /tmp/migrations-0010/
           cp migrations/000[1-9]_*.sql migrations/001[0-1]_*.sql /tmp/migrations-0011/
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql /tmp/migrations-0012/
           MIGRATIONS_DIR=/tmp/migrations-0005 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate
           psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations" | grep -qx '5'
           # 2) 0005 → 0006：只执行 0006，并跑 0006 升级断言
@@ -501,8 +510,17 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11' ] || { echo "::error::版本表应为 1..11，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_upgrade_assert.sql
+          # 4e) 0011 → 0012：只执行 0012，并跑 0012 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0012 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[12\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12' ] || { echo "::error::版本表应为 1..12，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0011 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0012 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

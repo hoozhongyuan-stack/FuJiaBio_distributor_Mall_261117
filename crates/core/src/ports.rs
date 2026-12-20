@@ -170,6 +170,64 @@ pub struct ChannelNotification {
     pub paid_at: Option<DateTime<Utc>>,
 }
 
+/// 渠道退款请求（外部 IO 参数，M4-04；金额单位分）。
+#[derive(Debug, Clone)]
+pub struct RefundRequest {
+    /// 本地退款单号（`refunds.refund_no`）。
+    pub refund_no: String,
+    /// 渠道退款商户单号（`refunds.out_refund_no`）。
+    pub out_refund_no: String,
+    /// 原支付渠道商户单号（`payments.out_trade_no`）。
+    pub out_trade_no: Option<String>,
+    /// 原支付渠道交易号（`payments.transaction_id`）。
+    pub transaction_id: Option<String>,
+    /// 本次退款金额（分）。
+    pub amount_cent: i64,
+    /// 原支付总金额（分）。
+    pub total_cent: i64,
+    pub reason: String,
+    /// 退款结果回调地址；由 `PaymentFacade` 按配置补齐。
+    pub notify_url: Option<String>,
+}
+
+/// 渠道退款状态（`refunds.status` 的口径）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelRefundState {
+    /// 渠道已受理，处理中（`processing`）。
+    Processing,
+    /// 渠道明确退款成功（`succeeded`）。
+    Success,
+    /// 渠道明确失败（`failed`）。
+    Failed,
+    /// 结果未知（`unknown`）：只能查询收敛，禁止重复发起。
+    Unknown,
+}
+
+/// 渠道退款结果。
+#[derive(Debug, Clone)]
+pub struct ChannelRefundResult {
+    pub state: ChannelRefundState,
+    pub channel_refund_id: Option<String>,
+    pub fail_reason: Option<String>,
+}
+
+/// 退款结果回调（验签解密后的渠道事实）。
+#[derive(Debug, Clone)]
+pub struct ChannelRefundNotification {
+    pub notification_key: String,
+    pub out_refund_no: String,
+    pub channel_refund_id: Option<String>,
+    pub amount_cent: Option<i64>,
+    pub mchid: String,
+    pub appid: String,
+    /// 渠道判定退款成功。
+    pub success: bool,
+    /// 渠道判定退款关闭/异常（明确失败）。
+    pub failed: bool,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub fail_reason: Option<String>,
+}
+
 /// 支付渠道端口（M2-08，真实渠道 V4-B）。
 ///
 /// 实现由 `b2b-adapters` 提供：本地网关（开发/测试，生产拒绝装配）、
@@ -215,4 +273,37 @@ pub trait PaymentGateway: Send + Sync + Debug {
         headers: &'a ChannelNotificationHeaders,
         raw_body: &'a [u8],
     ) -> BoxFuture<'a, Result<ChannelNotification, AppError>>;
+
+    /// 发起渠道退款（外部 IO，M4-04）。未接入退款能力的网关默认返回 422。
+    fn refund<'a>(
+        &'a self,
+        _request: &'a RefundRequest,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async {
+            Err(AppError::PaymentChannelDisabled {
+                payment_method: "refund".to_owned(),
+            })
+        })
+    }
+
+    /// 查询渠道退款结果（`unknown` 收敛用，外部 IO）。
+    fn query_refund<'a>(
+        &'a self,
+        _out_refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async {
+            Err(AppError::PaymentChannelDisabled {
+                payment_method: "refund_query".to_owned(),
+            })
+        })
+    }
+
+    /// 验签并解密退款结果回调；验签失败返回 401 `AUTH_REQUIRED`。
+    fn verify_refund_notification<'a>(
+        &'a self,
+        _headers: &'a ChannelNotificationHeaders,
+        _raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelRefundNotification, AppError>> {
+        Box::pin(async { Err(AppError::AuthRequired) })
+    }
 }

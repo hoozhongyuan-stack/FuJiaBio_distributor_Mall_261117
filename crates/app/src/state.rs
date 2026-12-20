@@ -21,8 +21,8 @@ use b2b_modules::{
     AfterSaleFacade, CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade,
     DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade,
     NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade,
-    PricingFacade, QuoteFacade, RecoveryProductFacade, ReturnInboundFacade, SignFacade,
-    TradeFacade,
+    PricingFacade, QuoteFacade, RecoveryProductFacade, RefundExecutionFacade, ReturnInboundFacade,
+    SignFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
@@ -32,8 +32,9 @@ use b2b_workflows::{
     InventoryReportWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow,
     MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
     PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, QuoteWorkflow,
-    ReceiptWorkflow, ReturnAcceptWorkflow, SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReturnAcceptWorkflow,
+    SessionAuthenticator, SignWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow,
+    VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -94,6 +95,8 @@ pub struct AppState {
     pub recovery_products: Arc<RecoveryProductFacade>,
     /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
     pub after_sales: Arc<AfterSaleFacade>,
+    /// 退款门面（M4-04）：refunds / refund_notifications 唯一写入口。
+    pub refunds: Arc<RefundExecutionFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -144,6 +147,7 @@ impl AppState {
             recovery_products,
             notifications,
             after_sales,
+            refunds,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -191,6 +195,7 @@ impl AppState {
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
                 Arc::new(AfterSaleFacade::new(Arc::new(PgAfterSales))),
+                Arc::new(RefundExecutionFacade::new(Arc::new(PgRefunds))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -226,7 +231,8 @@ impl AppState {
                     Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub.clone())),
-                    Arc::new(AfterSaleFacade::new(stub)),
+                    Arc::new(AfterSaleFacade::new(stub.clone())),
+                    Arc::new(RefundExecutionFacade::new(stub)),
                 )
             }
         };
@@ -250,6 +256,7 @@ impl AppState {
             finance,
             recovery_products,
             after_sales,
+            refunds,
             trade,
             customer,
             catalog,
@@ -743,6 +750,45 @@ impl AppState {
             Arc::clone(&self.after_sales),
             Arc::clone(&self.inventory),
             Arc::clone(&self.outbounds),
+        )
+    }
+
+    /// 组装退款执行用例（M4-04）。
+    #[must_use]
+    pub fn refund_workflow(&self) -> RefundWorkflow {
+        RefundWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.after_sales),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.refunds),
+            self.payment_facade(),
+            Arc::clone(&self.customer),
+            Arc::clone(&self.finance),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
+        )
+    }
+
+    /// 组装退款回调入账用例（M4-04）。
+    #[must_use]
+    pub fn refund_notify_workflow(&self) -> RefundNotifyWorkflow {
+        RefundNotifyWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.payment_facade(),
+            Arc::clone(&self.refunds),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.after_sales),
+            Arc::clone(&self.coupons),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
         )
     }
 

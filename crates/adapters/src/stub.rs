@@ -25,22 +25,23 @@ use b2b_modules::{
     IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView,
     IncomingTransferRecord, InviteResolution, NewAfterSale, NewCancellation,
     NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
-    NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession, NewShortageInbound,
-    NewSignRecord, NotificationDraft, NotificationRepository, NotificationResult, NotificationView,
-    OccupiedAfterSale, OpeningBalanceInput, OpeningStockLine, OpeningStockRepository,
-    OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView,
-    OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange,
-    PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord,
-    PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord,
-    PaymentRepository, PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter,
-    PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput,
-    ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
-    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
-    ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
-    SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
-    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
-    UnitPriceFacts, VisitInput, VisitRecord,
+    NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound, NewSaleOutbound,
+    NewSession, NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
+    NotificationResult, NotificationView, OccupiedAfterSale, OpeningBalanceInput, OpeningStockLine,
+    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
+    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
+    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
+    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
+    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
+    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
+    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
+    RateLimitRepository, RecoveryProductRecord, RecoveryProductRepository,
+    RefundExecutionRepository, RefundListFilter, RefundNotificationRecord, RefundRecord,
+    RefundRepository, ReservationLine, ReservationRepository, ReturnInboundRecord,
+    ReturnInboundRepository, ReturnRestockLine, ReviewDecision, SaleOutboundCost,
+    SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
+    SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
+    TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -191,6 +192,35 @@ impl RateLimitRepository for StubRepositories {
 }
 
 impl OrderRepository for StubRepositories {
+    fn apply_refund_success<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _refund_cent: i64,
+        _lines: &'a [b2b_modules::RefundLineSettlement],
+        _operator_user_id: Option<b2b_core::UserId>,
+        _now: chrono::DateTime<chrono::Utc>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("orders::apply_refund_success")) })
+    }
+
+    fn close_refunded_before_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_status: &'a str,
+        _reason: &'a str,
+        _operator_user_id: Option<b2b_core::UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "orders::close_refunded_before_outbound",
+            ))
+        })
+    }
+
     fn allocate_order_id<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -431,7 +461,7 @@ impl AfterSaleRepository for StubRepositories {
         _to_status: &'a str,
         _event: &'a str,
         _reject_reason: Option<&'a str>,
-        _operator_user_id: i64,
+        _operator_user_id: Option<i64>,
         _now: DateTime<Utc>,
         _request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
@@ -516,6 +546,106 @@ impl RefundRepository for StubRepositories {
         _input: &'a NewPendingRefund,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::create_pending_refund")) })
+    }
+}
+
+impl RefundExecutionRepository for StubRepositories {
+    fn create<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewRefundRecord,
+    ) -> BoxFuture<'a, Result<RefundRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::create")) })
+    }
+
+    fn find_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<RefundRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::find_by_no")) })
+    }
+
+    fn lock_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<RefundRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::lock_by_no")) })
+    }
+
+    fn lock_by_out_refund_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _out_refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<RefundRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::lock_by_out_refund_no")) })
+    }
+
+    fn latest_for_after_sale<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_id: i64,
+    ) -> BoxFuture<'a, Result<Option<RefundRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::latest_for_after_sale")) })
+    }
+
+    fn list<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a RefundListFilter,
+    ) -> BoxFuture<'a, Result<(Vec<RefundRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::list")) })
+    }
+
+    fn mark_channel_result<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _refund_id: i64,
+        _from_statuses: &'a [&'a str],
+        _to_status: &'a str,
+        _channel_refund_id: Option<&'a str>,
+        _fail_reason: Option<&'a str>,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::mark_channel_result")) })
+    }
+
+    fn mark_succeeded<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _refund_id: i64,
+        _channel_refund_id: Option<&'a str>,
+        _confirmed_by: Option<i64>,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::mark_succeeded")) })
+    }
+
+    fn insert_notification<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewRefundNotification,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::insert_notification")) })
+    }
+
+    fn finish_notification<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _notification_key: &'a str,
+        _refund_id: Option<i64>,
+        _result: NotificationResult,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::finish_notification")) })
+    }
+
+    fn notifications_for_refund<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _refund_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<RefundNotificationRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("refund::notifications_for_refund")) })
     }
 }
 
@@ -2182,6 +2312,29 @@ impl b2b_modules::CouponRepository for StubRepositories {
         Box::pin(async { Ok(()) })
     }
 
+    fn lock_refund_coupons<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::CouponRefundFact>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_coupon_restore<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _order_coupon_id: i64,
+        _coupon_instance_id: i64,
+        _add_cent: i64,
+        _restored_status: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn release<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -2366,6 +2519,14 @@ impl PaymentRepository for StubRepositories {
         _order_id: OrderId,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("payment::has_succeeded")) })
+    }
+
+    fn find_succeeded_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Option<PaymentRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("payment::find_succeeded_by_order")) })
     }
 }
 
