@@ -44,6 +44,7 @@ pub mod return_accept;
 pub mod session_check;
 pub mod settlement;
 pub mod sign;
+pub mod stock_ops;
 pub mod submit_order;
 pub mod update_permissions;
 pub mod viewer;
@@ -169,6 +170,16 @@ pub use sign::{
     RecoveryItemInput, SHORTAGE_INBOUND_PREFIX, SIGN_TASK_SCOPE, SignItemInput, SignLinePlan,
     SignPreviewRequest, SignRequest, SignResult, SignWorkflow, delivery_fee_total, plan_sign_lines,
     receivable_cent, settle_amounts,
+};
+pub use stock_ops::{
+    CloseVarianceRequest, CreateStockCountRequest, CreateStockOutboundItem,
+    CreateStockOutboundRequest, CreateStockTransferItem, CreateStockTransferRequest,
+    ListInTransitRequest, ListShortageTicketsRequest, ListStockCountsRequest,
+    ListStockOutboundsRequest, ListTransfersRequest, LossSummaryRequest, ReceiveTransferItem,
+    ReceiveTransferRequest, RecordCountItem, RecordCountRequest, STOCK_COUNT_PREFIX, STOCK_OPERATE,
+    STOCK_OUTBOUND_PREFIX, ShortageTicketActionRequest, StockCountActionRequest, StockOpsResult,
+    StockOpsWorkflow, StockOutboundActionRequest, TRANSFER_PREFIX, TransferActionRequest,
+    VarianceItem,
 };
 pub use submit_order::{
     SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,

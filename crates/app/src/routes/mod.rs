@@ -26,3 +26,4 @@ pub mod quotes;
 pub mod refunds;
 pub mod sales;
 pub mod settlement;
+pub mod stock_ops;

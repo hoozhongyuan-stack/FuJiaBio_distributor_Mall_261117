@@ -438,6 +438,75 @@ impl CatalogRepository for PgCatalog {
             Ok(views)
         })
     }
+
+    fn sku_statuses<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::SkuStatusRef>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if sku_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = sqlx::query(
+                r#"
+                SELECT s.id, s.code, s.status, p.status AS product_status
+                  FROM skus s
+                  JOIN products p ON p.id = s.product_id
+                 WHERE s.id = ANY($1)
+                 ORDER BY s.id
+                "#,
+            )
+            .bind(sku_ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(b2b_modules::SkuStatusRef {
+                        sku_id: row.try_get("id").map_err(map_sqlx_error)?,
+                        code: row.try_get("code").map_err(map_sqlx_error)?,
+                        status: row.try_get("status").map_err(map_sqlx_error)?,
+                        product_status: row.try_get("product_status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn skus_in_category<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        category_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::SkuStatusRef>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT s.id, s.code, s.status, p.status AS product_status
+                  FROM skus s
+                  JOIN products p ON p.id = s.product_id
+                 WHERE p.category_id = $1
+                 ORDER BY s.id
+                "#,
+            )
+            .bind(category_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(b2b_modules::SkuStatusRef {
+                        sku_id: row.try_get("id").map_err(map_sqlx_error)?,
+                        code: row.try_get("code").map_err(map_sqlx_error)?,
+                        status: row.try_get("status").map_err(map_sqlx_error)?,
+                        product_status: row.try_get("product_status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
 }
 
 async fn upsert_level_price(

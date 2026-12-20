@@ -388,6 +388,16 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         order_id: OrderId,
     ) -> BoxFuture<'a, Result<Option<OrderSnapshot>, AppError>>;
 
+    /// 换仓回写订单出库仓（M4-08 评审 B1）：条件更新 `WHERE id = $1 AND warehouse_id = $2`，
+    /// 0 行即冲突（订单仓已被别处改动）。出库确认的仓库范围校验以订单仓为准。
+    fn set_order_warehouse<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_warehouse_id: WarehouseId,
+        _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
     /// 取消未出库订单（待付款/待打印/待出库）：
     /// 条件更新 `status = $2 AND status IN (...未出库三态...) AND paid_cent = 0` 并追加流水。
     /// 返回受影响行数（0 = 已被别处改动，调用方按当下状态决定 409 还是跳过）。
@@ -698,6 +708,22 @@ impl TradeFacade {
         order_id: OrderId,
     ) -> Result<Option<OrderSnapshot>, AppError> {
         self.orders.lock_order_by_id(tx, order_id).await
+    }
+
+    /// 换仓回写订单出库仓（评审 B1）；0 行即冲突。
+    pub async fn set_order_warehouse(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_warehouse_id: WarehouseId,
+        to_warehouse_id: WarehouseId,
+    ) -> Result<bool, AppError> {
+        if from_warehouse_id == to_warehouse_id {
+            return Err(AppError::TransferSameWarehouse);
+        }
+        self.orders
+            .set_order_warehouse(tx, order_id, from_warehouse_id, to_warehouse_id)
+            .await
     }
 
     /// 取消未出库订单（条件更新 + 状态流水），返回受影响行数。

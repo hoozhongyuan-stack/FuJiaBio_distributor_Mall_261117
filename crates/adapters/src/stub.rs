@@ -5,7 +5,7 @@
 use b2b_core::ports::{BoxFuture, FundsTx, TransactionHandle, UnitOfWork};
 use b2b_core::{
     AppError, CustomerId, CustomerLevelId, DocumentNo, IdentityId, OrderId, OutboxEventId,
-    SessionId, SkuUnitId, UserId, WarehouseId,
+    SessionId, SkuId, SkuUnitId, UserId, WarehouseId,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
@@ -41,8 +41,8 @@ use b2b_modules::{
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
     ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
     SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
-    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
-    UnitPriceFacts, VisitInput, VisitRecord,
+    StockMovementView, StockOpsRepository, SubmitOrderInput, TransferRequestRecord,
+    TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -400,6 +400,16 @@ impl OrderRepository for StubRepositories {
         _sku_code: &'a str,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
+    }
+
+    fn set_order_warehouse<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_warehouse_id: WarehouseId,
+        _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::set_order_warehouse")) })
     }
 }
 
@@ -851,6 +861,154 @@ impl ReservationRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<Vec<PurchaseReturnOutCost>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("inventory::purchase_return_out")) })
     }
+
+    fn snapshot_balances<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::BalanceRow>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::snapshot_balances")) })
+    }
+
+    fn lock_balance<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::BalanceSnapshot>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::lock_balance")) })
+    }
+
+    fn lock_active_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::ActiveReservation>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::lock_active_reservations",
+            ))
+        })
+    }
+
+    fn list_active_order_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::list_active_order_ids")) })
+    }
+
+    fn lock_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _order_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::ActiveReservation>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::lock_order_reservations",
+            ))
+        })
+    }
+
+    fn lock_balance_rows<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_id: SkuId,
+        _warehouse_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::lock_balance_rows")) })
+    }
+
+    fn move_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
+        _from_warehouse_id: WarehouseId,
+        _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::move_order_reservations",
+            ))
+        })
+    }
+
+    fn post_variance_loss_marker<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _outbound_item_id: i64,
+        _sku_id: SkuId,
+        _reason: &'a str,
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::post_variance_loss_marker",
+            ))
+        })
+    }
+
+    fn release_reservation_qty<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+        _takes: &'a [b2b_modules::ReservationTake],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "inventory::release_reservation_qty",
+            ))
+        })
+    }
+
+    fn count_post<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [b2b_modules::CountPostLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::CountPostResult>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::count_post")) })
+    }
+
+    fn transfer_out<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [b2b_modules::TransferOutLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::TransferOutCost>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::transfer_out")) })
+    }
+
+    fn transfer_in<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [b2b_modules::TransferInLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::transfer_in")) })
+    }
+
+    fn stock_outbound_post<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _movement_kind: &'a str,
+        _reason: &'a str,
+        _lines: &'a [b2b_modules::StockOutboundPostLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::StockOutboundPostCost>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::stock_outbound_post")) })
+    }
 }
 
 impl OutboundRepository for StubRepositories {
@@ -877,7 +1035,87 @@ impl OutboundRepository for StubRepositories {
             ))
         })
     }
+
+    fn list_stock_outbounds<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a b2b_modules::StockOutboundFilter,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::StockOutboundRecord>, i64), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::list_stock_outbounds",
+            ))
+        })
+    }
+
+    fn insert_stock_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::NewStockOutbound<'a>,
+        _items: &'a [b2b_modules::NewStockOutboundItem],
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::insert_stock_outbound",
+            ))
+        })
+    }
+
+    fn find_stock_outbound_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::StockOutboundRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::find_stock_outbound_by_no",
+            ))
+        })
+    }
+
+    fn lock_stock_outbound_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::StockOutboundRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::lock_stock_outbound_by_no",
+            ))
+        })
+    }
+
+    fn set_stock_outbound_item_cost<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _item_id: i64,
+        _unit_cost: rust_decimal::Decimal,
+        _amount: rust_decimal::Decimal,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::set_stock_outbound_item_cost",
+            ))
+        })
+    }
+
+    fn mark_stock_outbound_confirmed<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_id: i64,
+        _total_cost: rust_decimal::Decimal,
+        _confirmed_by: i64,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "fulfillment::mark_stock_outbound_confirmed",
+            ))
+        })
+    }
 }
+
+impl StockOpsRepository for StubRepositories {}
 
 impl ReturnInboundRepository for StubRepositories {
     fn find_by_no<'a>(
@@ -2151,6 +2389,22 @@ impl CatalogRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<Vec<b2b_modules::WarehouseView>, AppError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn sku_statuses<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::SkuStatusRef>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::sku_statuses")) })
+    }
+
+    fn skus_in_category<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _category_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::SkuStatusRef>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::skus_in_category")) })
     }
 }
 

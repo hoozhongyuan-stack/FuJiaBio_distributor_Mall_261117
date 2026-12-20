@@ -6134,7 +6134,31 @@ paths:
   /admin/stock-counts:
     get:
       tags: [stock, admin]
-      summary: 盘点单列表（M4，stock.operate + 仓库范围）
+      summary: 盘点单列表（M4-08，stock.operate + 仓库范围）
+      description: |
+        仓库范围按会话数据范围过滤，空仓库集合 fail-closed 返回空页；
+        日期筛选按店铺时区业务日换算 UTC 半开区间。
+      parameters:
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, counting, pending_disposition, confirmed]
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6151,10 +6175,35 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
-      summary: 新建盘点单（M4，stock.operate）
+      summary: 新建盘点单（M4-08，stock.operate）
+      description: |
+        `scope=all` 取该仓全部有余额行的规格；`category` 取分类下规格；`sku` 取指定规格
+        （无余额行的规格按账面 0 建行，便于盘盈录入成本）。停用规格 422。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, scope]
+              properties:
+                warehouse_id: { type: integer, format: int64 }
+                scope:
+                  type: string
+                  enum: [all, category, sku]
+                category_id: { type: [integer, 'null'], format: int64 }
+                sku_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                remark: { type: string }
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的盘点单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockCount' }
         '201':
           description: 已创建
           content:
@@ -6166,7 +6215,7 @@ paths:
   /admin/stock-counts/{count_no}:
     get:
       tags: [stock, admin]
-      summary: 盘点单详情（M4，stock.operate + 仓库范围）
+      summary: 盘点单详情（M4-08，stock.operate + 仓库范围）
       parameters:
         - name: count_no
           in: path
@@ -6184,7 +6233,11 @@ paths:
   /admin/stock-counts/{count_no}/start:
     post:
       tags: [stock, admin]
-      summary: 开始盘点（M4，stock.operate + 仓库范围；取账面快照）
+      summary: 开始盘点 / 重新取快照（M4-08，stock.operate + 仓库范围）
+      description: |
+        `draft` → `counting` 并落账面快照（`book_qty` / `reserved_qty_snapshot`）；
+        `counting` / `pending_disposition` 再次调用 = 复核重取快照（清空已录实盘与处置）；
+        `confirmed` 返回 409 `STATE_CONFLICT`。
       parameters:
         - name: count_no
           in: path
@@ -6196,35 +6249,76 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StockCount'
+              schema: { $ref: '#/components/schemas/StockCount' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/stock-counts/{count_no}/count:
     post:
       tags: [stock, admin]
-      summary: 录入实盘与处置方式（M4，stock.operate + 仓库范围；C07）
+      summary: 录入实盘与处置方式（M4-08，stock.operate + 仓库范围；C07）
+      description: |
+        实存 < 锁定量且未给处置时单据停在 `pending_disposition`，确认返回 422
+        `STOCK_COUNT_DISPOSITION_REQUIRED`；显式传 `disposition=none` 且实存 < 锁定量直接 422。
+        盘盈且仓库无可用成本时必须给 `unit_cost`，否则确认 422（`details[field=unit_cost]`）。
       parameters:
         - name: count_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, counted_qty]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      counted_qty:
+                        type: integer
+                        format: int64
+                        description: 实存数量（基础单位，≥ 0）
+                      reason: { type: string }
+                      unit_cost:
+                        type: [string, 'null']
+                        description: 盘盈无可用成本时录入的单位成本（元，8 位小数）
+                      disposition:
+                        type: string
+                        enum: [none, transfer, shortage_ticket]
+                      disposition_warehouse_id: { type: [integer, 'null'], format: int64 }
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StockCount'
+              schema: { $ref: '#/components/schemas/StockCount' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/stock-counts/{count_no}/confirm:
     post:
       tags: [stock, admin]
-      summary: 确认盘点（M4，stock.operate + 仓库范围；复核账面、校验处置、过账差异）
+      summary: 确认盘点（M4-08，stock.operate + 仓库范围；复核账面、校验处置、过账差异）
+      description: |
+        逐行复核账面快照（`on_hand` / `reserved`），任一变化返回 409 `STOCK_COUNT_BOOK_CHANGED`
+        （`allowed_actions=['restart_count']`），不写任何差异流水；实存 < 锁定量未选处置返回 422
+        `STOCK_COUNT_DISPOSITION_REQUIRED`；`transfer` 处置以**订单**为单位整单换仓（迁移该订单在
+        本仓的**全部** active 预留并回写 `orders.warehouse_id`，保持「一单一仓」；目标仓任一 SKU
+        可用量不足则整单 422 `STOCK_INSUFFICIENT`，不得部分迁移；同一订单的换仓目标仓必须一致），
+        `shortage_ticket` 处置释放缺口预留并生成缺货工单，**不自动取消订单**；
+        重复确认 409 `STATE_CONFLICT`；确认时复查停用规格（422）。
       parameters:
         - name: count_no
           in: path
@@ -6236,16 +6330,34 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StockCount'
+              schema: { $ref: '#/components/schemas/StockCount' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/stock-shortage-tickets:
     get:
       tags: [stock, admin]
-      summary: 缺货工单列表（M4，stock.operate）
+      summary: 缺货工单列表（M4-08，stock.operate）
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, contacting, resolved_reduce, resolved_cancel, resolved_transfer, closed]
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: order_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6264,27 +6376,74 @@ paths:
   /admin/stock-shortage-tickets/{ticket_id}/action:
     post:
       tags: [stock, admin]
-      summary: 缺货工单联系/处理/归档（M4，stock.operate；人工确认后才释放锁，C07）
+      summary: 缺货工单联系/处理/归档（M4-08，stock.operate；人工确认后才处理订单侧动作，C07）
+      description: |
+        `contact`：`open → contacting`；`resolve`：`contacting → resolved_reduce / resolved_cancel /
+        resolved_transfer`（`resolution=transfer` 时必须给 `to_warehouse_id`，在同事务内为该订单
+        重建预留，目标仓库存不足 422 `STOCK_INSUFFICIENT`；`reduce` / `cancel` 只登记结论，
+        **系统不自动取消订单**）；`close`：归档为 `closed`。
       parameters:
         - name: ticket_id
           in: path
           required: true
           schema: { type: integer, format: int64 }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [contact, resolve, close]
+                resolution:
+                  type: [string, 'null']
+                  enum: [reduce, cancel, transfer, null]
+                  description: action=resolve 时必填
+                to_warehouse_id: { type: [integer, 'null'], format: int64 }
+                result: { type: string }
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StockShortageTicket'
+              schema: { $ref: '#/components/schemas/StockShortageTicket' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/transfers:
     get:
       tags: [stock, admin]
-      summary: 调拨单列表（M4，stock.operate）
+      summary: 调拨单列表（M4-08，stock.operate）
+      parameters:
+        - name: from_warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: to_warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, in_transit, partially_received, received, closed]
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6301,10 +6460,44 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
-      summary: 新建调拨单（M4，stock.operate）
+      summary: 新建调拨单（M4-08，stock.operate）
+      description: |
+        调出仓与调入仓相同返回 422 `TRANSFER_SAME_WAREHOUSE`；仓库必须启用且在可见范围内；
+        停用规格 422。建单只落草稿，不动库存。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_warehouse_id, to_warehouse_id, items]
+              properties:
+                from_warehouse_id: { type: integer, format: int64 }
+                to_warehouse_id: { type: integer, format: int64 }
+                business_date:
+                  type: [string, 'null']
+                  format: date
+                remark: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, qty]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      qty:
+                        type: integer
+                        format: int64
+                        description: 调出数量（基础单位，> 0）
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的调拨单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transfer' }
         '201':
           description: 已创建
           content:
@@ -6316,7 +6509,7 @@ paths:
   /admin/transfers/{transfer_no}:
     get:
       tags: [stock, admin]
-      summary: 调拨单详情（M4，stock.operate）
+      summary: 调拨单详情（M4-08，stock.operate；含在途与差异核销）
       parameters:
         - name: transfer_no
           in: path
@@ -6334,7 +6527,10 @@ paths:
   /admin/transfers/{transfer_no}/confirm-out:
     post:
       tags: [stock, admin]
-      summary: 调出确认（M4，stock.operate + 调出仓范围；扣调出仓、记在途、不消耗锁定量）
+      summary: 调出确认（M4-08，stock.operate + 调出仓范围；扣调出仓、记在途、不消耗锁定量）
+      description: |
+        按调出仓当前均价结转并落明细成本快照；任一行可用库存不足整单失败，返回 422
+        `STOCK_INSUFFICIENT`（`details[]` 逐行给出缺口），其他行也不扣库存。
       parameters:
         - name: transfer_no
           in: path
@@ -6346,58 +6542,124 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Transfer'
+              schema: { $ref: '#/components/schemas/Transfer' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/transfers/{transfer_no}/receive:
     post:
       tags: [stock, admin]
-      summary: 调拨接收（M4，stock.operate + 调入仓范围；支持部分接收，未收留在途）
+      summary: 调拨接收（M4-08，stock.operate + 调入仓范围；支持部分接收，未收留在途）
+      description: |
+        按调出成本入目标仓（`transfer_in` 流水）；`items` 省略 = 一次接收全部在途。
+        同一明细只允许一次接收（部分或全部），剩余在途只能经差异核销关闭；
+        超过在途返回 422 `TRANSFER_QTY_EXCEEDED`。
       parameters:
         - name: transfer_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [sku_id, qty]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      qty:
+                        type: integer
+                        format: int64
+                        description: 本次接收数量（基础单位，> 0 且 ≤ 在途）
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Transfer'
+              schema: { $ref: '#/components/schemas/Transfer' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/transfers/{transfer_no}/variances:
     post:
       tags: [stock, admin]
-      summary: 调拨差异核销（M4，stock.operate + 仓库范围；仅 loss / return 两种，C09）
+      summary: 调拨差异核销（M4-08，stock.operate + 仓库范围；仅 loss / return 两种，C09）
+      description: |
+        不提供直接改在途的入口。`loss` 生成报损出库单冲减在途（**不动任何仓余额**，但补一条
+        零数量 `loss_out` 流水，保证「报损单 ↔ 流水」可 1:1 勾稽）；`return` 生成反向调拨把在途
+        退回原调出仓。超过在途返回 422 `TRANSFER_QTY_EXCEEDED`；在途已归零再核销返回 409
+        `TRANSFER_VARIANCE_ALREADY_CLOSED`；确认时复查停用规格（422）。
       parameters:
         - name: transfer_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, items]
+              properties:
+                kind:
+                  type: string
+                  enum: [loss, return]
+                reason: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, qty]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      qty:
+                        type: integer
+                        format: int64
+                        description: 核销数量（基础单位，> 0 且 ≤ 在途）
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Transfer'
+              schema: { $ref: '#/components/schemas/Transfer' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/transfers/in-transit:
     get:
       tags: [stock, admin]
-      summary: 在途与超期异常清单（M4，stock.operate）
+      summary: 在途与超期异常清单（M4-08，stock.operate）
+      description: |
+        在途 = 调拨明细 `qty − qty_received − qty_variance`；超过 15 天标记 `overdue`。
+      parameters:
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: overdue_only
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6425,7 +6687,36 @@ paths:
   /admin/stock-outbounds:
     get:
       tags: [stock, admin]
-      summary: 报损/其他出库列表（M4，stock.operate）
+      summary: 报损/其他出库列表（M4-08，stock.operate）
+      description: |
+        只列 `kind IN ('loss','other')`；采购退货与调拨以各自单据明细过账，**永不进 `outbounds`**
+        （`0001` §17 / M4-07 N2 对齐结论）。
+      parameters:
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [loss, other]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, confirmed]
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6442,10 +6733,43 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [stock, admin]
-      summary: 新建报损/其他出库（M4，stock.operate，原因必填）
+      summary: 新建报损/其他出库（M4-08，stock.operate，原因必填）
+      description: |
+        出库类型为枚举（`loss` / `other`），不接受自由文本；原因必填，缺失返回 422
+        `OUTBOUND_LOSS_REASON_REQUIRED`；停用规格 422。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, kind, items]
+              properties:
+                warehouse_id: { type: integer, format: int64 }
+                kind:
+                  type: string
+                  enum: [loss, other]
+                reason: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, qty]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      qty:
+                        type: integer
+                        format: int64
+                        description: 出库数量（基础单位，> 0）
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的单据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockOutbound' }
         '201':
           description: 已创建
           content:
@@ -6457,7 +6781,7 @@ paths:
   /admin/stock-outbounds/{outbound_no}:
     get:
       tags: [stock, admin]
-      summary: 报损/其他出库详情（M4，stock.operate）
+      summary: 报损/其他出库详情（M4-08，stock.operate）
       parameters:
         - name: outbound_no
           in: path
@@ -6475,7 +6799,10 @@ paths:
   /admin/stock-outbounds/{outbound_no}/confirm:
     post:
       tags: [stock, admin]
-      summary: 确认报损/其他出库（M4，stock.operate + 仓库范围）
+      summary: 确认报损/其他出库（M4-08，stock.operate + 仓库范围）
+      description: |
+        按当前均价扣减 `on_hand` 与 `cost_value`（不消耗锁定量），流水 `loss_out` / `adjust_out`
+        且必须带原因；可用库存不足 422 `STOCK_INSUFFICIENT`；重复确认 409 `STATE_CONFLICT`。
       parameters:
         - name: outbound_no
           in: path
@@ -6487,16 +6814,34 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StockOutbound'
+              schema: { $ref: '#/components/schemas/StockOutbound' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/loss-summary:
     get:
       tags: [stock, admin]
-      summary: 损耗指标（M4，报损单列不进毛利；cost.view + can_view_cost）
+      summary: 损耗指标（M4-08，报损单列不进毛利；cost.view + can_view_cost）
+      description: |
+        口径 = 已确认报损出库单（含调拨差异核销报损单），按仓库 + 店铺时区自然月归集；
+        未同时满足 `cost.view` 与 `can_view_cost` 返回 403。
+      parameters:
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: month
+          in: query
+          schema:
+            type: string
+            description: YYYY-MM（店铺时区自然月）
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -8686,6 +9031,14 @@ components:
         started_at: { type: [string, 'null'], format: date-time }
         confirmed_at: { type: [string, 'null'], format: date-time }
         remark: { type: string }
+        operator_id: { type: [integer, 'null'], format: int64 }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: |
+            状态动作（前端直接渲染，不推断）：`draft` → `['start_count']`；
+            `counting` / `pending_disposition` → `['record_count','confirm_count','restart_count']`；
+            `confirmed` → `[]`。
         items:
           type: array
           items:
@@ -8694,11 +9047,18 @@ components:
               sku_id: { type: integer, format: int64 }
               book_qty: { type: integer, format: int64 }
               reserved_qty_snapshot: { type: integer, format: int64 }
-              counted_qty: { type: integer, format: int64 }
-              diff_qty: { type: integer, format: int64 }
+              counted_qty: { type: [integer, 'null'], format: int64 }
+              diff_qty: { type: [integer, 'null'], format: int64 }
+              unit_cost:
+                type: [string, 'null']
+                description: 录入/入账单位成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
               reason: { type: string }
               disposition: { type: string, enum: [none, transfer, shortage_ticket] }
+              disposition_warehouse_id: { type: [integer, 'null'], format: int64 }
               disposition_ref: { type: [string, 'null'] }
+              needs_disposition:
+                type: boolean
+                description: 实存 < 锁定量且未选处置（确认前必须补处置）
 
     StockShortageTicket:
       type: object
@@ -8706,6 +9066,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         count_id: { type: [integer, 'null'], format: int64 }
+        count_item_id: { type: [integer, 'null'], format: int64 }
         order_id: { type: integer, format: int64 }
         order_item_id: { type: [integer, 'null'], format: int64 }
         warehouse_id: { type: integer, format: int64 }
@@ -8717,6 +9078,13 @@ components:
         handler_id: { type: [integer, 'null'], format: int64 }
         result: { type: [string, 'null'] }
         resolved_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: |
+            状态动作：`open` → `['contact_ticket']`；`contacting` → `['resolve_ticket','close_ticket']`；
+            `resolved_*` → `['close_ticket']`；`closed` → `[]`。
 
     Transfer:
       type: object
@@ -8729,12 +9097,56 @@ components:
         status:
           type: string
           enum: [draft, in_transit, partially_received, received, closed]
-        operator_id: { type: integer, format: int64 }
+        operator_id: { type: [integer, 'null'], format: int64 }
+        remark: { type: string }
+        source_transfer_no:
+          type: [string, 'null']
+          description: 差异核销 return 生成的反向调拨时指向原单
         out_confirmed_at: { type: [string, 'null'], format: date-time }
         received_at: { type: [string, 'null'], format: date-time }
         variance_closed_at: { type: [string, 'null'], format: date-time }
         in_transit_base: { type: integer, format: int64 }
-        items: { type: array, items: { type: object } }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: |
+            状态动作：`draft` → `['confirm_transfer_out']`；`in_transit` / `partially_received` →
+            `['receive_transfer','close_variance']`；`received` / `closed` → `[]`。
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sku_id: { type: integer, format: int64 }
+              qty: { type: integer, format: int64 }
+              unit_cost:
+                type: [string, 'null']
+                description: 调出成本快照；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
+              amount:
+                type: [string, 'null']
+                description: 调出结转金额；成本不可见时为 `null`
+              qty_received: { type: integer, format: int64 }
+              qty_variance: { type: integer, format: int64 }
+              in_transit_base: { type: integer, format: int64 }
+              received_amount:
+                type: [string, 'null']
+                description: 已接收金额；成本不可见时为 `null`
+        variances:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              kind: { type: string, enum: [loss, return] }
+              sku_id: { type: integer, format: int64 }
+              qty: { type: integer, format: int64 }
+              amount:
+                type: [string, 'null']
+                description: 核销金额；成本不可见时为 `null`
+              reason: { type: string }
+              outbound_no: { type: [string, 'null'] }
+              reverse_transfer_no: { type: [string, 'null'] }
+              created_at: { type: string, format: date-time }
 
     StockOutbound:
       type: object
@@ -8745,11 +9157,37 @@ components:
         kind:
           type: string
           enum: [sale, purchase_return, transfer, loss, other]
+          description: |
+            库存作业入口只写 `loss` / `other`；`sale` 由销售出库写，
+            `purchase_return` / `transfer` 以各自单据明细过账、不落本表。
         status: { type: string, enum: [draft, confirmed] }
-        total_cost: { type: string }
+        total_cost:
+          type: [string, 'null']
+          description: 出库总成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
         confirmed_at: { type: [string, 'null'], format: date-time }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
         reason: { type: string }
-        items: { type: array, items: { type: object } }
+        source_type:
+          type: [string, 'null']
+          description: transfer_variance = 调拨差异核销报损单
+        source_id: { type: [integer, 'null'], format: int64 }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: '`draft` → `[''confirm_stock_outbound'']`；`confirmed` → `[]`'
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sku_id: { type: integer, format: int64 }
+              qty: { type: integer, format: int64 }
+              unit_cost:
+                type: [string, 'null']
+                description: 结转单位成本；未同时满足 `cost.view` 与 `can_view_cost` 时为 `null`
+              amount:
+                type: [string, 'null']
+                description: 结转金额；成本不可见时为 `null`
 
     ReconciliationCustomer:
       type: object

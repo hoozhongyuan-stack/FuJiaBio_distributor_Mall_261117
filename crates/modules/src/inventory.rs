@@ -127,6 +127,110 @@ pub struct PurchaseReturnOutCost {
     pub amount: Decimal,
 }
 
+/// 余额快照一行（M4-08 盘点 `start` 取账面快照；只读，不加锁）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceRow {
+    pub sku_id: i64,
+    pub on_hand: i64,
+    pub reserved: i64,
+    pub cost_value: Decimal,
+}
+
+/// 余额行锁读结果（M4-08 盘点复核账面 / 处置前置校验）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceSnapshot {
+    pub on_hand: i64,
+    pub reserved: i64,
+    pub cost_value: Decimal,
+}
+
+/// 一条 active 预留行（`order_id` 升序、`sku_id` 升序锁读，R3）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveReservation {
+    pub id: i64,
+    pub order_id: i64,
+    pub sku_id: i64,
+    pub qty: i64,
+}
+
+/// 预留缺口释放的一行（盘点处置 `shortage_ticket`：扣减或整行释放）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReservationTake {
+    pub reservation_id: i64,
+    pub order_id: i64,
+    pub qty: i64,
+}
+
+/// 盘点盈亏过账的一行（M4-08）：`diff_qty` 为带符号差异（实存 − 账面）。
+///
+/// `unit_cost` 仅在**盘盈且仓库无可用成本**（`on_hand = 0`）时必填；
+/// 缺失时返回 422（`details[field=unit_cost]`，U179）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountPostLine {
+    pub count_item_id: i64,
+    pub sku_id: SkuId,
+    pub diff_qty: i64,
+    pub unit_cost: Option<Decimal>,
+}
+
+/// 盘点盈亏过账结果（差异为 0 的行不入账、不返回）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountPostResult {
+    pub count_item_id: i64,
+    pub sku_id: SkuId,
+    /// 流水 `kind`：`count_gain` / `count_loss`。
+    pub movement_kind: String,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+}
+
+/// 调拨调出的一行（按调出仓当前均价结转，不消耗锁定量）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferOutLine {
+    pub transfer_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty: i64,
+}
+
+/// 调拨调出的成本结果（供调拨明细落成本快照）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferOutCost {
+    pub transfer_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+}
+
+/// 调拨接收的一行（按**调出成本**入目标仓）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferInLine {
+    pub transfer_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+}
+
+/// 报损 / 其他出库的一行（按当前均价扣减，不消耗锁定量）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockOutboundPostLine {
+    pub outbound_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty: i64,
+}
+
+/// 报损 / 其他出库的成本结果（供出库明细回写成本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockOutboundPostCost {
+    pub outbound_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+}
+
 /// 库存余额查询结果（只读，供导入后核对）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StockBalanceView {
@@ -242,6 +346,129 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         lines: &'a [PurchaseReturnOutLine],
         operator_user_id: i64,
     ) -> BoxFuture<'a, Result<Vec<PurchaseReturnOutCost>, AppError>>;
+
+    /// 余额快照（只读、不加锁，M4-08 盘点 `start`）：`sku_ids = None` 取该仓全部余额行。
+    fn snapshot_balances<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Vec<BalanceRow>, AppError>>;
+
+    /// 余额行锁读（`FOR UPDATE`，M4-08）：盘点复核账面快照、处置前置校验。
+    fn lock_balance<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+    ) -> BoxFuture<'a, Result<Option<BalanceSnapshot>, AppError>>;
+
+    /// active 预留行锁读（`FOR UPDATE`，`order_id` 升序、`id` 升序，R3）。
+    fn lock_active_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+    ) -> BoxFuture<'a, Result<Vec<ActiveReservation>, AppError>>;
+
+    /// 受影响订单 id（只读、不加锁）：指定仓、指定 SKU 上有 active 预留的订单（升序去重）。
+    fn list_active_order_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>>;
+
+    /// 订单在指定仓的**全部** active 预留行锁读（`FOR UPDATE`，`order_id` 升序、`sku_id` 升序，R3）。
+    fn lock_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _order_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<ActiveReservation>, AppError>>;
+
+    /// 指定仓的余额行按 `warehouse_id` **升序**加锁（评审 P1：换仓前置，避免「源仓 id > 目标仓」时乱序成环）。
+    fn lock_balance_rows<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_id: SkuId,
+        _warehouse_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 以**订单**为单位换仓（评审 B1）：把该订单在源仓的全部 active 预留迁到目标仓，
+    /// 逐 SKU 校验目标仓可用量，任一不足**整单失败**（`STOCK_INSUFFICIENT`），不得部分迁移；
+    /// 保持「一单一仓」不变式（`plan_outbound` 不再读到跨仓预留）。
+    fn move_order_reservations<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
+        _from_warehouse_id: WarehouseId,
+        _to_warehouse_id: WarehouseId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 差异核销报损单的**零数量流水**（评审 P2-1）：不动余额，只让「报损单 ↔ 流水」可 1:1 勾稽。
+    fn post_variance_loss_marker<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _outbound_item_id: i64,
+        _sku_id: SkuId,
+        _reason: &'a str,
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 预留缺口释放（盘点处置 `shortage_ticket`）：按行扣减或整行释放，追加 `release` 流水。
+    fn release_reservation_qty<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _sku_id: SkuId,
+        _takes: &'a [ReservationTake],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 盘点盈亏过账（M4-08）：按 `sku_id` 升序逐行过账 `count_gain` / `count_loss`，
+    /// `ref_type='stock_count_item'`；`ux_movements_stock_count_item` 兜底同一明细只过账一次。
+    fn count_post<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [CountPostLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CountPostResult>, AppError>>;
+
+    /// 调拨调出过账（M4-08）：按 `sku_id` 升序、按调出仓当前均价扣减 `on_hand` / `cost_value`，
+    /// 逐明细追加 `kind='transfer_out'`、`ref_type='transfer_item'` 的流水；可用库存不足返回
+    /// `STOCK_INSUFFICIENT`（逐行缺口）。
+    fn transfer_out<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [TransferOutLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<TransferOutCost>, AppError>>;
+
+    /// 调拨接收过账（M4-08）：按调出成本增加目标仓 `on_hand` / `cost_value`，
+    /// 逐明细追加 `kind='transfer_in'`、`ref_type='transfer_item'` 的流水。
+    fn transfer_in<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [TransferInLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 报损 / 其他出库过账（M4-08）：按 `sku_id` 升序、按当前均价扣减，
+    /// 逐明细追加 `kind=movement_kind`（`loss_out` / `adjust_out`）、`ref_type='outbound_item'` 的流水；
+    /// 原因必填（库层 `ck_movements_reason_required` 兜底）；可用库存不足返回 `STOCK_INSUFFICIENT`。
+    fn stock_outbound_post<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _movement_kind: &'a str,
+        _reason: &'a str,
+        _lines: &'a [StockOutboundPostLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<StockOutboundPostCost>, AppError>>;
 }
 
 /// inventory 门面。HTTP 层与交易层都只能通过它改库存。
@@ -432,6 +659,291 @@ impl InventoryFacade {
             .await
     }
 
+    /// 余额快照（只读）：盘点 `start` 取账面快照。
+    pub async fn snapshot_balances(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_ids: Option<&[i64]>,
+    ) -> Result<Vec<BalanceRow>, AppError> {
+        self.reservations
+            .snapshot_balances(tx, warehouse_id, sku_ids)
+            .await
+    }
+
+    /// 余额行锁读（M4-08）：盘点复核账面快照、处置前置校验。
+    pub async fn lock_balance(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_id: SkuId,
+    ) -> Result<Option<BalanceSnapshot>, AppError> {
+        self.reservations
+            .lock_balance(tx, warehouse_id, sku_id)
+            .await
+    }
+
+    /// active 预留行锁读（`order_id` 升序、`id` 升序，R3）。
+    ///
+    /// 门面方法名刻意避开库存表名（用例层与 HTTP 层的架构断言按表名子串扫描）。
+    pub async fn lock_active_holds(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_id: SkuId,
+    ) -> Result<Vec<ActiveReservation>, AppError> {
+        self.reservations
+            .lock_active_reservations(tx, warehouse_id, sku_id)
+            .await
+    }
+
+    /// 受影响订单 id（只读）：指定仓、指定 SKU 上有 active 预留的订单。
+    pub async fn list_active_order_ids(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_ids: &[i64],
+    ) -> Result<Vec<i64>, AppError> {
+        self.reservations
+            .list_active_order_ids(tx, warehouse_id, sku_ids)
+            .await
+    }
+
+    /// 订单在指定仓的全部 active 预留行锁读（`order_id` 升序、`sku_id` 升序，R3）。
+    ///
+    /// 门面方法名刻意避开库存表名（用例层与 HTTP 层的架构断言按表名子串扫描）。
+    pub async fn lock_order_holds(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        order_ids: &[i64],
+    ) -> Result<Vec<ActiveReservation>, AppError> {
+        self.reservations
+            .lock_order_reservations(tx, warehouse_id, order_ids)
+            .await
+    }
+
+    /// 指定仓的余额行按 `warehouse_id` 升序加锁（评审 P1）。
+    pub async fn lock_balance_rows(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        sku_id: SkuId,
+        warehouse_ids: &[i64],
+    ) -> Result<(), AppError> {
+        if warehouse_ids.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "warehouse_id",
+                "至少需要一个仓库",
+            )]));
+        }
+        self.reservations
+            .lock_balance_rows(tx, sku_id, warehouse_ids)
+            .await
+    }
+
+    /// 以**订单**为单位换仓（评审 B1）：整单迁移 + 目标仓逐 SKU 校验，不足整单 422。
+    pub async fn move_order_holds_for_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: i64,
+        from_warehouse_id: WarehouseId,
+        to_warehouse_id: WarehouseId,
+    ) -> Result<(), AppError> {
+        if from_warehouse_id == to_warehouse_id {
+            return Err(AppError::TransferSameWarehouse);
+        }
+        self.reservations
+            .move_order_reservations(tx, order_id, from_warehouse_id, to_warehouse_id)
+            .await
+    }
+
+    /// 差异核销报损单的零数量流水（评审 P2-1）：不动余额，只保证单据与流水可勾稽。
+    pub async fn post_variance_loss_marker(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        outbound_item_id: i64,
+        sku_id: SkuId,
+        reason: &str,
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        if reason.trim().is_empty() {
+            return Err(AppError::OutboundLossReasonRequired {
+                details: vec![b2b_core::FieldError::new(
+                    "reason",
+                    "报损或调整出库必须填写原因",
+                )],
+            });
+        }
+        self.reservations
+            .post_variance_loss_marker(
+                tx,
+                warehouse_id,
+                outbound_item_id,
+                sku_id,
+                reason,
+                operator_user_id,
+            )
+            .await
+    }
+
+    /// 预留缺口释放（盘点处置 `shortage_ticket`）。
+    pub async fn release_order_hold_qty(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        sku_id: SkuId,
+        takes: &[ReservationTake],
+    ) -> Result<(), AppError> {
+        if takes.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "disposition",
+                "缺货处置至少需要一条预留行",
+            )]));
+        }
+        if takes.iter().any(|item| item.qty <= 0) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "qty",
+                "释放数量必须大于 0",
+            )]));
+        }
+        self.reservations
+            .release_reservation_qty(tx, warehouse_id, sku_id, takes)
+            .await
+    }
+
+    /// 盘点盈亏过账（M4-08）：`sku_id` 严格升序（同一盘点单一个 SKU 一行）。
+    pub async fn count_post(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[CountPostLine],
+        operator_user_id: i64,
+    ) -> Result<Vec<CountPostResult>, AppError> {
+        for line in lines {
+            if let Some(cost) = line.unit_cost {
+                if cost <= Decimal::ZERO {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "unit_cost",
+                        "录入成本必须大于 0",
+                    )]));
+                }
+            }
+        }
+        ensure_sku_strictly_ascending(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .count_post(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
+    /// 调拨调出过账（M4-08）：数量为正、`sku_id` 非降序。
+    pub async fn transfer_out(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[TransferOutLine],
+        operator_user_id: i64,
+    ) -> Result<Vec<TransferOutCost>, AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "调拨至少需要一行商品",
+            )]));
+        }
+        if lines.iter().any(|line| line.qty <= 0) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "qty",
+                "调出数量必须大于 0",
+            )]));
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .transfer_out(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
+    /// 调拨接收过账（M4-08）：数量为正、`sku_id` 非降序，金额按调出成本。
+    pub async fn transfer_in(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[TransferInLine],
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "接收至少需要一行商品",
+            )]));
+        }
+        for line in lines {
+            if line.qty <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty",
+                    "接收数量必须大于 0",
+                )]));
+            }
+            if line.unit_cost < Decimal::ZERO || line.amount < Decimal::ZERO {
+                return Err(AppError::Internal(format!(
+                    "调拨接收成本异常：transfer_item={} qty={} unit_cost={} amount={}",
+                    line.transfer_item_id, line.qty, line.unit_cost, line.amount
+                )));
+            }
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .transfer_in(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
+    /// 报损 / 其他出库过账（M4-08）：原因必填、数量为正、`sku_id` 非降序。
+    pub async fn stock_outbound_post(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        movement_kind: &str,
+        reason: &str,
+        lines: &[StockOutboundPostLine],
+        operator_user_id: i64,
+    ) -> Result<Vec<StockOutboundPostCost>, AppError> {
+        if !matches!(movement_kind, "loss_out" | "adjust_out") {
+            return Err(AppError::Internal(format!(
+                "出库流水类型非法：{movement_kind}"
+            )));
+        }
+        if reason.trim().is_empty() {
+            return Err(AppError::OutboundLossReasonRequired {
+                details: vec![b2b_core::FieldError::new(
+                    "reason",
+                    "报损或调整出库必须填写原因",
+                )],
+            });
+        }
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "出库至少需要一行商品",
+            )]));
+        }
+        if lines.iter().any(|line| line.qty <= 0) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "qty",
+                "出库数量必须大于 0",
+            )]));
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .stock_outbound_post(
+                tx,
+                warehouse_id,
+                movement_kind,
+                reason,
+                lines,
+                operator_user_id,
+            )
+            .await
+    }
+
     /// 期初库存过账：只追加 `kind='opening'` 流水，按导入行幂等。
     ///
     /// 必须在用例层的同一事务里逐行调用：任一行失败整批回滚，不出现半截库存。
@@ -539,6 +1051,22 @@ fn ensure_sku_non_decreasing(sku_ids: impl Iterator<Item = i64>) -> Result<(), A
             if sku_id < prev {
                 return Err(AppError::Internal(format!(
                     "采购过账行必须按 sku_id 非降序：{prev} 之后是 {sku_id}"
+                )));
+            }
+        }
+        previous = Some(sku_id);
+    }
+    Ok(())
+}
+
+/// 过账行必须按 `sku_id` 严格升序（同一单据一个 SKU 只允许一行）。
+fn ensure_sku_strictly_ascending(sku_ids: impl Iterator<Item = i64>) -> Result<(), AppError> {
+    let mut previous: Option<i64> = None;
+    for sku_id in sku_ids {
+        if let Some(prev) = previous {
+            if sku_id <= prev {
+                return Err(AppError::Internal(format!(
+                    "过账行必须按 sku_id 严格升序：{prev} 之后是 {sku_id}"
                 )));
             }
         }

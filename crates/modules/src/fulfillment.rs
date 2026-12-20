@@ -17,6 +17,7 @@ use b2b_core::{
 };
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
+use serde_json::{Value, json};
 
 /// 出库单的一行（数量为基础单位，成本取自库存结转结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,67 @@ pub struct SaleOutboundCost {
     pub unit_cost: Decimal,
 }
 
+/// 报损 / 其他出库单的一行（M4-08）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockOutboundItemRecord {
+    pub id: i64,
+    pub sku_id: i64,
+    pub qty: i64,
+    pub unit_cost: Decimal,
+    pub amount: Decimal,
+}
+
+/// 报损 / 其他出库单（契约 `StockOutbound`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockOutboundRecord {
+    pub id: i64,
+    pub outbound_no: String,
+    pub warehouse_id: i64,
+    pub kind: String,
+    pub status: String,
+    pub total_cost: Decimal,
+    pub reason: String,
+    pub source_type: Option<String>,
+    pub source_id: Option<i64>,
+    pub confirmed_by: Option<i64>,
+    pub confirmed_at: Option<DateTime<Utc>>,
+    pub items: Vec<StockOutboundItemRecord>,
+}
+
+/// 报损 / 其他出库列表过滤（只列 `kind IN ('loss','other')`）。
+///
+/// `created_from` / `created_to` 为**店铺时区业务日换算后的 UTC 半开区间**
+/// （`[from, to)`），由用例层注入，不依赖数据库会话时区。
+#[derive(Debug, Clone, Default)]
+pub struct StockOutboundFilter {
+    pub warehouse_id: Option<i64>,
+    pub kind: Option<String>,
+    pub status: Option<String>,
+    pub created_from: Option<DateTime<Utc>>,
+    pub created_to: Option<DateTime<Utc>>,
+    pub scope_warehouse_ids: Option<Vec<i64>>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 新建报损 / 其他出库单（草稿；`source_type` / `source_id` 用于差异核销报损单）。
+#[derive(Debug, Clone)]
+pub struct NewStockOutbound<'a> {
+    pub outbound_no: &'a str,
+    pub warehouse_id: i64,
+    pub kind: &'a str,
+    pub reason: &'a str,
+    pub source_type: Option<&'a str>,
+    pub source_id: Option<i64>,
+}
+
+/// 报损 / 其他出库明细入参（数量为基础单位）。
+#[derive(Debug, Clone)]
+pub struct NewStockOutboundItem {
+    pub sku_id: i64,
+    pub qty: i64,
+}
+
 /// 出库单仓库端口（`outbounds` / `outbound_items` 的唯一出口）。
 pub trait OutboundRepository: Send + Sync + std::fmt::Debug {
     /// 落销售出库单，并在同一事务里生成配送任务、回填送货单的 `outbound_id`。
@@ -88,6 +150,53 @@ pub trait OutboundRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         order_id: OrderId,
     ) -> BoxFuture<'a, Result<Vec<SaleOutboundCost>, AppError>>;
+
+    /// 报损 / 其他出库列表（M4-08，只读）。
+    fn list_stock_outbounds<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a StockOutboundFilter,
+    ) -> BoxFuture<'a, Result<(Vec<StockOutboundRecord>, i64), AppError>>;
+
+    /// 落报损 / 其他出库草稿（成本待确认时按当前均价回写）。
+    fn insert_stock_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewStockOutbound<'a>,
+        _items: &'a [NewStockOutboundItem],
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
+
+    fn find_stock_outbound_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StockOutboundRecord>, AppError>>;
+
+    /// 出库单头行锁（`FOR UPDATE`）：确认在此排队。
+    fn lock_stock_outbound_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StockOutboundRecord>, AppError>>;
+
+    /// 回写明细成本（确认时按当前均价结转）。
+    fn set_stock_outbound_item_cost<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _item_id: i64,
+        _unit_cost: Decimal,
+        _amount: Decimal,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 条件更新 `draft → confirmed`，0 行即冲突。
+    fn mark_stock_outbound_confirmed<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _outbound_id: i64,
+        _total_cost: Decimal,
+        _confirmed_by: i64,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 }
 
 /// fulfillment 门面。
@@ -134,6 +243,99 @@ impl OutboundFacade {
         order_id: OrderId,
     ) -> Result<Vec<SaleOutboundCost>, AppError> {
         self.outbounds.find_sale_unit_costs(tx, order_id).await
+    }
+
+    /// 报损 / 其他出库列表（M4-08，只读）。
+    pub async fn list_stock_outbounds(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &StockOutboundFilter,
+    ) -> Result<(Vec<StockOutboundRecord>, i64), AppError> {
+        self.outbounds.list_stock_outbounds(tx, filter).await
+    }
+
+    /// 落报损 / 其他出库草稿：类型必须是枚举 `loss` / `other`，原因必填（C08 / U178）。
+    pub async fn insert_stock_outbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewStockOutbound<'_>,
+        items: &[NewStockOutboundItem],
+    ) -> Result<i64, AppError> {
+        if !matches!(input.kind, "loss" | "other") {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "kind",
+                "出库类型只能是 loss 或 other",
+            )]));
+        }
+        if input.reason.trim().is_empty() {
+            return Err(AppError::OutboundLossReasonRequired {
+                details: vec![b2b_core::FieldError::new(
+                    "reason",
+                    "报损或调整出库必须填写原因",
+                )],
+            });
+        }
+        if items.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "出库至少需要一行商品",
+            )]));
+        }
+        for (index, item) in items.iter().enumerate() {
+            if item.qty <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::at(
+                    index,
+                    "qty",
+                    "出库数量必须大于 0",
+                )]));
+            }
+        }
+        self.outbounds.insert_stock_outbound(tx, input, items).await
+    }
+
+    pub async fn find_stock_outbound_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        outbound_no: &str,
+    ) -> Result<Option<StockOutboundRecord>, AppError> {
+        self.outbounds
+            .find_stock_outbound_by_no(tx, outbound_no)
+            .await
+    }
+
+    pub async fn lock_stock_outbound_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        outbound_no: &str,
+    ) -> Result<Option<StockOutboundRecord>, AppError> {
+        self.outbounds
+            .lock_stock_outbound_by_no(tx, outbound_no)
+            .await
+    }
+
+    pub async fn set_stock_outbound_item_cost(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        item_id: i64,
+        unit_cost: Decimal,
+        amount: Decimal,
+    ) -> Result<(), AppError> {
+        self.outbounds
+            .set_stock_outbound_item_cost(tx, item_id, unit_cost, amount)
+            .await
+    }
+
+    pub async fn mark_stock_outbound_confirmed(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        outbound_id: i64,
+        total_cost: Decimal,
+        confirmed_by: i64,
+        now: DateTime<Utc>,
+    ) -> Result<bool, AppError> {
+        self.outbounds
+            .mark_stock_outbound_confirmed(tx, outbound_id, total_cost, confirmed_by, now)
+            .await
     }
 }
 
@@ -365,4 +567,41 @@ impl ReturnInboundFacade {
     ) -> Result<bool, AppError> {
         self.returns.has_pending_for_order(tx, order_id).await
     }
+}
+
+/// 报损 / 其他出库单状态动作（前端直接渲染，不推断）。
+#[must_use]
+pub fn stock_outbound_allowed_actions(status: &str) -> Vec<String> {
+    match status {
+        "draft" => vec!["confirm_stock_outbound".to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// 报损 / 其他出库单响应（契约 `StockOutbound`；成本字段按 `cost_visible` 过滤，R12）。
+#[must_use]
+pub fn stock_outbound_json(record: &StockOutboundRecord, cost_visible: bool) -> Value {
+    json!({
+        "outbound_no": record.outbound_no,
+        "warehouse_id": record.warehouse_id,
+        "kind": record.kind,
+        "status": record.status,
+        "total_cost": if cost_visible { Some(record.total_cost.to_string()) } else { None },
+        "confirmed_at": record.confirmed_at,
+        "confirmed_by": record.confirmed_by,
+        "reason": record.reason,
+        "source_type": record.source_type,
+        "source_id": record.source_id,
+        "allowed_actions": stock_outbound_allowed_actions(&record.status),
+        "items": record
+            .items
+            .iter()
+            .map(|item| json!({
+                "sku_id": item.sku_id,
+                "qty": item.qty,
+                "unit_cost": if cost_visible { Some(item.unit_cost.to_string()) } else { None },
+                "amount": if cost_visible { Some(item.amount.to_string()) } else { None },
+            }))
+            .collect::<Vec<_>>(),
+    })
 }

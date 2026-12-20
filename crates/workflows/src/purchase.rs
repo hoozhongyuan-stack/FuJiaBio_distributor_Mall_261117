@@ -829,6 +829,23 @@ impl PurchaseWorkflow {
                 });
             }
 
+            // 停用规格 / 商品拦截（M4-08 收口 M4-07 N3）：采购单不得引用已停用规格。
+            let sku_ids: Vec<i64> = items.iter().map(|item| item.sku_id).collect();
+            let statuses = self.catalog.sku_statuses(&mut *tx, &sku_ids).await?;
+            let disabled: Vec<FieldError> = statuses
+                .iter()
+                .filter(|sku| !sku.is_active())
+                .map(|sku| {
+                    FieldError::new(
+                        "sku_code",
+                        format!("规格 {} 已停用（规格或商品）", sku.code),
+                    )
+                })
+                .collect();
+            if !disabled.is_empty() {
+                return Err(AppError::Validation(disabled));
+            }
+
             let po_no = self
                 .platform
                 .next_document_no(&mut *tx, PURCHASE_ORDER_PREFIX, business_date)
