@@ -16,8 +16,8 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone};
 use b2b_modules::{
     AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleRecord, AuditEntry,
-    AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityKind,
-    NewAfterSale, NewAfterSaleItem, PlatformFacade, SessionView, TradeFacade,
+    AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
+    IdentityKind, NewAfterSale, NewAfterSaleItem, PlatformFacade, SessionView, TradeFacade,
     after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
