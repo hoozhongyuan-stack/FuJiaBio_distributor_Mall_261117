@@ -14,6 +14,11 @@ use b2b_core::{AppError, BoxFuture, IdentityId, TransactionHandle};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 
+/// 待结算计提候选（订单行 id、净额、单号）。
+pub type PendingCommissionAccrual = (i64, i64, String);
+/// 待结算三元组候选（冲减：售后明细 id / 行 id / 冲减额；配送费：任务 id / 金额 / 实收量）。
+pub type PendingAmountTriple = (i64, i64, i64);
+
 /// 可结算提成明细行（`GET /admin/commission/items`）。
 #[derive(Debug, Clone)]
 pub struct CommissionItemView {
@@ -258,7 +263,7 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         _salesperson_id: i64,
         _signed_from: DateTime<Utc>,
         _signed_to: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, String)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::pending_commission_accruals",
@@ -270,7 +275,7 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _salesperson_id: i64,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, i64)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::pending_commission_reversals",
@@ -284,7 +289,7 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         _courier_id: i64,
         _signed_from: DateTime<Utc>,
         _signed_to: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, i64)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::pending_delivery_fee_accruals",
@@ -565,7 +570,7 @@ impl SettlementFacade {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
-    ) -> Result<Vec<(i64, i64, String)>, AppError> {
+    ) -> Result<Vec<PendingCommissionAccrual>, AppError> {
         self.repo
             .pending_commission_accruals(tx, salesperson_id, signed_from, signed_to)
             .await
@@ -575,7 +580,7 @@ impl SettlementFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         salesperson_id: i64,
-    ) -> Result<Vec<(i64, i64, i64)>, AppError> {
+    ) -> Result<Vec<PendingAmountTriple>, AppError> {
         self.repo
             .pending_commission_reversals(tx, salesperson_id)
             .await
@@ -587,7 +592,7 @@ impl SettlementFacade {
         courier_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
-    ) -> Result<Vec<(i64, i64, i64)>, AppError> {
+    ) -> Result<Vec<PendingAmountTriple>, AppError> {
         self.repo
             .pending_delivery_fee_accruals(tx, courier_id, signed_from, signed_to)
             .await

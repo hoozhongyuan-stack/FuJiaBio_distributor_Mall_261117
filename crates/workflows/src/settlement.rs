@@ -18,11 +18,12 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AuditEntry, AuditResult, IdempotencyOutcome, NewSettlement, NewSettlementItem, PlatformFacade,
-    ReconciliationFilter, SessionView, SettlementFacade, SettlementItemFilter,
-    SettlementListFilter, commission_item_json, commission_settlement_json,
-    courier_reconciliation_json, customer_reconciliation_json, delivery_fee_item_json,
-    delivery_fee_settlement_json, settlement_allowed_actions,
+    AuditEntry, AuditResult, IdempotencyOutcome, NewSettlement, NewSettlementItem,
+    PendingAmountTriple, PendingCommissionAccrual, PlatformFacade, ReconciliationFilter,
+    SessionView, SettlementFacade, SettlementItemFilter, SettlementListFilter,
+    commission_item_json, commission_settlement_json, courier_reconciliation_json,
+    customer_reconciliation_json, delivery_fee_item_json, delivery_fee_settlement_json,
+    settlement_allowed_actions,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -90,10 +91,10 @@ impl Kind {
 /// 生成时一次性取到的候选明细（避免二次查询导致口径漂移）。
 enum PendingItems {
     Commission {
-        accruals: Vec<(i64, i64, String)>,
-        reversals: Vec<(i64, i64, i64)>,
+        accruals: Vec<PendingCommissionAccrual>,
+        reversals: Vec<PendingAmountTriple>,
     },
-    DeliveryFee(Vec<(i64, i64, i64)>),
+    DeliveryFee(Vec<PendingAmountTriple>),
 }
 
 /// 明细列表请求。

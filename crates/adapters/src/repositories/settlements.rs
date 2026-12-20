@@ -5,8 +5,8 @@ use b2b_core::{AppError, IdentityId, TransactionHandle};
 use b2b_modules::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
-    NewSettlementItem, ReconciliationFilter, SettlementItemFilter, SettlementItemRecord,
-    SettlementListFilter, SettlementRepository,
+    NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual, ReconciliationFilter,
+    SettlementItemFilter, SettlementItemRecord, SettlementListFilter, SettlementRepository,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::Row;
@@ -381,7 +381,7 @@ impl SettlementRepository for PgSettlements {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, String)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 未结算重算：计提额扣除该行尚未结算的售后冲减。
@@ -437,7 +437,7 @@ impl SettlementRepository for PgSettlements {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         salesperson_id: i64,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, i64)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 已结算的行：追加负向明细，不覆盖已付记录。
@@ -486,7 +486,7 @@ impl SettlementRepository for PgSettlements {
         courier_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<Vec<(i64, i64, i64)>, AppError>> {
+    ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
