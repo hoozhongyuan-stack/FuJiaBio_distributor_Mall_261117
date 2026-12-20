@@ -1034,7 +1034,7 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     .execute(&fx.pool)
     .await
     .expect("种售后明细");
-    let voucher_file = sqlx::query_scalar(
+    let voucher_file: i64 = sqlx::query_scalar(
         "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
          VALUES ($1, 'private', 'application/pdf', 128, $2, $3) RETURNING id",
     )
