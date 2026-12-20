@@ -678,7 +678,10 @@ fn fact_bound_to_order(fact: &CouponRefundFact, order_id: OrderId) -> bool {
     match fact.instance_status.as_str() {
         "used" => {
             fact.used_order_id == Some(order_id)
-                && matches!(fact.occupied_order_id, None | Some(id) if id == order_id)
+                && match fact.occupied_order_id {
+                    None => true,
+                    Some(id) => id == order_id,
+                }
         }
         "occupied" => fact.occupied_order_id == Some(order_id) && fact.used_order_id.is_none(),
         _ => false,
