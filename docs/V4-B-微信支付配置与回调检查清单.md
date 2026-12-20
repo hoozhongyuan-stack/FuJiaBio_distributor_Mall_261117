@@ -98,7 +98,7 @@
 | `APP_ENV` | `production` / `development` | 切生产必须显式设 `production` |
 | `PAYMENT_GATEWAY` | 已接受 `local` / `disabled` / `wechat`（`config.rs::resolve_payment_config`） | 生产默认 `disabled`；`wechat` 必须显式配置且凭据齐全 |
 | `PAYMENT_MCH_ID` | 缺省空 / 本地 `LOCALMCHID`（`config.rs:209-211`） | 填商户号（占位 `<商户号>`） |
-| `PAYMENT_APP_ID` | 缺省空 / 本地 `LOCALAPPID`（`config.rs:212-214`） | 填 `wx04619aa796c2188f`（**由部署注入，不入仓**） |
+| `PAYMENT_APP_ID` | 缺省空 / 本地 `LOCALAPPID`（`config.rs:212-214`） | 填 `wxAPPID_PLACEHOLDER`（**由部署注入，不入仓**） |
 | `PAYMENT_LOCAL_SECRET` | 仅本地网关用（`config.rs:203-205`） | 生产禁用本地网关，此值留空 |
 | `DATABASE_URL` / `APP_BIND` / `SHOP_TZ_OFFSET_MINUTES=480` | 现有 | 业务日按北京时间：`paid_at`、关单时刻都受它影响 |
 | `B2B_TRUST_GATEWAY_REQUEST_ID=0` | 现有 | 排障相关：回调日志的 `request_id` 由服务端生成 |
@@ -132,7 +132,7 @@
 - 出网：应用机器可访问 `api.mch.weixin.qq.com:443`（下单/查单/退款/公钥下载）。
 
 **商户平台侧**
-- 商户号已开通「小程序/JSAPI 支付」，并绑定 AppID `wx04619aa796c2188f`
+- 商户号已开通「小程序/JSAPI 支付」，并绑定 AppID `wxAPPID_PLACEHOLDER`
   （与 B2C 商城共用 AppID，靠**回调路径**区分业务域，ADR-004 K4）。
 - 设置 APIv3 密钥；下载商户 API 证书；下载微信支付公钥（公钥模式，不落平台证书）。
 - 回调地址填 §1.1 的 URL；确认小程序 `appid` 与下单时一致。
