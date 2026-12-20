@@ -2096,9 +2096,11 @@ async fn p2_1_inflight_same_key_returns_existing_refund_not_500() {
         StatusCode::OK,
         "跨事务幂等窗口内同键应返回已有退款 200，不得 500：{duplicate}"
     );
-    assert_eq!(
-        duplicate["refund_no"].as_str().map(str::to_owned).is_some(),
-        true
+    assert!(
+        duplicate["refund_no"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()),
+        "窗口内同键响应必须带已有退款单号"
     );
     let existing_no = duplicate["refund_no"]
         .as_str()
