@@ -19,8 +19,8 @@ use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
-    delivery, documents, finance, fulfillment, health, marketing, orders, payments, platform,
-    quotes, refunds, sales,
+    delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
+    platform, quotes, refunds, sales,
 };
 use crate::state::AppState;
 
