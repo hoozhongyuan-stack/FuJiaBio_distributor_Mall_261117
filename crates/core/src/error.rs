@@ -206,6 +206,112 @@ pub enum AppError {
         allowed_actions: Vec<String>,
     },
 
+    /// 售后申请/通过数量超过可申请数量（422，M4 §5.2 / C19）。
+    #[error("售后数量超过可申请数量")]
+    AfterSaleQtyExceeds { details: Vec<FieldError> },
+
+    /// 售后申请退款额超过行可退净额（422，M4 §5.2）。
+    #[error("售后退款金额超过可退净额")]
+    AfterSaleAmountExceeds { details: Vec<FieldError> },
+
+    /// 客户自助售后已超时限（403，仅后台可代客发起，M4 §5.2 / §9.1）。
+    #[error("已超出售后自助申请时限，请联系商家")]
+    AfterSaleWindowExpired,
+
+    /// 退款金额超过售后单/订单可退金额（422，M4 §5.2 / U11）。
+    #[error("退款金额超过可退金额")]
+    RefundAmountExceeds { details: Vec<FieldError> },
+
+    /// 供应商已停用（422，M4 §5.2 / §6.1）。
+    #[error("供应商已停用：{supplier_id}")]
+    SupplierDisabled { supplier_id: i64 },
+
+    /// 采购入库超过待收数量（422，M4 §5.2 / U07）。
+    #[error("采购入库数量超过待收数量")]
+    PurchaseOverReceipt { details: Vec<FieldError> },
+
+    /// 采购退货超过未退量或当前可用库存（422，M4 §5.2 / U07）。
+    #[error("采购退货数量超过可退数量")]
+    PurchaseReturnQtyExceeded { details: Vec<FieldError> },
+
+    /// 已有确认入库单后不得取消采购单（409，M4 §5.2）。
+    #[error("采购单已部分入库，不能取消，只能关闭剩余数量")]
+    PurchaseCancelNotAllowed {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 采购入库单已确认（409，M4 §5.2 / §6.3）。
+    #[error("采购入库单已确认")]
+    ReceiptAlreadyConfirmed {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 盘点确认时账面已发生变化（409，需重新快照复核，M4 §5.2 / U08）。
+    #[error("盘点账面已发生变化，请复核后重新盘点")]
+    StockCountBookChanged {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 盘点实存小于锁定量且未选择处置方式（422，C07 / M4 §5.2）。
+    #[error("实存小于锁定量，必须先选择处置方式")]
+    StockCountDispositionRequired { details: Vec<FieldError> },
+
+    /// 调出仓与调入仓相同（422，M4 §5.2）。
+    #[error("调出仓与调入仓不能相同")]
+    TransferSameWarehouse,
+
+    /// 调拨接收/差异核销数量超过在途（422，M4 §5.2 / C09）。
+    #[error("调拨数量超过在途数量")]
+    TransferQtyExceeded { details: Vec<FieldError> },
+
+    /// 调拨差异已核销（409，M4 §5.2 / C09）。
+    #[error("调拨差异已核销")]
+    TransferVarianceAlreadyClosed {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 报损/其他出库缺少原因（422，C08 / M4 §5.2）。
+    #[error("报损或调整出库必须填写原因")]
+    OutboundLossReasonRequired { details: Vec<FieldError> },
+
+    /// 未收款或超出可开票额度（422，C20 / M4 §5.2）。
+    #[error("可开票额度不足")]
+    InvoiceQuotaExceeded { details: Vec<FieldError> },
+
+    /// 发票抬头类型/名称/税号非法（422，M4 §5.2）。
+    #[error("发票抬头不合法")]
+    InvoiceTitleInvalid { details: Vec<FieldError> },
+
+    /// 同一发票申请已登记发票（409，M4 §5.2 / C20）。
+    #[error("该发票申请已登记发票")]
+    InvoiceAlreadyIssued {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 红冲累计超过原开票金额（422，C20 / M4 §5.2）。
+    #[error("红冲金额超过原开票金额")]
+    InvoiceRedFlushExceeded { details: Vec<FieldError> },
+
+    /// 登记开票缺少附件（422，C20 / M4 §5.2）。
+    #[error("登记发票必须上传附件")]
+    InvoiceAttachmentRequired { details: Vec<FieldError> },
+
+    /// 同期结算/对账单已存在或期间重叠（409，M4 §5.2）。
+    #[error("结算或对账期间重叠")]
+    SettlementPeriodOverlap {
+        current_status: String,
+        allowed_actions: Vec<String>,
+    },
+
+    /// 对账汇总金额与账本明细不符（422，M4 §5.2 / §9.3）。
+    #[error("对账金额与账本明细不一致")]
+    ReconAmountMismatch { details: Vec<FieldError> },
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -238,7 +344,23 @@ impl AppError {
             | Self::SignNoReceivedQty
             | Self::RecoveryNotAllowed { .. }
             | Self::ReturnQtyExceeds { .. }
-            | Self::CollectionExceedsReceivable { .. } => 422,
+            | Self::CollectionExceedsReceivable { .. }
+            | Self::AfterSaleQtyExceeds { .. }
+            | Self::AfterSaleAmountExceeds { .. }
+            | Self::RefundAmountExceeds { .. }
+            | Self::SupplierDisabled { .. }
+            | Self::PurchaseOverReceipt { .. }
+            | Self::PurchaseReturnQtyExceeded { .. }
+            | Self::StockCountDispositionRequired { .. }
+            | Self::TransferSameWarehouse
+            | Self::TransferQtyExceeded { .. }
+            | Self::OutboundLossReasonRequired { .. }
+            | Self::InvoiceQuotaExceeded { .. }
+            | Self::InvoiceTitleInvalid { .. }
+            | Self::InvoiceRedFlushExceeded { .. }
+            | Self::InvoiceAttachmentRequired { .. }
+            | Self::ReconAmountMismatch { .. } => 422,
+            Self::AfterSaleWindowExpired => 403,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
             | Self::LastAdmin
@@ -247,7 +369,13 @@ impl AppError {
             | Self::CancellationNotAllowed { .. }
             | Self::TransferNotAllowed { .. }
             | Self::NoteVersionVoid { .. }
-            | Self::PrintJobInflight { .. } => 409,
+            | Self::PrintJobInflight { .. }
+            | Self::PurchaseCancelNotAllowed { .. }
+            | Self::ReceiptAlreadyConfirmed { .. }
+            | Self::StockCountBookChanged { .. }
+            | Self::TransferVarianceAlreadyClosed { .. }
+            | Self::InvoiceAlreadyIssued { .. }
+            | Self::SettlementPeriodOverlap { .. } => 409,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -288,6 +416,28 @@ impl AppError {
             Self::CollectionExceedsReceivable { .. } => "COLLECTION_EXCEEDS_RECEIVABLE",
             Self::NoteVersionVoid { .. } => "NOTE_VERSION_VOID",
             Self::PrintJobInflight { .. } => "PRINT_JOB_INFLIGHT",
+            Self::AfterSaleQtyExceeds { .. } => "AFTER_SALE_QTY_EXCEEDS",
+            Self::AfterSaleAmountExceeds { .. } => "AFTER_SALE_AMOUNT_EXCEEDS",
+            Self::AfterSaleWindowExpired => "AFTER_SALE_WINDOW_EXPIRED",
+            Self::RefundAmountExceeds { .. } => "REFUND_AMOUNT_EXCEEDS",
+            Self::SupplierDisabled { .. } => "SUPPLIER_DISABLED",
+            Self::PurchaseOverReceipt { .. } => "PURCHASE_OVER_RECEIPT",
+            Self::PurchaseReturnQtyExceeded { .. } => "PURCHASE_RETURN_QTY_EXCEEDED",
+            Self::PurchaseCancelNotAllowed { .. } => "PURCHASE_CANCEL_NOT_ALLOWED",
+            Self::ReceiptAlreadyConfirmed { .. } => "RECEIPT_ALREADY_CONFIRMED",
+            Self::StockCountBookChanged { .. } => "STOCK_COUNT_BOOK_CHANGED",
+            Self::StockCountDispositionRequired { .. } => "STOCK_COUNT_DISPOSITION_REQUIRED",
+            Self::TransferSameWarehouse => "TRANSFER_SAME_WAREHOUSE",
+            Self::TransferQtyExceeded { .. } => "TRANSFER_QTY_EXCEEDED",
+            Self::TransferVarianceAlreadyClosed { .. } => "TRANSFER_VARIANCE_ALREADY_CLOSED",
+            Self::OutboundLossReasonRequired { .. } => "OUTBOUND_LOSS_REASON_REQUIRED",
+            Self::InvoiceQuotaExceeded { .. } => "INVOICE_QUOTA_EXCEEDED",
+            Self::InvoiceTitleInvalid { .. } => "INVOICE_TITLE_INVALID",
+            Self::InvoiceAlreadyIssued { .. } => "INVOICE_ALREADY_ISSUED",
+            Self::InvoiceRedFlushExceeded { .. } => "INVOICE_RED_FLUSH_EXCEEDED",
+            Self::InvoiceAttachmentRequired { .. } => "INVOICE_ATTACHMENT_REQUIRED",
+            Self::SettlementPeriodOverlap { .. } => "SETTLEMENT_PERIOD_OVERLAP",
+            Self::ReconAmountMismatch { .. } => "RECON_AMOUNT_MISMATCH",
             Self::NotImplemented(_) | Self::Internal(_) => "INTERNAL",
         }
     }
@@ -366,6 +516,27 @@ impl AppError {
                     receivable_cent - confirmed_cent
                 ),
             )]),
+            Self::AfterSaleQtyExceeds { details }
+            | Self::AfterSaleAmountExceeds { details }
+            | Self::RefundAmountExceeds { details }
+            | Self::PurchaseOverReceipt { details }
+            | Self::PurchaseReturnQtyExceeded { details }
+            | Self::StockCountDispositionRequired { details }
+            | Self::TransferQtyExceeded { details }
+            | Self::OutboundLossReasonRequired { details }
+            | Self::InvoiceQuotaExceeded { details }
+            | Self::InvoiceTitleInvalid { details }
+            | Self::InvoiceRedFlushExceeded { details }
+            | Self::InvoiceAttachmentRequired { details }
+            | Self::ReconAmountMismatch { details } => Some(details.clone()),
+            Self::SupplierDisabled { supplier_id } => Some(vec![FieldError::new(
+                "supplier_id",
+                format!("供应商 {supplier_id} 已停用"),
+            )]),
+            Self::TransferSameWarehouse => Some(vec![FieldError::new(
+                "to_warehouse_id",
+                "调出仓与调入仓不能相同",
+            )]),
             _ => None,
         }
     }
@@ -399,6 +570,30 @@ impl AppError {
                 allowed_actions,
             }
             | Self::PrintJobInflight {
+                current_status,
+                allowed_actions,
+            }
+            | Self::PurchaseCancelNotAllowed {
+                current_status,
+                allowed_actions,
+            }
+            | Self::ReceiptAlreadyConfirmed {
+                current_status,
+                allowed_actions,
+            }
+            | Self::StockCountBookChanged {
+                current_status,
+                allowed_actions,
+            }
+            | Self::TransferVarianceAlreadyClosed {
+                current_status,
+                allowed_actions,
+            }
+            | Self::InvoiceAlreadyIssued {
+                current_status,
+                allowed_actions,
+            }
+            | Self::SettlementPeriodOverlap {
                 current_status,
                 allowed_actions,
             } => Some((current_status.as_str(), allowed_actions.as_slice())),

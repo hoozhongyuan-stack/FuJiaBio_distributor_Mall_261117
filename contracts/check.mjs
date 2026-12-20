@@ -292,10 +292,162 @@ check(
   }
 }
 
+// ---------- 3d. M4 逆向与账务：22 个错误码 + 81 条路径 + 关键字段 ----------
+const M4_ERROR_CODES = [
+  'AFTER_SALE_QTY_EXCEEDS',
+  'AFTER_SALE_AMOUNT_EXCEEDS',
+  'AFTER_SALE_WINDOW_EXPIRED',
+  'REFUND_AMOUNT_EXCEEDS',
+  'SUPPLIER_DISABLED',
+  'PURCHASE_OVER_RECEIPT',
+  'PURCHASE_RETURN_QTY_EXCEEDED',
+  'PURCHASE_CANCEL_NOT_ALLOWED',
+  'RECEIPT_ALREADY_CONFIRMED',
+  'STOCK_COUNT_BOOK_CHANGED',
+  'STOCK_COUNT_DISPOSITION_REQUIRED',
+  'TRANSFER_SAME_WAREHOUSE',
+  'TRANSFER_QTY_EXCEEDED',
+  'TRANSFER_VARIANCE_ALREADY_CLOSED',
+  'OUTBOUND_LOSS_REASON_REQUIRED',
+  'INVOICE_QUOTA_EXCEEDED',
+  'INVOICE_TITLE_INVALID',
+  'INVOICE_ALREADY_ISSUED',
+  'INVOICE_RED_FLUSH_EXCEEDED',
+  'INVOICE_ATTACHMENT_REQUIRED',
+  'SETTLEMENT_PERIOD_OVERLAP',
+  'RECON_AMOUNT_MISMATCH',
+]
+{
+  const codeIndex = errorBlock.search(/^ {8}code:/m)
+  if (codeIndex >= 0) {
+    const afterEnum = errorBlock.slice(codeIndex)
+    const codes = [...afterEnum.matchAll(/^\s*-\s*([A-Z][A-Z0-9_]*)\s*$/gm)].map((m) => m[1])
+    for (const code of M4_ERROR_CODES) {
+      check(codes.includes(code), `Error.code 枚举缺少 M4 错误码 ${code}`)
+    }
+  }
+}
+
+const M4_PATHS = [
+  '/orders/{order_no}/after-sales',
+  '/customers/me/after-sales',
+  '/after-sales/{after_sale_no}',
+  '/after-sales/{after_sale_no}/withdraw',
+  '/admin/after-sales',
+  '/after-sales/{after_sale_no}/review',
+  '/after-sales/{after_sale_no}/receive',
+  '/after-sales/{after_sale_no}/refund',
+  '/refunds/{refund_no}',
+  '/refunds/{refund_no}/confirm',
+  '/refunds/{refund_no}/query',
+  '/refunds/{refund_no}/retry',
+  '/admin/refunds',
+  '/callbacks/wechatpay/refund',
+  '/files/{file_id}',
+  '/admin/payment-notifications',
+  '/customers/me/invoice-titles',
+  '/customers/me/invoice-titles/{title_id}',
+  '/orders/{order_no}/invoice-applications',
+  '/customers/me/invoice-applications',
+  '/invoice-applications/{application_no}',
+  '/admin/invoice-applications',
+  '/admin/invoice-applications/{application_no}/review',
+  '/invoice-applications/{application_no}/issue',
+  '/invoices/{invoice_no}',
+  '/invoices/{invoice_no}/red-flush',
+  '/admin/invoices',
+  '/admin/commission/items',
+  '/admin/commission/settlements',
+  '/admin/commission/settlements/{settlement_no}',
+  '/admin/commission/settlements/{settlement_no}/confirm',
+  '/admin/commission/settlements/{settlement_no}/pay',
+  '/admin/delivery-fee/items',
+  '/admin/delivery-fee/settlements',
+  '/admin/delivery-fee/settlements/{settlement_no}',
+  '/admin/delivery-fee/settlements/{settlement_no}/confirm',
+  '/admin/delivery-fee/settlements/{settlement_no}/pay',
+  '/admin/reconciliations/customers',
+  '/admin/reconciliations/couriers',
+  '/admin/reconciliations/suppliers',
+  '/admin/supplier-settlements',
+  '/admin/supplier-settlements/{settlement_id}/confirm',
+  '/admin/suppliers',
+  '/admin/suppliers/{supplier_id}',
+  '/admin/suppliers/{supplier_id}/status',
+  '/admin/suppliers/{supplier_id}/ledger',
+  '/admin/purchase-orders',
+  '/admin/purchase-orders/{po_no}',
+  '/admin/purchase-orders/{po_no}/submit',
+  '/admin/purchase-orders/{po_no}/close',
+  '/admin/purchase-orders/{po_no}/cancel',
+  '/admin/purchase-receipts',
+  '/admin/purchase-receipts/{receipt_no}',
+  '/admin/purchase-receipts/{receipt_no}/confirm',
+  '/admin/purchase-returns',
+  '/admin/purchase-returns/{return_no}',
+  '/admin/purchase-returns/{return_no}/confirm',
+  '/admin/supplier-payments',
+  '/admin/supplier-payments/{payment_no}/confirm',
+  '/admin/stock-counts',
+  '/admin/stock-counts/{count_no}',
+  '/admin/stock-counts/{count_no}/start',
+  '/admin/stock-counts/{count_no}/count',
+  '/admin/stock-counts/{count_no}/confirm',
+  '/admin/stock-shortage-tickets',
+  '/admin/stock-shortage-tickets/{ticket_id}/action',
+  '/admin/transfers',
+  '/admin/transfers/{transfer_no}',
+  '/admin/transfers/{transfer_no}/confirm-out',
+  '/admin/transfers/{transfer_no}/receive',
+  '/admin/transfers/{transfer_no}/variances',
+  '/admin/transfers/in-transit',
+  '/admin/stock-outbounds',
+  '/admin/stock-outbounds/{outbound_no}',
+  '/admin/stock-outbounds/{outbound_no}/confirm',
+  '/admin/loss-summary',
+  '/admin/orders/export',
+  '/admin/reconciliations/customers/export',
+  '/admin/reconciliations/suppliers/export',
+  '/admin/commission/settlements/export',
+  '/admin/delivery-fee/settlements/export',
+]
+for (const path of M4_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M4 端点 ${path}（R10 契约先行）`)
+}
+
+const M4_REQUIRED_FIELDS = {
+  AfterSale: ['initiated_channel', 'is_complaint', 'received_mismatch', 'invoice_check_required', 'closed_at'],
+  AfterSaleItem: ['commission_reversal_cent', 'restock_unit_cost', 'restock_value'],
+  Refund: ['attempt_no', 'previous_refund_id', 'refund_person', 'payee', 'voucher_file_id', 'confirmed_at'],
+  RefundNotification: ['notification_key', 'out_refund_no', 'result'],
+  InvoiceApplication: ['amount_requested_cent', 'available_cent', 'status'],
+  Invoice: ['red_flushed_cent', 'status', 'file_id'],
+  CommissionSettlement: ['accrual_cent', 'reversal_cent', 'paid_cent', 'closing_unpaid_cent'],
+  DeliveryFeeSettlement: ['accrual_cent', 'reversal_cent', 'paid_cent', 'closing_unpaid_cent'],
+  PurchaseOrder: ['status', 'received_base', 'closed_base', 'open_base'],
+  PurchaseReturn: ['price_diff_cent', 'total_cost_value', 'reason'],
+  StockCount: ['scope', 'status', 'items'],
+  StockShortageTicket: ['shortage_qty', 'status', 'result'],
+  Transfer: ['status', 'in_transit_base', 'items'],
+  StockOutbound: ['kind', 'status', 'reason'],
+  SupplierSettlement: ['opening_balance_cent', 'closing_balance_cent', 'status'],
+  ReconciliationCustomer: ['net_paid_cent'],
+  ReconciliationCourier: ['outstanding_cent'],
+  ReconciliationSupplier: ['balance_cent'],
+}
+for (const [name, fields] of Object.entries(M4_REQUIRED_FIELDS)) {
+  for (const field of fields) {
+    check(
+      schemaProperties(name).has(field),
+      `契约 schema ${name} 缺少 M4 字段 ${field}`,
+    )
+  }
+}
+
 if (failures.length > 0) {
   console.error('契约校验失败：')
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、81 条路径与关键字段齐全，$ref 无悬空')

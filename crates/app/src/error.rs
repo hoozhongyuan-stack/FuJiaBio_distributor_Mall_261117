@@ -220,6 +220,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn m4_codes_render_flat_409_and_array_422() {
+        // 409：current_status 与 allowed_actions 平铺顶层
+        let (status, body) = render(AppError::PurchaseCancelNotAllowed {
+            current_status: "partially_received".to_owned(),
+            allowed_actions: vec!["close_purchase".to_owned()],
+        })
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "PURCHASE_CANCEL_NOT_ALLOWED");
+        assert_eq!(body["current_status"], "partially_received");
+        assert_eq!(body["allowed_actions"][0], "close_purchase");
+        assert!(body.get("details").is_none(), "409 不得带 details");
+
+        let (status, body) = render(AppError::StockCountBookChanged {
+            current_status: "counting".to_owned(),
+            allowed_actions: vec!["recount".to_owned()],
+        })
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "STOCK_COUNT_BOOK_CHANGED");
+        assert_eq!(body["current_status"], "counting");
+
+        // 403：售后超期
+        let (status, body) = render(AppError::AfterSaleWindowExpired).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "AFTER_SALE_WINDOW_EXPIRED");
+        assert!(body.get("current_status").is_none());
+
+        // 422：details 必须是数组，不带 current_status
+        let (status, body) = render(AppError::PurchaseOverReceipt {
+            details: vec![FieldError::new("items[0].qty_received", "超过待收 2 箱")],
+        })
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "PURCHASE_OVER_RECEIPT");
+        assert!(body["details"].is_array());
+        assert_eq!(body["details"][0]["field"], "items[0].qty_received");
+        assert!(body.get("current_status").is_none());
+
+        let (status, body) = render(AppError::InvoiceQuotaExceeded {
+            details: vec![FieldError::new("amount_cent", "可开额度不足")],
+        })
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "INVOICE_QUOTA_EXCEEDED");
+        assert!(body["details"].is_array());
+    }
+
+    #[tokio::test]
     async fn not_implemented_never_reaches_the_client() {
         let (status, body) = render(AppError::NotImplemented("inventory::reserve")).await;
 

@@ -257,6 +257,16 @@ pub const PERMISSION_CODES: &[&str] = &[
     "delivery.manage",    // 派单、发布/撤销抢单、强制转单、配送员档案、任务列表
     "collection.confirm", // 代收交款确认与列表（财务四维）
     "receipt.confirm",    // 纸质回单登记与核对（财务四维）
+    // M4：逆向与账务权限项（方案 §5.3；退款/提成/配送费/导出复用既有码）。
+    "after_sale.view",    // 后台售后列表与详情
+    "after_sale.manage",  // 代客发起售后、受理/驳回、人工核对终结
+    "after_sale.receive", // 仓库登记售后实收/可回库/破损（仓库范围）
+    "invoice.manage",     // 发票申请受理/退回、登记开票、红冲、后台查询
+    "purchase.view",      // 供应商/采购单/入库/退货/往来查询（全仓只读）
+    "purchase.manage",    // 供应商档案、采购录单与确认（写限目标仓）
+    "purchase.pay",       // 供应商付款/收回退款登记与确认
+    "stock.operate",      // 盘点、缺货工单、调拨、报损/其他出库（仓库范围）
+    "finance.reconcile",  // 客户/配送员/供应商对账与对账单确认
 ];
 
 /// 权限组（角色）。
@@ -1345,6 +1355,32 @@ mod tests {
             "receipt.confirm",
         ] {
             assert!(PERMISSION_CODES.contains(&code), "缺少 M3 授权项：{code}");
+        }
+        // M4 九个授权项（方案 §5.3）+ 复用既有退款/结算/导出/成本码。
+        for code in [
+            "after_sale.view",
+            "after_sale.manage",
+            "after_sale.receive",
+            "invoice.manage",
+            "purchase.view",
+            "purchase.manage",
+            "purchase.pay",
+            "stock.operate",
+            "finance.reconcile",
+        ] {
+            assert!(PERMISSION_CODES.contains(&code), "缺少 M4 授权项：{code}");
+        }
+        for code in [
+            "refund.execute",
+            "commission.settle",
+            "delivery_fee.settle",
+            "export.execute",
+            "cost.view",
+        ] {
+            assert!(
+                PERMISSION_CODES.contains(&code),
+                "缺少 M4 复用授权项：{code}"
+            );
         }
     }
 }
