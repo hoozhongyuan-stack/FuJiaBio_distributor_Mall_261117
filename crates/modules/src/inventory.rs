@@ -286,7 +286,7 @@ impl InventoryFacade {
                     "可回库数量必须大于 0",
                 )]));
             }
-            if line.unit_cost < Decimal::ZERO || line.amount <= Decimal::ZERO {
+            if line.unit_cost < Decimal::ZERO || line.amount < Decimal::ZERO {
                 return Err(AppError::Internal(format!(
                     "售后回库成本异常：after_sale_item={} qty={} unit_cost={} amount={}",
                     line.after_sale_item_id, line.qty_base, line.unit_cost, line.amount

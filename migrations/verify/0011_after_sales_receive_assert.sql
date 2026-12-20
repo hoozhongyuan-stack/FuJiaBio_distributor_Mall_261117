@@ -117,17 +117,23 @@ SELECT pg_temp.expect_sqlstate('23514', $sql$
    WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = 'AS001101')
 $sql$, '0011_restock_requires_unit_cost_and_value');
 
-SELECT pg_temp.expect_sqlstate('23514', $sql$
+SELECT pg_temp.expect_sqlstate('00000', $sql$
   UPDATE after_sale_items SET received_qty = 1, restock_qty = 1, damage_qty = 0,
-         restock_unit_cost = 3.25, restock_value = 0
+         restock_unit_cost = 0, restock_value = 0
    WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = 'AS001101')
-$sql$, '0011_restock_positive_value_required');
+$sql$, '0011_restock_zero_cost_allowed');
 
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   UPDATE after_sale_items SET received_qty = 1, restock_qty = 1, damage_qty = 0,
          restock_unit_cost = 3.25, restock_value = 39
    WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = 'AS001101')
 $sql$, '0011_restock_with_cost_value_allowed');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  UPDATE after_sale_items SET received_qty = 1, restock_qty = 1, damage_qty = 0,
+         restock_unit_cost = 3.25, restock_value = -1
+   WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = 'AS001101')
+$sql$, '0011_restock_negative_value_rejected');
 
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   UPDATE after_sale_items SET received_qty = 1, restock_qty = 0, damage_qty = 1,

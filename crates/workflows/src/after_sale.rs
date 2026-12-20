@@ -406,7 +406,7 @@ impl AfterSaleWorkflow {
                 )
                 .await?;
 
-            let response = after_sale_json(&record);
+            let response = after_sale_json(&record, response_cost_visible(session));
             self.append_audit(
                 &mut *tx,
                 session,
@@ -467,7 +467,7 @@ impl AfterSaleWorkflow {
                 page_size,
             };
             let (items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
-            Ok(list_response(&items, page, page_size, total))
+            Ok(list_response(&items, page, page_size, total, false))
         }
         .await;
         finish(tx, result).await
@@ -507,7 +507,7 @@ impl AfterSaleWorkflow {
                     now,
                 )?;
             }
-            Ok(after_sale_json(&record))
+            Ok(after_sale_json(&record, response_cost_visible(session)))
         }
         .await;
         finish(tx, result).await
@@ -557,7 +557,13 @@ impl AfterSaleWorkflow {
         let mut tx = self.uow.begin().await?;
         let result = async {
             let (items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
-            Ok(list_response(&items, page, page_size, total))
+            Ok(list_response(
+                &items,
+                page,
+                page_size,
+                total,
+                response_cost_visible(session),
+            ))
         }
         .await;
         finish(tx, result).await
@@ -660,7 +666,7 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record);
+            let response = after_sale_json(&record, response_cost_visible(session));
             self.append_audit(
                 &mut *tx,
                 session,
@@ -805,7 +811,7 @@ impl AfterSaleWorkflow {
                     .find_by_no(&mut *tx, &request.after_sale_no)
                     .await?
                     .ok_or(AppError::NotFound)?;
-                let response = after_sale_json(&record);
+                let response = after_sale_json(&record, response_cost_visible(session));
                 self.append_audit(
                     &mut *tx,
                     session,
@@ -934,7 +940,7 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record);
+            let response = after_sale_json(&record, response_cost_visible(session));
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1122,12 +1128,7 @@ impl AfterSaleWorkflow {
                     let value = unit_cost
                         .checked_mul(Decimal::from(qty_base))
                         .ok_or_else(|| AppError::Internal("回库金额溢出".to_owned()))?;
-                    if value <= Decimal::ZERO {
-                        return Err(AppError::Internal(format!(
-                            "售后回库金额必须大于 0：after_sale_item={}",
-                            item.after_sale_item_id
-                        )));
-                    }
+                    // 零成本赠品/零成本 SKU 允许 0 金额回库（P2-1）：数量照常回补，成本与货值为 0。
                     restock_lines.push(AfterSaleRestockLine {
                         after_sale_item_id: item.after_sale_item_id,
                         sku_id: item.sku_id,
@@ -1189,7 +1190,7 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record);
+            let response = after_sale_json(&record, response_cost_visible(session));
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1506,9 +1507,22 @@ fn validate_review(request: &ReviewAfterSaleRequest) -> Result<(), AppError> {
     }
 }
 
-fn list_response(records: &[AfterSaleRecord], page: i64, page_size: i64, total: i64) -> Value {
+fn response_cost_visible(session: &SessionView) -> bool {
+    session.session.identity_kind != IdentityKind::Customer && session.group.cost_visible()
+}
+
+fn list_response(
+    records: &[AfterSaleRecord],
+    page: i64,
+    page_size: i64,
+    total: i64,
+    cost_visible: bool,
+) -> Value {
     json!({
-        "items": records.iter().map(after_sale_json).collect::<Vec<_>>(),
+        "items": records
+            .iter()
+            .map(|record| after_sale_json(record, cost_visible))
+            .collect::<Vec<_>>(),
         "page": { "page": page, "page_size": page_size, "total": total },
     })
 }

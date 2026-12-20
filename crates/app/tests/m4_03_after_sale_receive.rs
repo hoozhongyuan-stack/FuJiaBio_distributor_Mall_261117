@@ -52,6 +52,8 @@ struct Fixture {
     restricted: String,
     /// 仅 order.view。
     no_perm: String,
+    /// after_sale.view/receive + cost.view（can_view_cost=true）。
+    cost_viewer: String,
 }
 
 struct SeededOrder {
@@ -150,6 +152,128 @@ impl Fixture {
         }
     }
 
+    /// 种零成本赠品单：新 SKU 原销售出库成本 0，库存 10 瓶 / 货值 0（均价 0）。
+    async fn seed_zero_cost_order(&self, suffix: &str) -> (SeededOrder, i64) {
+        let suffix = format!("{}{suffix}", self.tag);
+        let gift_sku_id: i64 = sqlx::query_scalar(
+            "INSERT INTO skus (product_id, code, spec_text, base_unit, weight_kg, status)
+             SELECT product_id, $1, '500ml×12', '瓶', 0.5, 'on'
+               FROM skus WHERE id = $2
+             RETURNING id",
+        )
+        .bind(format!("M4G3{suffix}"))
+        .bind(self.sku_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种零成本规格");
+        let gift_unit_id: i64 = sqlx::query_scalar(
+            "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+             VALUES ($1, '箱', 12, 5200) RETURNING id",
+        )
+        .bind(gift_sku_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种零成本箱");
+        sqlx::query(
+            "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+             VALUES ($1, $2, 10, 0, 0)",
+        )
+        .bind(self.warehouse_id)
+        .bind(gift_sku_id)
+        .execute(&self.pool)
+        .await
+        .expect("种零成本库存");
+
+        let order_no = format!("XS2026{suffix}");
+        let quote_id: i64 = sqlx::query_scalar(
+            "INSERT INTO quotes
+               (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+             VALUES ($1, 'self', $2, 52000, 52000, now() + interval '1 day')
+             RETURNING id",
+        )
+        .bind(self.customer_id)
+        .bind(self.warehouse_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种赠品报价");
+        let order_id: i64 = sqlx::query_scalar(
+            "INSERT INTO orders
+               (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                payment_method, status, goods_amount_cent, payable_cent, paid_cent,
+                receiver, receiver_phone, receiver_address)
+             VALUES ($1, $2, $3,
+                     (SELECT user_id FROM identities WHERE id =
+                        (SELECT identity_id FROM customers WHERE id = $3)),
+                     'self', $4, 'cod', 'completed', 52000, 52000, 52000,
+                     '丁老板', '13900003333', '上海市浦东新区 M4 路 3 号')
+             RETURNING id",
+        )
+        .bind(&order_no)
+        .bind(quote_id)
+        .bind(self.customer_id)
+        .bind(self.warehouse_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种赠品订单");
+        let order_item_id: i64 = sqlx::query_scalar(
+            "INSERT INTO order_items
+               (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+                factor_to_base, qty, base_qty, unit_price_cent, price_source,
+                line_amount_cent, net_amount_cent, delivery_fee_cent)
+             VALUES ($1, $2, $3, 'M4 零成本赠品', '500ml×12', '箱', 12, 10, 120,
+                     5200, 'base', 52000, 52000, 300)
+             RETURNING id",
+        )
+        .bind(order_id)
+        .bind(gift_sku_id)
+        .bind(gift_unit_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种赠品订单行");
+        sqlx::query(
+            "INSERT INTO delivery_tasks
+               (task_no, order_id, warehouse_id, status, courier_id, started_at, signed_at)
+             VALUES ($1, $2, $3, 'completed', $4, now(), now())",
+        )
+        .bind(format!("PS2026{suffix}"))
+        .bind(order_id)
+        .bind(self.warehouse_id)
+        .bind(self.courier_id)
+        .execute(&self.pool)
+        .await
+        .expect("种赠品已完成任务");
+        // 原销售出库成本为 0（赠品/零成本期初）。
+        let outbound_id: i64 = sqlx::query_scalar(
+            "INSERT INTO outbounds
+               (outbound_no, order_id, warehouse_id, kind, status, total_cost, confirmed_at)
+             VALUES ($1, $2, $3, 'sale', 'confirmed', 0, now())
+             RETURNING id",
+        )
+        .bind(format!("CK2026{suffix}"))
+        .bind(order_id)
+        .bind(self.warehouse_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种零成本出库单");
+        sqlx::query(
+            "INSERT INTO outbound_items (outbound_id, sku_id, qty, unit_cost, amount)
+             VALUES ($1, $2, 120, 0, 0)",
+        )
+        .bind(outbound_id)
+        .bind(gift_sku_id)
+        .execute(&self.pool)
+        .await
+        .expect("种零成本出库明细");
+        (
+            SeededOrder {
+                order_no,
+                order_id,
+                order_item_id,
+            },
+            gift_sku_id,
+        )
+    }
+
     /// 客户提交退货退款并由客服审核通过 → `awaiting_goods`，返回售后单号。
     async fn approved_return(&self, suffix: &str, order: &SeededOrder) -> String {
         let (status, created) = post(
@@ -180,12 +304,16 @@ impl Fixture {
     }
 
     async fn stock_balance(&self) -> (i64, String) {
+        self.stock_balance_of(self.sku_id).await
+    }
+
+    async fn stock_balance_of(&self, sku_id: i64) -> (i64, String) {
         sqlx::query_as(
             "SELECT on_hand, cost_value::text FROM stock_balances
               WHERE warehouse_id = $1 AND sku_id = $2",
         )
         .bind(self.warehouse_id)
-        .bind(self.sku_id)
+        .bind(sku_id)
         .fetch_one(&self.pool)
         .await
         .expect("读库存余额")
@@ -233,6 +361,17 @@ async fn post(
         .header("content-type", "application/json")
         .header("idempotency-key", key)
         .body(Body::from(body.to_string()))
+        .expect("构造请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+async fn get(router: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
         .expect("构造请求");
     let (status, _, value) = send(router, request).await;
     (status, value)
@@ -294,18 +433,20 @@ async fn add_staff(
     permissions: Vec<String>,
     all_warehouses: bool,
     warehouse_ids: Vec<i64>,
+    can_view_cost: bool,
 ) -> String {
     let group_id: i64 = sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
             permissions, can_view_cost, months_limit)
-         VALUES ($1, $2, $3, 'all', 'all', $4, false, NULL)
+         VALUES ($1, $2, $3, 'all', 'all', $4, $5, NULL)
          RETURNING id",
     )
     .bind(format!("M4-03-group-{suffix}-{tag}"))
     .bind(all_warehouses)
     .bind(warehouse_ids)
     .bind(permissions)
+    .bind(can_view_cost)
     .fetch_one(pool)
     .await
     .expect("种权限组");
@@ -457,6 +598,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         ],
         true,
         Vec::new(),
+        false,
     )
     .await;
     let receive_only = add_staff(
@@ -466,6 +608,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["after_sale.receive".to_owned()],
         true,
         Vec::new(),
+        false,
     )
     .await;
     let restricted = add_staff(
@@ -475,6 +618,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["after_sale.receive".to_owned()],
         false,
         vec![other_warehouse_id],
+        false,
     )
     .await;
     let no_perm = add_staff(
@@ -484,6 +628,21 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         vec!["order.view".to_owned()],
         true,
         Vec::new(),
+        false,
+    )
+    .await;
+    let cost_viewer = add_staff(
+        &pool,
+        tag,
+        "cost",
+        vec![
+            "after_sale.view".to_owned(),
+            "after_sale.receive".to_owned(),
+            "cost.view".to_owned(),
+        ],
+        true,
+        Vec::new(),
+        true,
     )
     .await;
 
@@ -498,6 +657,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let receive_only = staff_login(&router, &receive_only).await;
     let restricted = staff_login(&router, &restricted).await;
     let no_perm = staff_login(&router, &no_perm).await;
+    let cost_viewer = staff_login(&router, &cost_viewer).await;
 
     Some(Fixture {
         tag: tag.to_owned(),
@@ -514,6 +674,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         receive_only,
         restricted,
         no_perm,
+        cost_viewer,
     })
 }
 
@@ -636,6 +797,15 @@ async fn u131_u133_receive_restock_mismatch_idempotency_and_auth() {
     assert_eq!(received["items"][0]["received_qty"], 2);
     assert_eq!(received["items"][0]["restock_qty"], 2);
     assert_eq!(received["items"][0]["damage_qty"], 0);
+    // P1：无 cost.view 的收货身份响应不得返回成本/货值（R12/U186）。
+    assert!(
+        received["items"][0]["restock_unit_cost"].is_null(),
+        "无 cost.view 的收货响应不得含成本：{received}"
+    );
+    assert!(
+        received["items"][0]["restock_value"].is_null(),
+        "无 cost.view 的收货响应不得含货值：{received}"
+    );
 
     // 库存：100+24=124 瓶；400+78=478 元；流水 1 条 return_in/after_sale_item。
     assert_eq!(fx.stock_balance().await, (124, "478.00000000".to_owned()));
@@ -692,6 +862,97 @@ async fn u131_u133_receive_restock_mismatch_idempotency_and_auth() {
     .await
     .expect("读订单行");
     assert_eq!(order_row, ("completed".to_owned(), 0, 0, 0));
+
+    // P1（R12/U186）：成本/货值按 cost_visible() 过滤。
+    let detail_uri = format!("/api/v1/after-sales/{after_sale_no}");
+    let (status, customer_detail) = get(&fx.router, &detail_uri, &fx.customer_token).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "客户查看售后详情应 200：{customer_detail}"
+    );
+    assert!(
+        customer_detail["items"][0]["restock_unit_cost"].is_null(),
+        "客户不得看到回库成本：{customer_detail}"
+    );
+    assert!(
+        customer_detail["items"][0]["restock_value"].is_null(),
+        "客户不得看到回库货值：{customer_detail}"
+    );
+
+    let (status, staff_detail) = get(&fx.router, &detail_uri, &fx.staff).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "无 cost.view 员工查看详情应 200：{staff_detail}"
+    );
+    assert!(
+        staff_detail["items"][0]["restock_unit_cost"].is_null(),
+        "无 cost.view 员工不得看到回库成本：{staff_detail}"
+    );
+    assert!(
+        staff_detail["items"][0]["restock_value"].is_null(),
+        "无 cost.view 员工不得看到回库货值：{staff_detail}"
+    );
+
+    let (status, cost_detail) = get(&fx.router, &detail_uri, &fx.cost_viewer).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "有 cost.view 员工查看详情应 200：{cost_detail}"
+    );
+    assert_eq!(cost_detail["items"][0]["restock_unit_cost"], "3.25000000");
+    assert_eq!(cost_detail["items"][0]["restock_value"], "78.00000000");
+
+    // 列表同口径：客户「我的售后」/ 无 cost.view 后台 / 有 cost.view 后台。
+    let (status, mine) = get(
+        &fx.router,
+        "/api/v1/customers/me/after-sales",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户售后列表应 200：{mine}");
+    let mine_row = mine["items"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["after_sale_no"].as_str() == Some(after_sale_no.as_str()))
+        })
+        .expect("客户列表应含本售后单");
+    assert!(mine_row["items"][0]["restock_unit_cost"].is_null());
+    assert!(mine_row["items"][0]["restock_value"].is_null());
+
+    let (status, admin_list) = get(&fx.router, "/api/v1/admin/after-sales", &fx.staff).await;
+    assert_eq!(status, StatusCode::OK, "后台售后列表应 200：{admin_list}");
+    let admin_row = admin_list["items"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["after_sale_no"].as_str() == Some(after_sale_no.as_str()))
+        })
+        .expect("后台列表应含本售后单");
+    assert!(admin_row["items"][0]["restock_unit_cost"].is_null());
+    assert!(admin_row["items"][0]["restock_value"].is_null());
+
+    let (status, admin_cost_list) =
+        get(&fx.router, "/api/v1/admin/after-sales", &fx.cost_viewer).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "有 cost.view 后台列表应 200：{admin_cost_list}"
+    );
+    let admin_cost_row = admin_cost_list["items"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["after_sale_no"].as_str() == Some(after_sale_no.as_str()))
+        })
+        .expect("有成本权限列表应含本售后单");
+    assert_eq!(
+        admin_cost_row["items"][0]["restock_unit_cost"],
+        "3.25000000"
+    );
+    assert_eq!(admin_cost_row["items"][0]["restock_value"], "78.00000000");
 
     // 幂等重放 + 同键异参 409 + 重复收货 409。
     let (status, replay) = post(
@@ -862,6 +1123,88 @@ async fn u146_weighted_average_and_zero_stock_fallback() {
     .expect("读零库存均价");
     assert_eq!(avg2.0, "3.25000000");
     assert!(avg2.1, "(on_hand=0)=(cost_value=0) 必须成立");
+}
+
+#[tokio::test]
+async fn zero_cost_gift_sku_restock_succeeds_with_zero_cost_and_stable_average() {
+    let tag = format!("m403g{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let _ = (fx.customer_id, fx.courier_id, fx.box_unit_id);
+    let (order, gift_sku_id) = fx.seed_zero_cost_order("g").await;
+    let after_sale_no = fx.approved_return("g", &order).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/receive"),
+        &fx.staff,
+        &format!("recv-gift-{tag}"),
+        json!({
+            "warehouse_id": fx.warehouse_id,
+            "remark": "赠品退回",
+            "items": [{
+                "order_item_id": order.order_item_id,
+                "received_qty": 2,
+                "restock_qty": 2,
+                "damage_qty": 0
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "零成本 SKU 回库应成功：{body}");
+    assert_eq!(body["status"], "refund_pending");
+    assert_eq!(body["items"][0]["restock_qty"], 2);
+    assert_eq!(body["items"][0]["restock_unit_cost"], Value::Null);
+    assert_eq!(body["items"][0]["restock_value"], Value::Null);
+
+    // 数量照常回补 10+24=34 瓶；成本 0、货值 0，加权均价保持 0。
+    assert_eq!(
+        fx.stock_balance_of(gift_sku_id).await,
+        (34, "0.00000000".to_owned())
+    );
+    let avg: (String, bool) = sqlx::query_as(
+        "SELECT round(cost_value / on_hand, 8)::text, ((on_hand = 0) = (cost_value = 0))
+           FROM stock_balances WHERE warehouse_id = $1 AND sku_id = $2",
+    )
+    .bind(fx.warehouse_id)
+    .bind(gift_sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读零成本均价");
+    assert_eq!(avg.0, "0.00000000");
+    assert!(avg.1, "(on_hand=0)=(cost_value=0) 必须成立");
+
+    let snapshot: (String, String) = sqlx::query_as(
+        "SELECT restock_unit_cost::text, restock_value::text
+           FROM after_sale_items
+          WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = $1)",
+    )
+    .bind(&after_sale_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读零成本明细快照");
+    assert_eq!(snapshot, ("0.00000000".to_owned(), "0.00000000".to_owned()));
+
+    let movement: (String, i64, String, String) = sqlx::query_as(
+        "SELECT m.kind, m.qty_delta, m.unit_cost::text, m.amount_delta::text
+           FROM stock_movements m
+           JOIN after_sale_items asi ON asi.id = m.ref_id
+           JOIN after_sales a ON a.id = asi.after_sale_id
+          WHERE m.ref_type = 'after_sale_item' AND a.after_sale_no = $1",
+    )
+    .bind(&after_sale_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读零成本回库流水");
+    assert_eq!(
+        movement,
+        (
+            "return_in".to_owned(),
+            24,
+            "0.00000000".to_owned(),
+            "0.00000000".to_owned()
+        )
+    );
 }
 
 #[tokio::test]

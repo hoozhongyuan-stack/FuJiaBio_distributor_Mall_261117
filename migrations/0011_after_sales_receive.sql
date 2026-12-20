@@ -15,7 +15,7 @@
 --   1) ck_after_sale_return_received：退货退款进入 refund_pending/refunding/refunded/closed
 --      之前必须已登记实收（received_at + received_by + warehouse_id），防止绕过收货直接退款；
 --   2) ck_asi_restock_cost_required：restock_qty > 0 时必须同时落原出库成本单价与回库金额
---      （数量与金额同进、破损不计；D-M4-08/D-M4-09）。
+--      （数量与金额同进、破损不计；D-M4-08/D-M4-09；零成本赠品允许单价与金额为 0）。
 --
 -- 明确不含：
 --   - 不改 0001–0010 任何迁移本体；
@@ -45,12 +45,12 @@ ALTER TABLE after_sales
 
 ALTER TABLE after_sale_items
   ADD CONSTRAINT ck_asi_restock_cost_required CHECK (
-    restock_qty = 0 OR (restock_unit_cost IS NOT NULL AND restock_value > 0)
+    restock_qty = 0 OR (restock_unit_cost IS NOT NULL AND restock_value >= 0)
   );
 
 COMMENT ON CONSTRAINT ck_after_sale_return_received ON after_sales IS
   '退货退款进入 refund_pending 及之后状态前必须登记实收（received_at/received_by/warehouse_id，M4-03 A6）';
 COMMENT ON CONSTRAINT ck_asi_restock_cost_required ON after_sale_items IS
-  '可回库数量 > 0 时必须同时落原出库成本单价与回库金额（C05，破损不计，M4-03）';
+  '可回库数量 > 0 时必须同时落原出库成本单价与回库金额（C05，破损不计，零成本允许 0，M4-03）';
 
 COMMIT;

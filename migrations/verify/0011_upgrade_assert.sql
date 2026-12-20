@@ -59,7 +59,7 @@ BEGIN
   SELECT count(*) INTO v_count
     FROM after_sale_items
    WHERE restock_qty > 0
-     AND (restock_unit_cost IS NULL OR restock_value <= 0);
+     AND (restock_unit_cost IS NULL OR restock_value < 0);
   IF v_count > 0 THEN
     RAISE EXCEPTION '0011 升级兼容失败：% 行可回库明细缺成本单价/回库金额', v_count;
   END IF;
