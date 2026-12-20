@@ -25,10 +25,11 @@ use b2b_core::{
 };
 use b2b_modules::payment::NotificationResult;
 use b2b_modules::{
-    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CustomerFacade, FinanceLiteFacade,
-    IdempotencyOutcome, IdentityKind, NewRefundRecord, OrderSnapshot, PaymentFacade,
-    PlatformFacade, RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView,
-    TradeFacade, after_sale_allowed_actions, refund_allowed_actions, refund_json,
+    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CustomerFacade, DeliveryFacade,
+    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
+    NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade, RefundExecutionFacade,
+    RefundListFilter, RefundRecord, SessionView, TradeFacade, TwoPhaseClaimOutcome,
+    after_sale_allowed_actions, refund_allowed_actions, refund_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -88,6 +89,9 @@ pub struct RefundWorkflow {
     payment: Arc<PaymentFacade>,
     customer: Arc<CustomerFacade>,
     finance: Arc<FinanceLiteFacade>,
+    inventory: Arc<InventoryFacade>,
+    documents: Arc<DocumentFacade>,
+    delivery: Arc<DeliveryFacade>,
 }
 
 impl RefundWorkflow {
@@ -105,6 +109,9 @@ impl RefundWorkflow {
         payment: Arc<PaymentFacade>,
         customer: Arc<CustomerFacade>,
         finance: Arc<FinanceLiteFacade>,
+        inventory: Arc<InventoryFacade>,
+        documents: Arc<DocumentFacade>,
+        delivery: Arc<DeliveryFacade>,
     ) -> Self {
         Self {
             uow,
@@ -118,6 +125,9 @@ impl RefundWorkflow {
             payment,
             customer,
             finance,
+            inventory,
+            documents,
+            delivery,
         }
     }
 
@@ -128,6 +138,9 @@ impl RefundWorkflow {
             after_sales: self.after_sales.as_ref(),
             coupons: self.coupons.as_ref(),
             platform: self.platform.as_ref(),
+            inventory: self.inventory.as_ref(),
+            documents: self.documents.as_ref(),
+            delivery: self.delivery.as_ref(),
         }
     }
 
@@ -156,7 +169,7 @@ impl RefundWorkflow {
         let prepared = async {
             match self
                 .platform
-                .claim_idempotency(
+                .claim_idempotency_two_phase(
                     &mut *tx,
                     session.session.identity_id,
                     REFUND_CREATE_SCOPE,
@@ -165,11 +178,37 @@ impl RefundWorkflow {
                 )
                 .await?
             {
-                IdempotencyOutcome::Replay { response_body, .. } => {
+                TwoPhaseClaimOutcome::Replay { response_body, .. } => {
                     return Ok(CreatePrepared::Replayed(response_body));
                 }
-                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
-                IdempotencyOutcome::Proceed => {}
+                TwoPhaseClaimOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                TwoPhaseClaimOutcome::InFlight => {
+                    // P2-1：跨事务窗口（首次事务已落单，渠道 IO/回填尚未完成）——
+                    // 同键同参返回已存在的退款单（200），不得 500。
+                    let found = self
+                        .after_sales
+                        .find_by_no(&mut *tx, &request.after_sale_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    let existing = self
+                        .refunds
+                        .latest_for_after_sale(&mut *tx, found.after_sale_id)
+                        .await?
+                        .ok_or_else(|| AppError::StateConflict {
+                            current_status: found.status.clone(),
+                            allowed_actions: after_sale_allowed_actions(&found.status),
+                        })?;
+                    crate::collection::ensure_finance_scope(
+                        session,
+                        "refund.execute",
+                        existing.scope_warehouse_id,
+                        existing.customer_salesperson_id,
+                        Some(existing.order_placed_at),
+                        now,
+                    )?;
+                    return Ok(CreatePrepared::Replayed(refund_json(&existing)));
+                }
+                TwoPhaseClaimOutcome::Proceed => {}
             }
 
             let found = self
@@ -543,7 +582,7 @@ impl RefundWorkflow {
                 }));
             }
             if record.channel != "wechat"
-                || !matches!(record.status.as_str(), "processing" | "unknown")
+                || !matches!(record.status.as_str(), "pending" | "processing" | "unknown")
             {
                 return Err(AppError::StateConflict {
                     current_status: record.status.clone(),
@@ -592,7 +631,7 @@ impl RefundWorkflow {
         };
         match channel.state {
             ChannelRefundState::Success => {
-                let (fresh, _) = crate::funds::apply_refund_success_by_no(
+                let settled = crate::funds::apply_refund_success_by_no(
                     self.uow.as_ref(),
                     self.funds_deps(),
                     refund_no,
@@ -601,7 +640,19 @@ impl RefundWorkflow {
                     now,
                     request_id,
                 )
-                .await?;
+                .await;
+                let (fresh, _) = match settled {
+                    Ok(value) => value,
+                    Err(err) => {
+                        self.release_idempotency_best_effort(
+                            session.session.identity_id,
+                            REFUND_QUERY_SCOPE,
+                            idempotency_key,
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                };
                 let response = refund_json(&fresh);
                 self.save_idempotent_response(
                     session.session.identity_id,
@@ -627,16 +678,44 @@ impl RefundWorkflow {
                         .await?
                         .ok_or(AppError::NotFound)?;
                     if channel.state == ChannelRefundState::Failed
-                        && matches!(locked.status.as_str(), "processing" | "unknown")
+                        && matches!(locked.status.as_str(), "pending" | "processing" | "unknown")
                     {
                         self.refunds
                             .mark_channel_result(
                                 &mut *tx,
                                 locked.refund_id,
-                                &["processing", "unknown"],
+                                &["pending", "processing", "unknown"],
                                 "failed",
                                 channel.channel_refund_id.as_deref(),
                                 Some(channel.fail_reason.as_deref().unwrap_or("渠道退款失败")),
+                                now,
+                            )
+                            .await?;
+                    } else if channel.state == ChannelRefundState::Processing
+                        && matches!(locked.status.as_str(), "pending" | "unknown")
+                    {
+                        self.refunds
+                            .mark_channel_result(
+                                &mut *tx,
+                                locked.refund_id,
+                                &["pending", "unknown"],
+                                "processing",
+                                channel.channel_refund_id.as_deref(),
+                                None,
+                                now,
+                            )
+                            .await?;
+                    } else if channel.state == ChannelRefundState::Unknown
+                        && locked.status == "pending"
+                    {
+                        self.refunds
+                            .mark_channel_result(
+                                &mut *tx,
+                                locked.refund_id,
+                                &["pending"],
+                                "unknown",
+                                channel.channel_refund_id.as_deref(),
+                                None,
                                 now,
                             )
                             .await?;
@@ -687,7 +766,7 @@ impl RefundWorkflow {
         let prepared = async {
             match self
                 .platform
-                .claim_idempotency(
+                .claim_idempotency_two_phase(
                     &mut *tx,
                     session.session.identity_id,
                     REFUND_RETRY_SCOPE,
@@ -696,11 +775,47 @@ impl RefundWorkflow {
                 )
                 .await?
             {
-                IdempotencyOutcome::Replay { response_body, .. } => {
+                TwoPhaseClaimOutcome::Replay { response_body, .. } => {
                     return Ok(RetryPrepared::Replayed(response_body));
                 }
-                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
-                IdempotencyOutcome::Proceed => {}
+                TwoPhaseClaimOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                TwoPhaseClaimOutcome::InFlight => {
+                    // P2-1：重试跨事务窗口同键返回已生成的新退款单（200）。
+                    let old = self
+                        .refunds
+                        .find_by_no(&mut *tx, refund_no)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                    crate::collection::ensure_finance_scope(
+                        session,
+                        "refund.execute",
+                        old.scope_warehouse_id,
+                        old.customer_salesperson_id,
+                        Some(old.order_placed_at),
+                        now,
+                    )?;
+                    if let Some(after_sale_id) = old.after_sale_id {
+                        if let Some(existing) = self
+                            .refunds
+                            .latest_for_after_sale(&mut *tx, after_sale_id)
+                            .await?
+                        {
+                            if existing.previous_refund_id == Some(old.refund_id)
+                                && matches!(
+                                    existing.status.as_str(),
+                                    "pending" | "processing" | "unknown" | "succeeded"
+                                )
+                            {
+                                return Ok(RetryPrepared::Replayed(refund_json(&existing)));
+                            }
+                        }
+                    }
+                    return Err(AppError::StateConflict {
+                        current_status: old.status.clone(),
+                        allowed_actions: refund_allowed_actions(&old.status),
+                    });
+                }
+                TwoPhaseClaimOutcome::Proceed => {}
             }
             let probe = self
                 .refunds
@@ -1184,6 +1299,9 @@ pub struct RefundNotifyWorkflow {
     after_sales: Arc<AfterSaleFacade>,
     coupons: Arc<b2b_modules::CouponFacade>,
     platform: Arc<PlatformFacade>,
+    inventory: Arc<InventoryFacade>,
+    documents: Arc<DocumentFacade>,
+    delivery: Arc<DeliveryFacade>,
 }
 
 impl RefundNotifyWorkflow {
@@ -1198,6 +1316,9 @@ impl RefundNotifyWorkflow {
         after_sales: Arc<AfterSaleFacade>,
         coupons: Arc<b2b_modules::CouponFacade>,
         platform: Arc<PlatformFacade>,
+        inventory: Arc<InventoryFacade>,
+        documents: Arc<DocumentFacade>,
+        delivery: Arc<DeliveryFacade>,
     ) -> Self {
         Self {
             uow,
@@ -1208,6 +1329,9 @@ impl RefundNotifyWorkflow {
             after_sales,
             coupons,
             platform,
+            inventory,
+            documents,
+            delivery,
         }
     }
 
@@ -1229,6 +1353,9 @@ impl RefundNotifyWorkflow {
             after_sales: self.after_sales.as_ref(),
             coupons: self.coupons.as_ref(),
             platform: self.platform.as_ref(),
+            inventory: self.inventory.as_ref(),
+            documents: self.documents.as_ref(),
+            delivery: self.delivery.as_ref(),
         };
         let outcome = crate::funds::apply_refund_notification(
             self.uow.as_ref(),

@@ -504,6 +504,20 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         request_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
+    /// 已付款未出库订单全额退款成功（M4-04 B2 / D-05 / U138）：
+    /// 条件更新 `pending_print` / `pending_outbound` → `closed` 并写
+    /// `closed_reason='refunded_before_outbound'`，追加时间线。
+    #[allow(clippy::too_many_arguments)]
+    fn close_refunded_before_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
+        reason: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>>;
+
     /// 出库后取消验收完成（M3-09 O15）：
     /// `pending_assign/pending_grab/pending_delivery/delivering → closed` 并写 `closed_reason`。
     ///
@@ -813,6 +827,29 @@ impl TradeFacade {
                 order_id,
                 collected_cent,
                 recovery_cent,
+                operator_user_id,
+                request_id,
+            )
+            .await
+    }
+
+    /// 已付款未出库订单全额退款成功：条件更新 `pending_print`/`pending_outbound → closed`（M4-04 B2）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn close_refunded_before_outbound(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &str,
+        reason: &str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&str>,
+    ) -> Result<u64, AppError> {
+        self.orders
+            .close_refunded_before_outbound(
+                tx,
+                order_id,
+                from_status,
+                reason,
                 operator_user_id,
                 request_id,
             )

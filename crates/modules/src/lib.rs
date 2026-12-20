@@ -88,9 +88,9 @@ pub use inventory::{
 };
 pub use marketing::{
     ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,
-    CouponRefundFact, CouponRepository, CouponableLine, MyCouponView, NewCouponConfig,
-    OccupiedCoupon, OrderCouponDraft, coupon_status_actions, order_coupon_drafts,
-    validate_coupon_config,
+    CouponRefundFact, CouponRepository, CouponRestoreOutcome, CouponRestoreSkip, CouponableLine,
+    MyCouponView, NewCouponConfig, OccupiedCoupon, OrderCouponDraft, coupon_status_actions,
+    order_coupon_drafts, validate_coupon_config,
 };
 pub use notify::{
     NODES as NOTIFICATION_NODES, NotificationDraft, NotificationFacade, NotificationRepository,
@@ -104,7 +104,7 @@ pub use platform::{
     AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
     IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind, ImportRepository,
     ImportRowView, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade, RateLimitOutcome,
-    RateLimitRepository,
+    RateLimitRepository, TwoPhaseClaimOutcome,
 };
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,

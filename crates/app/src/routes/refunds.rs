@@ -155,7 +155,13 @@ pub async fn retry(
         )
         .await
         .map_err(ApiError)?;
-    Ok((StatusCode::CREATED, Json(result.response)))
+    // 首次 201；同键重放/跨事务窗口（P2-1）返回已有退款单 200。
+    let status = if result.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(result.response)))
 }
 
 /// `GET /api/v1/admin/refunds`

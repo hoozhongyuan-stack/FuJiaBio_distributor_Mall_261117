@@ -386,7 +386,8 @@ impl CouponRepository for PgCoupons {
                 r#"
                 SELECT oc.id AS order_coupon_id, oc.coupon_instance_id, oc.coupon_id,
                        oc.face_cent, oc.discount_cent, oc.sort_no, oc.restored_cent,
-                       (ci.expires_at > $2 AND cp.status = 'active') AS restorable
+                       (ci.expires_at > $2 AND cp.status = 'active') AS restorable,
+                       ci.status AS instance_status, ci.used_order_id, ci.occupied_order_id
                   FROM order_coupons oc
                   JOIN coupon_instances ci ON ci.id = oc.coupon_instance_id
                   JOIN coupons cp ON cp.id = oc.coupon_id
@@ -413,6 +414,15 @@ impl CouponRepository for PgCoupons {
                         sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
                         restored_cent: row.try_get("restored_cent").map_err(map_sqlx_error)?,
                         restorable: row.try_get("restorable").map_err(map_sqlx_error)?,
+                        instance_status: row.try_get("instance_status").map_err(map_sqlx_error)?,
+                        used_order_id: row
+                            .try_get::<Option<i64>, _>("used_order_id")
+                            .map_err(map_sqlx_error)?
+                            .map(OrderId::new),
+                        occupied_order_id: row
+                            .try_get::<Option<i64>, _>("occupied_order_id")
+                            .map_err(map_sqlx_error)?
+                            .map(OrderId::new),
                     })
                 })
                 .collect()
@@ -422,12 +432,13 @@ impl CouponRepository for PgCoupons {
     fn apply_coupon_restore<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
         order_coupon_id: i64,
         coupon_instance_id: i64,
         add_cent: i64,
         restored_status: &'a str,
         now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let affected = sqlx::query(
@@ -454,22 +465,32 @@ impl CouponRepository for PgCoupons {
                     "券回退累计超上限或订单券不存在：order_coupon={order_coupon_id}"
                 )));
             }
-            sqlx::query(
+            // B1：只有实例仍绑定本单时才恢复状态并清归属；绑定已转移（其它订单
+            // 已核销/占用）时保持实例事实不变，仅累计 order_coupons 账务额。
+            let restored = sqlx::query(
                 r#"
                 UPDATE coupon_instances
                    SET status = $2,
-                       used_order_id = NULL,
-                       used_at = NULL
+                       used_order_id = CASE WHEN used_order_id = $3 THEN NULL ELSE used_order_id END,
+                       used_at = CASE WHEN used_order_id = $3 THEN NULL ELSE used_at END,
+                       occupied_order_id = CASE WHEN occupied_order_id = $3 THEN NULL ELSE occupied_order_id END
                  WHERE id = $1
-                   AND status IN ('used', 'occupied', 'available', 'expired')
+                   AND (
+                     (status = 'used' AND used_order_id = $3
+                      AND (occupied_order_id IS NULL OR occupied_order_id = $3))
+                     OR
+                     (status = 'occupied' AND occupied_order_id = $3 AND used_order_id IS NULL)
+                   )
                 "#,
             )
             .bind(coupon_instance_id)
             .bind(restored_status)
+            .bind(order_id.get())
             .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
-            Ok(())
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(restored == 1)
         })
     }
 

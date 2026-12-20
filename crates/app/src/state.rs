@@ -768,6 +768,9 @@ impl AppState {
             self.payment_facade(),
             Arc::clone(&self.customer),
             Arc::clone(&self.finance),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
         )
     }
 
@@ -783,6 +786,9 @@ impl AppState {
             Arc::clone(&self.after_sales),
             Arc::clone(&self.coupons),
             Arc::clone(&self.platform),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.documents),
+            Arc::clone(&self.delivery),
         )
     }
 

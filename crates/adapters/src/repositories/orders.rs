@@ -784,6 +784,53 @@ impl OrderRepository for PgOrders {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn close_refunded_before_outbound<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+        from_status: &'a str,
+        reason: &'a str,
+        operator_user_id: Option<UserId>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE orders
+                   SET status = 'closed',
+                       closed_reason = $3,
+                       version = version + 1
+                 WHERE id = $1
+                   AND status = $2
+                   AND status IN ('pending_print', 'pending_outbound')
+                "#,
+            )
+            .bind(order_id.get())
+            .bind(from_status)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 1 {
+                append_log(
+                    tx,
+                    order_id,
+                    Some(from_status),
+                    "closed",
+                    "refunded_before_outbound",
+                    operator_user_id.map(UserId::get),
+                    Some(reason),
+                    request_id,
+                )
+                .await?;
+            }
+            Ok(affected)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn close_after_cancellation<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

@@ -18,10 +18,11 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, UserId};
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
-    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, FinanceLiteFacade,
-    IdempotencyOutcome, NewOutboxEvent, NewRefundNotification, PaymentFacade, PlatformFacade,
-    RefundExecutionFacade, RefundLineSettlement, RefundRecord, SessionView, TradeFacade,
-    after_sale_allowed_actions, refund_allowed_actions,
+    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
+    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, NewOutboxEvent,
+    NewRefundNotification, PaymentFacade, PlatformFacade, RefundExecutionFacade,
+    RefundLineSettlement, RefundRecord, SessionView, TradeFacade, after_sale_allowed_actions,
+    refund_allowed_actions,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -53,6 +54,12 @@ pub(crate) struct RefundFundsDeps<'a> {
     pub after_sales: &'a AfterSaleFacade,
     pub coupons: &'a CouponFacade,
     pub platform: &'a PlatformFacade,
+    /// B2 / D-05：未出库全额退款时释放预留。
+    pub inventory: &'a InventoryFacade,
+    /// B2 / D-05：未出库全额退款时作废纸单/打印任务。
+    pub documents: &'a DocumentFacade,
+    /// B2 / D-05：未出库全额退款时取消配送任务。
+    pub delivery: &'a DeliveryFacade,
 }
 
 /// 登记代收交款（M3-10，D-M3-06：必须走 `begin_funds()`）。
@@ -625,7 +632,7 @@ async fn settle_refund_success_in_tx(
         });
     }
 
-    let restored_cent = deps
+    let coupon_outcome = deps
         .coupons
         .restore_on_refund(
             tx.handle(),
@@ -635,6 +642,62 @@ async fn settle_refund_success_in_tx(
             now,
         )
         .await?;
+    let restored_cent = coupon_outcome.restored_cent;
+
+    // B1：绑定已转到其它订单的券不改实例事实，逐张落 coupon.restore_skipped 审计。
+    for skip in &coupon_outcome.skipped {
+        let mut skip_audit = AuditEntry::ok(
+            "coupon.restore_skipped",
+            "coupon_instance",
+            Some(skip.coupon_instance_id),
+        );
+        skip_audit.actor_user_id = operator_user_id.map(UserId::new);
+        skip_audit.after_data = Some(json!({
+            "refund_no": refund.refund_no,
+            "order_no": refund.order_no,
+            "coupon_id": skip.coupon_id,
+            "skipped_cent": skip.skipped_cent,
+            "reason": skip.reason,
+        }));
+        skip_audit.result = AuditResult::Ok;
+        skip_audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &skip_audit).await?;
+    }
+
+    // B2 / D-05 / U138：已付款未出库订单全额退款成功，同资金事务落订单终态、
+    // 释放预留、作废纸单/打印任务与配送任务，阻断后续打印/出库。
+    let mut before_outbound_close: Option<(Option<String>, u64)> = None;
+    let full_refund = refund.amount_cent > 0
+        && order.refunded_cent.saturating_add(refund.amount_cent) >= paid_basis;
+    if full_refund && matches!(order.status.as_str(), "pending_print" | "pending_outbound") {
+        let affected = deps
+            .trade
+            .close_refunded_before_outbound(
+                tx.handle(),
+                order.order_id,
+                &order.status,
+                "refunded_before_outbound",
+                operator_user_id.map(UserId::new),
+                request_id,
+            )
+            .await?;
+        if affected != 1 {
+            return Err(AppError::StateConflict {
+                current_status: order.status.clone(),
+                allowed_actions: Vec::new(),
+            });
+        }
+        deps.inventory.release(tx.handle(), order.order_id).await?;
+        let note = deps
+            .documents
+            .void_note_for_order(tx.handle(), &order.order_no, "refunded_before_outbound")
+            .await?;
+        let tasks = deps
+            .delivery
+            .cancel_for_order(tx.handle(), &order.order_no, "refunded_before_outbound")
+            .await?;
+        before_outbound_close = Some((note, tasks));
+    }
 
     if let Some(record) = &after_sale {
         let moved = deps
@@ -688,6 +751,15 @@ async fn settle_refund_success_in_tx(
         "amount_cent": refund.amount_cent,
         "channel": refund.channel,
         "coupon_restored_cent": restored_cent,
+        "coupon_restore_skipped": coupon_outcome.skipped.len(),
+        "closed_before_outbound": before_outbound_close.is_some(),
+        "void_note_no": before_outbound_close
+            .as_ref()
+            .and_then(|(note, _)| note.clone()),
+        "cancelled_tasks": before_outbound_close
+            .as_ref()
+            .map(|(_, tasks)| *tasks)
+            .unwrap_or(0),
     }));
     audit.result = AuditResult::Ok;
     audit.request_id = request_id.map(str::to_owned);

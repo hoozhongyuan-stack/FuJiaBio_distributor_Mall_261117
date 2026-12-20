@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use tracing::warn;
 
 use crate::delivery_note::{DELIVERY_NOTE_PREFIX, build_snapshot};
-use crate::order::{ensure_print_permission, ensure_staff_scope};
+use crate::order::{ensure_print_permission, ensure_staff_scope, order_is_fully_refunded};
 
 /// 幂等作用域（与契约一致）。
 pub const CREATE_JOB_SCOPE: &str = "print.create";
@@ -197,8 +197,10 @@ impl PrintWorkflow {
                 now,
             )?;
 
-            // 已取消/关闭的订单不再出纸；补打允许订单已出库及以后（PJ5）。
-            if matches!(order.status.as_str(), "cancelled" | "closed") {
+            // 已取消/关闭或已全额退款的订单不再出纸；补打允许订单已出库及以后（PJ5）。
+            if matches!(order.status.as_str(), "cancelled" | "closed")
+                || order_is_fully_refunded(&order)
+            {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
                     allowed_actions: Vec::new(),
@@ -357,6 +359,15 @@ impl PrintWorkflow {
                 order.placed_at,
                 now,
             )?;
+            // M4-04 B2：已终态/已全额退款的订单不得再确认出纸（U138）。
+            if matches!(order.status.as_str(), "cancelled" | "closed")
+                || order_is_fully_refunded(&order)
+            {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
 
             let job = self
                 .documents
@@ -678,7 +689,9 @@ impl PrintWorkflow {
                 order.placed_at,
                 now,
             )?;
-            if matches!(order.status.as_str(), "cancelled" | "closed") {
+            if matches!(order.status.as_str(), "cancelled" | "closed")
+                || order_is_fully_refunded(&order)
+            {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
                     allowed_actions: Vec::new(),

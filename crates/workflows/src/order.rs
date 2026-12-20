@@ -535,6 +535,16 @@ pub(crate) fn ensure_print_permission(session: &SessionView) -> Result<(), AppEr
     Ok(())
 }
 
+/// 订单是否已全额退款（在线按实付，COD 按累计代收；阈值 > 0 防 0 元单误判）。
+pub(crate) fn order_is_fully_refunded(order: &b2b_modules::OrderSnapshot) -> bool {
+    let basis = if order.payment_method == "cod" {
+        order.collected_cent
+    } else {
+        order.paid_cent
+    };
+    basis > 0 && order.refunded_cent >= basis
+}
+
 pub(crate) fn ensure_staff_scope(
     session: &SessionView,
     permission: &str,

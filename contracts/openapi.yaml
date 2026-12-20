@@ -4285,6 +4285,11 @@ paths:
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
+        '200':
+          description: 幂等重放/跨事务窗口：返回已创建的新退款单（P2-1）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
         '201':
           description: 已创建新退款单
           content:
@@ -4293,6 +4298,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/refunds:
     get:

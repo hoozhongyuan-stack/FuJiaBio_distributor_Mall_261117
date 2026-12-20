@@ -111,6 +111,21 @@ pub enum IdempotencyOutcome {
     Conflict,
 }
 
+/// 两阶段幂等占位结果（M4-04 在线发起/重试：先提交占位与业务单，再外部 IO 后回填）。
+///
+/// 与 [`IdempotencyOutcome`] 的唯一差别：读到同摘要但 `response_body` 为空的占位时
+/// 返回 `InFlight` 而不是 500，由调用方返回已有业务单（P2-1）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum TwoPhaseClaimOutcome {
+    Proceed,
+    Replay {
+        response_code: i32,
+        response_body: Value,
+    },
+    Conflict,
+    InFlight,
+}
+
 /// 幂等仓库端口（`idempotency_keys` 的唯一写入口）。
 ///
 /// 幂等键按操作者隔离：唯一键是 `(scope, key, actor_identity_id)`，
@@ -126,6 +141,32 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         key: &'a str,
         request_hash: &'a str,
     ) -> BoxFuture<'a, Result<IdempotencyOutcome, AppError>>;
+
+    /// 两阶段占位（M4-04 P2-1）：同摘要且响应未回填时返回 `InFlight`。
+    fn claim_two_phase<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+    ) -> BoxFuture<'a, Result<TwoPhaseClaimOutcome, AppError>> {
+        Box::pin(async move {
+            Ok(
+                match self.claim(tx, actor, scope, key, request_hash).await? {
+                    IdempotencyOutcome::Proceed => TwoPhaseClaimOutcome::Proceed,
+                    IdempotencyOutcome::Replay {
+                        response_code,
+                        response_body,
+                    } => TwoPhaseClaimOutcome::Replay {
+                        response_code,
+                        response_body,
+                    },
+                    IdempotencyOutcome::Conflict => TwoPhaseClaimOutcome::Conflict,
+                },
+            )
+        })
+    }
 
     /// 回填首次结果。只有占位成功的那次请求可以回填。
     fn save_response<'a>(
@@ -308,6 +349,20 @@ impl PlatformFacade {
     ) -> Result<IdempotencyOutcome, AppError> {
         self.idempotency
             .claim(tx, actor, scope, key, request_hash)
+            .await
+    }
+
+    /// 两阶段幂等占位（M4-04 P2-1）：窗口内同键同参返回 `InFlight`。
+    pub async fn claim_idempotency_two_phase(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        request_hash: &str,
+    ) -> Result<TwoPhaseClaimOutcome, AppError> {
+        self.idempotency
+            .claim_two_phase(tx, actor, scope, key, request_hash)
             .await
     }
 

@@ -205,6 +205,22 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("orders::apply_refund_success")) })
     }
 
+    fn close_refunded_before_outbound<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+        _from_status: &'a str,
+        _reason: &'a str,
+        _operator_user_id: Option<b2b_core::UserId>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "orders::close_refunded_before_outbound",
+            ))
+        })
+    }
+
     fn allocate_order_id<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -2308,13 +2324,14 @@ impl b2b_modules::CouponRepository for StubRepositories {
     fn apply_coupon_restore<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
         _order_coupon_id: i64,
         _coupon_instance_id: i64,
         _add_cent: i64,
         _restored_status: &'a str,
         _now: chrono::DateTime<chrono::Utc>,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Ok(false) })
     }
 
     fn release<'a>(
