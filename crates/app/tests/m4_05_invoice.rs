@@ -472,7 +472,11 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         &pool,
         tag,
         "fin",
-        vec!["invoice.manage".to_owned(), "order.view".to_owned()],
+        vec![
+            "invoice.manage".to_owned(),
+            "refund.execute".to_owned(),
+            "order.view".to_owned(),
+        ],
         true,
         Vec::new(),
     )
@@ -771,9 +775,15 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, list) = get(&fx.router, "/api/v1/admin/invoices", &fx.finance).await;
+    let (status, list) = get(
+        &fx.router,
+        &format!("/api/v1/admin/invoices?order_no={}", order.order_no),
+        &fx.finance,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "后台发票列表失败：{list}");
     assert_eq!(list["page"]["total"], 1);
+    assert_eq!(list["items"][0]["invoice_no"], invoice_no.as_str());
 
     // U149：退款 500 后额度递减；申请/登记超额 422
     sqlx::query(
