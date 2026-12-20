@@ -265,6 +265,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0006_fulfillment_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_return_rejection_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_notification_nodes_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_after_sales_refund_assert.sql
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -303,6 +304,12 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: |
           psql "$B2B_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/m3/账实核对-§5.9.sql
+
+      # M4-00 底座：契约缺口 / 9 个授权项 / 22 个错误码（0009 迁移之后跑，不依赖真库）。
+      - name: M4-00 底座（契约缺口 + 授权项 + 错误码）
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test -p b2b-app --test m4_00_contract -- --nocapture
 
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
@@ -345,9 +352,9 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m3_14_miniprogram -- --include-ignored --nocapture
 
-      # 升级路径：0005 → 0006 → 0007 → 0008，逐跳只新增一版，不重放历史迁移。
+      # 升级路径：0005 → 0006 → 0007 → 0008 → 0009，逐跳只新增一版，不重放历史迁移。
       # 每跳各自断言版本表闭集；0008 升级前先落一条旧节点通知，验证旧值兼容。
-      - name: 0008 升级库：逐跳 0005→0006→0007→0008
+      - name: 0009 升级库：逐跳 0005→0006→0007→0008→0009
         env:
           SQLX_OFFLINE: "true"
           UPGRADE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci_upgrade
@@ -363,10 +370,12 @@ jobs:
             B2B_LOGIN_PASSWORD=ci_login_only B2B_MIGRATOR_PASSWORD=ci_migrator_only \
             sh deploy/postgres/10_bootstrap_roles.sh
           # 1) 只迁到 0005
-          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007
+          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009
           cp migrations/000[1-5]_*.sql /tmp/migrations-0005/
           cp migrations/000[1-6]_*.sql /tmp/migrations-0006/
           cp migrations/000[1-7]_*.sql /tmp/migrations-0007/
+          cp migrations/000[1-8]_*.sql /tmp/migrations-0008/
+          cp migrations/000[1-9]_*.sql /tmp/migrations-0009/
           MIGRATIONS_DIR=/tmp/migrations-0005 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate
           psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations" | grep -qx '5'
           # 2) 0005 → 0006：只执行 0006，并跑 0006 升级断言
@@ -401,8 +410,8 @@ jobs:
           SELECT id, 'outbound_created', 'inapp', '历史通知', 'upgrade:0008:legacy'
           FROM customers WHERE company_name = '0008升级公司';
           SQL
-          # 4) 0007 → 0008：当前目录只执行 0008，并跑 0008 升级断言
-          out=$(DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          # 4) 0007 → 0008：只执行 0008，并跑 0008 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0008 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[8\]'
           versions=$(psql "$UPGRADE_URL" -tAc \
@@ -412,8 +421,17 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_upgrade_assert.sql
           psql "$UPGRADE_URL" -tAc \
             "SELECT node FROM notifications WHERE dedupe_key = 'upgrade:0008:legacy'" | grep -qx 'outbound_created'
+          # 4b) 0008 → 0009：只执行 0009，并跑 0009 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[9\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9' ] || { echo "::error::版本表应为 1..9，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

@@ -104,6 +104,92 @@ fn emitted_codes() -> Vec<&'static str> {
         .code(),
         AppError::note_version_void().code(),
         AppError::print_job_inflight().code(),
+        // M4 逆向与账务 22 个新错误码（契约 Error.code 必须同步收录）
+        AppError::AfterSaleQtyExceeds {
+            details: vec![FieldError::new("items[0].qty", "超过可申请数量")],
+        }
+        .code(),
+        AppError::AfterSaleAmountExceeds {
+            details: vec![FieldError::new("items[0].refund_cent", "超过可退净额")],
+        }
+        .code(),
+        AppError::AfterSaleWindowExpired.code(),
+        AppError::RefundAmountExceeds {
+            details: vec![FieldError::new("amount_cent", "超过可退金额")],
+        }
+        .code(),
+        AppError::SupplierDisabled { supplier_id: 1 }.code(),
+        AppError::PurchaseOverReceipt {
+            details: vec![FieldError::new("items[0].qty_received", "超过待收")],
+        }
+        .code(),
+        AppError::PurchaseReturnQtyExceeded {
+            details: vec![FieldError::new("items[0].qty_returned", "超过可退")],
+        }
+        .code(),
+        AppError::PurchaseCancelNotAllowed {
+            current_status: "partially_received".to_owned(),
+            allowed_actions: vec!["close_purchase".to_owned()],
+        }
+        .code(),
+        AppError::ReceiptAlreadyConfirmed {
+            current_status: "confirmed".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
+        AppError::StockCountBookChanged {
+            current_status: "counting".to_owned(),
+            allowed_actions: vec!["recount".to_owned()],
+        }
+        .code(),
+        AppError::StockCountDispositionRequired {
+            details: vec![FieldError::new("items[0].disposition", "未选择处置方式")],
+        }
+        .code(),
+        AppError::TransferSameWarehouse.code(),
+        AppError::TransferQtyExceeded {
+            details: vec![FieldError::new("items[0].qty_received", "超过在途")],
+        }
+        .code(),
+        AppError::TransferVarianceAlreadyClosed {
+            current_status: "closed".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
+        AppError::OutboundLossReasonRequired {
+            details: vec![FieldError::new("reason", "报损必须填原因")],
+        }
+        .code(),
+        AppError::InvoiceQuotaExceeded {
+            details: vec![FieldError::new("amount_cent", "可开额度不足")],
+        }
+        .code(),
+        AppError::InvoiceTitleInvalid {
+            details: vec![FieldError::new("tax_no", "企业抬头必须填税号")],
+        }
+        .code(),
+        AppError::InvoiceAlreadyIssued {
+            current_status: "issued".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
+        AppError::InvoiceRedFlushExceeded {
+            details: vec![FieldError::new("amount_cent", "超过原开票金额")],
+        }
+        .code(),
+        AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new("file_id", "登记发票必须上传附件")],
+        }
+        .code(),
+        AppError::SettlementPeriodOverlap {
+            current_status: "confirmed".to_owned(),
+            allowed_actions: vec![],
+        }
+        .code(),
+        AppError::ReconAmountMismatch {
+            details: vec![FieldError::new("closing_balance_cent", "与账本不符")],
+        }
+        .code(),
         AppError::NotImplemented("any::facade").code(),
         AppError::Internal("boom".to_owned()).code(),
     ]

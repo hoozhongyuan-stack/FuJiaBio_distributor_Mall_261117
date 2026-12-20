@@ -52,6 +52,14 @@ tags:
     description: 客户档案、注册审核、归属、地址、支付方式与扫码来源（M1）
   - name: sales
     description: 业务员邀请太阳码、拜访打卡与跟进记录（M1）
+  - name: aftersale
+    description: 售后申请、审核、收货与退款（M4）
+  - name: invoice
+    description: 发票抬头、申请、登记开票与红冲（M4）
+  - name: purchase
+    description: 供应商、采购单、入库、退货与供应商往来（M4）
+  - name: stock
+    description: 盘点、缺货工单、调拨、报损与其他出库（M4）
 security:
   - miniBearer: []
   - pcSession: []
@@ -3955,6 +3963,1383 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
+  /orders/{order_no}/after-sales:
+    post:
+      tags: [aftersale]
+      summary: 提交售后（M4，客户本人或客服代客发起；C19）
+      parameters:
+        - $ref: '#/components/parameters/OrderNo'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, items, reason]
+              properties:
+                kind: { type: string, enum: [refund_only, return_refund] }
+                reason: { type: string }
+                description: { type: string, default: '' }
+                is_complaint: { type: boolean, default: false }
+                proof_file_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [order_item_id, qty, refund_cent]
+                    properties:
+                      order_item_id: { type: integer, format: int64 }
+                      qty: { type: integer, format: int64 }
+                      refund_cent: { type: integer, format: int64 }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /customers/me/after-sales:
+    get:
+      tags: [aftersale]
+      summary: 我的售后列表（M4，客户本人）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /after-sales/{after_sale_no}:
+    get:
+      tags: [aftersale]
+      summary: 售后详情（M4，客户本人或后台 after_sale.view）
+      parameters:
+        - name: after_sale_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /after-sales/{after_sale_no}/withdraw:
+    post:
+      tags: [aftersale]
+      summary: 客户撤回售后（M4，仅 pending_review）
+      parameters:
+        - name: after_sale_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/after-sales:
+    get:
+      tags: [aftersale, admin]
+      summary: 后台售后列表（M4，after_sale.view + 四维范围）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: order_no
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /after-sales/{after_sale_no}/review:
+    post:
+      tags: [aftersale, admin]
+      summary: 审核售后（M4，after_sale.manage；全量审核 C19）
+      parameters:
+        - name: after_sale_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                reject_reason: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /after-sales/{after_sale_no}/receive:
+    post:
+      tags: [aftersale, admin]
+      summary: 仓库登记售后实收与可回库（M4，after_sale.receive + 仓库范围）
+      parameters:
+        - name: after_sale_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, items]
+              properties:
+                warehouse_id: { type: integer, format: int64 }
+                remark: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [order_item_id, received_qty, restock_qty, damage_qty]
+                    properties:
+                      order_item_id: { type: integer, format: int64 }
+                      received_qty: { type: integer, format: int64 }
+                      restock_qty: { type: integer, format: int64 }
+                      damage_qty: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /after-sales/{after_sale_no}/refund:
+    post:
+      tags: [aftersale, finance]
+      summary: 发起或登记退款（M4，refund.execute）
+      parameters:
+        - name: after_sale_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channel: { type: string, enum: [wechat, offline] }
+                amount_cent: { type: integer, format: int64 }
+                refund_person: { type: string }
+                payee: { type: string }
+                voucher_file_id: { type: integer, format: int64 }
+                offline_paid_date: { type: string, format: date }
+                remark: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /refunds/{refund_no}:
+    get:
+      tags: [aftersale, finance]
+      summary: 退款详情（M4）
+      parameters:
+        - name: refund_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /refunds/{refund_no}/confirm:
+    post:
+      tags: [aftersale, finance]
+      summary: 线下退款确认（M4，refund.execute；资金事务）
+      parameters:
+        - name: refund_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /refunds/{refund_no}/query:
+    post:
+      tags: [aftersale, finance]
+      summary: 退款未知态查单收敛（M4，refund.execute）
+      parameters:
+        - name: refund_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /refunds/{refund_no}/retry:
+    post:
+      tags: [aftersale, finance]
+      summary: 失败退款核实后重试（M4，生成新单，旧单保留）
+      parameters:
+        - name: refund_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建新退款单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/refunds:
+    get:
+      tags: [aftersale, finance]
+      summary: 后台退款列表（M4，refund.execute）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /callbacks/wechatpay/refund:
+    post:
+      tags: [aftersale, finance]
+      summary: 微信退款结果回调（M4，验签 + 通知唯一键幂等）
+      security: []
+      responses:
+        '200': { description: 已受理 }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+
+  /files/{file_id}:
+    get:
+      tags: [aftersale, finance]
+      summary: 私有附件鉴权下载（M4，发票/售后举证/签收凭证，R12）
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { description: 文件流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/payment-notifications:
+    get:
+      tags: [finance]
+      summary: 支付通知异常清单（M4，finance.reconcile）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /customers/me/invoice-titles:
+    get:
+      tags: [invoice]
+      summary: 我的发票抬头列表（M4）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [invoice]
+      summary: 新增发票抬头（M4）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title_type, title_name]
+              properties:
+                title_type: { type: string, enum: [personal, company] }
+                title_name: { type: string }
+                tax_no: { type: [string, 'null'] }
+                contact_phone: { type: string }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceTitle' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /customers/me/invoice-titles/{title_id}:
+    put:
+      tags: [invoice]
+      summary: 修改发票抬头（M4）
+      parameters:
+        - name: title_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [invoice]
+      summary: 删除发票抬头（M4）
+      parameters:
+        - name: title_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /orders/{order_no}/invoice-applications:
+    post:
+      tags: [invoice]
+      summary: 申请开票（M4，C20 额度校验）
+      parameters:
+        - $ref: '#/components/parameters/OrderNo'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title_id, amount_cent]
+              properties:
+                title_id: { type: integer, format: int64 }
+                amount_cent: { type: integer, format: int64 }
+      responses:
+        '201':
+          description: 已申请
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceApplication' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /customers/me/invoice-applications:
+    get:
+      tags: [invoice]
+      summary: 我的发票申请列表（M4）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /invoice-applications/{application_no}:
+    get:
+      tags: [invoice]
+      summary: 发票申请详情（M4）
+      parameters:
+        - name: application_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceApplication' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/invoice-applications:
+    get:
+      tags: [invoice, admin]
+      summary: 后台发票申请列表（M4，invoice.manage）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/invoice-applications/{application_no}/review:
+    post:
+      tags: [invoice, admin]
+      summary: 发票申请受理或退回（M4，invoice.manage）
+      parameters:
+        - name: application_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accept, reject] }
+                reject_reason: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceApplication' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /invoice-applications/{application_no}/issue:
+    post:
+      tags: [invoice, admin]
+      summary: 登记实际发票（M4，invoice.manage；附件必填、额度双校验）
+      parameters:
+        - name: application_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoice_no, invoice_type, amount_cent, issued_date, file_id]
+              properties:
+                invoice_no: { type: string }
+                invoice_type: { type: string, enum: [normal, special] }
+                amount_cent: { type: integer, format: int64 }
+                issued_date: { type: string, format: date }
+                file_id: { type: integer, format: int64 }
+      responses:
+        '201':
+          description: 已登记
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /invoices/{invoice_no}:
+    get:
+      tags: [invoice]
+      summary: 发票详情（M4）
+      parameters:
+        - name: invoice_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /invoices/{invoice_no}/red-flush:
+    post:
+      tags: [invoice, admin]
+      summary: 登记红字发票（M4，invoice.manage；原票保留）
+      parameters:
+        - name: invoice_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [red_invoice_no, amount_cent, reason, file_id]
+              properties:
+                red_invoice_no: { type: string }
+                amount_cent: { type: integer, format: int64 }
+                reason: { type: string }
+                file_id: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/invoices:
+    get:
+      tags: [invoice, admin]
+      summary: 后台发票列表（M4，invoice.manage）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/commission/items:
+    get:
+      tags: [finance, admin]
+      summary: 可结算提成明细（M4，commission.settle）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/commission/settlements:
+    get:
+      tags: [finance, admin]
+      summary: 提成结算列表（M4，commission.settle）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [finance, admin]
+      summary: 生成提成结算单（M4，commission.settle）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已生成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommissionSettlement' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/commission/settlements/{settlement_no}:
+    get:
+      tags: [finance, admin]
+      summary: 提成结算详情（M4，commission.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/commission/settlements/{settlement_no}/confirm:
+    post:
+      tags: [finance, admin]
+      summary: 确认提成结算（M4，commission.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/commission/settlements/{settlement_no}/pay:
+    post:
+      tags: [finance, admin]
+      summary: 登记提成结算付款（M4，commission.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/delivery-fee/items:
+    get:
+      tags: [finance, admin]
+      summary: 可结算配送费明细（M4，delivery_fee.settle）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/delivery-fee/settlements:
+    get:
+      tags: [finance, admin]
+      summary: 配送费结算列表（M4，delivery_fee.settle）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [finance, admin]
+      summary: 生成配送费结算单（M4，delivery_fee.settle）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已生成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryFeeSettlement' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/delivery-fee/settlements/{settlement_no}:
+    get:
+      tags: [finance, admin]
+      summary: 配送费结算详情（M4，delivery_fee.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/delivery-fee/settlements/{settlement_no}/confirm:
+    post:
+      tags: [finance, admin]
+      summary: 确认配送费结算（M4，delivery_fee.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/delivery-fee/settlements/{settlement_no}/pay:
+    post:
+      tags: [finance, admin]
+      summary: 登记配送费结算付款（M4，delivery_fee.settle）
+      parameters:
+        - name: settlement_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/reconciliations/customers:
+    get:
+      tags: [finance, admin]
+      summary: 客户净付款对账（M4，finance.reconcile）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReconciliationCustomer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/reconciliations/couriers:
+    get:
+      tags: [finance, admin]
+      summary: 配送员代收与待上交对账（M4，finance.reconcile）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReconciliationCourier' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/reconciliations/suppliers:
+    get:
+      tags: [finance, purchase, admin]
+      summary: 供应商往来对账（M4，purchase.view 或 finance.reconcile）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReconciliationSupplier' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/supplier-settlements:
+    get:
+      tags: [finance, purchase, admin]
+      summary: 供应商期间对账列表（M4，finance.reconcile）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [finance, purchase, admin]
+      summary: 生成供应商期间对账单（M4，finance.reconcile）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已生成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupplierSettlement' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/supplier-settlements/{settlement_id}/confirm:
+    post:
+      tags: [finance, purchase, admin]
+      summary: 确认供应商对账单（M4，finance.reconcile）
+      parameters:
+        - name: settlement_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/suppliers:
+    get:
+      tags: [purchase, admin]
+      summary: 供应商列表（M4，purchase.view）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [purchase, admin]
+      summary: 新建供应商（M4，purchase.manage）
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Supplier' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/suppliers/{supplier_id}:
+    put:
+      tags: [purchase, admin]
+      summary: 编辑供应商（M4，purchase.manage）
+      parameters:
+        - name: supplier_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/suppliers/{supplier_id}/status:
+    put:
+      tags: [purchase, admin]
+      summary: 启停供应商（M4，purchase.manage）
+      parameters:
+        - name: supplier_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/suppliers/{supplier_id}/ledger:
+    get:
+      tags: [purchase, admin]
+      summary: 供应商往来明细（M4，purchase.view）
+      parameters:
+        - name: supplier_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/purchase-orders:
+    get:
+      tags: [purchase, admin]
+      summary: 采购单列表（M4，purchase.view）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [purchase, admin]
+      summary: 新建采购单草稿（M4，purchase.manage）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/purchase-orders/{po_no}:
+    get:
+      tags: [purchase, admin]
+      summary: 采购单详情（M4，purchase.view）
+      parameters:
+        - name: po_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/purchase-orders/{po_no}/submit:
+    post:
+      tags: [purchase, admin]
+      summary: 提交采购单（M4，purchase.manage）
+      parameters:
+        - name: po_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/purchase-orders/{po_no}/close:
+    post:
+      tags: [purchase, admin]
+      summary: 关闭采购单剩余（M4，purchase.manage，必填原因）
+      parameters:
+        - name: po_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/purchase-orders/{po_no}/cancel:
+    post:
+      tags: [purchase, admin]
+      summary: 取消采购单（M4，purchase.manage，未入库才可取消）
+      parameters:
+        - name: po_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/purchase-receipts:
+    get:
+      tags: [purchase, admin]
+      summary: 采购入库单列表（M4，purchase.view）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [purchase, admin]
+      summary: 新建采购入库草稿（M4，purchase.manage，写限目标仓）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReceipt' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/purchase-receipts/{receipt_no}:
+    get:
+      tags: [purchase, admin]
+      summary: 采购入库单详情（M4，purchase.view）
+      parameters:
+        - name: receipt_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReceipt' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/purchase-receipts/{receipt_no}/confirm:
+    post:
+      tags: [purchase, admin]
+      summary: 确认采购入库（M4，purchase.manage，增库存/成本/应付）
+      parameters:
+        - name: receipt_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/purchase-returns:
+    get:
+      tags: [purchase, admin]
+      summary: 采购退货单列表（M4，purchase.view）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [purchase, admin]
+      summary: 新建采购退货草稿（M4，purchase.manage）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReturn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/purchase-returns/{return_no}:
+    get:
+      tags: [purchase, admin]
+      summary: 采购退货详情（M4，purchase.view）
+      parameters:
+        - name: return_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReturn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/purchase-returns/{return_no}/confirm:
+    post:
+      tags: [purchase, admin]
+      summary: 确认采购退货（M4，purchase.manage，减库存/冲应付/价差快照）
+      parameters:
+        - name: return_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/supplier-payments:
+    get:
+      tags: [purchase, admin]
+      summary: 供应商付款/收回退款列表（M4，purchase.view）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [purchase, admin]
+      summary: 新建供应商付款/收回退款（M4，purchase.pay）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupplierPayment' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/supplier-payments/{payment_no}/confirm:
+    post:
+      tags: [purchase, admin]
+      summary: 确认供应商付款/收回退款（M4，purchase.pay）
+      parameters:
+        - name: payment_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/stock-counts:
+    get:
+      tags: [stock, admin]
+      summary: 盘点单列表（M4，stock.operate + 仓库范围）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [stock, admin]
+      summary: 新建盘点单（M4，stock.operate）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockCount' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/stock-counts/{count_no}:
+    get:
+      tags: [stock, admin]
+      summary: 盘点单详情（M4，stock.operate + 仓库范围）
+      parameters:
+        - name: count_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockCount' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/stock-counts/{count_no}/start:
+    post:
+      tags: [stock, admin]
+      summary: 开始盘点（取账面快照，M4）
+      parameters:
+        - name: count_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/stock-counts/{count_no}/count:
+    post:
+      tags: [stock, admin]
+      summary: 录入实盘与处置方式（M4，C07）
+      parameters:
+        - name: count_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/stock-counts/{count_no}/confirm:
+    post:
+      tags: [stock, admin]
+      summary: 确认盘点（复核账面、校验处置、过账差异，M4）
+      parameters:
+        - name: count_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/stock-shortage-tickets:
+    get:
+      tags: [stock, admin]
+      summary: 缺货工单列表（M4，stock.operate）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/stock-shortage-tickets/{ticket_id}/action:
+    post:
+      tags: [stock, admin]
+      summary: 缺货工单联系/处理/归档（M4，人工确认后才释放锁，C07）
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/transfers:
+    get:
+      tags: [stock, admin]
+      summary: 调拨单列表（M4，stock.operate）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [stock, admin]
+      summary: 新建调拨单（M4，stock.operate）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transfer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/transfers/{transfer_no}:
+    get:
+      tags: [stock, admin]
+      summary: 调拨单详情（M4，stock.operate）
+      parameters:
+        - name: transfer_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transfer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/transfers/{transfer_no}/confirm-out:
+    post:
+      tags: [stock, admin]
+      summary: 调出确认（M4，扣调出仓、记在途、不消耗锁定量）
+      parameters:
+        - name: transfer_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/transfers/{transfer_no}/receive:
+    post:
+      tags: [stock, admin]
+      summary: 调拨接收（M4，支持部分接收，未收留在途）
+      parameters:
+        - name: transfer_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/transfers/{transfer_no}/variances:
+    post:
+      tags: [stock, admin]
+      summary: 调拨差异核销（M4，仅 loss / return 两种，C09）
+      parameters:
+        - name: transfer_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/transfers/in-transit:
+    get:
+      tags: [stock, admin]
+      summary: 在途与超期异常清单（M4，stock.operate）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/stock-outbounds:
+    get:
+      tags: [stock, admin]
+      summary: 报损/其他出库列表（M4，stock.operate）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [stock, admin]
+      summary: 新建报损/其他出库（M4，stock.operate，原因必填）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockOutbound' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/stock-outbounds/{outbound_no}:
+    get:
+      tags: [stock, admin]
+      summary: 报损/其他出库详情（M4，stock.operate）
+      parameters:
+        - name: outbound_no
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StockOutbound' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/stock-outbounds/{outbound_no}/confirm:
+    post:
+      tags: [stock, admin]
+      summary: 确认报损/其他出库（M4，stock.operate + 仓库范围）
+      parameters:
+        - name: outbound_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/loss-summary:
+    get:
+      tags: [stock, admin]
+      summary: 损耗指标（M4，报损单列不进毛利；cost.view + can_view_cost）
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/orders/export:
+    get:
+      tags: [order, admin]
+      summary: 订单导出（M4/T-07，独立授权 export.execute + 四维范围）
+      responses:
+        '200': { description: CSV 流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/reconciliations/customers/export:
+    get:
+      tags: [finance, admin]
+      summary: 客户对账导出（M4，export.execute + finance.reconcile）
+      responses:
+        '200': { description: CSV 流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/reconciliations/suppliers/export:
+    get:
+      tags: [finance, purchase, admin]
+      summary: 供应商对账导出（M4，export.execute + finance.reconcile）
+      responses:
+        '200': { description: CSV 流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/commission/settlements/export:
+    get:
+      tags: [finance, admin]
+      summary: 提成结算导出（M4，export.execute + commission.settle）
+      responses:
+        '200': { description: CSV 流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/delivery-fee/settlements/export:
+    get:
+      tags: [finance, admin]
+      summary: 配送费结算导出（M4，export.execute + delivery_fee.settle）
+      responses:
+        '200': { description: CSV 流 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
 components:
   securitySchemes:
     pcSession:
@@ -4093,6 +5478,28 @@ components:
             - RECOVERY_NOT_ALLOWED
             - RECOVERY_PRODUCT_DISABLED
             - NOTE_VERSION_VOID
+            - AFTER_SALE_QTY_EXCEEDS
+            - AFTER_SALE_AMOUNT_EXCEEDS
+            - AFTER_SALE_WINDOW_EXPIRED
+            - REFUND_AMOUNT_EXCEEDS
+            - SUPPLIER_DISABLED
+            - PURCHASE_OVER_RECEIPT
+            - PURCHASE_RETURN_QTY_EXCEEDED
+            - PURCHASE_CANCEL_NOT_ALLOWED
+            - RECEIPT_ALREADY_CONFIRMED
+            - STOCK_COUNT_BOOK_CHANGED
+            - STOCK_COUNT_DISPOSITION_REQUIRED
+            - TRANSFER_SAME_WAREHOUSE
+            - TRANSFER_QTY_EXCEEDED
+            - TRANSFER_VARIANCE_ALREADY_CLOSED
+            - OUTBOUND_LOSS_REASON_REQUIRED
+            - INVOICE_QUOTA_EXCEEDED
+            - INVOICE_TITLE_INVALID
+            - INVOICE_ALREADY_ISSUED
+            - INVOICE_RED_FLUSH_EXCEEDED
+            - INVOICE_ATTACHMENT_REQUIRED
+            - SETTLEMENT_PERIOD_OVERLAP
+            - RECON_AMOUNT_MISMATCH
             - RATE_LIMITED
             - INTERNAL
         message:
@@ -4117,7 +5524,14 @@ components:
             `pay`、`cancel`、`refund`、`requote`、`submit`、`print`、`confirm_print`、`outbound`、
             `reissue`、`republish`、`publish`、`unpublish`、`assign`、`grab`、`start`、`sign`、
             `reject`、`transfer`、`receive`、`collect`、`create_cancellation`、`accept_return`、
-            `withdraw_cancellation`。新增取值必须先改本处再实现。
+            `withdraw_cancellation`、`apply_after_sale`、`withdraw_after_sale`、`review_after_sale`、
+            `receive_goods`、`initiate_refund`、`confirm_refund`、`query_refund`、`retry_refund`、
+            `apply_invoice`、`accept_invoice`、`reject_invoice`、`issue_invoice`、`red_flush`、
+            `submit_purchase`、`receive_purchase`、`close_purchase`、`cancel_purchase`、
+            `return_purchase`、`pay_supplier`、`start_count`、`count_stock`、`confirm_count`、
+            `recount`、`resolve_disposition`、`transfer_out`、`receive_transfer`、
+            `writeoff_variance`、`create_settlement`、`confirm_settlement`、`pay_settlement`、
+            `export`。新增取值必须先改本处再实现。
         details:
           type: array
           description: 422 类错误的字段明细；409 不使用该字段
@@ -5534,3 +6948,384 @@ components:
               has_customer_price: { type: boolean }
               skipped: { type: boolean }
               skip_reason: { type: string, nullable: true }
+
+    AfterSale:
+      type: object
+      required: [after_sale_no, order_no, kind, status, initiated_by, initiated_channel]
+      properties:
+        after_sale_no: { type: string }
+        order_no: { type: string }
+        customer_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [refund_only, return_refund] }
+        status:
+          type: string
+          enum: [pending_review, approved, rejected, awaiting_goods, refund_pending,
+                 refunding, refunded, cancelled, closed]
+        initiated_by: { type: string, enum: [customer, staff] }
+        initiator_id: { type: [integer, 'null'], format: int64 }
+        initiated_channel: { type: string, enum: [miniprogram, admin] }
+        is_complaint: { type: boolean }
+        description: { type: string }
+        reason: { type: string }
+        reject_reason: { type: [string, 'null'] }
+        warehouse_id: { type: [integer, 'null'], format: int64 }
+        received_at: { type: [string, 'null'], format: date-time }
+        received_mismatch: { type: boolean }
+        received_remark: { type: string }
+        invoice_check_required: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AfterSaleItem' }
+        created_at: { type: string, format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        closed_at: { type: [string, 'null'], format: date-time }
+
+    AfterSaleItem:
+      type: object
+      properties:
+        order_item_id: { type: integer, format: int64 }
+        qty: { type: integer, format: int64 }
+        refund_cent: { type: integer, format: int64 }
+        received_qty: { type: integer, format: int64 }
+        restock_qty: { type: integer, format: int64 }
+        damage_qty: { type: integer, format: int64 }
+        commission_reversal_cent: { type: integer, format: int64 }
+        restock_unit_cost: { type: [string, 'null'] }
+        restock_value: { type: string }
+
+    Refund:
+      type: object
+      required: [refund_no, order_id, amount_cent, channel, status, out_refund_no, attempt_no]
+      properties:
+        refund_no: { type: string }
+        order_no: { type: string }
+        after_sale_id: { type: [integer, 'null'], format: int64 }
+        amount_cent: { type: integer, format: int64 }
+        channel: { type: string, enum: [wechat, offline] }
+        status: { type: string, enum: [pending, processing, succeeded, failed, unknown] }
+        out_refund_no: { type: string }
+        refund_id: { type: [string, 'null'] }
+        fail_reason: { type: [string, 'null'] }
+        attempt_no: { type: integer }
+        previous_refund_id: { type: [integer, 'null'], format: int64 }
+        refund_person: { type: [string, 'null'] }
+        payee: { type: [string, 'null'] }
+        voucher_file_id: { type: [integer, 'null'], format: int64 }
+        offline_paid_date: { type: [string, 'null'], format: date }
+        remark: { type: string }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    RefundNotification:
+      type: object
+      properties:
+        notification_key: { type: string }
+        refund_id: { type: [integer, 'null'], format: int64 }
+        out_refund_no: { type: string }
+        verified: { type: boolean }
+        result: { type: string, enum: [received, applied, duplicate, anomaly, rejected] }
+        payload_sha256: { type: string }
+
+    InvoiceTitle:
+      type: object
+      required: [id, title_type, title_name]
+      properties:
+        id: { type: integer, format: int64 }
+        customer_id: { type: integer, format: int64 }
+        title_type: { type: string, enum: [personal, company] }
+        title_name: { type: string }
+        tax_no: { type: [string, 'null'] }
+        contact_phone: { type: string }
+
+    InvoiceApplication:
+      type: object
+      required: [application_no, status, amount_requested_cent]
+      properties:
+        application_no: { type: string }
+        order_no: { type: string }
+        customer_id: { type: integer, format: int64 }
+        title_type: { type: string, enum: [personal, company] }
+        title_name: { type: string }
+        tax_no: { type: [string, 'null'] }
+        amount_requested_cent: { type: integer, format: int64 }
+        status: { type: string, enum: [submitted, accepted, rejected, issued] }
+        reject_reason: { type: [string, 'null'] }
+        available_cent: { type: integer, format: int64 }
+        reviewed_by: { type: [integer, 'null'], format: int64 }
+        reviewed_at: { type: [string, 'null'], format: date-time }
+
+    Invoice:
+      type: object
+      required: [invoice_no, invoice_type, amount_cent, red_flushed_cent, status, file_id]
+      properties:
+        invoice_no: { type: string }
+        application_no: { type: string }
+        order_no: { type: string }
+        invoice_type: { type: string, enum: [normal, special] }
+        amount_cent: { type: integer, format: int64 }
+        red_flushed_cent: { type: integer, format: int64 }
+        status: { type: string, enum: [issued, partially_red_flushed, fully_red_flushed] }
+        issued_date: { type: string, format: date }
+        file_id: { type: integer, format: int64 }
+        file_version: { type: integer }
+        red_flushes:
+          type: array
+          items:
+            type: object
+            properties:
+              red_invoice_no: { type: string }
+              amount_cent: { type: integer, format: int64 }
+              reason: { type: string }
+              file_id: { type: integer, format: int64 }
+
+    CommissionSettlement:
+      type: object
+      required: [settlement_no, salesperson_id, period_start, period_end, status]
+      properties:
+        settlement_no: { type: string }
+        salesperson_id: { type: integer, format: int64 }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        status: { type: string, enum: [draft, confirmed, paid] }
+        accrual_cent: { type: integer, format: int64 }
+        reversal_cent: { type: integer, format: int64 }
+        adjustment_cent: { type: integer, format: int64 }
+        paid_cent: { type: integer, format: int64 }
+        closing_unpaid_cent: { type: integer, format: int64 }
+        items: { type: array, items: { type: object } }
+
+    DeliveryFeeSettlement:
+      type: object
+      required: [settlement_no, courier_id, period_start, period_end, status]
+      properties:
+        settlement_no: { type: string }
+        courier_id: { type: integer, format: int64 }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        status: { type: string, enum: [draft, confirmed, paid] }
+        accrual_cent: { type: integer, format: int64 }
+        reversal_cent: { type: integer, format: int64 }
+        adjustment_cent: { type: integer, format: int64 }
+        paid_cent: { type: integer, format: int64 }
+        closing_unpaid_cent: { type: integer, format: int64 }
+        items: { type: array, items: { type: object } }
+
+    Supplier:
+      type: object
+      required: [id, code, name, status]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+        contact_name: { type: string }
+        phone: { type: string }
+        address: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        note: { type: string }
+
+    PurchaseOrder:
+      type: object
+      required: [po_no, supplier_id, warehouse_id, status, total_amount_cent]
+      properties:
+        po_no: { type: string }
+        supplier_id: { type: integer, format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        business_date: { type: string, format: date }
+        operator_id: { type: integer, format: int64 }
+        status:
+          type: string
+          enum: [draft, submitted, partially_received, completed, closed, cancelled]
+        total_amount_cent: { type: integer, format: int64 }
+        remark: { type: string }
+        received_base: { type: integer, format: int64 }
+        closed_base: { type: integer, format: int64 }
+        open_base: { type: integer, format: int64 }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              line_no: { type: integer }
+              sku_id: { type: integer, format: int64 }
+              sku_unit_id: { type: integer, format: int64 }
+              qty_ordered: { type: integer, format: int64 }
+              factor_snapshot: { type: integer }
+              qty_base_ordered: { type: integer, format: int64 }
+              unit_price_cent: { type: integer, format: int64 }
+              amount_cent: { type: integer, format: int64 }
+              qty_received_base: { type: integer, format: int64 }
+              qty_closed_base: { type: integer, format: int64 }
+
+    PurchaseReceipt:
+      type: object
+      required: [receipt_no, po_no, status]
+      properties:
+        receipt_no: { type: string }
+        po_no: { type: string }
+        supplier_id: { type: integer, format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        business_date: { type: string, format: date }
+        status: { type: string, enum: [draft, confirmed] }
+        total_qty_base: { type: integer, format: int64 }
+        total_amount_cent: { type: integer, format: int64 }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        items: { type: array, items: { type: object } }
+
+    PurchaseReturn:
+      type: object
+      required: [return_no, receipt_no, status, reason]
+      properties:
+        return_no: { type: string }
+        receipt_no: { type: string }
+        supplier_id: { type: integer, format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        business_date: { type: string, format: date }
+        status: { type: string, enum: [draft, confirmed] }
+        total_qty_base: { type: integer, format: int64 }
+        total_amount_cent: { type: integer, format: int64 }
+        total_cost_value: { type: string }
+        price_diff_cent: { type: integer, format: int64 }
+        reason: { type: string }
+        evidence_file_id: { type: [integer, 'null'], format: int64 }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        items: { type: array, items: { type: object } }
+
+    SupplierPayment:
+      type: object
+      required: [payment_no, supplier_id, kind, amount_cent, method, status]
+      properties:
+        payment_no: { type: string }
+        supplier_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [payment, supplier_refund] }
+        amount_cent: { type: integer, format: int64 }
+        business_date: { type: string, format: date }
+        method: { type: string, enum: [bank, cash, offset] }
+        voucher_file_id: { type: [integer, 'null'], format: int64 }
+        status: { type: string, enum: [draft, confirmed] }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        note: { type: string }
+
+    SupplierSettlement:
+      type: object
+      required: [supplier_id, period_start, period_end, closing_balance_cent]
+      properties:
+        id: { type: integer, format: int64 }
+        supplier_id: { type: integer, format: int64 }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        opening_balance_cent: { type: integer, format: int64 }
+        receipt_cent: { type: integer, format: int64 }
+        return_cent: { type: integer, format: int64 }
+        payment_cent: { type: integer, format: int64 }
+        supplier_refund_cent: { type: integer, format: int64 }
+        closing_balance_cent: { type: integer, format: int64 }
+        status: { type: string, enum: [draft, confirmed] }
+
+    StockCount:
+      type: object
+      required: [count_no, warehouse_id, scope, status]
+      properties:
+        count_no: { type: string }
+        warehouse_id: { type: integer, format: int64 }
+        scope: { type: string, enum: [all, category, sku] }
+        status: { type: string, enum: [draft, counting, pending_disposition, confirmed] }
+        snapshot_at: { type: [string, 'null'], format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        remark: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sku_id: { type: integer, format: int64 }
+              book_qty: { type: integer, format: int64 }
+              reserved_qty_snapshot: { type: integer, format: int64 }
+              counted_qty: { type: integer, format: int64 }
+              diff_qty: { type: integer, format: int64 }
+              reason: { type: string }
+              disposition: { type: string, enum: [none, transfer, shortage_ticket] }
+              disposition_ref: { type: [string, 'null'] }
+
+    StockShortageTicket:
+      type: object
+      required: [id, order_id, warehouse_id, sku_id, shortage_qty, status]
+      properties:
+        id: { type: integer, format: int64 }
+        count_id: { type: [integer, 'null'], format: int64 }
+        order_id: { type: integer, format: int64 }
+        order_item_id: { type: [integer, 'null'], format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        sku_id: { type: integer, format: int64 }
+        shortage_qty: { type: integer, format: int64 }
+        status:
+          type: string
+          enum: [open, contacting, resolved_reduce, resolved_cancel, resolved_transfer, closed]
+        handler_id: { type: [integer, 'null'], format: int64 }
+        result: { type: [string, 'null'] }
+        resolved_at: { type: [string, 'null'], format: date-time }
+
+    Transfer:
+      type: object
+      required: [transfer_no, from_warehouse_id, to_warehouse_id, status]
+      properties:
+        transfer_no: { type: string }
+        from_warehouse_id: { type: integer, format: int64 }
+        to_warehouse_id: { type: integer, format: int64 }
+        business_date: { type: string, format: date }
+        status:
+          type: string
+          enum: [draft, in_transit, partially_received, received, closed]
+        operator_id: { type: integer, format: int64 }
+        out_confirmed_at: { type: [string, 'null'], format: date-time }
+        received_at: { type: [string, 'null'], format: date-time }
+        variance_closed_at: { type: [string, 'null'], format: date-time }
+        in_transit_base: { type: integer, format: int64 }
+        items: { type: array, items: { type: object } }
+
+    StockOutbound:
+      type: object
+      required: [outbound_no, warehouse_id, kind, status]
+      properties:
+        outbound_no: { type: string }
+        warehouse_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [sale, purchase_return, transfer, loss, other] }
+        status: { type: string, enum: [draft, confirmed] }
+        total_cost: { type: string }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        reason: { type: string }
+        items: { type: array, items: { type: object } }
+
+    ReconciliationCustomer:
+      type: object
+      properties:
+        order_id: { type: integer, format: int64 }
+        order_no: { type: string }
+        customer_id: { type: integer, format: int64 }
+        paid_cent: { type: integer, format: int64 }
+        refunded_cent: { type: integer, format: int64 }
+        net_paid_cent: { type: integer, format: int64 }
+
+    ReconciliationCourier:
+      type: object
+      properties:
+        courier_id: { type: integer, format: int64 }
+        name: { type: string }
+        collected_cent: { type: integer, format: int64 }
+        remitted_cent: { type: integer, format: int64 }
+        refund_offset_cent: { type: integer, format: int64 }
+        outstanding_cent: { type: integer, format: int64 }
+
+    ReconciliationSupplier:
+      type: object
+      properties:
+        supplier_id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+        balance_cent: { type: integer, format: int64 }
+        receipt_cent: { type: integer, format: int64 }
+        return_cent: { type: integer, format: int64 }
+        payment_cent: { type: integer, format: int64 }
+        supplier_refund_cent: { type: integer, format: int64 }
