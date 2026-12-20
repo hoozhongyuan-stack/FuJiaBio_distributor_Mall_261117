@@ -3,6 +3,7 @@
 //! 每个实现只做两件事：把端口参数转成 SQL、把 SQL 结果转成领域类型。
 //! 表名与 SQL 只允许出现在本层（AGENTS.md R1/R2）。
 
+mod after_sales;
 mod cancellations;
 mod cart;
 mod cash_collections;
@@ -32,6 +33,7 @@ mod sessions;
 mod sign_records;
 mod transfer_requests;
 
+pub use after_sales::PgAfterSales;
 pub use cancellations::PgCancellations;
 pub use cart::PgCarts;
 pub use cash_collections::PgCashCollections;

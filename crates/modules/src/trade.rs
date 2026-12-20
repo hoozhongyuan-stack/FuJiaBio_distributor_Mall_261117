@@ -146,6 +146,8 @@ pub struct OrderLineView {
     pub net_amount_cent: i64,
     pub delivery_fee_cent: i64,
     pub returned_qty: i64,
+    /// 行级已成功退款金额（分），售后可退额计算用（M4-02）。
+    pub refunded_cent: i64,
 }
 
 /// 订单详情里的一张券（与 `order_coupons` 一一对应）。

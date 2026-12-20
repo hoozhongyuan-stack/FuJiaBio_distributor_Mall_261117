@@ -18,8 +18,9 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, admin_m3, auth, callbacks, cart, catalog, customer, delivery,
-    documents, finance, fulfillment, health, marketing, orders, payments, platform, quotes, sales,
+    admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
+    delivery, documents, finance, fulfillment, health, marketing, orders, payments, platform,
+    quotes, sales,
 };
 use crate::state::AppState;
 
@@ -56,6 +57,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/orders", post(orders::create).get(orders::list))
         .route("/orders/{order_no}", get(orders::detail))
         .route("/orders/{order_no}/cancel", post(orders::cancel))
+        // 售后申请与审核（M4-02，幂等键必填）：提交/列表/详情/撤回/后台审核
+        .route("/orders/{order_no}/after-sales", post(after_sales::create))
+        .route("/customers/me/after-sales", get(after_sales::list_mine))
+        .route("/after-sales/{after_sale_no}", get(after_sales::detail))
+        .route(
+            "/after-sales/{after_sale_no}/withdraw",
+            post(after_sales::withdraw),
+        )
+        .route(
+            "/after-sales/{after_sale_no}/review",
+            post(after_sales::review),
+        )
+        .route("/admin/after-sales", get(after_sales::list_admin))
         // 出库后取消（M3-09，幂等键必填）：创建、查询、撤销
         .route(
             "/orders/{order_no}/cancellations",

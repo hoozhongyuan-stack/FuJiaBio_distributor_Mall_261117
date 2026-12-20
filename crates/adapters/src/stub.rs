@@ -7,11 +7,12 @@ use b2b_core::{
     AppError, CustomerId, CustomerLevelId, DocumentNo, IdentityId, OrderId, OutboxEventId,
     SessionId, SkuUnitId, UserId, WarehouseId,
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 
 use b2b_modules::{
-    AcceptedReturnItem, AddressInput, AdminOrderFilter, AuditEntry, AuditRepository,
+    AcceptedReturnItem, AddressInput, AdminOrderFilter, AfterSaleAdminFilter,
+    AfterSaleCustomerFilter, AfterSaleRecord, AfterSaleRepository, AuditEntry, AuditRepository,
     CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
     CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
     CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierFeeRecord, CourierIdentityBinding,
@@ -22,23 +23,24 @@ use b2b_modules::{
     DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile, FinanceTaskScope,
     FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository, IdentityStatus,
     ImportBatchView, ImportKind, ImportRepository, ImportRowView, IncomingTransferRecord,
-    InviteResolution, NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification,
-    NewOutboxEvent, NewPayment, NewPendingRefund, NewRejectedInbound, NewSaleOutbound, NewSession,
-    NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
-    NotificationResult, NotificationView, OpeningBalanceInput, OpeningStockLine,
-    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
-    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
-    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
-    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
-    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
-    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
-    RateLimitRepository, RecoveryProductRecord, RecoveryProductRepository, RefundRepository,
-    ReservationLine, ReservationRepository, ReturnInboundRecord, ReturnInboundRepository,
-    ReturnRestockLine, ReviewDecision, SalespersonInvite, SessionRepository, SessionView,
-    SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
-    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
-    UnitPriceFacts, VisitInput, VisitRecord,
+    InviteResolution, NewAfterSale, NewCancellation, NewCancellationInbound, NewDeliveryNote,
+    NewNotification, NewOutboxEvent, NewPayment, NewPendingRefund, NewRejectedInbound,
+    NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord, NotificationDraft,
+    NotificationRepository, NotificationResult, NotificationView, OccupiedAfterSale,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
+    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
+    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
+    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
+    ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    RecoveryProductRecord, RecoveryProductRepository, RefundRepository, ReservationLine,
+    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
+    ReviewDecision, SalespersonInvite, SessionRepository, SessionView, SignOrderLine,
+    SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView, StockMovementView,
+    SubmitOrderInput, TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput,
+    VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -367,6 +369,82 @@ impl OrderRepository for StubRepositories {
         _sku_code: &'a str,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
+    }
+}
+
+impl AfterSaleRepository for StubRepositories {
+    fn find_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AfterSaleRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::find_by_no")) })
+    }
+
+    fn lock_by_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AfterSaleRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::lock_by_no")) })
+    }
+
+    fn create<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a NewAfterSale,
+        _actor_user_id: i64,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<AfterSaleRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::create")) })
+    }
+
+    fn list_customer<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a AfterSaleCustomerFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AfterSaleRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::list_customer")) })
+    }
+
+    fn list_admin<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a AfterSaleAdminFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AfterSaleRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::list_admin")) })
+    }
+
+    fn occupied_for_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<OccupiedAfterSale>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::occupied_for_order")) })
+    }
+
+    fn transition<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_id: i64,
+        _from_status: &'a str,
+        _to_status: &'a str,
+        _event: &'a str,
+        _reject_reason: Option<&'a str>,
+        _operator_user_id: i64,
+        _now: DateTime<Utc>,
+        _request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::transition")) })
+    }
+
+    fn bind_proof_files<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _after_sale_id: i64,
+        _file_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("after_sales::bind_proof_files")) })
     }
 }
 

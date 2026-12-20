@@ -10,6 +10,7 @@
 //! M0 落 `identity`、`platform` 与被主链依赖的 `inventory`、`trade`；
 //! M1 增补 `customer`、`catalog`、`pricing` 与只读 `cart`。
 
+pub mod after_sales;
 pub mod cart;
 pub mod catalog;
 pub mod customer;
@@ -26,6 +27,11 @@ pub mod platform;
 pub mod pricing;
 pub mod trade;
 
+pub use after_sales::{
+    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleItemRecord,
+    AfterSaleRecord, AfterSaleRepository, NewAfterSale, NewAfterSaleItem, OCCUPYING_STATUSES,
+    OccupiedAfterSale, after_sale_allowed_actions, after_sale_item_json, after_sale_json,
+};
 pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
 pub use catalog::{
     CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput,

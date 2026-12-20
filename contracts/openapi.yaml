@@ -3997,18 +3997,34 @@ paths:
                       qty: { type: integer, format: int64 }
                       refund_cent: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放（同键同参返回首次售后单）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AfterSale' }
         '201':
           description: 已创建
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AfterSale' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /customers/me/after-sales:
     get:
       tags: [aftersale]
       summary: 我的售后列表（M4，客户本人）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -6416,6 +6432,7 @@ components:
                   与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
+              refunded_cent: { type: integer, format: int64 }
               qty_received:
                 type: [integer, 'null']
                 format: int64
@@ -7474,6 +7491,7 @@ components:
         after_sale_no: { type: string }
         order_no: { type: string }
         customer_id: { type: integer, format: int64 }
+        company_name: { type: string }
         kind:
           type: string
           enum: [refund_only, return_refund]
@@ -7488,6 +7506,8 @@ components:
         description: { type: string }
         reason: { type: string }
         reject_reason: { type: [string, 'null'] }
+        reviewed_by: { type: [integer, 'null'], format: int64 }
+        reviewed_at: { type: [string, 'null'], format: date-time }
         warehouse_id: { type: [integer, 'null'], format: int64 }
         received_at: { type: [string, 'null'], format: date-time }
         received_mismatch: { type: boolean }
@@ -7504,6 +7524,10 @@ components:
       type: object
       properties:
         order_item_id: { type: integer, format: int64 }
+        product_name: { type: string }
+        spec_text: { type: string }
+        unit_name: { type: string }
+        factor_to_base: { type: integer }
         qty: { type: integer, format: int64 }
         refund_cent: { type: integer, format: int64 }
         received_qty: { type: integer, format: int64 }

@@ -5,6 +5,7 @@
 
 pub mod access_denied;
 pub mod actor;
+pub mod after_sale;
 pub mod archive;
 pub mod cancellation;
 pub mod cart;
@@ -46,6 +47,11 @@ pub mod visit_followup;
 
 pub use access_denied::AccessDeniedWorkflow;
 pub use actor::AuditActor;
+pub use after_sale::{
+    AFTER_SALE_CREATE_SCOPE, AFTER_SALE_PREFIX, AFTER_SALE_REVIEW_SCOPE, AFTER_SALE_WITHDRAW_SCOPE,
+    AfterSaleListRequest, AfterSaleResult, AfterSaleWorkflow, CreateAfterSaleItem,
+    CreateAfterSaleRequest, ReviewAfterSaleRequest, WithdrawAfterSaleRequest,
+};
 pub use archive::{
     ArchiveWorkflow, CreateCourierRequest, CreateRecoveryProductRequest, courier_json,
     recovery_product_json,

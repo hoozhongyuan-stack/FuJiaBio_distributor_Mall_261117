@@ -1,0 +1,390 @@
+//! 售后模块（M4-02 起）：售后申请、审核、撤回与可退量/可退额占用。
+//!
+//! 写入主权：`after_sales`、`after_sale_items`、`after_sale_status_logs`（只追加）
+//! 以及售后举证文件归属回填（`files.owner_type='after_sale_proof'`）只由本门面写入。
+//! 订单/订单行事实通过 `TradeFacade` 读取，客户/签收事实通过其他门面读取（R2）。
+//!
+//! 占用口径（D-M4-03）：`pending_review` 不占用；审核通过后进入
+//! `approved` / `awaiting_goods` / `refund_pending` / `refunding` 占用数量与金额；
+//! 已成功退货/退款以 `order_items.returned_qty` / `refunded_cent` 扣减。
+
+use std::sync::Arc;
+
+use b2b_core::ports::BoxFuture;
+use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+
+/// 处理中占用可退量的售后状态（D-M4-03）。
+pub const OCCUPYING_STATUSES: &[&str] =
+    &["approved", "awaiting_goods", "refund_pending", "refunding"];
+
+/// 新建售后单入参（单号由用例层取号后传入）。
+#[derive(Debug, Clone)]
+pub struct NewAfterSale {
+    pub after_sale_no: String,
+    pub order_id: i64,
+    pub customer_id: CustomerId,
+    pub kind: String,
+    pub initiated_by: String,
+    pub initiator_id: Option<i64>,
+    pub initiated_channel: String,
+    pub is_complaint: bool,
+    pub reason: String,
+    pub description: String,
+    pub items: Vec<NewAfterSaleItem>,
+}
+
+/// 新建售后明细（销售单位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAfterSaleItem {
+    pub order_item_id: i64,
+    pub qty: i64,
+    pub refund_cent: i64,
+}
+
+/// 售后明细视图（含订单行快照字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AfterSaleItemRecord {
+    pub after_sale_item_id: i64,
+    pub order_item_id: i64,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub qty: i64,
+    pub refund_cent: i64,
+    pub received_qty: i64,
+    pub restock_qty: i64,
+    pub damage_qty: i64,
+    pub commission_reversal_cent: i64,
+    pub restock_unit_cost: Option<String>,
+    pub restock_value: String,
+}
+
+/// 售后单视图（契约 `AfterSale` + 内部数据范围字段）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfterSaleRecord {
+    pub after_sale_id: i64,
+    pub after_sale_no: String,
+    pub order_id: i64,
+    pub order_no: String,
+    pub customer_id: CustomerId,
+    pub company_name: String,
+    pub kind: String,
+    pub status: String,
+    pub initiated_by: String,
+    pub initiator_id: Option<i64>,
+    pub initiated_channel: String,
+    pub is_complaint: bool,
+    pub description: String,
+    pub reason: String,
+    pub reject_reason: Option<String>,
+    pub reviewed_by: Option<i64>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+    pub warehouse_id: Option<i64>,
+    pub received_at: Option<DateTime<Utc>>,
+    pub received_mismatch: bool,
+    pub received_remark: String,
+    pub invoice_check_required: bool,
+    pub created_at: DateTime<Utc>,
+    pub cancelled_at: Option<DateTime<Utc>>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub version: i64,
+    pub items: Vec<AfterSaleItemRecord>,
+    /// 订单所属仓库（员工四维数据范围判定用，不对外输出）。
+    pub scope_warehouse_id: i64,
+    /// 客户当前归属业务员（`customer_scope=own` 判定用）。
+    pub customer_salesperson_id: Option<IdentityId>,
+    /// 下单时间（近 N 月判定用）。
+    pub order_placed_at: DateTime<Utc>,
+}
+
+/// 订单行上的处理中占用（数量为销售单位，金额为分）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OccupiedAfterSale {
+    pub order_item_id: i64,
+    pub qty: i64,
+    pub refund_cent: i64,
+}
+
+/// 客户侧「我的售后」筛选（分页 + 可选状态）。
+#[derive(Debug, Clone)]
+pub struct AfterSaleCustomerFilter {
+    pub customer_id: CustomerId,
+    pub status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 后台售后列表筛选（四维范围由用例层注入）。
+#[derive(Debug, Clone)]
+pub struct AfterSaleAdminFilter {
+    pub status: Option<String>,
+    pub order_no: Option<String>,
+    /// 受限仓库集合；`Some([])` 由适配器 fail-closed 返回空页。
+    pub scope_warehouse_ids: Option<Vec<i64>>,
+    /// 客户归属业务员（`customer_scope=own` 收敛为本人）。
+    pub owner_salesperson: Option<i64>,
+    /// 下单时间下限（近 N 月）。
+    pub placed_after: Option<DateTime<Utc>>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 售后仓库端口（`after_sales` / `after_sale_items` / 状态流水唯一写出口）。
+pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
+    fn find_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AfterSaleRecord>, AppError>>;
+
+    fn lock_by_no<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AfterSaleRecord>, AppError>>;
+
+    fn create<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewAfterSale,
+        actor_user_id: i64,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<AfterSaleRecord, AppError>>;
+
+    fn list_customer<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AfterSaleCustomerFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AfterSaleRecord>, i64), AppError>>;
+
+    fn list_admin<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AfterSaleAdminFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AfterSaleRecord>, i64), AppError>>;
+
+    fn occupied_for_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<OccupiedAfterSale>, AppError>>;
+
+    /// 条件状态迁移（R6）：`WHERE id = $1 AND status = $2`，成功时追加售后状态流水。
+    /// 受影响行数为 0 即冲突；返回 `true` 表示迁移成功。
+    #[allow(clippy::too_many_arguments)]
+    fn transition<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_id: i64,
+        from_status: &'a str,
+        to_status: &'a str,
+        event: &'a str,
+        reject_reason: Option<&'a str>,
+        operator_user_id: i64,
+        now: DateTime<Utc>,
+        request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 校验并回填售后举证文件（`files.owner_type='after_sale_proof'`）。
+    fn bind_proof_files<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        after_sale_id: i64,
+        file_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+}
+
+/// 售后门面。
+pub struct AfterSaleFacade {
+    repo: Arc<dyn AfterSaleRepository>,
+}
+
+impl std::fmt::Debug for AfterSaleFacade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AfterSaleFacade").finish()
+    }
+}
+
+impl AfterSaleFacade {
+    #[must_use]
+    pub fn new(repo: Arc<dyn AfterSaleRepository>) -> Self {
+        Self { repo }
+    }
+
+    pub async fn find_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        after_sale_no: &str,
+    ) -> Result<Option<AfterSaleRecord>, AppError> {
+        self.repo.find_by_no(tx, after_sale_no).await
+    }
+
+    pub async fn lock_by_no(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        after_sale_no: &str,
+    ) -> Result<Option<AfterSaleRecord>, AppError> {
+        self.repo.lock_by_no(tx, after_sale_no).await
+    }
+
+    pub async fn create(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewAfterSale,
+        actor_user_id: i64,
+        request_id: Option<&str>,
+    ) -> Result<AfterSaleRecord, AppError> {
+        self.repo.create(tx, input, actor_user_id, request_id).await
+    }
+
+    pub async fn list_customer(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &AfterSaleCustomerFilter,
+    ) -> Result<(Vec<AfterSaleRecord>, i64), AppError> {
+        self.repo.list_customer(tx, filter).await
+    }
+
+    pub async fn list_admin(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &AfterSaleAdminFilter,
+    ) -> Result<(Vec<AfterSaleRecord>, i64), AppError> {
+        self.repo.list_admin(tx, filter).await
+    }
+
+    pub async fn occupied_for_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: i64,
+    ) -> Result<Vec<OccupiedAfterSale>, AppError> {
+        self.repo.occupied_for_order(tx, order_id).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn transition(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        after_sale_id: i64,
+        from_status: &str,
+        to_status: &str,
+        event: &str,
+        reject_reason: Option<&str>,
+        operator_user_id: i64,
+        now: DateTime<Utc>,
+        request_id: Option<&str>,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .transition(
+                tx,
+                after_sale_id,
+                from_status,
+                to_status,
+                event,
+                reject_reason,
+                operator_user_id,
+                now,
+                request_id,
+            )
+            .await
+    }
+
+    pub async fn bind_proof_files(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        after_sale_id: i64,
+        file_ids: &[i64],
+    ) -> Result<(), AppError> {
+        self.repo
+            .bind_proof_files(tx, after_sale_id, file_ids)
+            .await
+    }
+}
+
+/// 当前售后状态下允许的动作（409 顶层 `allowed_actions`）。
+#[must_use]
+pub fn after_sale_allowed_actions(status: &str) -> Vec<String> {
+    match status {
+        "pending_review" => vec![
+            "withdraw_after_sale".to_owned(),
+            "review_after_sale".to_owned(),
+        ],
+        "approved" => vec!["initiate_refund".to_owned()],
+        "awaiting_goods" => vec!["receive_goods".to_owned(), "initiate_refund".to_owned()],
+        "refund_pending" => vec!["initiate_refund".to_owned()],
+        "refunding" => vec!["query_refund".to_owned(), "confirm_refund".to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// 售后单响应（契约 `AfterSale`）。
+#[must_use]
+pub fn after_sale_json(record: &AfterSaleRecord) -> Value {
+    json!({
+        "after_sale_no": record.after_sale_no,
+        "order_no": record.order_no,
+        "customer_id": record.customer_id.get(),
+        "company_name": record.company_name,
+        "kind": record.kind,
+        "status": record.status,
+        "initiated_by": record.initiated_by,
+        "initiator_id": record.initiator_id,
+        "initiated_channel": record.initiated_channel,
+        "is_complaint": record.is_complaint,
+        "description": record.description,
+        "reason": record.reason,
+        "reject_reason": record.reject_reason,
+        "reviewed_by": record.reviewed_by,
+        "reviewed_at": record.reviewed_at,
+        "warehouse_id": record.warehouse_id,
+        "received_at": record.received_at,
+        "received_mismatch": record.received_mismatch,
+        "received_remark": record.received_remark,
+        "invoice_check_required": record.invoice_check_required,
+        "items": record.items.iter().map(after_sale_item_json).collect::<Vec<_>>(),
+        "created_at": record.created_at,
+        "cancelled_at": record.cancelled_at,
+        "closed_at": record.closed_at,
+    })
+}
+
+/// 售后明细响应（契约 `AfterSaleItem`）。
+#[must_use]
+pub fn after_sale_item_json(item: &AfterSaleItemRecord) -> Value {
+    json!({
+        "order_item_id": item.order_item_id,
+        "product_name": item.product_name,
+        "spec_text": item.spec_text,
+        "unit_name": item.unit_name,
+        "factor_to_base": item.factor_to_base,
+        "qty": item.qty,
+        "refund_cent": item.refund_cent,
+        "received_qty": item.received_qty,
+        "restock_qty": item.restock_qty,
+        "damage_qty": item.damage_qty,
+        "commission_reversal_cent": item.commission_reversal_cent,
+        "restock_unit_cost": item.restock_unit_cost,
+        "restock_value": item.restock_value,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_actions_cover_review_and_withdraw() {
+        assert_eq!(
+            after_sale_allowed_actions("pending_review"),
+            vec![
+                "withdraw_after_sale".to_owned(),
+                "review_after_sale".to_owned()
+            ]
+        );
+        assert!(after_sale_allowed_actions("rejected").is_empty());
+        assert!(after_sale_allowed_actions("cancelled").is_empty());
+    }
+}
