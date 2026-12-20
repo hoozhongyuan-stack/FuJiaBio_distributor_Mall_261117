@@ -704,7 +704,10 @@ async fn u158_u159_u160_separated_permissions_exports_and_reconciliation() {
     let (status, couriers) = call(
         &fx.router,
         Method::GET,
-        "/api/v1/admin/reconciliations/couriers",
+        &format!(
+            "/api/v1/admin/reconciliations/couriers?subject_id={}",
+            fx.courier_id
+        ),
         &fx.settle_finance,
         None,
         None,
