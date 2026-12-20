@@ -2321,6 +2321,7 @@ impl b2b_modules::CouponRepository for StubRepositories {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_coupon_restore<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

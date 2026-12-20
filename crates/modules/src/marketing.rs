@@ -210,6 +210,7 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
     /// 回写一张券的累计回退额/状态；仅当券实例仍绑定本订单
     /// （`used_order_id = 本单` 且占用为空/本单，或 `occupied_order_id = 本单` 且未核销）
     /// 时恢复 `available`/`expired` 并清归属；返回 `true` 表示实例已恢复，`false` 表示跳过。
+    #[allow(clippy::too_many_arguments)]
     fn apply_coupon_restore<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

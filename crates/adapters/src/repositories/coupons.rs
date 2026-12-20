@@ -429,6 +429,7 @@ impl CouponRepository for PgCoupons {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_coupon_restore<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
