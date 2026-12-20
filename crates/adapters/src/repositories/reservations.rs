@@ -17,11 +17,12 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_modules::{
-    AfterSaleRestockLine, ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan,
-    ReservationLine, ReservationRepository, ReturnRestockLine,
+    AfterSaleRestockLine, ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan, PurchaseInLine,
+    PurchaseReturnOutCost, PurchaseReturnOutLine, ReservationLine, ReservationRepository,
+    ReturnRestockLine,
 };
 
-use crate::cost::allocate;
+use crate::cost::{COST_SCALE, allocate};
 use crate::pg::{downcast_tx, map_sqlx_error};
 
 /// 预留仓库（PostgreSQL）。
@@ -561,6 +562,189 @@ impl ReservationRepository for PgReservations {
                 .map_err(map_sqlx_error)?;
             }
             Ok(())
+        })
+    }
+
+    fn purchase_in<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [PurchaseInLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            // 锁序（AGENTS.md R3 / M4-07）：库存行按 sku_id 非降序逐行过账；
+            // 金额按 `amount_cent / 100` 元进入 cost_value，移动加权均价由余额自然重算。
+            for line in lines {
+                let amount = Decimal::new(line.amount_cent, 2);
+                let unit_cost = (amount / Decimal::from(line.qty_base)).round_dp(COST_SCALE);
+
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_balances
+                      (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
+                    VALUES ($1, $2, $3, 0, $4, 1)
+                    ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+                       SET on_hand = stock_balances.on_hand + EXCLUDED.on_hand,
+                           cost_value = stock_balances.cost_value + EXCLUDED.cost_value,
+                           version = stock_balances.version + 1,
+                           updated_at = now()
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                // `ux_movements_purchase_receipt_item (ref_id)` 兜底：同一入库明细只过账一次。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta,
+                       ref_type, ref_id, created_by)
+                    VALUES ($1, $2, 'purchase_in', $3, $4, $5, 'purchase_receipt_item', $6, $7)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(unit_cost)
+                .bind(amount)
+                .bind(line.receipt_item_id)
+                .bind(operator_user_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn purchase_return_out<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [PurchaseReturnOutLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<PurchaseReturnOutCost>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            let mut costs: Vec<PurchaseReturnOutCost> = Vec::with_capacity(lines.len());
+            let mut gaps: Vec<FieldError> = Vec::new();
+
+            // 锁序（AGENTS.md R3 / M4-07）：库存行按 sku_id 非降序逐行加锁；
+            // 按退货仓**当前均价**结转（D-M4-13），可用库存 = on_hand − reserved。
+            for line in lines {
+                let balance = sqlx::query(
+                    r#"
+                    SELECT on_hand, reserved, cost_value FROM stock_balances
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                     FOR UPDATE
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                let Some(balance) = balance else {
+                    gaps.push(FieldError::new(
+                        "sku_id",
+                        format!("缺 {} 件（基础单位）", line.qty_base),
+                    ));
+                    continue;
+                };
+                let on_hand: i64 = balance.try_get("on_hand").map_err(map_sqlx_error)?;
+                let reserved: i64 = balance.try_get("reserved").map_err(map_sqlx_error)?;
+                let cost_value: Decimal = balance.try_get("cost_value").map_err(map_sqlx_error)?;
+                let available = (on_hand - reserved).max(0);
+                if available < line.qty_base {
+                    gaps.push(FieldError::new(
+                        "sku_id",
+                        format!("缺 {} 件（基础单位）", line.qty_base - available),
+                    ));
+                    continue;
+                }
+                let Some(allocation) = allocate(line.qty_base, on_hand, cost_value) else {
+                    gaps.push(FieldError::new(
+                        "sku_id",
+                        format!("缺 {} 件（基础单位）", line.qty_base - on_hand.max(0)),
+                    ));
+                    continue;
+                };
+
+                // 条件更新：数量与金额都必须够扣；出清时金额一次结平（`on_hand = $3`），
+                // 维持 `(on_hand = 0) = (cost_value = 0)` 不变式。
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE stock_balances
+                       SET on_hand = on_hand - $3,
+                           cost_value = CASE WHEN on_hand = $3 THEN 0 ELSE cost_value - $4 END,
+                           version = version + 1,
+                           updated_at = now()
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                       AND on_hand - reserved >= $3 AND cost_value >= $4
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(allocation.amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if updated.rows_affected() != 1 {
+                    return Err(AppError::Internal(format!(
+                        "采购退货扣减失败（余额或成本不足）：warehouse={} sku={} qty={}",
+                        warehouse_id.get(),
+                        line.sku_id.get(),
+                        line.qty_base
+                    )));
+                }
+
+                // `ux_movements_purchase_return_item (ref_id)` 兜底：同一退货明细只过账一次。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta,
+                       ref_type, ref_id, created_by)
+                    VALUES ($1, $2, 'purchase_return_out', $3, $4, $5,
+                            'purchase_return_item', $6, $7)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(-line.qty_base)
+                .bind(allocation.unit_cost)
+                .bind(-allocation.amount)
+                .bind(line.return_item_id)
+                .bind(operator_user_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                costs.push(PurchaseReturnOutCost {
+                    return_item_id: line.return_item_id,
+                    sku_id: line.sku_id,
+                    qty_base: line.qty_base,
+                    unit_cost: allocation.unit_cost,
+                    amount: allocation.amount,
+                });
+            }
+
+            if gaps.is_empty() {
+                Ok(costs)
+            } else {
+                // 整单失败：可用库存不足的行不进账，由调用方回滚已改的行。
+                Err(AppError::StockInsufficient(gaps))
+            }
         })
     }
 }

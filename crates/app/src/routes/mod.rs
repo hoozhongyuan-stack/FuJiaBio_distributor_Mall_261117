@@ -21,6 +21,7 @@ pub mod marketing;
 pub mod orders;
 pub mod payments;
 pub mod platform;
+pub mod purchase;
 pub mod quotes;
 pub mod refunds;
 pub mod sales;

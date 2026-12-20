@@ -132,6 +132,19 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 - **P2 refund_only 口径（已确认并落到实现）**：`refund_only`（仅退款不退货）没有「退回数量」，固定与比例提成**一律按退款额占行净额比例**冲减（`round(行提成 × 退款额 ÷ 行净额)`），不再按 `asi.qty` 冲——按 qty 冲会冲掉未退回货物的提成；`return_refund` 仍按「固定 = 单箱提成 × 退回数量 / 比例 = 退款额比例」；两口径都受同订单行累计封顶约束；
 - **记录不扩围**：导出 >1000 行需人工翻页且响应无 `total`/下一页提示、CSV 无 UTF-8 BOM、`page_size<0` 静默取 1000（应 422），以及配送费 list/导出跨仓负例缺失、跨仓结算单整单可见（金额级未裁剪）、重叠 409 的 `current_status` 写死 `draft`、`void` 无墓碑——均登记为后续项。
 
+**M4-07 锁序登记（2026-12-20，采购与供应商）**：
+- 建单类（采购单 / 入库单 / 退货单 / 付款单）= 供应商（`FOR SHARE`，防「校验通过后被停用」）→ 取号（`document_sequence` 行锁）→ 单据 INSERT → 状态流水（`doc_status_logs` INSERT）；
+- 采购单提交 / 关闭 / 取消 = 采购单（`FOR UPDATE`）→ 采购明细（`id` 升序 `FOR UPDATE`，仅关闭用）→ 状态流水；取消只读入库单计数（不加锁），已存在入库单（含草稿）或已部分入库一律 409 `PURCHASE_CANCEL_NOT_ALLOWED`；
+- 采购入库确认 = 入库单（`FOR UPDATE`）→ 采购单（`FOR UPDATE`）→ 采购明细（`id` 升序 `FOR UPDATE`）→ 库存行（`sku_id` 升序，经 `InventoryFacade::purchase_in`）→ 采购明细条件累加已收量 → 入库单条件更新（`draft → confirmed`）→ 采购单条件更新（`submitted|partially_received → partially_received|completed`）→ 往来台账（INSERT）→ 状态流水（INSERT）；**超收判定在采购单行锁内**，`completed` 采购单上的历史/并发草稿一律 422 `PURCHASE_OVER_RECEIPT`（并发确认在此收敛，U183）；
+- 采购退货确认 = 退货单（`FOR UPDATE`）→ 入库明细（`id` 升序 `FOR UPDATE`）→ 库存行（`sku_id` 升序，经 `InventoryFacade::purchase_return_out`，按退货仓**当前均价**）→ 入库明细条件累加已退量 → 退货明细落成本 → 退货单条件更新（`draft → confirmed` + 价差快照）→ 往来台账（INSERT）→ 状态流水（INSERT）；可用库存（`on_hand − reserved`）不足整单失败，由用例层翻译为 422 `PURCHASE_RETURN_QTY_EXCEEDED`；
+- 供应商付款 / 收回退款确认 = 付款单（`FOR UPDATE`）→ 条件更新 → 往来台账（INSERT，付款负向、收回退款正向）→ 状态流水；
+- 供应商对账单生成 = 供应商（`FOR UPDATE`）→ 期间重叠检查（读）→ 往来聚合（读）→ 对账单 INSERT → 状态流水；确认 = 对账单（`FOR UPDATE`）→ 条件更新 → 状态流水；供应商编辑 / 启停 = 供应商（`FOR UPDATE`）单行；
+- **不构成环**：建单持供应商共享锁后只 INSERT 单据（不申请其他行锁）；启停与对账单生成持供应商行锁、不申请单据锁；入库确认（入库单 → 采购单 → 明细）与关闭（采购单 → 明细）方向一致，关闭不申请入库单锁；退货确认只锁退货单与入库明细，不锁入库单头与采购单；撤销/作废类动作本片不存在；
+- **R12 豁免记录**：供应商档案与供应商往来汇总（时点余额）无仓库/客户归属/时间维度可过滤，入口仍分别校验 `purchase.view` / `finance.reconcile` / `export.execute`（未授权 403，导出未授权不生成文件）；采购退货的成本与价差字段按 `cost_visible()`（`cost.view` + `can_view_cost` 双条件）返回，缺一即 `null`；
+- 库存仍只经 `InventoryFacade`（D-M4-14）：`purchase_in` 按 `amount_cent / 100` 进库存金额（**金额必须为正**，零金额入库会破坏「零库存对应零金额」不变式，故采购单价必须 > 0 且能被换算倍数整除）；`purchase_return_out` 按当前均价出库、出清一次结平；
+- 往来台账与单据状态流水只追加（库层收回 `UPDATE`/`DELETE`），`ux_sle_source (source_type, source_id, kind)` 兜底「同来源同类型只入账一次」，`ux_movements_purchase_receipt_item` / `ux_movements_purchase_return_item` 兜底过账幂等；
+- D-M4-18：采购身份库存/在途全仓只读、写限采购单目标仓（受限仓库集合 fail-closed 403）；列表时间范围默认近 24 个月由后端注入，详情只按权限组显式配置的近 N 月判定；不接触客户与销售接口（无权限 403）。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**退款待办例外（M3-09，2026-12-19）**：已实付订单验收关闭时落 `refunds(status='pending')` 退款待办必须与关单在同一事务（验收的普通事务，不单独开资金事务、不改 `orders.refunded_cent`），渠道退款执行归 M4。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`、`FinanceLiteFacade::confirm_collection_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

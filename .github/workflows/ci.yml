@@ -273,6 +273,8 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_after_sales_receive_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_refund_execution_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_finance_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0013_purchase_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_supplier_settlements_assert.sql
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -349,6 +351,13 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_06_settlement -- --nocapture
+
+      # M4-07 采购与供应商（真库）：U161–U170 / U183 / U184 / U185 / U186 / U190。
+      - name: M4-07 采购与供应商（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_07_purchase -- --nocapture
 
       - name: M4-04 退款执行（真库）
         env:
@@ -538,7 +547,7 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12' ] || { echo "::error::版本表应为 1..12，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_upgrade_assert.sql
-          # 4f) 0012 → 0015：只执行 0015（财务/发票；0013/0014 保留给采购/库存作业），并跑 0015 升级断言
+          # 4f) 0012 → 0015：只执行 0015（财务/发票；本步 0013/0014 尚未落地），并跑 0015 升级断言
           out=$(MIGRATIONS_DIR=/tmp/migrations-0015 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[15\]'
@@ -547,8 +556,29 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,15' ] || { echo "::error::版本表应为 1..12 + 15，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_upgrade_assert.sql
+          # 4g) 0012+0015 → 0013：只执行 0013（采购与供应商；0014 保留给库存作业），并跑 0013 升级断言
+          mkdir -p /tmp/migrations-0013 /tmp/migrations-0016
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql migrations/0013_*.sql migrations/0015_*.sql /tmp/migrations-0013/
+          cp migrations/*.sql /tmp/migrations-0016/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0013 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[13\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,15' ] || { echo "::error::版本表应为 1..12 + 13 + 15，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0013_upgrade_assert.sql
+          # 4h) 0013+0015 → 0016：只执行 0016（供应商期间对账单），并跑 0016 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0016 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[16\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,15,16' ] || { echo "::error::版本表应为 1..12 + 13 + 15 + 16，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0015 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0016 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

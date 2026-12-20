@@ -92,6 +92,41 @@ pub struct OpeningStockLine {
     pub batch_no: String,
 }
 
+/// 采购入库的一行（M4-07，D-M4-13）：库存金额按 `amount_cent / 100` 元入账，
+/// 移动加权均价由 `(cost_value / on_hand)` 自然重算。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurchaseInLine {
+    /// `purchase_receipt_items.id`：流水 `ref_type='purchase_receipt_item'`、`ref_id` 取它。
+    pub receipt_item_id: i64,
+    pub sku_id: SkuId,
+    /// 入库数量（基础单位）。
+    pub qty_base: i64,
+    /// 整行入库金额（分）；必须为正（零金额入库会破坏「零库存对应零金额」不变式）。
+    pub amount_cent: i64,
+}
+
+/// 采购退货出库的一行（M4-07，D-M4-13）：按退货仓**当前均价**出库。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurchaseReturnOutLine {
+    /// `purchase_return_items.id`：流水 `ref_type='purchase_return_item'`、`ref_id` 取它。
+    pub return_item_id: i64,
+    pub sku_id: SkuId,
+    /// 退货数量（基础单位）。
+    pub qty_base: i64,
+}
+
+/// 采购退货出库的成本结果（按退货仓当前均价分摊，供退货单落价差快照）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurchaseReturnOutCost {
+    pub return_item_id: i64,
+    pub sku_id: SkuId,
+    pub qty_base: i64,
+    /// 单位成本（元，8 位小数）。
+    pub unit_cost: Decimal,
+    /// 整行结转金额（元，8 位小数）。
+    pub amount: Decimal,
+}
+
 /// 库存余额查询结果（只读，供导入后核对）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StockBalanceView {
@@ -182,6 +217,31 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         lines: &'a [AfterSaleRestockLine],
         operator_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 采购入库过账（M4-07，D-M4-13）：按 `sku_id` 非降序增加 `on_hand` 与 `cost_value`
+    /// （`amount_cent / 100` 元），逐入库明细追加 `kind='purchase_in'`、
+    /// `ref_type='purchase_receipt_item'`、`ref_id=purchase_receipt_items.id` 的流水；
+    /// 余额行不存在时先建行（`ON CONFLICT` 收敛）。`ux_movements_purchase_receipt_item`
+    /// 兜底同一入库明细只过账一次。
+    fn purchase_in<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [PurchaseInLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 采购退货出库（M4-07，D-M4-13）：按 `sku_id` 非降序、按退货仓**当前均价**扣减
+    /// `on_hand` 与 `cost_value`（出清一次结平），逐退货明细追加 `kind='purchase_return_out'`、
+    /// `ref_type='purchase_return_item'` 的流水；可用库存（`on_hand − reserved`）不足时返回
+    /// `STOCK_INSUFFICIENT`（逐行缺口），由用例层翻译为 `PURCHASE_RETURN_QTY_EXCEEDED`。
+    fn purchase_return_out<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [PurchaseReturnOutLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<PurchaseReturnOutCost>, AppError>>;
 }
 
 /// inventory 门面。HTTP 层与交易层都只能通过它改库存。
@@ -307,6 +367,71 @@ impl InventoryFacade {
             .await
     }
 
+    /// 采购入库过账（M4-07）：校验数量与金额为正、`sku_id` 非降序后经库存端口过账。
+    ///
+    /// 金额按 `amount_cent / 100` 元进入 `cost_value`，移动加权均价由余额自然重算（D-M4-13）。
+    pub async fn purchase_in(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[PurchaseInLine],
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "采购入库至少需要一行商品",
+            )]));
+        }
+        for line in lines {
+            if line.qty_base <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty_base",
+                    "入库数量必须大于 0",
+                )]));
+            }
+            if line.amount_cent <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "amount_cent",
+                    "入库金额必须大于 0（零金额入库会破坏「零库存对应零金额」不变式）",
+                )]));
+            }
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .purchase_in(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
+    /// 采购退货出库（M4-07）：校验数量为正、`sku_id` 非降序后按退货仓当前均价扣减，
+    /// 返回逐行结转成本（供退货单落价差快照）。
+    pub async fn purchase_return_out(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[PurchaseReturnOutLine],
+        operator_user_id: i64,
+    ) -> Result<Vec<PurchaseReturnOutCost>, AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "采购退货至少需要一行商品",
+            )]));
+        }
+        for line in lines {
+            if line.qty_base <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty_base",
+                    "退货数量必须大于 0",
+                )]));
+            }
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .purchase_return_out(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
     /// 期初库存过账：只追加 `kind='opening'` 流水，按导入行幂等。
     ///
     /// 必须在用例层的同一事务里逐行调用：任一行失败整批回滚，不出现半截库存。
@@ -404,6 +529,22 @@ pub trait OpeningStockRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         code: &'a str,
     ) -> BoxFuture<'a, Result<Option<WarehouseId>, AppError>>;
+}
+
+/// 采购过账行必须按 `sku_id` 非降序（同一 SKU 的多行按明细顺序逐行过账，锁序仍确定）。
+fn ensure_sku_non_decreasing(sku_ids: impl Iterator<Item = i64>) -> Result<(), AppError> {
+    let mut previous: Option<i64> = None;
+    for sku_id in sku_ids {
+        if let Some(prev) = previous {
+            if sku_id < prev {
+                return Err(AppError::Internal(format!(
+                    "采购过账行必须按 sku_id 非降序：{prev} 之后是 {sku_id}"
+                )));
+            }
+        }
+        previous = Some(sku_id);
+    }
+    Ok(())
 }
 
 /// 回补行必须按 `sku_id` 严格升序（重复 SKU 同样拒绝）：锁序确定性由门面兜底。
