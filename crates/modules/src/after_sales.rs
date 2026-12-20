@@ -11,8 +11,9 @@
 use std::sync::Arc;
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, IdentityId, SkuId, TransactionHandle};
 use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 /// 处理中占用可退量的售后状态（D-M4-03）。
@@ -48,6 +49,7 @@ pub struct NewAfterSaleItem {
 pub struct AfterSaleItemRecord {
     pub after_sale_item_id: i64,
     pub order_item_id: i64,
+    pub sku_id: SkuId,
     pub product_name: String,
     pub spec_text: String,
     pub unit_name: String,
@@ -83,6 +85,7 @@ pub struct AfterSaleRecord {
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<DateTime<Utc>>,
     pub warehouse_id: Option<i64>,
+    pub received_by: Option<i64>,
     pub received_at: Option<DateTime<Utc>>,
     pub received_mismatch: bool,
     pub received_remark: String,
@@ -106,6 +109,32 @@ pub struct OccupiedAfterSale {
     pub order_item_id: i64,
     pub qty: i64,
     pub refund_cent: i64,
+}
+
+/// 收货登记的一行更新（落库值已含原出库成本单价与回库金额快照，M4-03）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfterSaleReceiveItemUpdate {
+    pub after_sale_item_id: i64,
+    pub order_item_id: i64,
+    pub received_qty: i64,
+    pub restock_qty: i64,
+    pub damage_qty: i64,
+    pub restock_unit_cost: Option<Decimal>,
+    pub restock_value: Decimal,
+}
+
+/// 收货登记更新（`awaiting_goods → refund_pending`，A6）。
+#[derive(Debug, Clone)]
+pub struct AfterSaleReceiveUpdate {
+    pub after_sale_id: i64,
+    pub warehouse_id: i64,
+    pub received_by: i64,
+    pub received_remark: String,
+    pub received_mismatch: bool,
+    pub items: Vec<AfterSaleReceiveItemUpdate>,
+    pub operator_user_id: i64,
+    pub now: DateTime<Utc>,
+    pub request_id: Option<String>,
 }
 
 /// 客户侧「我的售后」筛选（分页 + 可选状态）。
@@ -186,6 +215,14 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
         operator_user_id: i64,
         now: DateTime<Utc>,
         request_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 收货登记：条件迁移 `awaiting_goods → refund_pending` 并回写逐行实收/回库/破损与成本快照，
+    /// 同时追加售后状态流水。返回 `false` 表示状态已被并发推进。
+    fn receive<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        update: &'a AfterSaleReceiveUpdate,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 校验并回填售后举证文件（`files.owner_type='after_sale_proof'`）。
@@ -293,6 +330,14 @@ impl AfterSaleFacade {
             .await
     }
 
+    pub async fn receive(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        update: &AfterSaleReceiveUpdate,
+    ) -> Result<bool, AppError> {
+        self.repo.receive(tx, update).await
+    }
+
     pub async fn bind_proof_files(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -324,8 +369,11 @@ pub fn after_sale_allowed_actions(status: &str) -> Vec<String> {
 }
 
 /// 售后单响应（契约 `AfterSale`）。
+///
+/// `cost_visible=false` 时明细的成本/货值字段输出 `null`（R12/U186）：
+/// 客户本人与无 `cost.view`（或 `can_view_cost` 未同时满足）的员工均不得看到成本。
 #[must_use]
-pub fn after_sale_json(record: &AfterSaleRecord) -> Value {
+pub fn after_sale_json(record: &AfterSaleRecord, cost_visible: bool) -> Value {
     json!({
         "after_sale_no": record.after_sale_no,
         "order_no": record.order_no,
@@ -343,11 +391,16 @@ pub fn after_sale_json(record: &AfterSaleRecord) -> Value {
         "reviewed_by": record.reviewed_by,
         "reviewed_at": record.reviewed_at,
         "warehouse_id": record.warehouse_id,
+        "received_by": record.received_by,
         "received_at": record.received_at,
         "received_mismatch": record.received_mismatch,
         "received_remark": record.received_remark,
         "invoice_check_required": record.invoice_check_required,
-        "items": record.items.iter().map(after_sale_item_json).collect::<Vec<_>>(),
+        "items": record
+            .items
+            .iter()
+            .map(|item| after_sale_item_json(item, cost_visible))
+            .collect::<Vec<_>>(),
         "created_at": record.created_at,
         "cancelled_at": record.cancelled_at,
         "closed_at": record.closed_at,
@@ -355,8 +408,10 @@ pub fn after_sale_json(record: &AfterSaleRecord) -> Value {
 }
 
 /// 售后明细响应（契约 `AfterSaleItem`）。
+///
+/// `cost_visible=false` 时 `restock_unit_cost`/`restock_value` 均为 `null`（R12/U186）。
 #[must_use]
-pub fn after_sale_item_json(item: &AfterSaleItemRecord) -> Value {
+pub fn after_sale_item_json(item: &AfterSaleItemRecord, cost_visible: bool) -> Value {
     json!({
         "order_item_id": item.order_item_id,
         "product_name": item.product_name,
@@ -369,8 +424,8 @@ pub fn after_sale_item_json(item: &AfterSaleItemRecord) -> Value {
         "restock_qty": item.restock_qty,
         "damage_qty": item.damage_qty,
         "commission_reversal_cent": item.commission_reversal_cent,
-        "restock_unit_cost": item.restock_unit_cost,
-        "restock_value": item.restock_value,
+        "restock_unit_cost": if cost_visible { json!(item.restock_unit_cost) } else { Value::Null },
+        "restock_value": if cost_visible { json!(item.restock_value) } else { Value::Null },
     })
 }
 
@@ -393,5 +448,32 @@ mod tests {
         );
         assert!(after_sale_allowed_actions("rejected").is_empty());
         assert!(after_sale_allowed_actions("cancelled").is_empty());
+    }
+
+    #[test]
+    fn restock_cost_fields_follow_cost_visible() {
+        let item = AfterSaleItemRecord {
+            after_sale_item_id: 1,
+            order_item_id: 2,
+            sku_id: SkuId::new(3),
+            product_name: "测试品".to_owned(),
+            spec_text: "500ml×12".to_owned(),
+            unit_name: "箱".to_owned(),
+            factor_to_base: 12,
+            qty: 2,
+            refund_cent: 9600,
+            received_qty: 2,
+            restock_qty: 2,
+            damage_qty: 0,
+            commission_reversal_cent: 0,
+            restock_unit_cost: Some("3.25000000".to_owned()),
+            restock_value: "78.00000000".to_owned(),
+        };
+        let hidden = after_sale_item_json(&item, false);
+        assert!(hidden["restock_unit_cost"].is_null());
+        assert!(hidden["restock_value"].is_null());
+        let visible = after_sale_item_json(&item, true);
+        assert_eq!(visible["restock_unit_cost"], "3.25000000");
+        assert_eq!(visible["restock_value"], "78.00000000");
     }
 }

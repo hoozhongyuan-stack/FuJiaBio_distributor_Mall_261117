@@ -62,6 +62,20 @@ pub struct ReturnRestockLine {
     pub amount: Decimal,
 }
 
+/// 售后回库的一行（M4-03，D-M4-08/D-M4-09）：按 `after_sale_items.id` 记流水，
+/// `kind='return_in'`、`ref_type='after_sale_item'`，每个售后明细一行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AfterSaleRestockLine {
+    pub after_sale_item_id: i64,
+    pub sku_id: SkuId,
+    /// 可回库数量（基础单位）= 可回库销售单位 × `factor_to_base`。
+    pub qty_base: i64,
+    /// 原销售出库单位成本（元/基础单位）。
+    pub unit_cost: Decimal,
+    /// 回库金额（元）= `qty_base × unit_cost`。
+    pub amount: Decimal,
+}
+
 /// 期初库存导入的一行（金额为整行成本，单位：分）。
 ///
 /// 期初只允许 `kind = 'opening'` 流水，并按导入行幂等（C29 / U39）：
@@ -157,6 +171,17 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         movement_kind: &'a str,
         lines: &'a [ReturnRestockLine],
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 售后回库（M4-03）：按 `sku_id` 非降序增加 `on_hand` 与 `cost_value`，并逐售后明细追加
+    /// `kind='return_in'`、`ref_type='after_sale_item'`、`ref_id=after_sale_items.id` 的流水。
+    /// 成本按原销售出库单价，不取当前均价；破损不在此列（调用方只下发可回库数量）。
+    fn restock_after_sale<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [AfterSaleRestockLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
 /// inventory 门面。HTTP 层与交易层都只能通过它改库存。
@@ -243,6 +268,42 @@ impl InventoryFacade {
         ensure_restock_ascending(lines)?;
         self.reservations
             .restock_return(tx, warehouse_id, inbound_id, movement_kind, lines)
+            .await
+    }
+
+    /// 售后回库（M4-03）：校验 `sku_id` 非降序后经库存端口过账。
+    pub async fn restock_after_sale(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &[AfterSaleRestockLine],
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        for line in lines {
+            if line.qty_base <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty_restock",
+                    "可回库数量必须大于 0",
+                )]));
+            }
+            if line.unit_cost < Decimal::ZERO || line.amount < Decimal::ZERO {
+                return Err(AppError::Internal(format!(
+                    "售后回库成本异常：after_sale_item={} qty={} unit_cost={} amount={}",
+                    line.after_sale_item_id, line.qty_base, line.unit_cost, line.amount
+                )));
+            }
+        }
+        for pair in lines.windows(2) {
+            if pair[0].sku_id.get() > pair[1].sku_id.get() {
+                return Err(AppError::Internal(format!(
+                    "售后回库行必须按 sku_id 非降序：{} 之后是 {}",
+                    pair[0].sku_id.get(),
+                    pair[1].sku_id.get()
+                )));
+            }
+        }
+        self.reservations
+            .restock_after_sale(tx, warehouse_id, lines, operator_user_id)
             .await
     }
 

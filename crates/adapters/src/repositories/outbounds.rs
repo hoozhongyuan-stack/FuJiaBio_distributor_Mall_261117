@@ -8,11 +8,13 @@
 //! 单号由用例层取好后传入：本层不取号（C23 单一取号器），也不碰库存。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, SkuId, TransactionHandle};
+use b2b_core::{AppError, OrderId, SkuId, TransactionHandle};
 use rust_decimal::Decimal;
 use sqlx::Row;
 
-use b2b_modules::{CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundRepository};
+use b2b_modules::{
+    CreatedOutboundItem, CreatedSaleOutbound, NewSaleOutbound, OutboundRepository, SaleOutboundCost,
+};
 
 use crate::pg::{downcast_tx, map_sqlx_error};
 
@@ -114,6 +116,36 @@ impl OutboundRepository for PgOutbounds {
                 confirmed_at,
                 items,
             })
+        })
+    }
+    fn find_sale_unit_costs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<SaleOutboundCost>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT oi.sku_id, oi.unit_cost
+                  FROM outbound_items oi
+                  JOIN outbounds o ON o.id = oi.outbound_id
+                 WHERE o.order_id = $1 AND o.kind = 'sale'
+                 ORDER BY oi.sku_id
+                "#,
+            )
+            .bind(order_id.get())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(SaleOutboundCost {
+                        sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
+                        unit_cost: row.try_get("unit_cost").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 }

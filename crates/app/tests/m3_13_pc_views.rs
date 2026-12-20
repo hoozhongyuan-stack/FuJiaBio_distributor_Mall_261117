@@ -952,14 +952,23 @@ async fn print_settings_permissions_validation_audit_and_version_isolation() {
     assert_eq!(order_status, "pending_outbound", "改打印设置不得推进订单");
 
     // 测试样张：返回 PrintView，不落 delivery_notes / print_jobs，不改订单。
-    let note_count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM delivery_notes")
-        .fetch_one(&fx.pool)
-        .await
-        .expect("读送货单数");
-    let job_count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM print_jobs")
-        .fetch_one(&fx.pool)
-        .await
-        .expect("读打印任务数");
+    // 计数按本单过滤：m3_13 四个用例并行共享库，全局 count 会被并行夹具插入干扰。
+    let note_count_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM delivery_notes WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读送货单数");
+    let job_count_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM print_jobs pj
+           JOIN delivery_note_versions v ON v.id = pj.note_version_id
+           JOIN delivery_notes n ON n.id = v.note_id
+          WHERE n.order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读打印任务数");
     let (status, sample) =
         post_empty(&fx.router, "/api/v1/admin/print-settings/test", &fx.full).await;
     assert_eq!(status, StatusCode::OK, "测试打印失败：{sample}");
@@ -969,14 +978,22 @@ async fn print_settings_permissions_validation_audit_and_version_isolation() {
     assert_eq!(sample["lines_per_page"], 20);
     assert_eq!(sample["copies"].as_array().map(Vec::len), Some(3));
     assert!(sample.get("total_cost").is_none(), "样张不得含成本");
-    let note_count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM delivery_notes")
-        .fetch_one(&fx.pool)
-        .await
-        .expect("读送货单数");
-    let job_count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM print_jobs")
-        .fetch_one(&fx.pool)
-        .await
-        .expect("读打印任务数");
+    let note_count_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM delivery_notes WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读送货单数");
+    let job_count_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM print_jobs pj
+           JOIN delivery_note_versions v ON v.id = pj.note_version_id
+           JOIN delivery_notes n ON n.id = v.note_id
+          WHERE n.order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读打印任务数");
     assert_eq!(
         note_count_after, note_count_before,
         "样张不得落 delivery_notes"

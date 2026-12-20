@@ -62,6 +62,14 @@ pub struct CreatedOutboundItem {
     pub amount: Decimal,
 }
 
+/// 销售出库行成本快照（M4-03 售后回库按原出库成本定价）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaleOutboundCost {
+    pub sku_id: SkuId,
+    /// 原销售出库单位成本（元/基础单位）。
+    pub unit_cost: Decimal,
+}
+
 /// 出库单仓库端口（`outbounds` / `outbound_items` 的唯一出口）。
 pub trait OutboundRepository: Send + Sync + std::fmt::Debug {
     /// 落销售出库单，并在同一事务里生成配送任务、回填送货单的 `outbound_id`。
@@ -73,6 +81,13 @@ pub trait OutboundRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         input: &'a NewSaleOutbound,
     ) -> BoxFuture<'a, Result<CreatedSaleOutbound, AppError>>;
+
+    /// 读取该订单销售出库的逐 SKU 成本快照（M4-03 收货回库定价；只读）。
+    fn find_sale_unit_costs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<SaleOutboundCost>, AppError>>;
 }
 
 /// fulfillment 门面。
@@ -110,6 +125,15 @@ impl OutboundFacade {
             ));
         }
         self.outbounds.create_sale_outbound(tx, input).await
+    }
+
+    /// 读取该订单销售出库的逐 SKU 原出库成本（M4-03，只读）。
+    pub async fn find_sale_unit_costs(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<Vec<SaleOutboundCost>, AppError> {
+        self.outbounds.find_sale_unit_costs(tx, order_id).await
     }
 }
 

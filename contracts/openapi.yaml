@@ -7512,6 +7512,7 @@ components:
         reviewed_by: { type: [integer, 'null'], format: int64 }
         reviewed_at: { type: [string, 'null'], format: date-time }
         warehouse_id: { type: [integer, 'null'], format: int64 }
+        received_by: { type: [integer, 'null'], format: int64 }
         received_at: { type: [string, 'null'], format: date-time }
         received_mismatch: { type: boolean }
         received_remark: { type: string }
@@ -7537,8 +7538,12 @@ components:
         restock_qty: { type: integer, format: int64 }
         damage_qty: { type: integer, format: int64 }
         commission_reversal_cent: { type: integer, format: int64 }
-        restock_unit_cost: { type: [string, 'null'] }
-        restock_value: { type: string }
+        restock_unit_cost:
+          type: [string, 'null']
+          description: 原销售出库成本单价快照（元）；仅同时满足 can_view_cost 与 cost.view 的后台身份返回，客户与无权限员工返回 null（R12/U186）
+        restock_value:
+          type: [string, 'null']
+          description: 回库金额快照（元）；零成本赠品为 "0"；无成本权限或客户身份返回 null（R12/U186）
 
     Refund:
       type: object

@@ -17,8 +17,8 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_modules::{
-    ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan, ReservationLine,
-    ReservationRepository, ReturnRestockLine,
+    AfterSaleRestockLine, ConsumedOutboundLine, OutboundCostLine, OutboundCostPlan,
+    ReservationLine, ReservationRepository, ReturnRestockLine,
 };
 
 use crate::cost::allocate;
@@ -498,6 +498,68 @@ impl ReservationRepository for PgReservations {
                 .map_err(map_sqlx_error)?;
             }
 
+            Ok(())
+        })
+    }
+
+    fn restock_after_sale<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        lines: &'a [AfterSaleRestockLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 锁序（AGENTS.md R3/M4-03）：库存行按 sku_id 非降序逐行回补；
+            // 金额按原销售出库成本累加，移动加权均价由 (cost_value/on_hand) 自然重算。
+            for line in lines {
+                let updated = sqlx::query(
+                    r#"
+                    UPDATE stock_balances
+                       SET on_hand = on_hand + $3,
+                           cost_value = cost_value + $4,
+                           version = version + 1,
+                           updated_at = now()
+                     WHERE warehouse_id = $1 AND sku_id = $2
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(line.amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if updated.rows_affected() != 1 {
+                    return Err(AppError::Internal(format!(
+                        "售后回库失败（库存行不存在）：after_sale_item={} warehouse={} sku={}",
+                        line.after_sale_item_id,
+                        warehouse_id.get(),
+                        line.sku_id.get()
+                    )));
+                }
+
+                // `ux_movements_after_sale_item(ref_id, sku_id)` 兜底：同一售后明细同一 SKU 只回补一次。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta,
+                       ref_type, ref_id, created_by)
+                    VALUES ($1, $2, 'return_in', $3, $4, $5, 'after_sale_item', $6, $7)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(line.unit_cost)
+                .bind(line.amount)
+                .bind(line.after_sale_item_id)
+                .bind(operator_user_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
             Ok(())
         })
     }

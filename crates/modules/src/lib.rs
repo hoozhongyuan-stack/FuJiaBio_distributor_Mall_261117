@@ -29,8 +29,9 @@ pub mod trade;
 
 pub use after_sales::{
     AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleItemRecord,
-    AfterSaleRecord, AfterSaleRepository, NewAfterSale, NewAfterSaleItem, OCCUPYING_STATUSES,
-    OccupiedAfterSale, after_sale_allowed_actions, after_sale_item_json, after_sale_json,
+    AfterSaleReceiveItemUpdate, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRepository,
+    NewAfterSale, NewAfterSaleItem, OCCUPYING_STATUSES, OccupiedAfterSale,
+    after_sale_allowed_actions, after_sale_item_json, after_sale_json,
 };
 pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
 pub use catalog::{
@@ -70,7 +71,7 @@ pub use fulfillment::{
     AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewCancellationInbound,
     NewCancellationInboundItem, NewRejectedInbound, NewRejectedInboundItem, NewSaleOutbound,
     OutboundFacade, OutboundRepository, ReturnInboundFacade, ReturnInboundItemRecord,
-    ReturnInboundRecord, ReturnInboundRepository, SaleOutboundLine,
+    ReturnInboundRecord, ReturnInboundRepository, SaleOutboundCost, SaleOutboundLine,
 };
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
@@ -80,9 +81,9 @@ pub use identity::{
     WarehouseTarget,
 };
 pub use inventory::{
-    ConsumedOutboundLine, InventoryFacade, OpeningStockLine, OpeningStockRepository,
-    OutboundCostLine, OutboundCostPlan, ReservationLine, ReservationRepository, ReturnRestockLine,
-    StockBalanceView, StockMovementView,
+    AfterSaleRestockLine, ConsumedOutboundLine, InventoryFacade, OpeningStockLine,
+    OpeningStockRepository, OutboundCostLine, OutboundCostPlan, ReservationLine,
+    ReservationRepository, ReturnRestockLine, StockBalanceView, StockMovementView,
 };
 pub use marketing::{
     ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,
