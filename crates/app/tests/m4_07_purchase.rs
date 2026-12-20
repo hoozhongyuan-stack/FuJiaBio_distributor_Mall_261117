@@ -2619,3 +2619,392 @@ async fn p3_confirm_replays_same_key_and_return_warehouse_is_receipt_warehouse()
     assert_eq!(status, StatusCode::OK, "对账单确认同键重放 200：{replay}");
     assert_eq!(replay["status"], "confirmed");
 }
+
+// ---------------------------------------------------------------------------
+// 评审 B2：对账单确认在供应商锁内重算比对（生成 → 期间内补录 → 确认必须失败）
+// + 建单侧封账 409 + 只有退款的期间可作废
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn b2_settlement_confirm_recomputes_and_blocks_stale_snapshot() {
+    let tag = format!("m407m{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    let today = shop_date(&fx.pool, 0).await;
+    let month_start = shop_month_start(&fx.pool).await;
+
+    // 入库 10 箱（应付 36000）
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 10, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm"),
+    )
+    .await;
+    assert_eq!(ledger_balance(&fx, fx.supplier_id).await, 36000);
+
+    // 1) 生成对账单 draft（期末 = 36000）
+    let body = json!({
+        "supplier_id": fx.supplier_id,
+        "period_start": month_start,
+        "period_end": today,
+    });
+    let (status, settlement) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{settlement}");
+    assert_eq!(settlement["closing_balance_cent"], 36000);
+    let settlement_id = settlement["id"].as_i64().expect("对账单 id");
+
+    // 2) 期间内补一笔入库（业务日 = today）：期间尚未 confirmed，封账不拦
+    let (_, po2) = create_po(&fx, &fx.buyer, &format!("po2-{tag}"), 5, 3600).await;
+    let po2_no = po2["po_no"].as_str().expect("单号").to_owned();
+    let po2_item = po2["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub2-{tag}"), &po2_no).await;
+    let (_, r2) = create_receipt(&fx, &fx.buyer, &format!("r2-{tag}"), &po2_no, po2_item, 60).await;
+    let r2_no = r2["receipt_no"].as_str().expect("入库单号").to_owned();
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r2c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r2_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "期间未封账时补录应放行");
+    assert_eq!(ledger_balance(&fx, fx.supplier_id).await, 54000);
+
+    // 3) 确认必须失败：快照 36000 ≠ 当前台账 54000 → 422 RECON_AMOUNT_MISMATCH，单据仍 draft
+    let (status, stale) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssc-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{settlement_id}/confirm"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "生成后期间内又有入账，确认必须失败：{stale}"
+    );
+    assert_eq!(stale["code"], "RECON_AMOUNT_MISMATCH");
+    let details = stale["details"].as_array().expect("details");
+    assert!(
+        details
+            .iter()
+            .any(|item| item["field"] == "closing_balance_cent"),
+        "必须指出哪一项不符：{stale}"
+    );
+    let still_draft: String =
+        sqlx::query_scalar("SELECT status FROM supplier_settlements WHERE id = $1")
+            .bind(settlement_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读对账单状态");
+    assert_eq!(still_draft, "draft", "不得把旧快照置为 confirmed");
+
+    // 4) 作废后重新生成 → 确认成功（期末 = 54000）
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssv-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{settlement_id}/void"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, regenerated) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss2-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{regenerated}");
+    assert_eq!(regenerated["closing_balance_cent"], 54000);
+    let regen_id = regenerated["id"].as_i64().expect("对账单 id");
+    let (status, confirmed) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ss2c-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{regen_id}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "重生成后确认应成功：{confirmed}");
+    assert_eq!(
+        confirmed["allowed_actions"],
+        json!(["void_settlement"]),
+        "对账单响应必须带 allowed_actions：{confirmed}"
+    );
+
+    // 5) 建单侧封账 409：入库草稿 / 退货草稿 / 付款都不得落在冻结期间
+    let (_, po3) = create_po(&fx, &fx.buyer, &format!("po3-{tag}"), 5, 3600).await;
+    let po3_no = po3["po_no"].as_str().expect("单号").to_owned();
+    let po3_item = po3["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub3-{tag}"), &po3_no).await;
+    let (status, receipt_blocked) =
+        create_receipt(&fx, &fx.buyer, &format!("r3-{tag}"), &po3_no, po3_item, 12).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "冻结期间内不得建入库草稿：{receipt_blocked}"
+    );
+    assert_eq!(receipt_blocked["current_status"], "confirmed");
+
+    let r2_item_id = r2["items"][0]["id"].as_i64().expect("入库明细 id");
+    let (status, return_blocked) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/purchase-returns",
+        &fx.buyer,
+        Some(&format!("ret-{tag}")),
+        Some(json!({
+            "receipt_no": r2_no,
+            "reason": "冻结期间退货",
+            "items": [{"receipt_item_id": r2_item_id, "qty_base": 12}],
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "冻结期间内不得建退货草稿：{return_blocked}"
+    );
+
+    let (status, payment_blocked) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("pay-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 1000,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "冻结期间内不得登记付款：{payment_blocked}"
+    );
+
+    // 6) 只有退款的期间仍可作废：另起一个供应商，期间内只确认一笔 supplier_refund
+    let (status, supplier) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/suppliers",
+        &fx.buyer,
+        None,
+        Some(json!({"code": format!("SUP7R{tag}"), "name": "退款供应商"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{supplier}");
+    let refund_supplier_id = supplier["id"].as_i64().expect("供应商 id");
+    let (status, refund) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("ref-{tag}")),
+        Some(json!({
+            "supplier_id": refund_supplier_id,
+            "kind": "supplier_refund",
+            "amount_cent": 500,
+            "method": "bank",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{refund}");
+    let refund_no = refund["payment_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("refc-{tag}"),
+        &format!("/api/v1/admin/supplier-payments/{refund_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, refund_settlement) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ssr-{tag}")),
+        Some(json!({
+            "supplier_id": refund_supplier_id,
+            "period_start": month_start,
+            "period_end": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{refund_settlement}");
+    assert_eq!(refund_settlement["supplier_refund_cent"], 500);
+    let refund_settlement_id = refund_settlement["id"].as_i64().expect("对账单 id");
+    let (status, _) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssrc-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{refund_settlement_id}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, refund_void) = confirm_doc(
+        &fx,
+        &fx.finance,
+        &format!("ssrv-{tag}"),
+        &format!("/api/v1/admin/supplier-settlements/{refund_settlement_id}/void"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "期间内只有收回退款（无付款）时仍可作废：{refund_void}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 评审 B2：并发「对账单确认」与「期间内入账」只有一个顺序，且金额始终一致
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn b2_concurrent_settlement_confirm_and_receipt_confirm_stay_consistent() {
+    let tag = format!("m407n{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    let today = shop_date(&fx.pool, 0).await;
+    let month_start = shop_month_start(&fx.pool).await;
+
+    // PO 20 箱：先确认入库 10 箱（36000），再建一张 10 箱入库草稿
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 20, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, r1) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r1_no = r1["receipt_no"].as_str().expect("入库单号").to_owned();
+    confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{r1_no}/confirm"),
+    )
+    .await;
+    let (_, r2) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r2-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let r2_no = r2["receipt_no"].as_str().expect("入库单号").to_owned();
+
+    // 生成对账单 draft（期末 = 36000，只含第一张入库单）
+    let (status, settlement) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-settlements",
+        &fx.finance,
+        Some(&format!("ss-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "period_start": month_start,
+            "period_end": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{settlement}");
+    assert_eq!(settlement["closing_balance_cent"], 36000);
+    let settlement_id = settlement["id"].as_i64().expect("对账单 id");
+
+    // 并发：确认对账单 vs 确认期间内入库草稿
+    let settlement_uri = format!("/api/v1/admin/supplier-settlements/{settlement_id}/confirm");
+    let receipt_uri = format!("/api/v1/admin/purchase-receipts/{r2_no}/confirm");
+    let key_settlement = format!("ssc-{tag}");
+    let key_receipt = format!("r2c-{tag}");
+    let (left, right) = tokio::join!(
+        confirm_doc(&fx, &fx.finance, &key_settlement, &settlement_uri),
+        confirm_doc(&fx, &fx.buyer, &key_receipt, &receipt_uri),
+    );
+    let (settlement_status, receipt_status) = (left.0, right.0);
+
+    let settlement_state: String =
+        sqlx::query_scalar("SELECT status FROM supplier_settlements WHERE id = $1")
+            .bind(settlement_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读对账单状态");
+    let stored_closing: i64 =
+        sqlx::query_scalar("SELECT closing_balance_cent FROM supplier_settlements WHERE id = $1")
+            .bind(settlement_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读对账单期末");
+    let ledger_total = ledger_balance(&fx, fx.supplier_id).await;
+    let receipt_state: String =
+        sqlx::query_scalar("SELECT status FROM purchase_receipts WHERE receipt_no = $1")
+            .bind(&r2_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读入库单状态");
+
+    if settlement_status == StatusCode::OK {
+        // 顺序一：对账单确认先提交 → 入库确认必须被封账拦下（409），台账与快照一致
+        assert_eq!(settlement_state, "confirmed");
+        assert_eq!(
+            receipt_status,
+            StatusCode::CONFLICT,
+            "对账单已确认后，期间内入账必须 409：{right:?}"
+        );
+        assert_eq!(receipt_state, "draft");
+        assert_eq!(
+            ledger_total, stored_closing,
+            "已确认对账单必须与台账一致（不得漏掉期间内往来）"
+        );
+    } else {
+        // 顺序二：入账先提交 → 对账单确认因锁内重算不一致而失败（422），单据仍 draft
+        assert_eq!(
+            settlement_status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "入账先提交时，确认必须因快照过期失败：{left:?}"
+        );
+        assert_eq!(settlement_state, "draft");
+        assert_eq!(receipt_status, StatusCode::OK, "入账应成功：{right:?}");
+        assert_eq!(receipt_state, "confirmed");
+        assert_eq!(ledger_total, stored_closing + 36000);
+    }
+}

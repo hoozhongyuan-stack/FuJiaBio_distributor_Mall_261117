@@ -1629,6 +1629,12 @@ impl PurchaseWorkflow {
             if !over.is_empty() {
                 return Err(AppError::PurchaseOverReceipt { details: over });
             }
+            // B2：与「对账单确认」互斥——确认侧持供应商共享锁（生成/确认持排他锁），
+            // 「读封账 + 写往来」落在同一互斥区间内，消除「读封账→对账确认先提交→入账后提交」窗口。
+            self.purchases
+                .lock_supplier_shared(&mut *tx, receipt.supplier_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("入库单关联的供应商不存在".to_owned()))?;
             // 封账：入库业务日落在已确认对账单期间内 → 409（评审 P1-2）。
             ensure_not_frozen(
                 &self.purchases,
@@ -2179,6 +2185,11 @@ impl PurchaseWorkflow {
             if !over.is_empty() {
                 return Err(AppError::PurchaseReturnQtyExceeded { details: over });
             }
+            // B2：与「对账单确认」互斥——确认侧持供应商共享锁。
+            self.purchases
+                .lock_supplier_shared(&mut *tx, record.supplier_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("退货单关联的供应商不存在".to_owned()))?;
             // 封账：退货业务日落在已确认对账单期间内 → 409（评审 P1-2）。
             ensure_not_frozen(
                 &self.purchases,
@@ -2839,6 +2850,62 @@ impl PurchaseWorkflow {
                     allowed_actions: supplier_settlement_allowed_actions(&record.status),
                 });
             }
+            // B2（评审阻断）：与生成同锁（供应商 `FOR UPDATE`），与「读封账 + 写往来」的入账事务互斥；
+            // 并在锁内按**当前台账**重算、与单据快照逐项比对——生成后期间内又有入账时不得把旧快照
+            // 置为 confirmed，必须作废后重新生成。
+            self.purchases
+                .lock_supplier(&mut *tx, record.supplier_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let totals = self
+                .purchases
+                .supplier_period_totals(
+                    &mut *tx,
+                    record.supplier_id,
+                    record.period_start,
+                    record.period_end,
+                )
+                .await?;
+            let mut mismatches: Vec<FieldError> = Vec::new();
+            for (field, stored, current) in [
+                (
+                    "opening_balance_cent",
+                    record.opening_balance_cent,
+                    totals.opening_balance_cent,
+                ),
+                ("receipt_cent", record.receipt_cent, totals.receipt_cent),
+                ("return_cent", record.return_cent, totals.return_cent),
+                ("payment_cent", record.payment_cent, totals.payment_cent),
+                (
+                    "supplier_refund_cent",
+                    record.supplier_refund_cent,
+                    totals.supplier_refund_cent,
+                ),
+                (
+                    "adjustment_cent",
+                    record.adjustment_cent,
+                    totals.adjustment_cent,
+                ),
+                (
+                    "closing_balance_cent",
+                    record.closing_balance_cent,
+                    totals.closing_balance_cent,
+                ),
+            ] {
+                if stored != current {
+                    mismatches.push(FieldError::new(
+                        field,
+                        format!(
+                            "生成后期间内台账已变动（单据 {stored}，当前台账 {current}）：请作废该对账单后重新生成"
+                        ),
+                    ));
+                }
+            }
+            if !mismatches.is_empty() {
+                return Err(AppError::ReconAmountMismatch {
+                    details: mismatches,
+                });
+            }
             let confirmed = self
                 .purchases
                 .mark_supplier_settlement_confirmed(
@@ -2967,7 +3034,7 @@ impl PurchaseWorkflow {
                     )
                     .await?;
                 if paid > 0 {
-                    // 已付款不可作废：期间内已有确认付款，差异只能走冲正 / 新期间。
+                    // 已付款不可作废：期间内已有**确认付款**（收回退款不计），差异只能走冲正 / 新期间。
                     return Err(AppError::StateConflict {
                         current_status: record.status.clone(),
                         allowed_actions: Vec::new(),

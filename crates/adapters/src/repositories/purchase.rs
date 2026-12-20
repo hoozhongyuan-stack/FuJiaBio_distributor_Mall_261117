@@ -1650,33 +1650,6 @@ impl PurchaseRepository for PgPurchases {
         })
     }
 
-    fn mark_supplier_payment_confirmed<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-        payment_id: i64,
-        confirmed_by: i64,
-        now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let updated = sqlx::query(
-                r#"
-                UPDATE supplier_payments
-                   SET status = 'confirmed', confirmed_by = $2, confirmed_at = $3,
-                       updated_at = now(), version = version + 1
-                 WHERE id = $1 AND status = 'draft'
-                "#,
-            )
-            .bind(payment_id)
-            .bind(confirmed_by)
-            .bind(now)
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            Ok(updated.rows_affected() == 1)
-        })
-    }
-
     // ------------------------------------------------------------ 往来与状态流水
     fn insert_ledger_entry<'a>(
         &'a self,
@@ -1955,9 +1928,11 @@ impl PurchaseRepository for PgPurchases {
     ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 只统计**付款**（kind='payment'）：收回退款（supplier_refund）不构成「已付款」，
+            // 期间内只有退款的已确认对账单仍可作废重开（评审 P3）。
             let count: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM supplier_payments
-                  WHERE supplier_id = $1 AND status = 'confirmed'
+                  WHERE supplier_id = $1 AND status = 'confirmed' AND kind = 'payment'
                     AND business_date >= $2 AND business_date <= $3",
             )
             .bind(supplier_id)

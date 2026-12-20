@@ -1112,6 +1112,11 @@ pub(crate) async fn confirm_supplier_payment(
                 allowed_actions: supplier_payment_allowed_actions(&record.status),
             });
         }
+        // B2：与「对账单确认」互斥——确认侧持供应商共享锁（生成/确认持排他锁）。
+        deps.purchases
+            .lock_supplier_shared(tx.handle(), record.supplier_id)
+            .await?
+            .ok_or_else(|| AppError::Internal("付款单关联的供应商不存在".to_owned()))?;
         // 封账：业务日落在已确认对账单期间内 → 409（平铺 current_status + allowed_actions）。
         crate::purchase::ensure_not_frozen(
             deps.purchases,

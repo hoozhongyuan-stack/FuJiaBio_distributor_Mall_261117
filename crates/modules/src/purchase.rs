@@ -864,16 +864,6 @@ pub trait PurchaseRepository: Send + Sync + std::fmt::Debug {
         not_implemented("purchase::lock_supplier_payment_by_no")
     }
 
-    fn mark_supplier_payment_confirmed<'a>(
-        &'a self,
-        _tx: &'a mut dyn TransactionHandle,
-        _payment_id: i64,
-        _confirmed_by: i64,
-        _now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool, AppError>> {
-        not_implemented("purchase::mark_supplier_payment_confirmed")
-    }
-
     // ------------------------------------------------------------ 往来与状态流水
     fn insert_ledger_entry<'a>(
         &'a self,
@@ -1425,18 +1415,6 @@ impl PurchaseFacade {
         self.repo.lock_supplier_payment_by_no(tx, payment_no).await
     }
 
-    pub async fn mark_supplier_payment_confirmed(
-        &self,
-        tx: &mut dyn TransactionHandle,
-        payment_id: i64,
-        confirmed_by: i64,
-        now: DateTime<Utc>,
-    ) -> Result<bool, AppError> {
-        self.repo
-            .mark_supplier_payment_confirmed(tx, payment_id, confirmed_by, now)
-            .await
-    }
-
     // ------------------------------------------------------------ 往来与状态流水
     pub async fn insert_ledger_entry(
         &self,
@@ -1643,10 +1621,17 @@ pub fn supplier_payment_allowed_actions(status: &str) -> Vec<String> {
 }
 
 /// 供应商对账单允许动作。
+///
+/// `confirmed` 给出 `void_settlement`：期间内已有确认付款时作废仍会 409，
+/// 以 409 响应平铺的 `allowed_actions` 为准（与采购单「submitted 可 cancel，但有入库单时 409」同口径）。
 #[must_use]
 pub fn supplier_settlement_allowed_actions(status: &str) -> Vec<String> {
     match status {
-        "draft" => vec!["confirm_settlement".to_owned()],
+        "draft" => vec![
+            "confirm_settlement".to_owned(),
+            "void_settlement".to_owned(),
+        ],
+        "confirmed" => vec!["void_settlement".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -1878,6 +1863,7 @@ pub fn supplier_settlement_json(record: &SupplierSettlementRecord) -> Value {
         "closing_balance_cent": record.closing_balance_cent,
         "confirmed_by": record.confirmed_by,
         "confirmed_at": record.confirmed_at,
+        "allowed_actions": supplier_settlement_allowed_actions(&record.status),
     })
 }
 
@@ -1911,7 +1897,14 @@ mod tests {
         );
         assert_eq!(
             supplier_settlement_allowed_actions("draft"),
-            vec!["confirm_settlement".to_owned()]
+            vec![
+                "confirm_settlement".to_owned(),
+                "void_settlement".to_owned()
+            ]
+        );
+        assert_eq!(
+            supplier_settlement_allowed_actions("confirmed"),
+            vec!["void_settlement".to_owned()]
         );
     }
 
