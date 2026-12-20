@@ -114,6 +114,7 @@ pub struct AfterSaleWorkflow {
 
 impl AfterSaleWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
@@ -246,7 +247,7 @@ impl AfterSaleWorkflow {
                     .and_then(|task| task.signed_at)
                     .ok_or(AppError::AfterSaleWindowExpired)?;
                 let days = self.customer.shop_after_sale_days(&mut *tx).await?;
-                let deadline = signed_at + Duration::days(i64::from(days));
+                let deadline = signed_at + Duration::days(days);
                 if now > deadline {
                     return Err(AppError::AfterSaleWindowExpired);
                 }

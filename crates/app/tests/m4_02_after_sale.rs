@@ -358,7 +358,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         }
     };
     let pool = PgPool::connect(&url).await.expect("连接测试库");
-    let adapter = Arc::new(PgAdapter::new(pool.clone()));
+    let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
 
     let warehouse_id: i64 = sqlx::query_scalar(
         "INSERT INTO warehouses (code, name, is_default)
