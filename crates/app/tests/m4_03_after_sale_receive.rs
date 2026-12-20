@@ -152,7 +152,11 @@ impl Fixture {
         }
     }
 
-    /// 种零成本赠品单：新 SKU 原销售出库成本 0，库存 10 瓶 / 货值 0（均价 0）。
+    /// 种零成本赠品单：新 SKU 原销售出库成本 0。
+    ///
+    /// 期初库存 100 瓶 / 400 元：`ck_stock_zero_balance_zero_value` 禁止
+    /// `on_hand > 0` 且 `cost_value = 0`，因此零成本回库在已有正货值余额上验证
+    /// 「货值不变（回库金额 0）、数量照常增加、均价按余额自然重算」。
     async fn seed_zero_cost_order(&self, suffix: &str) -> (SeededOrder, i64) {
         let suffix = format!("{}{suffix}", self.tag);
         let gift_sku_id: i64 = sqlx::query_scalar(
@@ -176,7 +180,7 @@ impl Fixture {
         .expect("种零成本箱");
         sqlx::query(
             "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
-             VALUES ($1, $2, 10, 0, 0)",
+             VALUES ($1, $2, 100, 0, 400)",
         )
         .bind(self.warehouse_id)
         .bind(gift_sku_id)
@@ -1126,7 +1130,7 @@ async fn u146_weighted_average_and_zero_stock_fallback() {
 }
 
 #[tokio::test]
-async fn zero_cost_gift_sku_restock_succeeds_with_zero_cost_and_stable_average() {
+async fn zero_cost_gift_sku_restock_succeeds_with_zero_cost_and_unchanged_value() {
     let tag = format!("m403g{}", run_suffix());
     let Some(fx) = fixture(&tag).await else {
         return;
@@ -1157,10 +1161,11 @@ async fn zero_cost_gift_sku_restock_succeeds_with_zero_cost_and_stable_average()
     assert_eq!(body["items"][0]["restock_unit_cost"], Value::Null);
     assert_eq!(body["items"][0]["restock_value"], Value::Null);
 
-    // 数量照常回补 10+24=34 瓶；成本 0、货值 0，加权均价保持 0。
+    // 数量照常回补 100+24=124 瓶；回库金额 0 → 库存货值保持 400 元不变，
+    // 加权均价按余额自然重算为 400/124 ≈ 3.22580645，且零库存零金额恒等式成立。
     assert_eq!(
         fx.stock_balance_of(gift_sku_id).await,
-        (34, "0.00000000".to_owned())
+        (124, "400.00000000".to_owned())
     );
     let avg: (String, bool) = sqlx::query_as(
         "SELECT round(cost_value / on_hand, 8)::text, ((on_hand = 0) = (cost_value = 0))
@@ -1171,7 +1176,7 @@ async fn zero_cost_gift_sku_restock_succeeds_with_zero_cost_and_stable_average()
     .fetch_one(&fx.pool)
     .await
     .expect("读零成本均价");
-    assert_eq!(avg.0, "0.00000000");
+    assert_eq!(avg.0, "3.22580645");
     assert!(avg.1, "(on_hand=0)=(cost_value=0) 必须成立");
 
     let snapshot: (String, String) = sqlx::query_as(
