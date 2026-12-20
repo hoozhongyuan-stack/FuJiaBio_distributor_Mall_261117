@@ -693,10 +693,17 @@ impl InvoiceRepository for PgInvoices {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // B1：归属守卫必须同时守 owner_type 与 owner_id——已被任何发票占用的附件
+            // （owner_id 非空）不得被第二张发票认领，也不得改写归属；只认领私有文件。
             let affected = sqlx::query(
                 "UPDATE files
                     SET owner_type = 'invoice', owner_id = $2
-                  WHERE id = $1 AND (owner_type IS NULL OR owner_type = 'invoice')",
+                  WHERE id = $1
+                    AND visibility = 'private'
+                    AND (
+                      owner_type IS NULL
+                      OR (owner_type = 'invoice' AND owner_id IS NULL)
+                    )",
             )
             .bind(file_id)
             .bind(invoice_id)
@@ -716,7 +723,8 @@ impl InvoiceRepository for PgInvoices {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
-                "SELECT id, storage_key, mime, owner_type, owner_id FROM files WHERE id = $1",
+                "SELECT id, storage_key, mime, visibility, owner_type, owner_id
+                   FROM files WHERE id = $1",
             )
             .bind(file_id)
             .fetch_optional(&mut **tx)
@@ -727,11 +735,40 @@ impl InvoiceRepository for PgInvoices {
                     file_id: row.try_get("id").map_err(map_sqlx_error)?,
                     storage_key: row.try_get("storage_key").map_err(map_sqlx_error)?,
                     mime: row.try_get("mime").map_err(map_sqlx_error)?,
+                    visibility: row.try_get("visibility").map_err(map_sqlx_error)?,
                     owner_type: row.try_get("owner_type").map_err(map_sqlx_error)?,
                     owner_id: row.try_get("owner_id").map_err(map_sqlx_error)?,
                 })
             })
             .transpose()
+        })
+    }
+
+    fn insert_file<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        storage_key: &'a str,
+        mime: &'a str,
+        size_bytes: i64,
+        sha256: &'a str,
+        created_by: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO files
+                   (storage_key, visibility, mime, size_bytes, sha256, created_by)
+                 VALUES ($1, 'private', $2, $3, $4, $5)
+                 RETURNING id",
+            )
+            .bind(storage_key)
+            .bind(mime)
+            .bind(size_bytes)
+            .bind(sha256)
+            .bind(created_by)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
         })
     }
 
@@ -761,10 +798,12 @@ impl InvoiceRepository for PgInvoices {
                       FROM invoices i
                       JOIN orders o ON o.id = i.order_id
                       JOIN customers cu ON cu.id = i.customer_id
-                     WHERE i.file_id = f.id
-                        OR EXISTS (
-                             SELECT 1 FROM invoice_red_flushes rf
-                              WHERE rf.invoice_id = i.id AND rf.file_id = f.id)
+                     WHERE (f.owner_type = 'invoice' AND f.owner_id = i.id)
+                        OR ((f.owner_type IS NULL OR f.owner_id IS NULL)
+                            AND (i.file_id = f.id
+                                 OR EXISTS (
+                                      SELECT 1 FROM invoice_red_flushes rf
+                                       WHERE rf.invoice_id = i.id AND rf.file_id = f.id)))
                      ORDER BY i.id
                      LIMIT 1
                   ) inv ON true

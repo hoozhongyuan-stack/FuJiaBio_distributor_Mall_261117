@@ -4,8 +4,9 @@
 //! `InvoiceWorkflow` 完成，本层不出现 SQL 或表名（AGENTS.md R1/R2）。
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use b2b_core::{AppError, FieldError};
 use b2b_workflows::{
@@ -21,6 +22,9 @@ use crate::request_id;
 use crate::routes::extract::AuthedSession;
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
+
+/// 上传请求体上限（略高于用例层的 5 MiB：超限由用例层回统一 422 信封）。
+pub const UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct InvoiceTitleBody {
@@ -343,6 +347,31 @@ pub async fn list_admin_invoices(
     Ok(Json(body))
 }
 
+/// `POST /api/v1/files`（附件上传，C26：类型/大小限制、默认 private、归属上传人）
+pub async fn upload_file(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let request_id = request_id::current();
+    let response = state
+        .invoice_workflow()
+        .upload_file(
+            Some(&view),
+            content_type.as_deref(),
+            &body,
+            request_id.as_deref(),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(response)))
+}
+
 /// `GET /api/v1/files/{file_id}`（私有附件鉴权下载，D-M4-12 / U104 / U153）
 pub async fn download_file(
     State(state): State<AppState>,
@@ -357,5 +386,22 @@ pub async fn download_file(
         .download_file(Some(&view), file_id)
         .await
         .map_err(ApiError)?;
-    Ok(([(header::CONTENT_TYPE, file.mime)], file.bytes).into_response())
+    let mut response = file.bytes.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&file.mime) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    let disposition = format!("attachment; filename=\"file-{}\"", file.file_id);
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
 }

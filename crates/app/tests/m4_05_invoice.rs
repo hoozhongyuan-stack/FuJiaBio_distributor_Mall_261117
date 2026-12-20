@@ -3,19 +3,21 @@
 //! 运行方式（CI sqlx job 注入）：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
+//! FILE_STORAGE_DIR=/tmp/b2b-files \
 //!   cargo test -p b2b-app --test m4_05_invoice -- --nocapture
 //! ```
-//! 未设置时整条测试跳过。
+//! 未设置 `B2B_TEST_DATABASE_URL` 时整条测试跳过；附件上传/下载必须给 `FILE_STORAGE_DIR`
+//! （未设置时上传与下载按 500 失败，用例断言真实字节，避免「空真」）。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
-use b2b_core::auth::{hash_password, session_token_hash};
+use b2b_core::auth::{hash_password, session_token_hash, sha256_hex};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -202,6 +204,15 @@ impl Fixture {
         .await;
         assert_eq!(status, StatusCode::CREATED, "登记发票失败：{issued}");
     }
+
+    /// 走真实上传端点造一张 PDF 附件，返回（file_id, 字节）。
+    async fn upload_pdf(&self, token: &str, suffix: &str) -> (i64, Vec<u8>) {
+        let bytes = format!("%PDF-1.7 M4-05 {suffix} {}\n", self.tag).into_bytes();
+        let (status, body) =
+            upload(&self.router, Some(token), "application/pdf", bytes.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "上传附件失败：{body}");
+        (body["id"].as_i64().expect("附件 id"), bytes)
+    }
 }
 
 fn run_suffix() -> String {
@@ -300,6 +311,45 @@ async fn get_file(router: &Router, file_id: i64, token: &str) -> StatusCode {
         .body(Body::empty())
         .expect("构造请求");
     send_status_only(router, request).await
+}
+
+/// 上传附件（`POST /api/v1/files`，原始字节 + Content-Type）。
+async fn upload(
+    router: &Router,
+    token: Option<&str>,
+    content_type: &str,
+    bytes: Vec<u8>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/files")
+        .header("content-type", content_type);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let request = builder.body(Body::from(bytes)).expect("构造请求");
+    send(router, request).await
+}
+
+/// 下载附件并取回响应头与字节（U153 断言真实内容，避免空真）。
+async fn download(router: &Router, file_id: i64, token: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/v1/files/{file_id}"))
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("构造请求");
+    let response = router.clone().oneshot(request).await.expect("路由必须可用");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
 }
 
 async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, String) {
@@ -419,6 +469,10 @@ async fn fixture(tag: &str) -> Option<Fixture> {
             return None;
         }
     };
+    assert!(
+        std::env::var_os("FILE_STORAGE_DIR").is_some(),
+        "必须设置 FILE_STORAGE_DIR：附件上传/下载断言真实字节，不允许空真"
+    );
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
     let warehouse_id: i64 = sqlx::query_scalar(
@@ -708,7 +762,7 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
             .expect("读申请状态");
     assert_eq!(app_status, "accepted");
 
-    let file_id = fx.seed_file("inv1", Some(fx.finance_user_id)).await;
+    let (file_id, _) = fx.upload_pdf(&fx.finance, "inv1").await;
     let invoice_no = format!("INV{tag}");
     let (status, issued) = post(
         &fx.router,
@@ -842,7 +896,7 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
     .execute(&fx.pool)
     .await
     .expect("种第二笔成功退款");
-    let file2 = fx.seed_file("inv2", Some(fx.finance_user_id)).await;
+    let (file2, _) = fx.upload_pdf(&fx.finance, "inv2").await;
     let (status, issue_over) = post(
         &fx.router,
         &format!("/api/v1/invoice-applications/{second_no}/issue"),
@@ -871,23 +925,30 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
         .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
         .await;
     let order = fx.seed_order("rf", "online", 9000, true).await;
-    let file_id = fx.seed_file("orig", Some(fx.finance_user_id)).await;
+    let (file_id, _) = fx.upload_pdf(&fx.finance, "orig").await;
     let invoice_no = format!("INV{tag}A");
     fx.create_and_issue_invoice(&order.order_no, title_id, 3000, &invoice_no, file_id, "rf")
         .await;
-    let red_file = fx.seed_file("red", Some(fx.finance_user_id)).await;
+    // 每张红字票各用独立附件：附件一经绑定不得复用（B1）。
+    let (red_file_1, _) = fx.upload_pdf(&fx.finance, "red1").await;
+    let (red_file_over, _) = fx.upload_pdf(&fx.finance, "redover").await;
+    let (red_file_2, _) = fx.upload_pdf(&fx.finance, "red2").await;
+    let (red_file_3, _) = fx.upload_pdf(&fx.finance, "red3").await;
+    let (red_file_dup, _) = fx.upload_pdf(&fx.finance, "reddup").await;
     let red_uri = format!("/api/v1/invoices/{invoice_no}/red-flush");
+    let rf1_key = format!("rf1-{tag}");
+    let rf1_body = json!({
+        "red_invoice_no": format!("HX{tag}1"),
+        "amount_cent": 1000,
+        "reason": "部分退货",
+        "file_id": red_file_1,
+    });
     let (status, partial) = post(
         &fx.router,
         &red_uri,
         &fx.finance,
-        &format!("rf1-{tag}"),
-        json!({
-            "red_invoice_no": format!("HX{tag}1"),
-            "amount_cent": 1000,
-            "reason": "部分退货",
-            "file_id": red_file,
-        }),
+        &rf1_key,
+        rf1_body.clone(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "部分红冲失败：{partial}");
@@ -897,6 +958,29 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
     assert_eq!(partial["invoice_no"], invoice_no.as_str());
     assert_eq!(partial["file_id"], file_id);
     assert_eq!(partial["red_flushes"].as_array().map(Vec::len), Some(1));
+    // 幂等重放：同键同参 200，不新增红字票
+    let (status, replay) = post(&fx.router, &red_uri, &fx.finance, &rf1_key, rf1_body).await;
+    assert_eq!(status, StatusCode::OK, "红冲幂等重放应 200：{replay}");
+    assert_eq!(replay["red_flushed_cent"], 1000);
+    // 红冲重复：同红字票号换新键 422，不落第二张红字票
+    let (status, duplicated) = post(
+        &fx.router,
+        &red_uri,
+        &fx.finance,
+        &format!("rf-dup-{tag}"),
+        json!({
+            "red_invoice_no": format!("HX{tag}1"),
+            "amount_cent": 100,
+            "reason": "重复红字票号",
+            "file_id": red_file_dup,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "重复红字票号应 422：{duplicated}"
+    );
     // U151：超余额红冲 422，不落红字票
     let (status, exceeded) = post(
         &fx.router,
@@ -907,7 +991,7 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
             "red_invoice_no": format!("HX{tag}X"),
             "amount_cent": 2500,
             "reason": "超额",
-            "file_id": red_file,
+            "file_id": red_file_over,
         }),
     )
     .await;
@@ -932,7 +1016,7 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
             "red_invoice_no": format!("HX{tag}2"),
             "amount_cent": 2000,
             "reason": "全部红冲",
-            "file_id": red_file,
+            "file_id": red_file_2,
         }),
     )
     .await;
@@ -952,12 +1036,32 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
             "red_invoice_no": format!("HX{tag}3"),
             "amount_cent": 1,
             "reason": "再冲",
-            "file_id": red_file,
+            "file_id": red_file_3,
         }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(again["code"], "INVOICE_RED_FLUSH_EXCEEDED");
+    // B1：红字票不得复用原票附件（已绑定其它发票）
+    let (status, reused) = post(
+        &fx.router,
+        &red_uri,
+        &fx.finance,
+        &format!("rf-reuse-{tag}"),
+        json!({
+            "red_invoice_no": format!("HX{tag}R"),
+            "amount_cent": 1,
+            "reason": "复用原票附件",
+            "file_id": file_id,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "复用已绑定附件应 422：{reused}"
+    );
+    assert_eq!(reused["code"], "INVOICE_ATTACHMENT_REQUIRED");
     let original: (i64, String, i64) = sqlx::query_as(
         "SELECT amount_cent, invoice_no, file_id FROM invoices WHERE invoice_no = $1",
     )
@@ -986,7 +1090,7 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
         .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
         .await;
     let order = fx.seed_order("inv", "online", 9000, true).await;
-    let invoice_file = fx.seed_file("orig", Some(fx.finance_user_id)).await;
+    let (invoice_file, invoice_bytes) = fx.upload_pdf(&fx.finance, "orig").await;
     let invoice_no = format!("INV{tag}Z");
     fx.create_and_issue_invoice(
         &order.order_no,
@@ -998,10 +1102,30 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     )
     .await;
 
-    // U153：所属客户 200；其他客户 403；无权限员工 403；财务 200
+    // U153：所属客户 200 且拿到真实字节；其他客户 403；无权限员工 403；财务 200
+    let (status, headers, bytes) = download(&fx.router, invoice_file, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "所属客户必须能下载发票附件");
     assert_eq!(
-        get_file(&fx.router, invoice_file, &fx.customer_token).await,
-        StatusCode::OK
+        bytes, invoice_bytes,
+        "下载内容必须与上传字节一致（P2-3 拒绝空真）"
+    );
+    assert_eq!(
+        headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/pdf")
+    );
+    assert_eq!(
+        headers
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok()),
+        Some(format!("attachment; filename=\"file-{invoice_file}\"").as_str())
+    );
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|value| value.to_str().ok()),
+        Some("nosniff")
     );
     assert_eq!(
         get_file(&fx.router, invoice_file, &fx.other_customer_token).await,
@@ -1021,6 +1145,50 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
         get_file(&fx.router, loose_file, &fx.finance).await,
         StatusCode::FORBIDDEN
     );
+    // P2-2：public 附件同样走主体鉴权，不得匿名或无条件放行
+    let invoice_id: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE invoice_no = $1")
+        .bind(&invoice_no)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读发票 id");
+    let public_file: i64 = sqlx::query_scalar(
+        "INSERT INTO files
+           (storage_key, visibility, mime, size_bytes, sha256, created_by, owner_type, owner_id)
+         VALUES ($1, 'public', 'application/pdf', 16, $2, $3, 'invoice', $4) RETURNING id",
+    )
+    .bind(format!("invoice/{tag}/public.pdf"))
+    .bind("f".repeat(64))
+    .bind(fx.finance_user_id)
+    .bind(invoice_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种 public 附件");
+    assert_eq!(
+        get_file(&fx.router, public_file, &fx.other_customer_token).await,
+        StatusCode::FORBIDDEN,
+        "public 附件不得绕过主体鉴权"
+    );
+    assert_eq!(
+        get_file(&fx.router, public_file, &fx.no_perm).await,
+        StatusCode::FORBIDDEN,
+        "public 附件不得绕过授权项"
+    );
+    // P2-3：库里有记录但磁盘缺失 → 404，不得空字节 200
+    let missing_file: i64 = sqlx::query_scalar(
+        "INSERT INTO files
+           (storage_key, visibility, mime, size_bytes, sha256, created_by, owner_type, owner_id)
+         VALUES ($1, 'private', 'application/pdf', 16, $2, $3, 'invoice', $4) RETURNING id",
+    )
+    .bind(format!("invoice/{tag}/missing.pdf"))
+    .bind("a".repeat(64))
+    .bind(fx.finance_user_id)
+    .bind(invoice_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种磁盘缺失附件");
+    let (status, _, body) = download(&fx.router, missing_file, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "磁盘缺失必须 404：{body:?}");
+    assert!(body.is_empty() || !body.starts_with(b"%PDF-"));
 
     // 已开票订单发生退货退款：售后归档后 invoice_check_required=true，原票保留
     let after_sale_no = format!("AS2026{tag}u139");
@@ -1104,4 +1272,393 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     .await
     .expect("读原票");
     assert_eq!(invoice_row, (3000, 0, invoice_file));
+}
+
+/// U149：并发申请/登记只成功一次；跨客户、跨仓越权分支；B1 附件复用负例。
+#[tokio::test]
+async fn u149_concurrent_apply_issue_and_scope_branches() {
+    let tag = format!("m405d{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let title_id = fx
+        .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
+        .await;
+    let order = fx.seed_order("conc", "online", 9000, true).await;
+    let apply_uri = format!("/api/v1/orders/{}/invoice-applications", order.order_no);
+
+    // 并发申请：额度 9000，两笔各 9000 → 恰好一笔 201、一笔 422
+    let mut tasks = Vec::new();
+    for index in 0..2 {
+        let router = fx.router.clone();
+        let token = fx.customer_token.clone();
+        let uri = apply_uri.clone();
+        let body = json!({"title_id": title_id, "amount_cent": 9000});
+        let key = format!("apply-conc-{tag}-{index}");
+        tasks.push(tokio::spawn(async move {
+            post(&router, &uri, &token, &key, body).await
+        }));
+    }
+    let mut results = Vec::new();
+    for task in tasks {
+        results.push(task.await.expect("并发任务"));
+    }
+    let mut codes: Vec<u16> = results.iter().map(|(status, _)| status.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        vec![201, 422],
+        "并发申请必须恰好一次成功：{results:?}"
+    );
+    let app_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoice_applications WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读申请数");
+    assert_eq!(app_count, 1, "并发申请只允许落一条");
+    let app_no: String =
+        sqlx::query_scalar("SELECT application_no FROM invoice_applications WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读申请号");
+
+    // 跨客户：他人订单申请 403
+    let (status, other) = post(
+        &fx.router,
+        &apply_uri,
+        &fx.other_customer_token,
+        &format!("apply-other-{tag}"),
+        json!({"title_id": title_id, "amount_cent": 100}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "跨客户申请必须 403：{other}");
+
+    // 跨仓：只有二仓范围的财务受理 403；正式财务 200
+    let review_uri = format!("/api/v1/admin/invoice-applications/{app_no}/review");
+    let (status, restricted) = post(
+        &fx.router,
+        &review_uri,
+        &fx.restricted,
+        &format!("review-restricted-{tag}"),
+        json!({"decision": "accept"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "跨仓受理必须 403：{restricted}"
+    );
+    let (status, accepted) = post(
+        &fx.router,
+        &review_uri,
+        &fx.finance,
+        &format!("review-conc-{tag}"),
+        json!({"decision": "accept"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受理失败：{accepted}");
+
+    // 并发登记：同一申请两笔并发（不同发票号、不同附件）→ 恰好一笔 201、一笔 409
+    let (file_a, _bytes_a) = fx.upload_pdf(&fx.finance, "concA").await;
+    let (file_b, _bytes_b) = fx.upload_pdf(&fx.finance, "concB").await;
+    let issue_uri = format!("/api/v1/invoice-applications/{app_no}/issue");
+    let mut tasks = Vec::new();
+    for (index, file) in [file_a, file_b].into_iter().enumerate() {
+        let router = fx.router.clone();
+        let token = fx.finance.clone();
+        let uri = issue_uri.clone();
+        let invoice_no = format!("INV{tag}C{index}");
+        let key = format!("issue-conc-{tag}-{index}");
+        let body = json!({
+            "invoice_no": invoice_no,
+            "invoice_type": "normal",
+            "amount_cent": 9000,
+            "issued_date": "2026-12-20",
+            "file_id": file,
+        });
+        tasks.push(tokio::spawn(async move {
+            post(&router, &uri, &token, &key, body).await
+        }));
+    }
+    let mut results = Vec::new();
+    for task in tasks {
+        results.push(task.await.expect("并发任务"));
+    }
+    let mut codes: Vec<u16> = results.iter().map(|(status, _)| status.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        vec![201, 409],
+        "并发登记必须恰好一次成功：{results:?}"
+    );
+    let invoice_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoices WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读发票数");
+    assert_eq!(invoice_count, 1, "并发登记只允许落一张发票");
+    let owned: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM files
+          WHERE owner_type = 'invoice' AND owner_id IS NOT NULL AND id = ANY($1)",
+    )
+    .bind(vec![file_a, file_b])
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读附件归属");
+    assert_eq!(owned, 1, "并发登记只允许一张发票认领附件");
+    let (invoice_no, invoice_id, winner_file): (String, i64, i64) =
+        sqlx::query_as("SELECT invoice_no, id, file_id FROM invoices WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读胜出发票");
+
+    // B1：第二张票认领同一 file_id 必须被拒，且不得改写归属
+    let order2 = fx.seed_order("b1", "online", 9000, true).await;
+    let (status, created2) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/invoice-applications", order2.order_no),
+        &fx.customer_token,
+        &format!("apply-b1-{tag}"),
+        json!({"title_id": title_id, "amount_cent": 1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "第二单申请失败：{created2}");
+    let app2_no = created2["application_no"]
+        .as_str()
+        .expect("申请号")
+        .to_owned();
+    let (status, _) = post(
+        &fx.router,
+        &format!("/api/v1/admin/invoice-applications/{app2_no}/review"),
+        &fx.finance,
+        &format!("review-b1-{tag}"),
+        json!({"decision": "accept"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, reuse) = post(
+        &fx.router,
+        &format!("/api/v1/invoice-applications/{app2_no}/issue"),
+        &fx.finance,
+        &format!("issue-b1-{tag}"),
+        json!({
+            "invoice_no": format!("INV{tag}B1"),
+            "invoice_type": "normal",
+            "amount_cent": 1000,
+            "issued_date": "2026-12-20",
+            "file_id": winner_file,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "第二张票不得认领同一附件：{reuse}"
+    );
+    assert_eq!(reuse["code"], "INVOICE_ATTACHMENT_REQUIRED");
+    let owner_after: (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT owner_type, owner_id FROM files WHERE id = $1")
+            .bind(winner_file)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读附件归属");
+    assert_eq!(
+        owner_after,
+        (Some("invoice".to_owned()), Some(invoice_id)),
+        "附件归属不得被第二张票改写"
+    );
+    let second_invoice: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM invoices WHERE invoice_no = $1")
+            .bind(format!("INV{tag}B1"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读第二张票");
+    assert_eq!(second_invoice, 0, "被拒登记不得落发票");
+
+    // 两票各自下载鉴权正确：胜出发票附件仍归原客户，且第二张票用自己附件
+    let (status, _, bytes) = download(&fx.router, winner_file, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "胜出发票附件必须仍可下载");
+    assert!(!bytes.is_empty(), "下载字节不得为空");
+    let (file_c, bytes_c) = fx.upload_pdf(&fx.finance, "concC").await;
+    let (status, issued2) = post(
+        &fx.router,
+        &format!("/api/v1/invoice-applications/{app2_no}/issue"),
+        &fx.finance,
+        &format!("issue-b1-ok-{tag}"),
+        json!({
+            "invoice_no": format!("INV{tag}B1"),
+            "invoice_type": "normal",
+            "amount_cent": 1000,
+            "issued_date": "2026-12-20",
+            "file_id": file_c,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "第二张票登记失败：{issued2}");
+    assert_ne!(file_c, winner_file, "两票不得共用同一附件");
+    let (status, _, downloaded) = download(&fx.router, file_c, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(downloaded, bytes_c, "两票各自下载自己的 PDF");
+    assert_eq!(
+        get_file(&fx.router, file_c, &fx.other_customer_token).await,
+        StatusCode::FORBIDDEN
+    );
+
+    // 跨仓：受限财务看详情 403、列表 fail-closed 空页
+    let (status, _) = get(
+        &fx.router,
+        &format!("/api/v1/invoices/{invoice_no}"),
+        &fx.restricted,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "跨仓发票详情必须 403");
+    let (status, list) = get(
+        &fx.router,
+        &format!("/api/v1/admin/invoices?order_no={}", order.order_no),
+        &fx.restricted,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["page"]["total"], 0, "跨仓列表必须 fail-closed 空页");
+}
+
+/// P2-6：附件上传端点（类型/大小/魔数限制、created_by 归属、默认 private、落盘）。
+#[tokio::test]
+async fn p2_6_upload_endpoint_limits_and_ownership() {
+    let tag = format!("m405e{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    // 未登录 401
+    let (status, body) = upload(
+        &fx.router,
+        None,
+        "application/pdf",
+        b"%PDF-1.7 anon".to_vec(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "未登录上传必须 401：{body}"
+    );
+
+    // 合法 PDF：201 + 落库事实 + 磁盘落盘
+    let bytes = b"%PDF-1.7 M4-05 upload".to_vec();
+    let (status, created) = upload(
+        &fx.router,
+        Some(fx.finance.as_str()),
+        "application/pdf",
+        bytes.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "上传失败：{created}");
+    let file_id = created["id"].as_i64().expect("附件 id");
+    assert_eq!(created["visibility"], "private");
+    assert_eq!(created["mime"], "application/pdf");
+    assert_eq!(created["size_bytes"], bytes.len() as i64);
+    assert_eq!(created["sha256"], sha256_hex(&bytes));
+    assert_eq!(created["created_by"], fx.finance_user_id);
+    let row: (
+        String,
+        String,
+        i64,
+        String,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+    ) = sqlx::query_as(
+        "SELECT visibility, mime, size_bytes, sha256, created_by, owner_type, owner_id
+           FROM files WHERE id = $1",
+    )
+    .bind(file_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读附件行");
+    assert_eq!(row.0, "private");
+    assert_eq!(row.1, "application/pdf");
+    assert_eq!(row.2, bytes.len() as i64);
+    assert_eq!(row.3, sha256_hex(&bytes));
+    assert_eq!(row.4, Some(fx.finance_user_id));
+    assert_eq!(row.5, None, "上传后不得自动归属任何单据");
+    assert_eq!(row.6, None);
+    let storage_key: String = sqlx::query_scalar("SELECT storage_key FROM files WHERE id = $1")
+        .bind(file_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读存储键");
+    let dir = std::env::var("FILE_STORAGE_DIR").expect("FILE_STORAGE_DIR");
+    let on_disk =
+        std::fs::read(std::path::Path::new(&dir).join(&storage_key)).expect("附件必须落盘");
+    assert_eq!(on_disk, bytes, "磁盘内容必须与上传字节一致");
+
+    // 客户也能上传，归属本人
+    let (status, customer_upload) = upload(
+        &fx.router,
+        Some(fx.customer_token.as_str()),
+        "image/png",
+        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "客户上传失败：{customer_upload}"
+    );
+    assert_eq!(customer_upload["visibility"], "private");
+
+    // 白名单外类型 422
+    let (status, body) = upload(
+        &fx.router,
+        Some(fx.finance.as_str()),
+        "text/plain",
+        b"hello".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    // 声明 PDF 但魔数不符 422
+    let (status, body) = upload(
+        &fx.router,
+        Some(fx.finance.as_str()),
+        "application/pdf",
+        b"not-a-pdf".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // 空文件 422
+    let (status, body) = upload(
+        &fx.router,
+        Some(fx.finance.as_str()),
+        "application/pdf",
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // 超过 5 MiB 422
+    let mut big = b"%PDF-1.7 ".to_vec();
+    big.resize(5 * 1024 * 1024 + 1, b'0');
+    let (status, body) = upload(
+        &fx.router,
+        Some(fx.finance.as_str()),
+        "application/pdf",
+        big,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "超限必须 422：{body}"
+    );
+
+    // 未绑定单据的附件下载 fail-closed 403
+    assert_eq!(
+        get_file(&fx.router, file_id, &fx.finance).await,
+        StatusCode::FORBIDDEN
+    );
 }

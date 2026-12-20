@@ -8,13 +8,14 @@
 
 use std::sync::Arc;
 
+use b2b_core::auth::sha256_hex;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AuditEntry, AuditResult, CustomerFacade, IdempotencyOutcome, IdentityKind,
-    InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter, InvoiceRecord, NewInvoice,
-    NewInvoiceApplication, NewRedFlush, PlatformFacade, SessionView, TradeFacade,
+    AuditEntry, AuditResult, CustomerFacade, FileAuthRecord, FileBasicRecord, IdempotencyOutcome,
+    IdentityKind, InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter, InvoiceRecord,
+    NewInvoice, NewInvoiceApplication, NewRedFlush, PlatformFacade, SessionView, TradeFacade,
     invoice_application_allowed_actions, invoice_application_json, invoice_json,
     invoice_title_json,
 };
@@ -103,9 +104,20 @@ pub struct InvoiceResult {
 
 #[derive(Debug, Clone)]
 pub struct FileDownload {
+    pub file_id: i64,
     pub mime: String,
     pub bytes: Vec<u8>,
 }
+
+/// 附件上传大小上限（字节，C26 统一文件接口）。
+pub const UPLOAD_MAX_BYTES: i64 = 5 * 1024 * 1024;
+
+/// 允许上传的类型（声明 mime → 存储扩展名）；内容魔数必须与声明一致。
+const ALLOWED_UPLOAD_MIMES: [(&str, &str); 3] = [
+    ("application/pdf", "pdf"),
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+];
 
 #[derive(Clone)]
 pub struct InvoiceWorkflow {
@@ -780,15 +792,7 @@ impl InvoiceWorkflow {
                     details: vec![FieldError::new("file_id", "发票附件不存在或上传失败")],
                 });
             };
-            if file
-                .owner_type
-                .as_deref()
-                .is_some_and(|owner| owner != "invoice")
-            {
-                return Err(AppError::InvoiceAttachmentRequired {
-                    details: vec![FieldError::new("file_id", "该附件已被其它单据占用")],
-                });
-            }
+            ensure_claimable_file(&file, "发票")?;
             // 额度复核：申请中已包含本申请，登记时将其替换为实际发票金额。
             let quota = self.invoices.order_quota(&mut *tx, order.order_id).await?;
             let available_excluding_self = quota
@@ -1069,11 +1073,12 @@ impl InvoiceWorkflow {
                     "红字发票号已存在",
                 )]));
             }
-            let Some(_file) = self.invoices.find_file_basic(&mut *tx, file_id).await? else {
+            let Some(file) = self.invoices.find_file_basic(&mut *tx, file_id).await? else {
                 return Err(AppError::InvoiceAttachmentRequired {
                     details: vec![FieldError::new("file_id", "红字发票附件不存在")],
                 });
             };
+            ensure_claimable_file(&file, "红字发票")?;
             let remaining = locked.amount_cent - locked.red_flushed_cent;
             if request.amount_cent > remaining
                 || !self
@@ -1155,7 +1160,108 @@ impl InvoiceWorkflow {
         finish(tx, result, now).await
     }
 
+    /// 附件上传（C26 统一文件接口）：类型/大小/魔数校验，固定 `private`，归属上传人。
+    pub async fn upload_file(
+        &self,
+        session: Option<&SessionView>,
+        content_type: Option<&str>,
+        bytes: &[u8],
+        request_id: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let mime = content_type
+            .and_then(|raw| raw.split(';').next())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| {
+                AppError::Validation(vec![FieldError::new("Content-Type", "必须声明文件类型")])
+            })?;
+        let Some((_, ext)) = ALLOWED_UPLOAD_MIMES
+            .iter()
+            .find(|(allowed, _)| *allowed == mime.as_str())
+        else {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "Content-Type",
+                "只允许 application/pdf、image/png、image/jpeg",
+            )]));
+        };
+        let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        if size == 0 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                "文件内容不能为空",
+            )]));
+        }
+        if size > UPLOAD_MAX_BYTES {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                format!("文件大小超过上限 {UPLOAD_MAX_BYTES} 字节"),
+            )]));
+        }
+        if !magic_matches(&mime, bytes) {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                "文件内容与声明类型不符",
+            )]));
+        }
+        let now = self.clock.now();
+        let sha256 = sha256_hex(bytes);
+        let unique = sha256_hex(
+            format!(
+                "{sha256}:{}:{}",
+                session.session.user_id.get(),
+                now.timestamp_nanos_opt().unwrap_or_default()
+            )
+            .as_bytes(),
+        );
+        let storage_key = format!("upload/{}/{}.{ext}", now.format("%Y%m%d"), &unique[..32]);
+        write_stored_file(&storage_key, bytes)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let file_id = self
+                .invoices
+                .insert_file(
+                    &mut *tx,
+                    &storage_key,
+                    &mime,
+                    size,
+                    &sha256,
+                    session.session.user_id.get(),
+                )
+                .await?;
+            self.append_audit(
+                &mut *tx,
+                session,
+                "file.uploaded",
+                "file",
+                Some(file_id),
+                json!({
+                    "mime": mime,
+                    "size_bytes": size,
+                    "sha256": sha256,
+                    "visibility": "private",
+                }),
+                request_id,
+            )
+            .await?;
+            Ok(json!({
+                "id": file_id,
+                "mime": mime,
+                "size_bytes": size,
+                "sha256": sha256,
+                "visibility": "private",
+                "created_by": session.session.user_id.get(),
+            }))
+        }
+        .await;
+        finish(tx, result, now).await
+    }
+
     /// 私有附件下载（U153 / U104：按发票/售后主体与四维范围鉴权）。
+    ///
+    /// P2-2：`public` 也不放行，附件一律按主体鉴权，未识别主体 fail-closed 403；
+    /// P2-3：读文件失败返回 404/500，不得返回空字节 200。
     pub async fn download_file(
         &self,
         session: Option<&SessionView>,
@@ -1170,71 +1276,71 @@ impl InvoiceWorkflow {
                 .find_file_for_auth(&mut *tx, file_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            if record.visibility != "public" {
-                if let (Some(_invoice_id), Some(customer_id), Some(warehouse_id)) = (
-                    record.invoice_id,
-                    record.invoice_customer_id,
-                    record.invoice_warehouse_id,
-                ) {
-                    if session.session.identity_kind == IdentityKind::Customer {
-                        let own = self.customer_id(&mut *tx, session).await?;
-                        if own != customer_id {
-                            return Err(AppError::Forbidden);
-                        }
-                    } else {
-                        ensure_invoice_staff(session)?;
-                        let Some(placed_at) = record.invoice_placed_at else {
-                            return Err(AppError::Forbidden);
-                        };
-                        ensure_finance_scope(
-                            session,
-                            "invoice.manage",
-                            warehouse_id.get(),
-                            record.invoice_salesperson_id,
-                            Some(placed_at),
-                            now,
-                        )?;
-                    }
-                } else if let Some(customer_id) = record.after_sale_customer_id {
-                    if session.session.identity_kind == IdentityKind::Customer {
-                        let own = self.customer_id(&mut *tx, session).await?;
-                        if own != customer_id {
-                            return Err(AppError::Forbidden);
-                        }
-                    } else {
-                        let permission =
-                            ["after_sale.view", "after_sale.manage", "after_sale.receive"]
-                                .into_iter()
-                                .find(|code| session.group.has_permission(code))
-                                .ok_or(AppError::Forbidden)?;
-                        let Some(warehouse_id) = record.after_sale_warehouse_id else {
-                            return Err(AppError::Forbidden);
-                        };
-                        let Some(placed_at) = record.after_sale_placed_at else {
-                            return Err(AppError::Forbidden);
-                        };
-                        ensure_finance_scope(
-                            session,
-                            permission,
-                            warehouse_id.get(),
-                            record.after_sale_salesperson_id,
-                            Some(placed_at),
-                            now,
-                        )?;
+            if let (Some(_invoice_id), Some(customer_id), Some(warehouse_id)) = (
+                record.invoice_id,
+                record.invoice_customer_id,
+                record.invoice_warehouse_id,
+            ) {
+                if session.session.identity_kind == IdentityKind::Customer {
+                    let own = self.customer_id(&mut *tx, session).await?;
+                    if own != customer_id {
+                        return Err(AppError::Forbidden);
                     }
                 } else {
-                    // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
-                    return Err(AppError::Forbidden);
+                    ensure_invoice_staff(session)?;
+                    let Some(placed_at) = record.invoice_placed_at else {
+                        return Err(AppError::Forbidden);
+                    };
+                    ensure_finance_scope(
+                        session,
+                        "invoice.manage",
+                        warehouse_id.get(),
+                        record.invoice_salesperson_id,
+                        Some(placed_at),
+                        now,
+                    )?;
                 }
+            } else if let Some(customer_id) = record.after_sale_customer_id {
+                if session.session.identity_kind == IdentityKind::Customer {
+                    let own = self.customer_id(&mut *tx, session).await?;
+                    if own != customer_id {
+                        return Err(AppError::Forbidden);
+                    }
+                } else {
+                    let permission = ["after_sale.view", "after_sale.manage", "after_sale.receive"]
+                        .into_iter()
+                        .find(|code| session.group.has_permission(code))
+                        .ok_or(AppError::Forbidden)?;
+                    let Some(warehouse_id) = record.after_sale_warehouse_id else {
+                        return Err(AppError::Forbidden);
+                    };
+                    let Some(placed_at) = record.after_sale_placed_at else {
+                        return Err(AppError::Forbidden);
+                    };
+                    ensure_finance_scope(
+                        session,
+                        permission,
+                        warehouse_id.get(),
+                        record.after_sale_salesperson_id,
+                        Some(placed_at),
+                        now,
+                    )?;
+                }
+            } else {
+                // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
+                return Err(AppError::Forbidden);
             }
-            let bytes = read_stored_file(&record.storage_key);
-            Ok(FileDownload {
-                mime: record.mime,
-                bytes,
-            })
+            Ok::<FileAuthRecord, AppError>(record)
         }
         .await;
-        finish(tx, result, now).await
+        let record = finish(tx, result, now).await?;
+        // 鉴权事务已提交，再做磁盘 IO：读失败映射 404/500，不返回空字节。
+        let bytes = read_stored_file(&record.storage_key)?;
+        Ok(FileDownload {
+            file_id: record.file_id,
+            mime: response_mime(&record.mime),
+            bytes,
+        })
     }
 
     async fn customer_id(
@@ -1426,17 +1532,76 @@ fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Va
     })
 }
 
-fn read_stored_file(storage_key: &str) -> Vec<u8> {
+fn read_stored_file(storage_key: &str) -> Result<Vec<u8>, AppError> {
     let safe = !storage_key.is_empty()
         && !storage_key.starts_with('/')
         && !storage_key.split('/').any(|part| part == "..");
     if !safe {
-        return Vec::new();
+        return Err(AppError::Internal("文件存储键非法".to_owned()));
     }
     let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
-        return Vec::new();
+        return Err(AppError::Internal("文件存储目录未配置".to_owned()));
     };
-    std::fs::read(std::path::Path::new(&dir).join(storage_key)).unwrap_or_default()
+    std::fs::read(std::path::Path::new(&dir).join(storage_key)).map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => AppError::NotFound,
+        other => AppError::Internal(format!("读取附件失败：{other:?}")),
+    })
+}
+
+fn write_stored_file(storage_key: &str, bytes: &[u8]) -> Result<(), AppError> {
+    let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
+        return Err(AppError::Internal("文件存储目录未配置".to_owned()));
+    };
+    let path = std::path::Path::new(&dir).join(storage_key);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| AppError::Internal(format!("创建存储目录失败：{:?}", err.kind())))?;
+    }
+    std::fs::write(&path, bytes)
+        .map_err(|err| AppError::Internal(format!("写入附件失败：{:?}", err.kind())))
+}
+
+/// B1：附件认领前的归属判重——已被任何发票占用的附件不得复用、不得改写归属。
+fn ensure_claimable_file(file: &FileBasicRecord, subject: &str) -> Result<(), AppError> {
+    if file.visibility != "private" {
+        return Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new(
+                "file_id",
+                format!("{subject}附件必须是私有文件"),
+            )],
+        });
+    }
+    match (file.owner_type.as_deref(), file.owner_id) {
+        (None, _) | (Some("invoice"), None) => Ok(()),
+        (Some("invoice"), Some(_)) => Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new("file_id", "该附件已绑定其它发票，不得复用")],
+        }),
+        (Some(_), _) => Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new("file_id", "该附件已被其它单据占用")],
+        }),
+    }
+}
+
+/// 声明类型与内容魔数必须一致（防内容嗅探伪造）。
+fn magic_matches(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "application/pdf" => bytes.starts_with(b"%PDF-"),
+        "image/png" => bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        _ => false,
+    }
+}
+
+/// 下载响应类型只回白名单，其余降级为二进制流（配合 nosniff）。
+fn response_mime(mime: &str) -> String {
+    if ALLOWED_UPLOAD_MIMES
+        .iter()
+        .any(|(allowed, _)| *allowed == mime)
+    {
+        mime.to_owned()
+    } else {
+        "application/octet-stream".to_owned()
+    }
 }
 
 async fn finish<T>(

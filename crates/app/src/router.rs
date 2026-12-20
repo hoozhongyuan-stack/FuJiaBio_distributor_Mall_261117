@@ -387,6 +387,12 @@ pub fn build_router(state: AppState) -> Router {
             post(invoice::red_flush_invoice),
         )
         .route("/admin/invoices", get(invoice::list_admin_invoices))
+        .route(
+            "/files",
+            post(invoice::upload_file).layer(axum::extract::DefaultBodyLimit::max(
+                invoice::UPLOAD_BODY_LIMIT,
+            )),
+        )
         .route("/files/{file_id}", get(invoice::download_file));
 
     Router::new()

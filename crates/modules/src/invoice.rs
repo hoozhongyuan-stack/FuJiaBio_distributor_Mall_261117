@@ -145,12 +145,13 @@ pub struct InvoiceListFilter {
     pub page_size: i64,
 }
 
-/// 文件基础信息（开票登记前校验附件存在）。
+/// 文件基础信息（开票登记前校验附件存在与归属）。
 #[derive(Debug, Clone)]
 pub struct FileBasicRecord {
     pub file_id: i64,
     pub storage_key: String,
     pub mime: String,
+    pub visibility: String,
     pub owner_type: Option<String>,
     pub owner_id: Option<i64>,
 }
@@ -378,6 +379,19 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         _file_id: i64,
     ) -> BoxFuture<'a, Result<Option<FileBasicRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("invoice::find_file_basic")) })
+    }
+
+    /// 登记新上传的附件（统一文件存储 C26）：固定 `private`，归属上传人。
+    fn insert_file<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _storage_key: &'a str,
+        _mime: &'a str,
+        _size_bytes: i64,
+        _sha256: &'a str,
+        _created_by: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::insert_file")) })
     }
 
     fn find_file_for_auth<'a>(
@@ -628,6 +642,20 @@ impl InvoiceFacade {
         file_id: i64,
     ) -> Result<Option<FileBasicRecord>, AppError> {
         self.repo.find_file_basic(tx, file_id).await
+    }
+
+    pub async fn insert_file(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        storage_key: &str,
+        mime: &str,
+        size_bytes: i64,
+        sha256: &str,
+        created_by: i64,
+    ) -> Result<i64, AppError> {
+        self.repo
+            .insert_file(tx, storage_key, mime, size_bytes, sha256, created_by)
+            .await
     }
 
     pub async fn find_file_for_auth(

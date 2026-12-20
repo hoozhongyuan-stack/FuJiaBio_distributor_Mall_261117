@@ -104,7 +104,9 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 **M4-05 锁序登记（2026-12-20，发票与附件）**：
 - 发票申请/登记/红冲统一为「订单（`FOR UPDATE`）→ 发票申请/发票行（`FOR UPDATE`）→ 写入申请/发票/红字票/附件归属」；开票额度（`v_order_invoice_quota`）在订单锁内读取并复核，申请与登记都占用，超额 422 `INVOICE_QUOTA_EXCEEDED`；
 - 红冲只追加 `invoice_red_flushes`（库层对 `b2b_app` 收回 UPDATE/DELETE），`invoices.red_flushed_cent` 累加且 `<= amount_cent`，原票金额/发票号/附件不改；
-- 附件下载 `GET /files/{file_id}` 只读鉴权（发票所属客户本人或 `invoice.manage` + 四维范围；售后举证按申请人/售后权限 + 四维范围；未识别主体 fail-closed 403），不持有业务行锁；
+- 附件下载 `GET /files/{file_id}` 只读鉴权（发票所属客户本人或 `invoice.manage` + 四维范围；售后举证按申请人/售后权限 + 四维范围；未识别主体 fail-closed 403），不持有业务行锁；**`public` 附件同样按主体鉴权，不得匿名或无条件放行**（评审 P2-2）；读文件在鉴权事务提交后进行，存储未配置/读失败返回 500、磁盘缺失返回 404，不得空字节 200（P2-3）；
+- **附件归属守卫（评审 B1 修复）**：登记/红冲在订单锁与申请/发票行锁内先判重（`owner_type='invoice' AND owner_id IS NOT NULL`、非 `private`、已被其它单据占用一律 422 `INVOICE_ATTACHMENT_REQUIRED`），`claim_file` 条件更新同时守 `owner_type` 与 `owner_id`（`owner_type IS NULL OR (owner_type='invoice' AND owner_id IS NULL)`），同一 `file_id` 不得被第二张发票占用、也不得改写归属；并发登记由该条件更新串行化（0 行即 422）；
+- **附件上传 `POST /files`（C26，评审 P2-6）**：单行 `files` INSERT（无多行锁，先落盘再入库），固定 `private`、`created_by` = 上传者、`owner_type/owner_id` 为空；类型白名单（`application/pdf`/`image/png`/`image/jpeg`）+ 内容魔数校验 + 大小上限 5 MiB（超限 422），路由层 `DefaultBodyLimit` 6 MiB；上传不绑定任何单据，绑定只发生在发票登记/红冲（沿用上面的锁序）；
 - 退款归档联动（U139）：`funds.rs` 退款成功事务在售后 `refunded → closed` 后读 `invoices` 是否存在（只读），存在则 `after_sales.mark_invoice_check_required`（同事务更新 `invoice_check_required=true`），不新增业务行锁，沿用 M4-04 退款锁序；
 - `invoice_titles` 仅客户本人可写/删（他人抬头统一 404）；后台发票列表/申请列表按会话 `DataScope` 注入仓库/客户归属/时间，空仓库集合 fail-closed 空页；本片不触碰签收/出库/退款查询，M4-04 复评 R1–R3 仍登记为 **M4-09 前硬门禁**（`review/m4-04-3891d4e.txt`），不得遗忘。
 

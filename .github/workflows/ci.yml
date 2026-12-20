@@ -332,12 +332,16 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_03_after_sale_receive -- --nocapture
 
-      # M4-04 退款执行（真库）：U132 / U133 负例 / U134 / U136 / U140–U142 / U145 / U181。
+      # M4-05 发票与附件（真库）：U139 / U147–U154 / U185–U186 + 上传端点端到端。
+      # FILE_STORAGE_DIR 必须注入：附件下载断言真实字节，读失败按 404/500 判定。
       - name: M4-05 发票与附件（真库）
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app --test m4_05_invoice -- --nocapture
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_05_invoice -- --nocapture
 
       - name: M4-04 退款执行（真库）
         env:
@@ -550,11 +554,15 @@ jobs:
         run: cargo test -p b2b-app --test m2_features -- --nocapture
 
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
+      # 该命令会重跑全部真库二进制（含 m4_05_invoice），因此同样注入 FILE_STORAGE_DIR。
       - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
 
       # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
       # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
