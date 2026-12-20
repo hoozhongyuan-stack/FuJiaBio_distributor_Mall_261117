@@ -578,7 +578,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &fx.settle_finance,
         Some(&format!("dfs-create-{tag}")),
         Some(json!({
-            "courier_id": fx.courier_id,
+            "subject_id": fx.courier_id,
             "period_start": "2026-12-01",
             "period_end": "2026-12-31",
         })),
