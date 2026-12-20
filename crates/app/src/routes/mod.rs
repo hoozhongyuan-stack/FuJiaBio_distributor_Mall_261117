@@ -16,6 +16,7 @@ pub mod extract;
 pub mod finance;
 pub mod fulfillment;
 pub mod health;
+pub mod invoice;
 pub mod marketing;
 pub mod orders;
 pub mod payments;

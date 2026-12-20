@@ -27,9 +27,9 @@ use b2b_modules::payment::NotificationResult;
 use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CustomerFacade, DeliveryFacade,
     DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
-    NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade, RefundExecutionFacade,
-    RefundListFilter, RefundRecord, SessionView, TradeFacade, TwoPhaseClaimOutcome,
-    after_sale_allowed_actions, refund_allowed_actions, refund_json,
+    InvoiceFacade, NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade,
+    RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView, TradeFacade,
+    TwoPhaseClaimOutcome, after_sale_allowed_actions, refund_allowed_actions, refund_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -92,6 +92,7 @@ pub struct RefundWorkflow {
     inventory: Arc<InventoryFacade>,
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl RefundWorkflow {
@@ -112,6 +113,7 @@ impl RefundWorkflow {
         inventory: Arc<InventoryFacade>,
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -128,6 +130,7 @@ impl RefundWorkflow {
             inventory,
             documents,
             delivery,
+            invoices,
         }
     }
 
@@ -141,6 +144,7 @@ impl RefundWorkflow {
             inventory: self.inventory.as_ref(),
             documents: self.documents.as_ref(),
             delivery: self.delivery.as_ref(),
+            invoices: self.invoices.as_ref(),
         }
     }
 
@@ -1302,6 +1306,7 @@ pub struct RefundNotifyWorkflow {
     inventory: Arc<InventoryFacade>,
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl RefundNotifyWorkflow {
@@ -1319,6 +1324,7 @@ impl RefundNotifyWorkflow {
         inventory: Arc<InventoryFacade>,
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -1332,6 +1338,7 @@ impl RefundNotifyWorkflow {
             inventory,
             documents,
             delivery,
+            invoices,
         }
     }
 
@@ -1356,6 +1363,7 @@ impl RefundNotifyWorkflow {
             inventory: self.inventory.as_ref(),
             documents: self.documents.as_ref(),
             delivery: self.delivery.as_ref(),
+            invoices: self.invoices.as_ref(),
         };
         let outcome = crate::funds::apply_refund_notification(
             self.uow.as_ref(),

@@ -19,8 +19,8 @@ use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, Us
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
-    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, NewOutboxEvent,
-    NewRefundNotification, PaymentFacade, PlatformFacade, RefundExecutionFacade,
+    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, InvoiceFacade,
+    NewOutboxEvent, NewRefundNotification, PaymentFacade, PlatformFacade, RefundExecutionFacade,
     RefundLineSettlement, RefundRecord, SessionView, TradeFacade, after_sale_allowed_actions,
     refund_allowed_actions,
 };
@@ -60,6 +60,8 @@ pub(crate) struct RefundFundsDeps<'a> {
     pub documents: &'a DocumentFacade,
     /// B2 / D-05：未出库全额退款时取消配送任务。
     pub delivery: &'a DeliveryFacade,
+    /// U139：退款归档时核对订单是否已开票，标记售后 `invoice_check_required=true`。
+    pub invoices: &'a InvoiceFacade,
 }
 
 /// 登记代收交款（M3-10，D-M3-06：必须走 `begin_funds()`）。
@@ -739,6 +741,16 @@ async fn settle_refund_success_in_tx(
                 current_status: "refunded".to_owned(),
                 allowed_actions: Vec::new(),
             });
+        }
+        // M4-05 / U139：已开票订单退款归档时标记售后需核对发票，原票与附件保留。
+        if deps
+            .invoices
+            .has_invoice_for_order(tx.handle(), order.order_id)
+            .await?
+        {
+            deps.after_sales
+                .mark_invoice_check_required(tx.handle(), record.after_sale_id)
+                .await?;
         }
     }
 

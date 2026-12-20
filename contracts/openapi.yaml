@@ -4338,10 +4338,38 @@ paths:
                   notification_key: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  /files:
+    post:
+      tags: [aftersale, finance, invoice]
+      summary: 附件上传（C26 统一文件接口；类型/大小/魔数校验，固定 private，归属上传人）
+      requestBody:
+        required: true
+        content:
+          application/pdf:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: 已上传（默认 private，未绑定任何单据）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileUpload' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /files/{file_id}:
     get:
-      tags: [aftersale, finance]
-      summary: 私有附件鉴权下载（M4，发票/售后举证/签收凭证，R12）
+      tags: [aftersale, finance, invoice]
+      summary: 私有附件鉴权下载（M4，发票/售后举证，R12；public 附件同样按主体鉴权）
       parameters:
         - name: file_id
           in: path
@@ -4349,14 +4377,20 @@ paths:
           schema: { type: integer, format: int64 }
       responses:
         '200':
-          description: 文件流
+          description: 文件流（Content-Type 取文件记录的白名单类型，其余降级为 application/octet-stream；响应带 attachment 下载头与 nosniff）
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500':
+          description: 存储未配置或读文件失败（INTERNAL；不得返回空文件 200）
 
   /admin/payment-notifications:
     get:
@@ -4428,6 +4462,18 @@ paths:
           in: path
           required: true
           schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title_type, title_name]
+              properties:
+                title_type: { type: string, enum: [personal, company] }
+                title_name: { type: string }
+                tax_no: { type: [string, 'null'] }
+                contact_phone: { type: string }
       responses:
         '200':
           description: OK
@@ -4437,6 +4483,7 @@ paths:
                 $ref: '#/components/schemas/InvoiceTitle'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
     delete:
       tags: [invoice]
       summary: 删除发票抬头（M4）
@@ -4476,12 +4523,24 @@ paths:
                 title_id: { type: integer, format: int64 }
                 amount_cent: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回已有申请
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceApplication' }
         '201':
           description: 已申请
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceApplication' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 同键不同参（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /customers/me/invoice-applications:
@@ -4567,7 +4626,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceApplication' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /invoice-applications/{application_no}/issue:
     post:
@@ -4593,12 +4654,18 @@ paths:
                 issued_date: { type: string, format: date }
                 file_id: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回已登记发票
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
         '201':
           description: 已登记
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -4649,6 +4716,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 同键不同参（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/invoices:
@@ -7603,6 +7677,17 @@ components:
         payload_sha256: { type: string }
         received_at: { type: string, format: date-time }
         processed_at: { type: [string, 'null'], format: date-time }
+
+    FileUpload:
+      type: object
+      required: [id, mime, size_bytes, sha256, visibility, created_by]
+      properties:
+        id: { type: integer, format: int64 }
+        mime: { type: string, enum: [application/pdf, image/png, image/jpeg] }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        visibility: { type: string, enum: [private] }
+        created_by: { type: integer, format: int64 }
 
     InvoiceTitle:
       type: object

@@ -101,6 +101,15 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
   - P2-2：在线 `pending` 退款允许 `query` 收敛（查单结果按 `pending → processing|unknown|failed` 或资金成功推进）；
   - P2-3：`received_mismatch` 人工放行入口登记归 M4-09 后台人工核实（本片不扩围）。
 
+**M4-05 锁序登记（2026-12-20，发票与附件）**：
+- 发票申请/登记/红冲统一为「订单（`FOR UPDATE`）→ 发票申请/发票行（`FOR UPDATE`）→ 写入申请/发票/红字票/附件归属」；开票额度（`v_order_invoice_quota`）在订单锁内读取并复核，申请与登记都占用，超额 422 `INVOICE_QUOTA_EXCEEDED`；
+- 红冲只追加 `invoice_red_flushes`（库层对 `b2b_app` 收回 UPDATE/DELETE），`invoices.red_flushed_cent` 累加且 `<= amount_cent`，原票金额/发票号/附件不改；
+- 附件下载 `GET /files/{file_id}` 只读鉴权（发票所属客户本人或 `invoice.manage` + 四维范围；售后举证按申请人/售后权限 + 四维范围；未识别主体 fail-closed 403），不持有业务行锁；**`public` 附件同样按主体鉴权，不得匿名或无条件放行**（评审 P2-2）；读文件在鉴权事务提交后进行，存储未配置/读失败返回 500、磁盘缺失返回 404，不得空字节 200（P2-3）；
+- **附件归属守卫（评审 B1 修复）**：登记/红冲在订单锁与申请/发票行锁内先判重（`owner_type='invoice' AND owner_id IS NOT NULL`、非 `private`、已被其它单据占用一律 422 `INVOICE_ATTACHMENT_REQUIRED`），`claim_file` 条件更新同时守 `owner_type` 与 `owner_id`（`owner_type IS NULL OR (owner_type='invoice' AND owner_id IS NULL)`），同一 `file_id` 不得被第二张发票占用、也不得改写归属；并发登记由该条件更新串行化（0 行即 422）；
+- **附件上传 `POST /files`（C26，评审 P2-6）**：单行 `files` INSERT（无多行锁，先落盘再入库），固定 `private`、`created_by` = 上传者、`owner_type/owner_id` 为空；类型白名单（`application/pdf`/`image/png`/`image/jpeg`）+ 内容魔数校验 + 大小上限 5 MiB（超限 422），路由层 `DefaultBodyLimit` 6 MiB；上传不绑定任何单据，绑定只发生在发票登记/红冲（沿用上面的锁序）；
+- 退款归档联动（U139）：`funds.rs` 退款成功事务在售后 `refunded → closed` 后读 `invoices` 是否存在（只读），存在则 `after_sales.mark_invoice_check_required`（同事务更新 `invoice_check_required=true`），不新增业务行锁，沿用 M4-04 退款锁序；
+- `invoice_titles` 仅客户本人可写/删（他人抬头统一 404）；后台发票列表/申请列表按会话 `DataScope` 注入仓库/客户归属/时间，空仓库集合 fail-closed 空页；本片不触碰签收/出库/退款查询，M4-04 复评 R1–R3 仍登记为 **M4-09 前硬门禁**（`review/m4-04-3891d4e.txt`），不得遗忘。
+
 | R4 | **流水只追加**。`order_status_logs`、`stock_movements`、`audit_logs` 只 INSERT；更正走反向流水，不 UPDATE / DELETE（库层已对 `b2b_app` 收回权限）。 | 审计与账实核对失效 |
 | R5 | **资金类事务显式 `synchronous_commit=on`**。仅支付入账、退款、结算交款、账户调账四类，用 `UnitOfWork::begin_funds()`（用例层持有事务句柄传给门面）；`SET LOCAL` 必须在**第一条写语句之前**且与业务 SQL 同一事务。白名单外不得加 `on`。**退款待办例外（M3-09，2026-12-19）**：已实付订单验收关闭时落 `refunds(status='pending')` 退款待办必须与关单在同一事务（验收的普通事务，不单独开资金事务、不改 `orders.refunded_cent`），渠道退款执行归 M4。**类型约束（L10）**：`begin_funds()` 返回独立的 `FundsTx`，资金写入的门面方法（`PaymentFacade::mark_succeeded_in_funds`、`TradeFacade::mark_paid`、`CouponFacade::consume_in_funds`、`FinanceLiteFacade::confirm_collection_in_funds`）只接受 `&mut FundsTx`；`FundsTx` 只能由适配器的 `begin_funds` 构造（`FundsTx::from_handle` 不许出现在 modules/workflows/app）。资金事务统一在 `crates/workflows/src/funds.rs` 里开：该文件**不得出现 `begin()`**，其余用例不得自己开资金事务（`crates/workflows/tests/architecture.rs` 有静态断言）。**白名单例外（M2-06 / 安全复核 L10 二次结论，2026-12-18）**：「下单核销券」走提交订单本身的普通事务（`submit_order.rs` 里 `CouponFacade::consume`，与报价置 `consumed`、订单落库同一事务），不单独开资金事务——券核销必须与订单落库同事务提交，拆开会出现「单已建、券未核销」的可见中间态；`payments` 入账（`succeeded`）仍只允许在 `funds.rs` 里写，测试按方法名守住这一条。 | 持久性档位失控，资金事务被降级为 `off`，或资金写入混进普通事务 |
 | R6 | **状态迁移用条件更新**。`UPDATE ... WHERE id = $1 AND status = $2`，受影响行数为 0 即返回 409 `STATE_CONFLICT`，响应体必须**平铺顶层** `current_status` 与 `allowed_actions[]`（放在 `details` 里算违规）；禁止「先查后写」。 | 并发下出现非法迁移，前端状态回跳 |

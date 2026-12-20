@@ -55,6 +55,20 @@ pub fn session_token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+/// 任意字节串的 sha256 十六进制摘要（文件指纹等非凭据用途）。
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        // 写入 String 不会失败。
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 /// 规范化参数摘要（请求级幂等）：对 `parts` 依次做长度前缀拼接后取 sha256 十六进制。
 ///
 /// 长度前缀避免 `["ab","c"]` 与 `["a","bc"]` 摘要相同。

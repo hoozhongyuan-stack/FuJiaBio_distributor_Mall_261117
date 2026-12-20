@@ -19,8 +19,8 @@ use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
-    delivery, documents, finance, fulfillment, health, marketing, orders, payments, platform,
-    quotes, refunds, sales,
+    delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
+    platform, quotes, refunds, sales,
 };
 use crate::state::AppState;
 
@@ -347,7 +347,53 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/platform/document-numbers",
             post(platform::issue_document_no),
-        );
+        )
+        // 发票与附件（M4-05）
+        .route(
+            "/customers/me/invoice-titles",
+            get(invoice::list_titles).post(invoice::create_title),
+        )
+        .route(
+            "/customers/me/invoice-titles/{title_id}",
+            put(invoice::update_title).delete(invoice::delete_title),
+        )
+        .route(
+            "/orders/{order_no}/invoice-applications",
+            post(invoice::create_application),
+        )
+        .route(
+            "/customers/me/invoice-applications",
+            get(invoice::list_my_applications),
+        )
+        .route(
+            "/invoice-applications/{application_no}",
+            get(invoice::application_detail),
+        )
+        .route(
+            "/admin/invoice-applications",
+            get(invoice::list_admin_applications),
+        )
+        .route(
+            "/admin/invoice-applications/{application_no}/review",
+            post(invoice::review_application),
+        )
+        .route(
+            "/invoice-applications/{application_no}/issue",
+            post(invoice::issue_invoice),
+        )
+        .route("/invoices/{invoice_no}", get(invoice::invoice_detail))
+        .route(
+            "/invoices/{invoice_no}/red-flush",
+            post(invoice::red_flush_invoice),
+        )
+        .route("/admin/invoices", get(invoice::list_admin_invoices))
+        .route(
+            "/files",
+            post(invoice::upload_file).layer(axum::extract::DefaultBodyLimit::max(
+                invoice::UPLOAD_BODY_LIMIT,
+            )),
+        )
+        .route("/files/{file_id}", get(invoice::download_file));
 
     Router::new()
         .route("/health/live", get(health::live))

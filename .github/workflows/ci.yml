@@ -272,6 +272,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0010_after_sales_review_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_after_sales_receive_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_refund_execution_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_finance_assert.sql
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -331,7 +332,17 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_03_after_sale_receive -- --nocapture
 
-      # M4-04 退款执行（真库）：U132 / U133 负例 / U134 / U136 / U140–U142 / U145 / U181。
+      # M4-05 发票与附件（真库）：U139 / U147–U154 / U185–U186 + 上传端点端到端。
+      # FILE_STORAGE_DIR 必须注入：附件下载断言真实字节，读失败按 404/500 判定。
+      - name: M4-05 发票与附件（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_05_invoice -- --nocapture
+
       - name: M4-04 退款执行（真库）
         env:
           SQLX_OFFLINE: "true"
@@ -397,7 +408,7 @@ jobs:
             B2B_LOGIN_PASSWORD=ci_login_only B2B_MIGRATOR_PASSWORD=ci_migrator_only \
             sh deploy/postgres/10_bootstrap_roles.sh
           # 1) 只迁到 0005
-          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009 /tmp/migrations-0010 /tmp/migrations-0011 /tmp/migrations-0012
+          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009 /tmp/migrations-0010 /tmp/migrations-0011 /tmp/migrations-0012 /tmp/migrations-0015
           cp migrations/000[1-5]_*.sql /tmp/migrations-0005/
           cp migrations/000[1-6]_*.sql /tmp/migrations-0006/
           cp migrations/000[1-7]_*.sql /tmp/migrations-0007/
@@ -406,6 +417,7 @@ jobs:
           cp migrations/000[1-9]_*.sql migrations/0010_*.sql /tmp/migrations-0010/
           cp migrations/000[1-9]_*.sql migrations/001[0-1]_*.sql /tmp/migrations-0011/
           cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql /tmp/migrations-0012/
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql migrations/0015_*.sql /tmp/migrations-0015/
           MIGRATIONS_DIR=/tmp/migrations-0005 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate
           psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations" | grep -qx '5'
           # 2) 0005 → 0006：只执行 0006，并跑 0006 升级断言
@@ -519,8 +531,17 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12' ] || { echo "::error::版本表应为 1..12，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_upgrade_assert.sql
+          # 4f) 0012 → 0015：只执行 0015（财务/发票；0013/0014 保留给采购/库存作业），并跑 0015 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0015 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[15\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,15' ] || { echo "::error::版本表应为 1..12 + 15，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0012 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0015 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 
@@ -533,11 +554,15 @@ jobs:
         run: cargo test -p b2b-app --test m2_features -- --nocapture
 
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
+      # 该命令会重跑全部真库二进制（含 m4_05_invoice），因此同样注入 FILE_STORAGE_DIR。
       - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
 
       # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
       # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
