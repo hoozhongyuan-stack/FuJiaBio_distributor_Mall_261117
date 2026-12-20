@@ -304,10 +304,14 @@ async fn get_file(router: &Router, file_id: i64, token: &str) -> StatusCode {
 
 async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, String) {
     let token = format!("m4-05-{tag}-{suffix}-customer");
+    // 手机号取 tag 末尾 7 位时间戳 + 后缀位，避免重复执行时被截断前缀撞唯一键。
+    let phone_tail = tag.get(tag.len().saturating_sub(7)..).unwrap_or(tag);
+    let suffix_digit = if suffix == "a" { '1' } else { '2' };
+    let phone = format!("137{phone_tail}{suffix_digit}");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
             .bind(format!("m4_05_customer_{tag}_{suffix}"))
-            .bind(format!("137{}{}", &tag[..tag.len().min(8)], suffix))
+            .bind(&phone)
             .fetch_one(pool)
             .await
             .expect("种客户用户");
@@ -325,7 +329,7 @@ async fn seed_customer(pool: &PgPool, tag: &str, suffix: &str) -> (i64, String) 
     )
     .bind(identity_id)
     .bind(format!("M4发票客户{tag}{suffix}"))
-    .bind(format!("137{}{}", &tag[..tag.len().min(8)], suffix))
+    .bind(&phone)
     .fetch_one(pool)
     .await
     .expect("种客户");
