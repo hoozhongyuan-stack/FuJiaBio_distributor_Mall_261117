@@ -250,7 +250,7 @@ impl SettlementRepository for PgSettlements {
                         COALESCE((SELECT SUM(si.qty_received)
                                     FROM sign_items si
                                     JOIN sign_records sr ON sr.id = si.sign_id
-                                   WHERE sr.task_id = dt.id), 0) AS qty_received_base,
+                                   WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base,
                         EXISTS (
                           SELECT 1 FROM delivery_fee_settlement_items dsi
                            WHERE dsi.task_id = dt.id AND dsi.kind = 'accrual'
@@ -387,7 +387,7 @@ impl SettlementRepository for PgSettlements {
             // 未结算重算：计提额扣除该行尚未结算的售后冲减。
             let sql = format!(
                 "SELECT oi.id AS order_item_id,
-                        oi.commission_cent - COALESCE((
+                        (oi.commission_cent - COALESCE((
                           SELECT SUM(asi.commission_reversal_cent)
                             FROM after_sale_items asi
                             JOIN after_sales s ON s.id = asi.after_sale_id
@@ -398,7 +398,7 @@ impl SettlementRepository for PgSettlements {
                                     WHERE csi.kind = 'refund_reversal'
                                       AND csi.source_type = 'after_sale'
                                       AND csi.source_id = asi.id)
-                        ), 0) AS net_cent,
+                        ), 0))::bigint AS net_cent,
                         o.order_no
                    FROM order_items oi
                    JOIN orders o ON o.id = oi.order_id
@@ -494,7 +494,7 @@ impl SettlementRepository for PgSettlements {
                         COALESCE((SELECT SUM(si.qty_received)
                                     FROM sign_items si
                                     JOIN sign_records sr ON sr.id = si.sign_id
-                                   WHERE sr.task_id = dt.id), 0) AS qty_received_base
+                                   WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base
                    FROM delivery_tasks dt
                   WHERE dt.courier_id = $1
                     AND dt.status = 'completed'
@@ -1006,10 +1006,10 @@ impl SettlementRepository for PgSettlements {
                 .map_err(map_sqlx_error)?;
             let sql = r#"
                 SELECT c.id AS courier_id, c.name,
-                       COALESCE(SUM(cc.receivable_cent), 0) AS collected_cent,
-                       COALESCE(SUM(cc.confirmed_cent), 0) AS remitted_cent,
+                       COALESCE(SUM(cc.receivable_cent), 0)::bigint AS collected_cent,
+                       COALESCE(SUM(cc.confirmed_cent), 0)::bigint AS remitted_cent,
                        0::bigint AS refund_offset_cent,
-                       COALESCE(SUM(cc.receivable_cent - cc.confirmed_cent), 0) AS outstanding_cent
+                       COALESCE(SUM(cc.receivable_cent - cc.confirmed_cent), 0)::bigint AS outstanding_cent
                   FROM couriers c
                   LEFT JOIN delivery_tasks dt
                     ON dt.courier_id = c.id

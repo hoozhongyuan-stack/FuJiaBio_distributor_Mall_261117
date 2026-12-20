@@ -97,6 +97,9 @@ enum PendingItems {
     DeliveryFee(Vec<PendingAmountTriple>),
 }
 
+/// 业务日区间对应的 UTC 半开区间。
+type PeriodRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 /// 明细列表请求。
 #[derive(Debug, Clone, Default)]
 pub struct ListSettlementItemsRequest {
@@ -1317,7 +1320,7 @@ impl SettlementWorkflow {
         &self,
         start: Option<NaiveDate>,
         end: Option<NaiveDate>,
-    ) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), AppError> {
+    ) -> Result<PeriodRange, AppError> {
         let from = match start {
             Some(date) => Some(
                 self.shop_tz

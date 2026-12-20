@@ -647,7 +647,7 @@ async fn u158_u159_u160_separated_permissions_exports_and_reconciliation() {
         &fx.commission_only,
         Some(&format!("dfs-denied-{tag}")),
         Some(json!({
-            "courier_id": fx.courier_id,
+            "subject_id": fx.courier_id,
             "period_start": "2026-12-01",
             "period_end": "2026-12-31",
         })),
