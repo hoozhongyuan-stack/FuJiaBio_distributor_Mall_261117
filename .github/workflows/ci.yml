@@ -1,22 +1,22 @@
 # CI 分层（成本治理，2026-12-20）
 #
-# 快检（每次 push 到 main / feat/** / fix/** 都跑，约 6 计费分钟）
+# 快检（每次 push 到 main / feat/** / fix/** / chore/** 都跑，约 6 计费分钟）
 #   rust：rustfmt + clippy + 单测（SQLX_OFFLINE）+ 契约校验 + 库存表名越层检查
 #   web ：admin 与 miniprogram 合并为一个 job（typecheck / test / build），减少计费取整
-# 全量（main 有代码变更 / workflow_dispatch / 提交信息含 [ci-full]，约 16 计费分钟）
+# 全量（main 有代码变更 / workflow_dispatch / 标题行含 [ci-full]，约 16 计费分钟）
 #   sqlx  ：真库迁移 + 行为断言 + M2/M3 端到端 + 升级路径 + .sqlx 漂移
 #   docker：compose 渲染与断言 + Dockerfile 断言 + buildx 构建镜像并校验镜像内容
 # 门禁：ci-gate 汇总所有 job（含被跳过的），作为分支保护唯一必需项。
 #
 # 纯文档提交（变更文件全是 *.md 或 docs/ 下的非 .sql 产物）在 main 上会跳过重 job，
-# 由 ci-gate 报成功；显式 [ci-full] 或 workflow_dispatch 永远全量，任何代码变更的 main 推送也永远全量。
+# 由 ci-gate 报成功；显式 [ci-full]（只看标题行）或 workflow_dispatch 永远全量，任何代码变更的 main 推送也永远全量。
 # 注意：docs/ 下被 CI 直接执行的 .sql（如 docs/m3/账实核对-§5.9.sql）不算纯文档。
 
 name: ci
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "chore/**"]
   # 手动跑全量（默认 full=true）；full=false 时等价一次快检
   workflow_dispatch:
     inputs:
@@ -56,6 +56,10 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 只认标题行：正文里描述「[ci-full] 用法」的提交不得触发全量
+          MSG_SUBJECT="${MSG:-}"
+          MSG_SUBJECT="${MSG_SUBJECT%%$'\n'*}"
+
           # 1) 是否有「会影响编译/迁移/契约」的变更（纯文档视为否）
           code=true
           changed=""
@@ -85,8 +89,8 @@ jobs:
             else
               reason="workflow_dispatch(full=false)"
             fi
-          elif printf '%s' "${MSG:-}" | grep -qF '[ci-full]'; then
-            heavy=true; reason="提交信息含 [ci-full]"
+          elif printf '%s' "$MSG_SUBJECT" | grep -qF '[ci-full]'; then
+            heavy=true; reason="标题含 [ci-full]"
           elif [ "$REF" = "refs/heads/main" ] && [ "$code" = "true" ]; then
             heavy=true; reason="main 分支有代码变更"
           elif [ "$REF" = "refs/heads/main" ]; then
