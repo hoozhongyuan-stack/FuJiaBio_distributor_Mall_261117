@@ -34,14 +34,15 @@ use b2b_modules::{
     PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
     PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
     PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
-    ProductInput, ProductStatus, ProductView, QuoteDraft, QuoteRepository, RateLimitOutcome,
-    RateLimitRepository, RecoveryProductRecord, RecoveryProductRepository,
-    RefundExecutionRepository, RefundListFilter, RefundNotificationRecord, RefundRecord,
-    RefundRepository, ReservationLine, ReservationRepository, ReturnInboundRecord,
-    ReturnInboundRepository, ReturnRestockLine, ReviewDecision, SaleOutboundCost,
-    SalespersonInvite, SessionRepository, SessionView, SignOrderLine, SignProofFile, SignRecord,
-    SignRepository, StaffLogin, StockBalanceView, StockMovementView, SubmitOrderInput,
-    TransferRequestRecord, TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
+    ProductInput, ProductStatus, ProductView, PurchaseInLine, PurchaseReturnOutCost,
+    PurchaseReturnOutLine, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
+    RecoveryProductRecord, RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
+    RefundNotificationRecord, RefundRecord, RefundRepository, ReservationLine,
+    ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
+    ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
+    SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
+    StockMovementView, SubmitOrderInput, TransferRequestRecord, TransferRequestRepository,
+    UnitPriceFacts, VisitInput, VisitRecord,
 };
 
 /// 未装配数据库时的事务入口：开启即失败。
@@ -543,6 +544,8 @@ impl b2b_modules::InvoiceRepository for StubRepositories {}
 
 impl b2b_modules::SettlementRepository for StubRepositories {}
 
+impl b2b_modules::PurchaseRepository for StubRepositories {}
+
 impl RefundRepository for StubRepositories {
     fn create_pending<'a>(
         &'a self,
@@ -827,6 +830,26 @@ impl ReservationRepository for StubRepositories {
         _operator_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("inventory::restock_after_sale")) })
+    }
+
+    fn purchase_in<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [PurchaseInLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::purchase_in")) })
+    }
+
+    fn purchase_return_out<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _lines: &'a [PurchaseReturnOutLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<PurchaseReturnOutCost>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::purchase_return_out")) })
     }
 }
 

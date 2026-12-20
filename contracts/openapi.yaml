@@ -5229,6 +5229,20 @@ paths:
     get:
       tags: [finance, purchase, admin]
       summary: 供应商往来对账（M4，purchase.view 或 finance.reconcile）
+      description: |
+        汇总口径来自 `supplier_ledger_entries`（只追加）：
+        应付余额 = 入库 − 退货 − 付款 + 收回退款（+ 期初/调整）；下钻走
+        `/admin/suppliers/{supplier_id}/ledger`。余额是时点口径，不套列表时间范围。
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5248,6 +5262,19 @@ paths:
     get:
       tags: [finance, purchase, admin]
       summary: 供应商期间对账列表（M4，finance.reconcile）
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5265,15 +5292,43 @@ paths:
     post:
       tags: [finance, purchase, admin]
       summary: 生成供应商期间对账单（M4，finance.reconcile）
+      description: |
+        期末 = 期初 + 入库 − 退货 − 付款 + 收回退款 + 其他（期间内期初/调整）；
+        汇总与台账逐行勾稽不符、或 `expected_closing_cent` 与账本汇总不符时
+        422 `RECON_AMOUNT_MISMATCH`；同期重叠 409 `SETTLEMENT_PERIOD_OVERLAP`；
+        期间结束日不得晚于当前业务日（不得提前生成，422）。
+        确认后该期间**封账**：期间内的倒签 / 补录 / 退货 / 付款写入一律 409
+        （`allowed_actions=['void_settlement']`），需先作废对账单再改。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supplier_id, period_start, period_end]
+              properties:
+                supplier_id: { type: integer, format: int64 }
+                period_start: { type: string, format: date }
+                period_end: { type: string, format: date }
+                expected_closing_cent:
+                  type: [integer, 'null']
+                  format: int64
+                  description: 可选；与账本汇总期末不符时 422 RECON_AMOUNT_MISMATCH
       responses:
+        '200':
+          description: 幂等重放：返回已生成对账单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupplierSettlement' }
         '201':
           description: 已生成
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SupplierSettlement' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -5281,6 +5336,10 @@ paths:
     post:
       tags: [finance, purchase, admin]
       summary: 确认供应商对账单（M4，finance.reconcile）
+      description: |
+        确认在供应商排他锁（与生成同锁）内按**当前台账**重算并与单据快照逐项比对：
+        生成后期间内又有入账时返回 422 `RECON_AMOUNT_MISMATCH`（`details` 给出字段与两侧金额），
+        要求作废后重新生成，不得把过期快照置为 confirmed（B2）。
       parameters:
         - name: settlement_id
           in: path
@@ -5295,12 +5354,59 @@ paths:
               schema:
                 $ref: '#/components/schemas/SupplierSettlement'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/supplier-settlements/{settlement_id}/void:
+    post:
+      tags: [finance, purchase, admin]
+      summary: 作废供应商对账单（M4，finance.reconcile）
+      description: |
+        `draft` 直接作废（物理删除），该 `(供应商, 期间)` 可重新生成；`confirmed` 仅在期间内
+        **没有已确认付款**时可作废（重开），已付款不可作废 409；作废后期间解冻，
+        倒签 / 补录可重新入账。幂等作用域 `supplier_settlement.void`。
+      parameters:
+        - name: settlement_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, supplier_id, period_start, period_end, status]
+                properties:
+                  id: { type: integer, format: int64 }
+                  supplier_id: { type: integer, format: int64 }
+                  period_start: { type: string, format: date }
+                  period_end: { type: string, format: date }
+                  status: { type: string, enum: [voided] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/suppliers:
     get:
       tags: [purchase, admin]
       summary: 供应商列表（M4，purchase.view）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, disabled] }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5318,6 +5424,20 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 新建供应商（M4，purchase.manage）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                contact_name: { type: string }
+                phone: { type: string }
+                address: { type: string }
+                note: { type: string }
       responses:
         '201':
           description: 已创建
@@ -5336,6 +5456,19 @@ paths:
           in: path
           required: true
           schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                contact_name: { type: string }
+                phone: { type: string }
+                address: { type: string }
+                note: { type: string }
       responses:
         '200':
           description: OK
@@ -5345,6 +5478,7 @@ paths:
                 $ref: '#/components/schemas/Supplier'
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/suppliers/{supplier_id}/status:
     put:
@@ -5355,6 +5489,15 @@ paths:
           in: path
           required: true
           schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, disabled] }
       responses:
         '200':
           description: OK
@@ -5363,17 +5506,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/Supplier'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/suppliers/{supplier_id}/ledger:
     get:
       tags: [purchase, admin]
       summary: 供应商往来明细（M4，purchase.view）
+      description: |
+        只追加台账（带符号：入库为正、退货与付款为负、收回退款为正）；
+        列表时间范围默认近 24 个月由后端注入（D-M4-18），可按业务日收窄。
       parameters:
         - name: supplier_id
           in: path
           required: true
           schema: { type: integer, format: int64 }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5400,11 +5560,39 @@ paths:
                         note: { type: string }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /admin/purchase-orders:
     get:
       tags: [purchase, admin]
       summary: 采购单列表（M4，purchase.view）
+      description: |
+        列表时间范围默认近 24 个月由后端注入（D-M4-18）；仓库范围按会话数据范围过滤，
+        空仓库集合 fail-closed 返回空页。
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, submitted, partially_received, completed, closed, cancelled]
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5422,9 +5610,44 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 新建采购单草稿（M4，purchase.manage）
+      description: |
+        采购单位必须引用该规格已有单位（C30）；`qty_base_ordered = qty_ordered × factor`，
+        金额恒等式 `amount_cent = qty_ordered × unit_price_cent`；采购单价必须能被换算倍数整除
+        （入库按基础单位计价）。供应商停用 422 `SUPPLIER_DISABLED`；目标仓不在写范围 403。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supplier_id, warehouse_id, items]
+              properties:
+                supplier_id: { type: integer, format: int64 }
+                warehouse_id: { type: integer, format: int64 }
+                business_date:
+                  type: [string, 'null']
+                  format: date
+                  description: 缺省取店铺时区当天
+                remark: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_code, unit_name, qty_ordered, unit_price_cent]
+                    properties:
+                      sku_code: { type: string }
+                      unit_name: { type: string }
+                      qty_ordered: { type: integer, format: int64 }
+                      unit_price_cent: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的采购单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
         '201':
           description: 已创建
           content:
@@ -5469,18 +5692,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/purchase-orders/{po_no}/close:
     post:
       tags: [purchase, admin]
       summary: 关闭采购单剩余（M4，purchase.manage，必填原因）
+      description: |
+        把每行未收数量记入 `qty_closed_base` 并置 `closed`；关闭后不再收；
+        无剩余可关时 409。
       parameters:
         - name: po_no
           in: path
           required: true
           schema: { type: string }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
       responses:
         '200':
           description: OK
@@ -5489,12 +5725,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/purchase-orders/{po_no}/cancel:
     post:
       tags: [purchase, admin]
       summary: 取消采购单（M4，purchase.manage，未入库才可取消）
+      description: |
+        已存在入库单（含草稿）或已部分入库时 409 `PURCHASE_CANCEL_NOT_ALLOWED`，
+        只能关闭剩余；不得释放已消耗库存。
       parameters:
         - name: po_no
           in: path
@@ -5509,12 +5750,41 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseOrder'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/purchase-receipts:
     get:
       tags: [purchase, admin]
       summary: 采购入库单列表（M4，purchase.view）
+      description: |
+        列表时间范围默认近 24 个月由后端注入（D-M4-18）；`parent_id` 为采购单 id。
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed] }
+        - name: parent_id
+          in: query
+          description: 采购单 id
+          schema: { type: integer, format: int64 }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5532,9 +5802,39 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 新建采购入库草稿（M4，purchase.manage，写限目标仓）
+      description: |
+        入库仓取采购单目标仓（写限授权仓库）；单价取采购明细的基础单位单价；
+        超过待收数量 422 `PURCHASE_OVER_RECEIPT`（确认时在采购单行锁内再判一次）。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [po_no, items]
+              properties:
+                po_no: { type: string }
+                business_date:
+                  type: [string, 'null']
+                  format: date
+                remark: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [po_item_id, qty_base]
+                    properties:
+                      po_item_id: { type: integer, format: int64 }
+                      qty_base: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的入库单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReceipt' }
         '201':
           description: 已创建
           content:
@@ -5565,6 +5865,10 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 确认采购入库（M4，purchase.manage，增库存/成本/应付）
+      description: |
+        锁序：入库单 → 采购单 → 采购明细（id 升序）→ 库存行（sku 升序）→ 往来；
+        库存按 `amount_cent / 100` 进金额并重算加权均价，应付按入库金额增加；
+        重复确认 409 `RECEIPT_ALREADY_CONFIRMED`，超收 422 `PURCHASE_OVER_RECEIPT`。
       parameters:
         - name: receipt_no
           in: path
@@ -5579,6 +5883,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseReceipt'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -5586,6 +5891,35 @@ paths:
     get:
       tags: [purchase, admin]
       summary: 采购退货单列表（M4，purchase.view）
+      description: |
+        列表时间范围默认近 24 个月由后端注入（D-M4-18）；`parent_id` 为入库单 id；
+        成本与价差字段按 `cost.view` + `can_view_cost` 双条件返回，否则为 null。
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed] }
+        - name: parent_id
+          in: query
+          description: 入库单 id
+          schema: { type: integer, format: int64 }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5603,9 +5937,40 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 新建采购退货草稿（M4，purchase.manage）
+      description: |
+        只能对已确认入库单退货；退货单价取原入库单价（按原退价冲应付）；
+        超过未退数量 422 `PURCHASE_RETURN_QTY_EXCEEDED`。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receipt_no, reason, items]
+              properties:
+                receipt_no: { type: string }
+                business_date:
+                  type: [string, 'null']
+                  format: date
+                reason: { type: string }
+                evidence_file_id: { type: [integer, 'null'], format: int64 }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [receipt_item_id, qty_base]
+                    properties:
+                      receipt_item_id: { type: integer, format: int64 }
+                      qty_base: { type: integer, format: int64 }
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的退货单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseReturn' }
         '201':
           description: 已创建
           content:
@@ -5636,6 +6001,11 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 确认采购退货（M4，purchase.manage，减库存/冲应付/价差快照）
+      description: |
+        锁序：退货单 → 入库明细（id 升序）→ 库存行（sku 升序）→ 往来；
+        按退货仓**当前均价**出库（`purchase_return_out`），按原退价冲应付；
+        `price_diff_cent = round(总成本 × 100) − 总退货金额` 确认时落快照，后续均价变化不重算，
+        不进销售成本与商品毛利（D-M4-13 / U31）；退货不回补原采购待收量。
       parameters:
         - name: return_no
           in: path
@@ -5650,6 +6020,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseReturn'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -5657,6 +6028,28 @@ paths:
     get:
       tags: [purchase, admin]
       summary: 供应商付款/收回退款列表（M4，purchase.view）
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [payment, supplier_refund] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, confirmed] }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: OK
@@ -5674,9 +6067,35 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 新建供应商付款/收回退款（M4，purchase.pay）
+      description: |
+        登记为草稿；确认时才写往来台账（付款负向、收回退款正向）。
+        供应商停用 422 `SUPPLIER_DISABLED`；业务日落在已确认对账单期间内 409（封账）。
+        响应带 `current_balance_cent` 与 `duplicate_suspect`（疑似重复付款提示，不阻断）。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supplier_id, kind, amount_cent, method]
+              properties:
+                supplier_id: { type: integer, format: int64 }
+                kind: { type: string, enum: [payment, supplier_refund] }
+                amount_cent: { type: integer, format: int64 }
+                business_date:
+                  type: [string, 'null']
+                  format: date
+                method: { type: string, enum: [bank, cash, offset] }
+                voucher_file_id: { type: [integer, 'null'], format: int64 }
+                note: { type: string }
       responses:
+        '200':
+          description: 幂等重放：返回首次创建的付款单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupplierPayment' }
         '201':
           description: 已创建
           content:
@@ -5689,6 +6108,12 @@ paths:
     post:
       tags: [purchase, admin]
       summary: 确认供应商付款/收回退款（M4，purchase.pay）
+      description: |
+        锁序：付款单（FOR UPDATE）→ 往来（INSERT）→ 状态流水；同来源同类型只入账一次
+        （`ux_sle_source` 兜底）；确认不写订单、不产生销售收入。
+        **资金事务**（`begin_funds()` / `synchronous_commit=on`）：付款凭证、应付往来与状态流水
+        同事务提交，任一步失败整体回滚；响应带 `balance_after_cent` / `overpaid` /
+        `duplicate_suspect`；业务日落在已确认对账单期间内 409（封账）。
       parameters:
         - name: payment_no
           in: path
@@ -5703,6 +6128,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SupplierPayment'
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
 
   /admin/stock-counts:
@@ -6143,6 +6569,20 @@ paths:
     get:
       tags: [finance, purchase, admin]
       summary: 供应商对账导出（M4，export.execute + finance.reconcile）
+      description: |
+        导出是独立授权项（T-07）：未授权 403 且不生成文件；按 page/page_size 显式分页
+        （缺省 page_size=1000，上限 1000，超限 422），不做静默截断；导出写审计
+        `reconciliation.exported`。
+      parameters:
+        - name: supplier_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
       responses:
         '200':
           description: CSV 流
@@ -6151,6 +6591,7 @@ paths:
               schema:
                 type: string
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/commission/settlements/export:
     get:
@@ -6414,6 +6855,10 @@ components:
             `void_settlement`、`export`。新增取值必须先改本处再实现。
             结算状态动作映射（M4-06）：`draft` → `confirm_settlement` / `void_settlement`；
             `confirmed` → `pay_settlement`；`paid` 无可用动作。
+            供应商对账单动作映射（M4-07）：`draft` → `confirm_settlement` / `void_settlement`；
+            `confirmed` → `void_settlement`（仅期间内无已确认付款时，已付款不可作废）；
+            封账期间（已确认对账单覆盖的业务日）内的倒签 / 补录 / 退货 / 付款写入返回 409，
+            `allowed_actions=['void_settlement']`（先作废对账单再改）。
             售后状态动作映射（M4-02/04）：`pending_review` → `withdraw_after_sale` / `review_after_sale`；
             `approved` → `initiate_refund`；`awaiting_goods` → `receive_goods`（未收货不得发起退款）；
             `refund_pending` → `initiate_refund`；`refunding` → `query_refund` / `confirm_refund`。
@@ -8058,12 +8503,13 @@ components:
         supplier_id: { type: integer, format: int64 }
         warehouse_id: { type: integer, format: int64 }
         business_date: { type: string, format: date }
-        operator_id: { type: integer, format: int64 }
+        operator_id: { type: [integer, 'null'], format: int64 }
         status:
           type: string
           enum: [draft, submitted, partially_received, completed, closed, cancelled]
         total_amount_cent: { type: integer, format: int64 }
         remark: { type: string }
+        close_reason: { type: [string, 'null'] }
         received_base: { type: integer, format: int64 }
         closed_base: { type: integer, format: int64 }
         open_base: { type: integer, format: int64 }
@@ -8072,6 +8518,7 @@ components:
           items:
             type: object
             properties:
+              id: { type: integer, format: int64 }
               line_no: { type: integer }
               sku_id: { type: integer, format: int64 }
               sku_unit_id: { type: integer, format: int64 }
@@ -8079,9 +8526,22 @@ components:
               factor_snapshot: { type: integer }
               qty_base_ordered: { type: integer, format: int64 }
               unit_price_cent: { type: integer, format: int64 }
+              base_unit_price_cent: { type: integer, format: int64 }
               amount_cent: { type: integer, format: int64 }
               qty_received_base: { type: integer, format: int64 }
               qty_closed_base: { type: integer, format: int64 }
+              open_base: { type: integer, format: int64 }
+        receipts:
+          type: array
+          description: 关联入库单摘要（详情下钻）
+          items:
+            type: object
+            properties:
+              receipt_no: { type: string }
+              status: { type: string, enum: [draft, confirmed] }
+              business_date: { type: string, format: date }
+              total_qty_base: { type: integer, format: int64 }
+              total_amount_cent: { type: integer, format: int64 }
 
     PurchaseReceipt:
       type: object
@@ -8097,7 +8557,20 @@ components:
         total_amount_cent: { type: integer, format: int64 }
         confirmed_by: { type: [integer, 'null'], format: int64 }
         confirmed_at: { type: [string, 'null'], format: date-time }
-        items: { type: array, items: { type: object } }
+        remark: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              po_item_id: { type: integer, format: int64 }
+              sku_id: { type: integer, format: int64 }
+              qty_base: { type: integer, format: int64 }
+              unit_price_cent: { type: integer, format: int64 }
+              amount_cent: { type: integer, format: int64 }
+              qty_returned_base: { type: integer, format: int64 }
+              returnable_base: { type: integer, format: int64 }
 
     PurchaseReturn:
       type: object
@@ -8111,12 +8584,31 @@ components:
         status: { type: string, enum: [draft, confirmed] }
         total_qty_base: { type: integer, format: int64 }
         total_amount_cent: { type: integer, format: int64 }
-        total_cost_value: { type: string }
-        price_diff_cent: { type: integer, format: int64 }
+        total_cost_value:
+          type: [string, 'null']
+          description: 退货总成本（元，8 位小数）；成本字段，需 cost.view + can_view_cost 双条件
+        price_diff_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 价差快照（分）= round(总成本 × 100) − 总退货金额；成本字段
         reason: { type: string }
         evidence_file_id: { type: [integer, 'null'], format: int64 }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
         confirmed_at: { type: [string, 'null'], format: date-time }
-        items: { type: array, items: { type: object } }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              receipt_item_id: { type: integer, format: int64 }
+              sku_id: { type: integer, format: int64 }
+              qty_base: { type: integer, format: int64 }
+              unit_price_cent: { type: integer, format: int64 }
+              amount_cent: { type: integer, format: int64 }
+              cost_value:
+                type: [string, 'null']
+                description: 按退货仓当前均价出库的结转金额（元）；成本字段
 
     SupplierPayment:
       type: object
@@ -8132,8 +8624,27 @@ components:
         method: { type: string, enum: [bank, cash, offset] }
         voucher_file_id: { type: [integer, 'null'], format: int64 }
         status: { type: string, enum: [draft, confirmed] }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
         confirmed_at: { type: [string, 'null'], format: date-time }
         note: { type: string }
+        current_balance_cent:
+          type: integer
+          format: int64
+          description: 确认前（或草稿时）的应付余额；仅新建 / 确认响应返回，列表不含
+        balance_after_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 确认后的应付余额（负数 = 预付）；草稿为 null
+        overpaid:
+          type: boolean
+          description: |
+            确认后余额为负（预付）。**超付允许**（预付合法），但必须可见并写审计
+            `supplier_payment.overpaid`；不阻断、不自动冲回。
+        duplicate_suspect:
+          type: boolean
+          description: |
+            存在「同供应商 + 同类型 + 同金额 + 同业务日 + 同方式」的已确认付款：仅提示并写审计
+            `supplier_payment.duplicate_suspect`，不阻断（不同幂等键的重复付款由人工核实）。
 
     SupplierSettlement:
       type: object
@@ -8148,8 +8659,20 @@ components:
         return_cent: { type: integer, format: int64 }
         payment_cent: { type: integer, format: int64 }
         supplier_refund_cent: { type: integer, format: int64 }
+        adjustment_cent:
+          type: integer
+          format: int64
+          description: 期间内期初/调整往来合计（恒等式的「其他」项）
         closing_balance_cent: { type: integer, format: int64 }
         status: { type: string, enum: [draft, confirmed] }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        allowed_actions:
+          type: array
+          items: { type: string }
+          description: |
+            状态动作（前端直接渲染，不推断）：`draft` → `['confirm_settlement','void_settlement']`；
+            `confirmed` → `['void_settlement']`（期间内已有确认付款时作废仍 409，以 409 平铺字段为准）。
 
     StockCount:
       type: object

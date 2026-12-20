@@ -20,9 +20,10 @@ use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
     DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, InvoiceFacade,
-    NewOutboxEvent, NewRefundNotification, PaymentFacade, PlatformFacade, RefundExecutionFacade,
-    RefundLineSettlement, RefundRecord, SessionView, TradeFacade, after_sale_allowed_actions,
-    refund_allowed_actions,
+    NewDocStatusLog, NewLedgerEntry, NewOutboxEvent, NewRefundNotification, PaymentFacade,
+    PlatformFacade, PurchaseFacade, RefundExecutionFacade, RefundLineSettlement, RefundRecord,
+    SessionView, TradeFacade, after_sale_allowed_actions, refund_allowed_actions,
+    supplier_payment_allowed_actions, supplier_payment_json_with_hints,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -1051,4 +1052,249 @@ fn matches_channel(
     let merchant_ok = (mchid.is_empty() && appid.is_empty())
         || (notification.mchid == mchid && notification.appid == appid);
     merchant_ok && notification.amount_cent == record.amount_cent
+}
+
+/// 供应商付款资金用例依赖（M4-07）。
+#[derive(Clone, Copy)]
+pub(crate) struct PurchaseFundsDeps<'a> {
+    pub purchases: &'a PurchaseFacade,
+    pub platform: &'a PlatformFacade,
+}
+
+/// 确认供应商付款 / 收回退款（M4-07，评审 P1-1：必须走资金事务）。
+///
+/// 锁序（AGENTS.md R3 / M4-07）：付款单（`FOR UPDATE`）→ 封账判定（读）→ 付款单条件更新
+/// → 往来台账（INSERT）→ 状态流水（INSERT）。付款凭证（单据终态）、应付（往来）与流水
+/// **同事务**提交，任一步失败整体回滚；`synchronous_commit=on` 由资金事务保证。
+///
+/// 返回 `(replayed, response)`；同键重放返回首次结果，不重复入账。
+pub(crate) async fn confirm_supplier_payment(
+    uow: &dyn UnitOfWork,
+    deps: PurchaseFundsDeps<'_>,
+    session: &SessionView,
+    payment_no: &str,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({
+            "payment_no": payment_no,
+            "action": "confirm",
+        }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                crate::purchase::SUPPLIER_PAYMENT_CONFIRM_SCOPE,
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        let record = deps
+            .purchases
+            .lock_supplier_payment_by_no(tx.handle(), payment_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if record.status != "draft" {
+            return Err(AppError::StateConflict {
+                current_status: record.status.clone(),
+                allowed_actions: supplier_payment_allowed_actions(&record.status),
+            });
+        }
+        // B2：与「对账单确认」互斥——确认侧持供应商共享锁（生成/确认持排他锁）。
+        deps.purchases
+            .lock_supplier_shared(tx.handle(), record.supplier_id)
+            .await?
+            .ok_or_else(|| AppError::Internal("付款单关联的供应商不存在".to_owned()))?;
+        // 封账：业务日落在已确认对账单期间内 → 409（平铺 current_status + allowed_actions）。
+        crate::purchase::ensure_not_frozen(
+            deps.purchases,
+            tx.handle(),
+            record.supplier_id,
+            record.business_date,
+        )
+        .await?;
+
+        let confirmed = deps
+            .purchases
+            .mark_supplier_payment_confirmed_in_funds(
+                &mut tx,
+                record.id,
+                session.session.user_id.get(),
+                now,
+            )
+            .await?;
+        if !confirmed {
+            return Err(AppError::StateConflict {
+                current_status: "confirmed".to_owned(),
+                allowed_actions: Vec::new(),
+            });
+        }
+
+        // 往来带符号：付款负向、收回退款正向（§6.1 / U169）。
+        let (kind, amount_cent) = if record.kind == "supplier_refund" {
+            ("supplier_refund", record.amount_cent)
+        } else {
+            ("payment", -record.amount_cent)
+        };
+        deps.purchases
+            .insert_ledger_entry_in_funds(
+                &mut tx,
+                &NewLedgerEntry {
+                    supplier_id: record.supplier_id,
+                    entry_date: record.business_date,
+                    kind,
+                    amount_cent,
+                    source_type: "supplier_payment",
+                    source_id: Some(record.id),
+                    source_no: Some(&record.payment_no),
+                    note: "",
+                    created_by: Some(session.session.user_id.get()),
+                },
+            )
+            .await?;
+        deps.purchases
+            .insert_doc_status_log(
+                tx.handle(),
+                &NewDocStatusLog {
+                    doc_type: "supplier_payment",
+                    doc_id: record.id,
+                    from_status: Some("draft"),
+                    to_status: "confirmed",
+                    event: "confirm",
+                    operator_id: Some(session.session.user_id.get()),
+                    reason: None,
+                    request_id,
+                },
+            )
+            .await?;
+
+        // 提示字段：确认后余额、超付（负应付 = 预付）、疑似重复付款。
+        let balance_after_cent = deps
+            .purchases
+            .supplier_balance(tx.handle(), record.supplier_id)
+            .await?;
+        let overpaid = balance_after_cent < 0;
+        let duplicate_suspect = deps
+            .purchases
+            .has_duplicate_confirmed_payment(
+                tx.handle(),
+                record.supplier_id,
+                &record.kind,
+                record.amount_cent,
+                record.business_date,
+                &record.method,
+                Some(record.id),
+            )
+            .await?;
+        let updated = deps
+            .purchases
+            .find_supplier_payment_by_no(tx.handle(), &record.payment_no)
+            .await?
+            .ok_or_else(|| AppError::Internal("付款单确认后读不到".to_owned()))?;
+        let response = supplier_payment_json_with_hints(
+            &updated,
+            balance_after_cent,
+            Some(balance_after_cent),
+            overpaid,
+            duplicate_suspect,
+        );
+
+        let mut audit = AuditEntry::ok(
+            "supplier_payment.confirmed",
+            "supplier_payment",
+            Some(record.id),
+        );
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "payment_no": record.payment_no,
+            "kind": record.kind,
+            "amount_cent": record.amount_cent,
+            "ledger_kind": kind,
+            "balance_after_cent": balance_after_cent,
+            "overpaid": overpaid,
+            "duplicate_suspect": duplicate_suspect,
+        }));
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &audit).await?;
+
+        if overpaid {
+            let mut marker = AuditEntry::ok(
+                "supplier_payment.overpaid",
+                "supplier_payment",
+                Some(record.id),
+            );
+            marker.actor_user_id = Some(session.session.user_id);
+            marker.actor_identity = audit.actor_identity.clone();
+            marker.after_data = Some(json!({
+                "payment_no": record.payment_no,
+                "balance_after_cent": balance_after_cent,
+            }));
+            marker.result = AuditResult::Ok;
+            marker.request_id = request_id.map(str::to_owned);
+            deps.platform.append_audit(tx.handle(), &marker).await?;
+        }
+        if duplicate_suspect {
+            let mut marker = AuditEntry::ok(
+                "supplier_payment.duplicate_suspect",
+                "supplier_payment",
+                Some(record.id),
+            );
+            marker.actor_user_id = Some(session.session.user_id);
+            marker.actor_identity = audit.actor_identity.clone();
+            marker.after_data = Some(json!({
+                "payment_no": record.payment_no,
+                "kind": record.kind,
+                "amount_cent": record.amount_cent,
+                "business_date": record.business_date.format("%Y-%m-%d").to_string(),
+                "method": record.method,
+            }));
+            marker.result = AuditResult::Ok;
+            marker.request_id = request_id.map(str::to_owned);
+            deps.platform.append_audit(tx.handle(), &marker).await?;
+        }
+
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                crate::purchase::SUPPLIER_PAYMENT_CONFIRM_SCOPE,
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "供应商付款确认失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
 }

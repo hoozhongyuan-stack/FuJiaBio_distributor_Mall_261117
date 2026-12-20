@@ -237,6 +237,9 @@ fn funds_use_cases_never_open_plain_transactions() {
         "mark_paid",
         "consume_in_funds",
         "confirm_collection_in_funds",
+        // M4-07：供应商付款 / 收回退款确认同样只能经资金事务写（评审 P1-1）。
+        "mark_supplier_payment_confirmed_in_funds",
+        "insert_ledger_entry_in_funds",
     ] {
         assert!(
             source.contains(required),
@@ -294,6 +297,34 @@ fn funds_tx_can_only_be_minted_by_the_adapter() {
 }
 
 #[test]
+fn plain_transaction_supplier_payment_confirm_is_removed() {
+    // 评审 P2-6：非资金版 `mark_supplier_payment_confirmed` 已删除，trait / 门面 / 适配器三层都不得再出现，
+    // 否则未来误用仍可把资金写入放回普通事务。只认「名字后紧跟 `(` 或 `<`」的写法，
+    // `mark_supplier_payment_confirmed_in_funds` 不受影响。
+    let root = workspace_root();
+
+    for crate_src in [
+        "crates/modules/src",
+        "crates/adapters/src",
+        "crates/workflows/src",
+        "crates/app/src",
+    ] {
+        for (path, source) in rust_sources(&root, crate_src) {
+            for needle in [
+                "mark_supplier_payment_confirmed(",
+                "mark_supplier_payment_confirmed<",
+            ] {
+                assert!(
+                    !source.contains(needle),
+                    "{} 出现 {needle}：供应商付款确认只能走资金事务（AGENTS.md R5 / L10）",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn funds_writes_only_appear_in_funds_use_case() {
     // 安全复核 L10：三个只接受 `&mut FundsTx` 的资金写入方法只允许在 funds.rs 里调用。
     // 其他用例出现同名调用，说明资金写入跑进了普通事务（持久性档位不受控）。
@@ -309,6 +340,9 @@ fn funds_writes_only_appear_in_funds_use_case() {
             "mark_succeeded_in_funds",
             "consume_in_funds",
             "confirm_collection_in_funds",
+            // M4-07：供应商付款的资金写入同样只允许在 funds.rs。
+            "mark_supplier_payment_confirmed_in_funds",
+            "insert_ledger_entry_in_funds",
         ] {
             assert!(
                 !source.contains(forbidden),

@@ -20,7 +20,7 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
     delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
-    platform, quotes, refunds, sales, settlement,
+    platform, purchase, quotes, refunds, sales, settlement,
 };
 use crate::state::AppState;
 
@@ -453,6 +453,95 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/reconciliations/couriers",
             get(settlement::courier_reconciliation),
+        )
+        // 采购与供应商（M4-07）：档案 / 采购单 / 入库 / 退货 / 付款 / 期间对账 / 往来对账
+        .route(
+            "/admin/suppliers",
+            get(purchase::list_suppliers).post(purchase::create_supplier),
+        )
+        .route(
+            "/admin/suppliers/{supplier_id}",
+            put(purchase::update_supplier),
+        )
+        .route(
+            "/admin/suppliers/{supplier_id}/status",
+            put(purchase::set_supplier_status),
+        )
+        .route(
+            "/admin/suppliers/{supplier_id}/ledger",
+            get(purchase::supplier_ledger),
+        )
+        .route(
+            "/admin/purchase-orders",
+            get(purchase::list_purchase_orders).post(purchase::create_purchase_order),
+        )
+        .route(
+            "/admin/purchase-orders/{po_no}",
+            get(purchase::purchase_order_detail),
+        )
+        .route(
+            "/admin/purchase-orders/{po_no}/submit",
+            post(purchase::submit_purchase_order),
+        )
+        .route(
+            "/admin/purchase-orders/{po_no}/close",
+            post(purchase::close_purchase_order),
+        )
+        .route(
+            "/admin/purchase-orders/{po_no}/cancel",
+            post(purchase::cancel_purchase_order),
+        )
+        .route(
+            "/admin/purchase-receipts",
+            get(purchase::list_purchase_receipts).post(purchase::create_purchase_receipt),
+        )
+        .route(
+            "/admin/purchase-receipts/{receipt_no}",
+            get(purchase::purchase_receipt_detail),
+        )
+        .route(
+            "/admin/purchase-receipts/{receipt_no}/confirm",
+            post(purchase::confirm_purchase_receipt),
+        )
+        .route(
+            "/admin/purchase-returns",
+            get(purchase::list_purchase_returns).post(purchase::create_purchase_return),
+        )
+        .route(
+            "/admin/purchase-returns/{return_no}",
+            get(purchase::purchase_return_detail),
+        )
+        .route(
+            "/admin/purchase-returns/{return_no}/confirm",
+            post(purchase::confirm_purchase_return),
+        )
+        .route(
+            "/admin/supplier-payments",
+            get(purchase::list_supplier_payments).post(purchase::create_supplier_payment),
+        )
+        .route(
+            "/admin/supplier-payments/{payment_no}/confirm",
+            post(purchase::confirm_supplier_payment),
+        )
+        .route(
+            "/admin/supplier-settlements",
+            get(purchase::list_supplier_settlements).post(purchase::create_supplier_settlement),
+        )
+        .route(
+            "/admin/supplier-settlements/{settlement_id}/confirm",
+            post(purchase::confirm_supplier_settlement),
+        )
+        .route(
+            "/admin/supplier-settlements/{settlement_id}/void",
+            post(purchase::void_supplier_settlement),
+        )
+        .route(
+            "/admin/reconciliations/suppliers",
+            get(purchase::supplier_reconciliation),
+        )
+        .route(
+            "/admin/reconciliations/suppliers/export",
+            get(purchase::export_supplier_reconciliation),
         )
         .route(
             "/files",

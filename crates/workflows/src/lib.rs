@@ -36,6 +36,7 @@ pub mod outbox;
 pub mod payment;
 pub mod price_quote;
 pub mod print;
+pub mod purchase;
 pub mod quote;
 pub mod receipt;
 pub mod refund;
@@ -130,6 +131,19 @@ pub use print::{
     BATCH_JOB_SCOPE, BatchPrintRequest, CONFIRM_JOB_SCOPE, CREATE_JOB_SCOPE,
     ConfirmPrintJobRequest, CreatePrintJobRequest, FAIL_JOB_SCOPE, FailPrintJobRequest,
     ListPrintJobsRequest, PrintJobResult, PrintWorkflow, UpdatePrintSettingsRequest,
+};
+pub use purchase::{
+    ClosePurchaseOrderRequest, ConfirmPurchaseDocRequest, ConfirmSupplierSettlementRequest,
+    CreatePurchaseOrderItem, CreatePurchaseOrderRequest, CreatePurchaseReceiptItem,
+    CreatePurchaseReceiptRequest, CreatePurchaseReturnItem, CreatePurchaseReturnRequest,
+    CreateSupplierPaymentRequest, CreateSupplierRequest, CreateSupplierSettlementRequest,
+    ListPurchaseDocsRequest, ListSupplierLedgerRequest, ListSupplierPaymentsRequest,
+    ListSupplierReconciliationRequest, ListSupplierSettlementsRequest, ListSuppliersRequest,
+    PURCHASE_MANAGE, PURCHASE_ORDER_PREFIX, PURCHASE_PAY, PURCHASE_RECEIPT_PREFIX,
+    PURCHASE_RETURN_PREFIX, PURCHASE_VIEW, PurchaseOrderActionRequest, PurchaseResult,
+    PurchaseWorkflow, SUPPLIER_PAYMENT_CONFIRM_SCOPE, SUPPLIER_PAYMENT_PREFIX,
+    SUPPLIER_SETTLEMENT_VOID_SCOPE, SetSupplierStatusRequest, UpdateSupplierRequest,
+    VoidSupplierSettlementRequest,
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use receipt::{
