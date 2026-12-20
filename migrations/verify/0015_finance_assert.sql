@@ -169,6 +169,8 @@ SELECT pg_temp.expect_sqlstate('23505', $sql$
   WHERE a.application_no = 'FP001501' AND f.storage_key = 'invoice/0015/test.pdf'
 $sql$, '0015_invoice_one_per_application');
 
+UPDATE invoice_applications SET status = 'issued' WHERE application_no = 'FP001501';
+
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   UPDATE invoices SET status = 'partially_red_flushed' WHERE invoice_no = 'INV001501'
 $sql$, '0015_invoice_status_red_shape');
