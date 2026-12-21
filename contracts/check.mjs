@@ -568,6 +568,59 @@ for (const path of M4_PATHS) {
   check(operations > 0, `M4 ${path} 没有任何操作方法`)
 }
 
+// ---------- 3e. M5 增长与经营（M5-00 定向发放批次）：路径 + 台账字段 ----------
+const M5_PATHS = [
+  '/admin/coupon-batches',
+  '/admin/coupon-batches/{batch_no}',
+  '/coupon-batches/{batch_no}/withdraw',
+]
+for (const path of M5_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M5 端点 ${path}（R10 契约先行）`)
+}
+{
+  const start = raw.indexOf('\n    CouponBatch:\n')
+  check(start >= 0, '契约缺少 M5 schema CouponBatch')
+  if (start >= 0) {
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const batchBlock = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of [
+      'batch_no',
+      'coupon_id',
+      'target_type',
+      'target_ref',
+      'target_count',
+      'deducted_qty',
+      'success_count',
+      'fail_count',
+      'restored_qty',
+      'voided_instances',
+      'occupied_skipped',
+      'used_untouched',
+      'status',
+      'withdrawn_at',
+    ]) {
+      check(
+        new RegExp(`^ {8}${field}:`, 'm').test(batchBlock),
+        `CouponBatch 缺少 M5 字段 ${field}`,
+      )
+    }
+    check(
+      /status: \{ type: string, enum: \[issued, withdrawn\] \}/.test(batchBlock),
+      'CouponBatch.status 必须为 issued / withdrawn 闭集',
+    )
+  }
+  for (const marker of [
+    'coupon_batch.issue',
+    'coupon_batch.withdraw',
+    'customers',
+    'level',
+    'group',
+  ]) {
+    check(raw.includes(marker), `M5 批次契约缺少口径标记 ${marker}`)
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -611,4 +664,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全，$ref 无悬空')

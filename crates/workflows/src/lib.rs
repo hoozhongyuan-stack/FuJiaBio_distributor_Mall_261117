@@ -115,7 +115,10 @@ pub use issue_document_no::{
 };
 pub use login::{LoginRequest, LoginResult, LoginWorkflow};
 pub use logout::LogoutWorkflow;
-pub use marketing::{CLAIM_COUPON_SCOPE, MarketingWorkflow};
+pub use marketing::{
+    CLAIM_COUPON_SCOPE, COUPON_BATCH_PREFIX, ISSUE_COUPON_BATCH_SCOPE, IssueCouponBatchRequest,
+    MarketingWorkflow, WITHDRAW_COUPON_BATCH_SCOPE, WithdrawCouponBatchRequest,
+};
 pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
 pub use notify::{NotificationWorkflow, UNTOUCHED_REASON};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};

@@ -170,3 +170,124 @@ pub async fn admin_change_status(
         .map_err(ApiError)?;
     Ok(Json(updated))
 }
+
+/// 定向发放批次查询（契约 `GET /admin/coupon-batches`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminCouponBatchQuery {
+    pub coupon_id: Option<i64>,
+    pub status: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 创建定向发放批次请求（契约 `POST /admin/coupon-batches`）。
+#[derive(Debug, Deserialize)]
+pub struct CreateCouponBatchBody {
+    pub coupon_id: i64,
+    pub target_type: String,
+    #[serde(default)]
+    pub target_ref: Option<String>,
+    #[serde(default)]
+    pub customer_ids: Option<Vec<i64>>,
+}
+
+/// 撤回定向发放批次请求（契约 `POST /coupon-batches/{batch_no}/withdraw`）。
+#[derive(Debug, Deserialize)]
+pub struct WithdrawCouponBatchBody {
+    pub reason: String,
+}
+
+/// `GET /api/v1/admin/coupon-batches`
+pub async fn admin_batch_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminCouponBatchQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.view", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .list_batches(
+            query.coupon_id,
+            query.status.as_deref(),
+            query.page.unwrap_or(1),
+            query.page_size.unwrap_or(20),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/coupon-batches`
+pub async fn admin_batch_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    headers: HeaderMap,
+    Json(body): Json<CreateCouponBatchBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_permission(&state, &view, "marketing.edit", &customer_target(&view)).await?;
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "发放批次必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = b2b_workflows::IssueCouponBatchRequest {
+        coupon_id: body.coupon_id,
+        target_type: body.target_type,
+        target_ref: body.target_ref,
+        customer_ids: body.customer_ids,
+    };
+    let (payload, replayed) = state
+        .marketing_workflow()
+        .issue_batch(Some(&view), &request, &idempotency_key)
+        .await
+        .map_err(ApiError)?;
+    let status = if replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(payload)))
+}
+
+/// `GET /api/v1/admin/coupon-batches/{batch_no}`
+pub async fn admin_batch_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(batch_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.view", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .batch_detail(&batch_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/coupon-batches/{batch_no}/withdraw`
+pub async fn admin_batch_withdraw(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(batch_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<WithdrawCouponBatchBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.edit", &customer_target(&view)).await?;
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "撤回批次必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let request = b2b_workflows::WithdrawCouponBatchRequest {
+        batch_no,
+        reason: body.reason,
+    };
+    let (payload, _replayed) = state
+        .marketing_workflow()
+        .withdraw_batch(Some(&view), &request, &idempotency_key)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(payload))
+}

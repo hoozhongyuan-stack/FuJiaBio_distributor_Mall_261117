@@ -110,10 +110,11 @@ pub use invoice::{
     invoice_title_json,
 };
 pub use marketing::{
-    ClaimedCoupon, CouponConfigView, CouponFacade, CouponFacts, CouponQuoteContext,
-    CouponRefundFact, CouponRepository, CouponRestoreOutcome, CouponRestoreSkip, CouponableLine,
-    MyCouponView, NewCouponConfig, OccupiedCoupon, OrderCouponDraft, coupon_status_actions,
-    order_coupon_drafts, validate_coupon_config,
+    ClaimedCoupon, CouponBatchView, CouponConfigView, CouponFacade, CouponFacts,
+    CouponQuoteContext, CouponRefundFact, CouponRepository, CouponRestoreOutcome,
+    CouponRestoreSkip, CouponableLine, MyCouponView, NewCouponBatch, NewCouponConfig,
+    OccupiedCoupon, OrderCouponDraft, coupon_status_actions, order_coupon_drafts,
+    validate_coupon_config,
 };
 pub use notify::{
     NODES as NOTIFICATION_NODES, NotificationDraft, NotificationFacade, NotificationRepository,

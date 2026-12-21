@@ -243,6 +243,18 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/coupons/{coupon_id}/status",
             put(marketing::admin_change_status),
         )
+        .route(
+            "/admin/coupon-batches",
+            get(marketing::admin_batch_list).post(marketing::admin_batch_create),
+        )
+        .route(
+            "/admin/coupon-batches/{batch_no}",
+            get(marketing::admin_batch_detail),
+        )
+        .route(
+            "/coupon-batches/{batch_no}/withdraw",
+            post(marketing::admin_batch_withdraw),
+        )
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",
