@@ -1000,7 +1000,8 @@ impl CouponRepository for PgCoupons {
                 );
             }
             // 失败口径（D-M5-03）：非 approved、客户等级不在券适用等级内（含未设等级）、
-            // 或该券在该客户名下（不含已作废）已达每人限领 → 计入 fail_count，不生成实例、不扣余量。
+            // 或该券在该客户名下（不含已作废）已达每人限领 → 计入 fail_count、不生成实例；
+            // 余量仍按 target_count 整批预扣，撤回时只回补失败名额（Q08 ①）。
             let success_ids: Vec<i64> = targets
                 .iter()
                 .filter(|(id, status, level_id)| {
@@ -1055,16 +1056,18 @@ impl CouponRepository for PgCoupons {
                 .map_err(map_sqlx_error)?;
             }
 
-            // 复评 B1/P3：失败名额不占用余量——只按成功数扣减（remaining 只扣实际发出的券）。
+            // Q08 ①：按 target_count 整批预扣余量，issued_qty 只计实际成功发出的券；
+            // 失败名额不生成实例，撤回时按 fail_count 回补 remaining_qty。
             let updated = sqlx::query(
                 r#"
                 UPDATE coupons
                    SET remaining_qty = remaining_qty - $2,
-                       issued_qty = issued_qty + $2
+                       issued_qty = issued_qty + $3
                  WHERE id = $1 AND remaining_qty >= $2
                 "#,
             )
             .bind(input.coupon_id)
+            .bind(target_count)
             .bind(success_count)
             .execute(&mut **tx)
             .await
@@ -1152,9 +1155,23 @@ impl CouponRepository for PgCoupons {
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            // 失败名额在发放时未扣减余量（复评 B1/P3），撤回无需回补：restored_qty 记 0。
-            let _ = coupon_id;
-            let restored = 0_i32;
+            // Q08 ①：只回补发放失败名额（发放时已按 target_count 整批预扣）。
+            let restored = batch.fail_count;
+            if restored > 0 {
+                let refunded = sqlx::query(
+                    "UPDATE coupons SET remaining_qty = remaining_qty + $2 WHERE id = $1",
+                )
+                .bind(coupon_id)
+                .bind(restored)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if refunded.rows_affected() != 1 {
+                    return Err(AppError::Internal(
+                        "定向发券撤回回补余量未命中目标行".to_owned(),
+                    ));
+                }
+            }
             let updated = sqlx::query(
                 r#"
                 UPDATE coupon_batches

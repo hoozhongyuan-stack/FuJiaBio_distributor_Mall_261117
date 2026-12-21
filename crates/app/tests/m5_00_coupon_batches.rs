@@ -889,11 +889,11 @@ async fn u192_customer_list_issue_counts_failures_and_concurrency() {
     assert_eq!(row.5, 1);
     assert_eq!(row.6, 2);
     assert!(row.11.is_none());
-    // 复评 B1/P3：失败名额不占余量——只按成功数扣减（余量只扣 B 1 张）。
+    // Q08 ①：按 target_count 整批预扣余量（成功 1 + 失败 2 共扣 3），issued 只计实际发出的券。
     let (total, issued, remaining) = fx.coupon_row(coupon_id).await;
     assert_eq!(total, 10);
     assert_eq!(issued, 2, "原有 A 1 张 + 本次 B 1 张");
-    assert_eq!(remaining, 8, "10 - 1(A 自领) - 1(仅 B 成功扣减)");
+    assert_eq!(remaining, 6, "10 - 1(A 自领) - 3(整批预扣 target_count)");
     assert!(issued + remaining <= total);
 
     // 实例：B 为 directed/available/batch_id/expires_at=valid_to；A/D 不新增。
@@ -1091,12 +1091,12 @@ async fn u193_level_and_group_targets_only_hit_approved_customers() {
 }
 
 // ---------------------------------------------------------------------------
-// U194：撤回（available 作废 / occupied 跳过 / used 不动；失败名额发放时未预扣，撤回不回补）
+// U194：撤回（available 作废 / occupied 跳过 / used 不动；整批预扣后只回补失败名额）
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "需要真库：由 CI sqlx job 的 M5-00 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
-async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
+async fn u194_withdraw_counts_and_refunds_failed_slots() {
     let tag = format!("m500d{}", run_suffix());
     let fx = fixture(&tag).await;
 
@@ -1146,8 +1146,9 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     .await
     .expect("置 C used");
 
+    // Q08 ①：发放按 target_count=4 整批预扣（余量 9 - 4 = 5，issued 只加成功 3 → 1+3=4）。
     let (total_before, issued_before, remaining_before) = fx.coupon_row(coupon_id).await;
-    assert_eq!((total_before, issued_before, remaining_before), (10, 4, 6));
+    assert_eq!((total_before, issued_before, remaining_before), (10, 4, 5));
 
     // 无理由 → 422；viewer → 403；不存在批次 → 404。
     let (status, no_reason) = post(
@@ -1188,7 +1189,7 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "不存在批次应 404");
     // 失败请求不改批次与券余量。
-    assert_eq!(fx.coupon_row(coupon_id).await, (10, 4, 6));
+    assert_eq!(fx.coupon_row(coupon_id).await, (10, 4, 5));
 
     // 正常撤回。
     let withdraw_key = format!("u194-withdraw-{tag}");
@@ -1203,12 +1204,12 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     assert_eq!(status, StatusCode::OK, "撤回失败：{withdrawn}");
     assert_eq!(withdrawn["status"], "withdrawn");
     assert_eq!(
-        withdrawn["restored_qty"], 0,
-        "失败名额发放时未扣余量，撤回不再回补"
+        withdrawn["restored_qty"], 1,
+        "只回补发放失败名额（整批预扣 target_count=4，成功 3 失败 1）"
     );
     assert_eq!(
         withdrawn["deducted_qty"], 4,
-        "deducted_qty 仍为库层约束的 target_count 快照"
+        "deducted_qty 与整批预扣量一致（= target_count）"
     );
     assert_eq!(withdrawn["fail_count"], 1);
     assert_eq!(withdrawn["voided_instances"], 1, "available→void 1 张");
@@ -1217,12 +1218,12 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     assert!(withdrawn["withdrawn_at"].is_string());
 
     let row = fx.batch_row(&batch_no).await;
-    assert_eq!(row.7, 0, "restored_qty=0（失败未预扣）");
+    assert_eq!(row.7, 1, "restored_qty=fail_count=1");
     assert_eq!(row.8, 1);
     assert_eq!(row.9, 1);
     assert_eq!(row.10, 1);
     assert!(row.11.is_some());
-    // 撤回不改余量/已发（失败名额本就未扣）；恒等保持。
+    // 撤回只回补失败名额 1：余量 5 + 1 = 6，issued 不变（4）；恒等保持。
     assert_eq!(fx.coupon_row(coupon_id).await, (10, 4, 6));
     // 实例状态：E→void 且有 void_reason；B occupied、C used 不动。
     let statuses: Vec<(i64, String, Option<String>)> = sqlx::query_as(
@@ -1277,7 +1278,7 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     .await;
     assert_eq!(status, StatusCode::OK, "撤回幂等重放应 200：{replay}");
     assert_eq!(replay["batch_no"], batch_no.as_str());
-    assert_eq!(replay["restored_qty"], 0);
+    assert_eq!(replay["restored_qty"], 1);
     let (status, reused) = post(
         &fx.router,
         &format!("/api/v1/coupon-batches/{batch_no}/withdraw"),
@@ -1289,7 +1290,7 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
     assert_eq!(status, StatusCode::CONFLICT, "同键异参应 409：{reused}");
     assert_eq!(reused["code"], "IDEMPOTENCY_KEY_REUSED");
 
-    // 重复撤回（新键）→ 409 顶层 withdrawn + 空 allowed_actions；不再回补余量。
+    // 重复撤回（新键）→ 409 顶层 withdrawn + 空 allowed_actions；不得二次回补余量。
     let (status, conflict) = post(
         &fx.router,
         &format!("/api/v1/coupon-batches/{batch_no}/withdraw"),
@@ -1307,7 +1308,7 @@ async fn u194_withdraw_counts_and_failed_slots_not_pre_deducted() {
         (10, 4, 6),
         "重复撤回不得二次回补"
     );
-    assert_eq!(fx.batch_row(&batch_no).await.7, 0);
+    assert_eq!(fx.batch_row(&batch_no).await.7, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1380,10 +1381,10 @@ async fn u195_u196_permissions_idempotency_and_directed_coupon_visibility() {
     );
     let second_no = second["batch_no"].as_str().expect("批次号").to_owned();
     assert_ne!(first_no, second_no, "跨用户同键不得重放他人批次");
-    // 第二批 B 已达每人限领 → success=0/fail=1，余量与已发均不变（失败不占余量）。
+    // 第二批 B 已达每人限领 → success=0/fail=1，仍按 target_count=1 整批预扣余量（issued 不变）。
     assert_eq!(second["success_count"], 0);
     assert_eq!(second["fail_count"], 1);
-    assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 9));
+    assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 8));
 
     // viewer 可查列表/详情；列表过滤与分页。
     let (status, list) = get(
@@ -1523,7 +1524,7 @@ async fn u195_u196_permissions_idempotency_and_directed_coupon_visibility() {
 }
 
 // ---------------------------------------------------------------------------
-// 复评 B1：定向发放校验券的适用等级（不产生死券、余量只扣成功数）
+// 复评 B1：定向发放校验券的适用等级（不产生死券；整批预扣 target_count，撤回回补失败名额）
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1553,7 +1554,7 @@ async fn b1_level_mismatch_fails_without_dead_coupon_and_directed_coupon_consume
     assert_eq!(batch["fail_count"], 1, "等级 B 客户不匹配计入失败");
     assert_eq!(batch["deducted_qty"], 2, "deducted_qty = target_count 快照");
 
-    // 等级 B 客户无实例、无死券；A 有 directed 实例；余量只扣 A 一张（剩余 9、已发 1）。
+    // 等级 B 客户无实例、无死券；A 有 directed 实例；整批按 target_count=2 预扣（剩余 8、已发 1）。
     let batch_id: i64 = sqlx::query_scalar("SELECT id FROM coupon_batches WHERE batch_no = $1")
         .bind(&batch_no)
         .fetch_one(&fx.pool)
@@ -1582,8 +1583,8 @@ async fn b1_level_mismatch_fails_without_dead_coupon_and_directed_coupon_consume
     .expect("读 A 定向实例");
     assert_eq!(
         fx.coupon_row(coupon_id).await,
-        (10, 1, 9),
-        "remaining_qty 只扣成功发放的 A 一张"
+        (10, 1, 8),
+        "整批预扣 target_count=2（A 成功 + B 级失败），issued 只加成功 1；失败名额在撤回时回补"
     );
     // 等级不符客户的「我的券」看不到该券（无死券）。
     let (status, mismatch_mine) =
@@ -1635,6 +1636,12 @@ async fn p3_void_instance_excluded_from_user_limit_and_reissue_succeeds() {
     let fx = fixture(&tag).await;
 
     let coupon_id = fx.active_coupon("reissue", 10, 1, vec![fx.level_a]).await;
+    // 首批目标 [B(成功), D(pending 失败)]：整批预扣 2，成功 1 / 失败 1。
+    let first_body = json!({
+        "coupon_id": coupon_id,
+        "target_type": "customers",
+        "customer_ids": [fx.customer_b, fx.customer_d],
+    });
     let body = json!({
         "coupon_id": coupon_id,
         "target_type": "customers",
@@ -1645,18 +1652,18 @@ async fn p3_void_instance_excluded_from_user_limit_and_reissue_succeeds() {
         "/api/v1/admin/coupon-batches",
         &fx.editor,
         Some(&format!("reissue-1-{tag}")),
-        Some(body.clone()),
+        Some(first_body),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "首次发放失败：{first}");
     let first_no = first["batch_no"].as_str().expect("批次号").to_owned();
     assert_eq!(
         (first["success_count"].clone(), first["fail_count"].clone()),
-        (json!(1), json!(0))
+        (json!(1), json!(1))
     );
-    assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 9));
+    assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 8));
 
-    // 撤回：B 的 available 实例作废，余量/已发不变（失败未预扣）。
+    // 撤回：B 的 available 实例作废，失败名额 1 回补（余量 8 → 9），issued 不变。
     let (status, withdrawn) = post(
         &fx.router,
         &format!("/api/v1/coupon-batches/{first_no}/withdraw"),
@@ -1667,7 +1674,8 @@ async fn p3_void_instance_excluded_from_user_limit_and_reissue_succeeds() {
     .await;
     assert_eq!(status, StatusCode::OK, "撤回失败：{withdrawn}");
     assert_eq!(withdrawn["voided_instances"], 1);
-    assert_eq!(withdrawn["restored_qty"], 0);
+    assert_eq!(withdrawn["restored_qty"], 1, "回补失败名额 1");
+    assert_eq!(withdrawn["fail_count"], 1);
     assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 9));
     let void_reason: Option<String> = sqlx::query_scalar(
         "SELECT void_reason FROM coupon_instances WHERE coupon_id = $1 AND customer_id = $2",
@@ -1679,7 +1687,7 @@ async fn p3_void_instance_excluded_from_user_limit_and_reissue_succeeds() {
     .expect("读 void 原因");
     assert_eq!(void_reason.as_deref(), Some("重新发放"));
 
-    // 再发同一客户：void 不计入 per_user_limit → 再次成功，生成新 available 实例。
+    // 再发同一客户：void 不计入 per_user_limit → 再次成功，按回补后的余量重发（9→8）。
     let (status, second) = post(
         &fx.router,
         "/api/v1/admin/coupon-batches",
