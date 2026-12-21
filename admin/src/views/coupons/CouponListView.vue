@@ -346,7 +346,7 @@ async function withdrawBatch(row: CouponBatch): Promise<void> {
   let reason = ''
   try {
     const result = await ElMessageBox.prompt(
-      '撤回只作废未使用的券并回补发放失败名额；占用中跳过、已核销不动。',
+      '撤回只作废未使用的券；占用中跳过、已核销不动（失败名额未预扣，余量不回补）。',
       `撤回批次 ${row.batch_no}`,
       {
         inputPlaceholder: '请输入撤回原因（必填，200 字以内）',
@@ -370,7 +370,7 @@ async function withdrawBatch(row: CouponBatch): Promise<void> {
     const result = await withdrawCouponBatch(row.batch_no, reason, key)
     delete withdrawKeys[row.batch_no]
     ElMessage.success(
-      `已撤回：回补 ${result.restored_qty}，作废 ${result.voided_instances}，跳过 ${result.occupied_skipped}，已用不动 ${result.used_untouched}`,
+      `已撤回：作废 ${result.voided_instances}，跳过 ${result.occupied_skipped}，已用不动 ${result.used_untouched}（回补 ${result.restored_qty}，失败未预扣）`,
     )
     await Promise.all([loadBatches(), load()])
   } catch (caught) {
@@ -737,7 +737,7 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="目标说明">
           <span class="hint">
-            非 approved 客户与已达每人限领上限的客户计入失败名额；发放时一次性预扣可发余量。
+            非 approved、等级不在券适用等级内或已达每人限领（不含已作废）的客户计入失败名额；余量仅按成功发放数扣减，失败不占用余量。
           </span>
         </el-form-item>
       </el-form>

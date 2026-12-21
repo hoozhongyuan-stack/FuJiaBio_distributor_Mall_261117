@@ -2345,10 +2345,13 @@ paths:
       tags: [marketing]
       summary: 撤回定向发放批次（Q08）
       description: |
-        只回补批次中**发放失败的名额**；已发放且未使用的券仅作废实例、不回补总量；
-        占用中（`occupied`）不动；已核销（`used`）不可撤回。
-        判定顺序固定：锁 coupons → 锁批次 → 校验未撤回 → 作废 available → 统计 occupied/used → 回补 fail_count → 置 withdrawn。
-        全流程同一事务，失败不得部分生效；请求级幂等作用域 `coupon_batch.withdraw`（按 actor 隔离，同键同参重放、异参 409）。
+        撤回只作废批次内未使用的 `available` 实例（`void`，写 `void_reason`）并计 `voided_instances`；
+        占用中（`occupied`）跳过并计 `occupied_skipped`；已核销（`used`）不动并计 `used_untouched`；
+        `expired` 不动且不计入三项（对账需回实例表按状态聚合）。
+        失败名额在发放时未扣减余量，故撤回不再回补余量（`restored_qty` 恒 0，`remaining_qty` 不变）。
+        判定顺序固定：锁 coupons → 锁批次 → 校验未撤回 → 作废 available → 统计 occupied/used/expired → 置 withdrawn。
+        全流程同一事务，失败不得部分生效；请求级幂等作用域 `coupon_batch.withdraw`（按 actor 隔离，同键同参重放首次结果 200、异参 409）；
+        换键重复撤回 → 409（顶层 `current_status="withdrawn"`，`allowed_actions=[]`，不回补、不改总量）。
       security:
         - pcSession: []
       parameters:
@@ -4025,11 +4028,13 @@ paths:
       description: |
         目标三选一：`customers`（显式客户名单，去重后 ≥1）、`level`（`target_ref`=等级 id，命中该等级且
         `approved` 的客户）、`group`（`target_ref`=客户分组名，命中该分组且 `approved` 的客户）。
-        券必须为 `active` 且未过期；余量不足 422。创建时一次性预扣 `deducted_qty=target_count`；
-        逐客户发放：非 `approved` 或已达每人限领上限计入 `fail_count`（不生成实例），成功者生成
+        券必须为 `active` 且未过期、已配置适用等级；余量不足（`remaining_qty < target_count`）422。
+        逐客户发放：非 `approved`、客户等级不在券适用等级内（含未设等级）、或该券在该客户名下（不含已作废
+        `void`）已达每人限领上限 → 计入 `fail_count`（不生成实例、不扣余量）；成功者生成
         `coupon_instances(source='directed', batch_id, status='available', expires_at=coupon.valid_to)`。
-        恒等式 `success_count + fail_count = target_count = deducted_qty`；
-        `remaining_qty -= target_count`、`issued_qty += success_count`。
+        恒等式 `success_count + fail_count = target_count`；`deducted_qty` 为库层约束的 `target_count`
+        目标名额快照；实际余量按成功数扣减：`remaining_qty -= success_count`、`issued_qty += success_count`
+        （失败名额不预扣、不产生死占）。定向发放不受 `claim_start_at/claim_end_at` 领取窗口约束（仅客户自领受其约束）。
         请求级幂等 `coupon_batch.issue`（按 actor 隔离）：同键同参重放首次（200），同键异参 409。
       security:
         - pcSession: []
@@ -7962,7 +7967,7 @@ components:
 
     CouponBatch:
       type: object
-      description: 定向发放批次台账（Q08：只有 restored_qty 回补发放总量）
+      description: 定向发放批次台账（Q08 口径修订：失败名额发放时未扣余量，restored_qty 恒 0；deducted_qty 为目标名额快照 = target_count）
       properties:
         batch_no: { type: string }
         coupon_id: { type: integer, format: int64 }
@@ -7974,7 +7979,7 @@ components:
           description: 发放时按整批预留扣减的总量（等于 target_count）
         success_count: { type: integer }
         fail_count: { type: integer, description: 发放失败名额；撤回时按此回补 }
-        restored_qty: { type: integer, description: 撤回已回补的发放总量（≤ fail_count） }
+        restored_qty: { type: integer, description: 撤回回补量（失败名额发放时未扣余量，本字段恒 0；≤ fail_count） }
         voided_instances: { type: integer, description: 被作废的 available 实例数 }
         occupied_skipped: { type: integer, description: 因被订单占用而未处理的实例数 }
         used_untouched: { type: integer, description: 已核销、未受影响的实例数 }

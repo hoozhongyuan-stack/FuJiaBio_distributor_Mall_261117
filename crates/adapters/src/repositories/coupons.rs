@@ -136,7 +136,8 @@ impl CouponRepository for PgCoupons {
 
             let limit: i32 = coupon.try_get("per_user_limit").map_err(map_sqlx_error)?;
             let claimed: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM coupon_instances WHERE coupon_id = $1 AND customer_id = $2",
+                "SELECT count(*) FROM coupon_instances
+                  WHERE coupon_id = $1 AND customer_id = $2 AND status <> 'void'",
             )
             .bind(coupon_id)
             .bind(customer_id.get())
@@ -855,13 +856,27 @@ impl CouponRepository for PgCoupons {
                 )]));
             }
 
-            let targets: Vec<(i64, String)> = match input.target_type.as_str() {
+            let applicable_levels: Vec<i64> = sqlx::query_scalar(
+                "SELECT level_id FROM coupon_levels WHERE coupon_id = $1 ORDER BY level_id",
+            )
+            .bind(input.coupon_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if applicable_levels.is_empty() {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "coupon_id",
+                    "券未配置适用等级，不能定向发放",
+                )]));
+            }
+
+            let targets: Vec<(i64, String, Option<i64>)> = match input.target_type.as_str() {
                 "customers" => {
                     let mut ids = input.customer_ids.clone();
                     ids.sort_unstable();
                     ids.dedup();
                     let rows = sqlx::query(
-                        "SELECT id, status FROM customers WHERE id = ANY($1) ORDER BY id",
+                        "SELECT id, status, level_id FROM customers WHERE id = ANY($1) ORDER BY id",
                     )
                     .bind(&ids)
                     .fetch_all(&mut **tx)
@@ -878,6 +893,8 @@ impl CouponRepository for PgCoupons {
                             Ok((
                                 row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
                                 row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
                             ))
                         })
                         .collect::<Result<Vec<_>, AppError>>()?
@@ -902,7 +919,7 @@ impl CouponRepository for PgCoupons {
                         )]));
                     }
                     let rows = sqlx::query(
-                        "SELECT id, status FROM customers
+                        "SELECT id, status, level_id FROM customers
                           WHERE level_id = $1 AND status = 'approved' ORDER BY id",
                     )
                     .bind(level_id)
@@ -914,13 +931,15 @@ impl CouponRepository for PgCoupons {
                             Ok((
                                 row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
                                 row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
                             ))
                         })
                         .collect::<Result<Vec<_>, AppError>>()?
                 }
                 "group" => {
                     let rows = sqlx::query(
-                        "SELECT id, status FROM customers
+                        "SELECT id, status, level_id FROM customers
                           WHERE group_name = $1 AND status = 'approved' ORDER BY id",
                     )
                     .bind(input.target_ref.trim())
@@ -932,6 +951,8 @@ impl CouponRepository for PgCoupons {
                             Ok((
                                 row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
                                 row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
                             ))
                         })
                         .collect::<Result<Vec<_>, AppError>>()?
@@ -959,11 +980,11 @@ impl CouponRepository for PgCoupons {
                 )]));
             }
 
-            let ids: Vec<i64> = targets.iter().map(|(id, _)| *id).collect();
+            let ids: Vec<i64> = targets.iter().map(|(id, _, _)| *id).collect();
             let existing_rows = sqlx::query(
                 "SELECT customer_id, count(*)::bigint AS cnt
                    FROM coupon_instances
-                  WHERE coupon_id = $1 AND customer_id = ANY($2)
+                  WHERE coupon_id = $1 AND customer_id = ANY($2) AND status <> 'void'
                   GROUP BY customer_id",
             )
             .bind(input.coupon_id)
@@ -978,16 +999,20 @@ impl CouponRepository for PgCoupons {
                     row.try_get("cnt").map_err(map_sqlx_error)?,
                 );
             }
-            // 失败口径（D-M5-03）：非 approved 或该券在该客户名下已达每人限领。
+            // 失败口径（D-M5-03）：非 approved、客户等级不在券适用等级内（含未设等级）、
+            // 或该券在该客户名下（不含已作废）已达每人限领 → 计入 fail_count，不生成实例、不扣余量。
             let success_ids: Vec<i64> = targets
                 .iter()
-                .filter(|(id, status)| {
+                .filter(|(id, status, level_id)| {
                     status == "approved"
+                        && level_id.is_some_and(|level| applicable_levels.contains(&level))
                         && existing.get(id).copied().unwrap_or(0) < i64::from(per_user_limit)
                 })
-                .map(|(id, _)| *id)
+                .map(|(id, _, _)| *id)
                 .collect();
-            let success_count = i32::try_from(success_ids.len()).unwrap_or(target_count);
+            let success_count = i32::try_from(success_ids.len()).map_err(|_| {
+                AppError::Validation(vec![FieldError::new("target_ref", "目标客户数量过大")])
+            })?;
             let fail_count = target_count - success_count;
 
             let batch_id: i64 = sqlx::query_scalar(
@@ -1030,16 +1055,16 @@ impl CouponRepository for PgCoupons {
                 .map_err(map_sqlx_error)?;
             }
 
+            // 复评 B1/P3：失败名额不占用余量——只按成功数扣减（remaining 只扣实际发出的券）。
             let updated = sqlx::query(
                 r#"
                 UPDATE coupons
                    SET remaining_qty = remaining_qty - $2,
-                       issued_qty = issued_qty + $3
+                       issued_qty = issued_qty + $2
                  WHERE id = $1 AND remaining_qty >= $2
                 "#,
             )
             .bind(input.coupon_id)
-            .bind(target_count)
             .bind(success_count)
             .execute(&mut **tx)
             .await
@@ -1127,14 +1152,9 @@ impl CouponRepository for PgCoupons {
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            // Q08：只有发放失败的名额回补总量。
-            let restored = batch.fail_count;
-            sqlx::query("UPDATE coupons SET remaining_qty = remaining_qty + $2 WHERE id = $1")
-                .bind(coupon_id)
-                .bind(restored)
-                .execute(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
+            // 失败名额在发放时未扣减余量（复评 B1/P3），撤回无需回补：restored_qty 记 0。
+            let _ = coupon_id;
+            let restored = 0_i32;
             let updated = sqlx::query(
                 r#"
                 UPDATE coupon_batches
