@@ -190,13 +190,11 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     body["token"].as_str().expect("token").to_owned()
 }
 
-async fn fixture(tag: &str) -> Option<Fixture> {
+async fn fixture(tag: &str) -> Fixture {
+    // fail-closed：验收证据用例缺库必须显式失败（CI 由 sqlx job 的 M4-11 步骤注入并 --include-ignored 执行）。
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            return None;
-        }
+        _ => panic!("m4_11_acceptance 必须设置 B2B_TEST_DATABASE_URL（不得静默跳过）"),
     };
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
@@ -483,7 +481,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let commission_token = staff_login(&router, &commission_login.0).await;
     let delivery_token = staff_login(&router, &delivery_login.0).await;
 
-    Some(Fixture {
+    Fixture {
         tag: tag.to_owned(),
         pool,
         router,
@@ -527,7 +525,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
             token: delivery_token,
             user_id: delivery_login.1,
         },
-    })
+    }
 }
 
 impl Fixture {
@@ -770,11 +768,10 @@ impl Fixture {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-11 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u188_m4_end_to_end_steps_6_to_7_and_six_identities_independent_queries() {
     let tag = format!("m411e2e{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (month_start, month_end) = fx.shop_dates().await;
     let scope_like = format!("XS2026%{tag}%");
 
@@ -1860,11 +1857,10 @@ async fn expect_conflict_flat(
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-11 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u189_illegal_transition_matrix_flat_409_and_append_only_evidence() {
     let tag = format!("m411u189{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (month_start, month_end) = fx.shop_dates().await;
 
     // 1) 售后：待审核直接收货 → 409（顶层 current_status=pending_review + 允许动作）。
@@ -2289,11 +2285,10 @@ async fn u189_illegal_transition_matrix_flat_409_and_append_only_evidence() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-11 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u190_cross_role_permission_matrix() {
     let tag = format!("m411u190{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
 
     // 夹具：一张待退款售后 + 一笔待确认线下退款 + 一张订单（供资源级鉴权走真实对象）。
     let (order_id, order_item_id, _task_id, _task_no) = fx.seed_signed_order("p").await;
@@ -2404,6 +2399,8 @@ async fn u190_cross_role_permission_matrix() {
         StatusCode::FORBIDDEN,
         "仓管生成提成结算必须 403：{body}"
     );
+    // 说明：此处用不存在的结算单号验证「授权判定先于资源查找」，仅证明越权 403；
+    // 资源级范围（跨仓/跨对象）由既有 m4_06/m4_09 用例覆盖。
     let (status, body) = post(
         &fx.router,
         "/api/v1/admin/delivery-fee/settlements/ANY/pay",

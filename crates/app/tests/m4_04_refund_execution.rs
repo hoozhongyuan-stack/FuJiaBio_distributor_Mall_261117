@@ -672,6 +672,15 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     })
 }
 
+/// 验收补片（U135/U137/U185）的 fail-closed 夹具：缺 `B2B_TEST_DATABASE_URL` 显式失败。
+async fn fixture_required(tag: &str) -> Fixture {
+    match std::env::var("B2B_TEST_DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => {}
+        _ => panic!("M4-11 验收用例必须设置 B2B_TEST_DATABASE_URL（不得静默跳过）"),
+    }
+    fixture(tag).await.expect("连接测试库失败")
+}
+
 /// 构造一条本地网关可验签的退款回调。
 fn signed_refund_callback(
     gateway: &LocalGateway,
@@ -3563,11 +3572,10 @@ async fn seed_coupon_on_order(
 
 /// U135：两笔累计退款（46.67 + 93.33 = 140.00）结清行净额与尾差；占用后再次申请被拒。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u135_cumulative_refunds_settle_tail_and_reject_over_balance() {
     let tag = format!("m411u135{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture_required(&tag).await;
     // 行净额 140.00 元（10 箱），在线实付 140.00 元。
     let (order, _) = fx
         .seed_order("u135", "online", 14_000, 0, 14_000, 0, false)
@@ -3817,11 +3825,10 @@ async fn u135_cumulative_refunds_settle_tail_and_reject_over_balance() {
 
 /// U137：多券整单退款按 sort_no 降序反序退回，Σ 回退额 = 总优惠；部分退款尾差落在最低 sort_no。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u137_multi_coupon_full_refund_restores_reverse_order_and_tail() {
     let tag = format!("m411u137{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture_required(&tag).await;
 
     // 场景 A：整单退款（480.00），两张券 12.00 + 28.00 = 40.00，按 sort_no 反序全部退回。
     let (order_a, _) = fx
@@ -4000,11 +4007,10 @@ async fn u137_multi_coupon_full_refund_restores_reverse_order_and_tail() {
 
 /// U185：幂等键按 `(scope, key, actor_identity_id)` 隔离——跨用户同键不重放，各自成功。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u185_same_key_across_users_does_not_replay_other_actor() {
     let tag = format!("m411u185{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture_required(&tag).await;
     // 两个客服（不同 identity）与两个财务（不同 identity）。
     let (flow1_login, _) = add_staff(
         &fx.pool,
