@@ -302,8 +302,9 @@ describe('售后与退款视图逻辑', () => {
     const lines = proxyOrderLinesFromOrder(orderDetail())
     lines[0].qtyInput = '1'
     lines[0].refundYuanInput = '96.50'
-    lines[1].qtyInput = '1'
-    lines[1].refundYuanInput = '0'
+    // 第二行是零净额赠品行：退款下限 >= 1 分后不再允许上报，留空即跳过。
+    lines[1].qtyInput = ''
+    lines[1].refundYuanInput = ''
     const built = buildProxyCreatePayload({
       actingCustomerId: '5',
       orderNo: ' XS202612210001 ',
@@ -316,17 +317,14 @@ describe('售后与退款视图逻辑', () => {
     })
     expect(built.issues).toEqual([])
     expect(built.actingCustomerId).toBe(5)
-    expect(built.lineIndexes).toEqual([0, 1])
+    expect(built.lineIndexes).toEqual([0])
     expect(built.body).toEqual({
       kind: 'return_refund',
       reason: '破损',
       description: '已拍照',
       is_complaint: true,
       proof_file_ids: [31],
-      items: [
-        { order_item_id: 11, qty: 1, refund_cent: 9_650 },
-        { order_item_id: 12, qty: 1, refund_cent: 0 },
-      ],
+      items: [{ order_item_id: 11, qty: 1, refund_cent: 9_650 }],
     })
   })
 

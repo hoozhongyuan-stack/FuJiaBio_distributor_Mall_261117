@@ -1520,11 +1520,12 @@ fn validate_create(request: &CreateAfterSaleRequest) -> Result<(), AppError> {
                 "售后数量必须大于 0",
             ));
         }
-        if item.refund_cent < 0 {
+        // 0 元售后无业务意义（退款单要求合计 > 0），提交即 422，不进入 refund_pending。
+        if item.refund_cent < 1 {
             errors.push(FieldError::at(
                 index,
                 format!("items[{index}].refund_cent"),
-                "退款金额不能为负",
+                "退款金额必须大于 0（至少 1 分）",
             ));
         }
         if !seen.insert(item.order_item_id) {

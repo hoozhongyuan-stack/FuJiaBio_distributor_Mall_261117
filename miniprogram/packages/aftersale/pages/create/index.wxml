@@ -66,7 +66,7 @@
           <view class="field-error" wx:if="{{item.qty_error}}">{{item.qty_error}}</view>
         </view>
         <view class="field">
-          <view class="field-label">退款金额（元，≥0）</view>
+          <view class="field-label">退款金额（元，≥0.01）</view>
           <input
             class="input"
             type="digit"

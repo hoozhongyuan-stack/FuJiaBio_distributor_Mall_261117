@@ -1773,3 +1773,231 @@ async fn u129_staff_uploaded_proof_is_claimable_and_downloadable() {
         "无 after_sale.manage 的员工代客发起应 403：{forbidden}"
     );
 }
+
+/// M4-10 复评（方案 A）：0 元售后提交直接 422（字段 `items[0].refund_cent`）且不落库、不进 `refund_pending`；
+/// 1 分售后可走完 审核 → 收货 → 发起退款；客户 `is_complaint=true` → 422（字段 `is_complaint`）。
+#[tokio::test]
+async fn b1_zero_refund_is_422_and_one_cent_completes_review_receive_refund() {
+    let tag = format!("m402z{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let within = Utc::now() - chrono::Duration::days(1);
+    let order = fx
+        .seed_order("z", "completed", Some(within), fx.customer_id)
+        .await;
+    // COD 已代收 520 元，退款基数远大于 1 分。
+    sqlx::query("UPDATE orders SET collected_cent = 52000 WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改已代收金额");
+    // 原销售出库成本快照（3.25 元/瓶），1 分售后收货才可「完好回库」而非破损转人工。
+    let outbound_id: i64 = sqlx::query_scalar(
+        "INSERT INTO outbounds
+           (outbound_no, order_id, warehouse_id, kind, status, total_cost, confirmed_at)
+         VALUES ($1, $2, $3, 'sale', 'confirmed', 390, now())
+         RETURNING id",
+    )
+    .bind(format!("CK2026{tag}z"))
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种销售出库单");
+    sqlx::query(
+        "INSERT INTO outbound_items (outbound_id, sku_id, qty, unit_cost, amount)
+         VALUES ($1, $2, 120, 3.25, 390)",
+    )
+    .bind(outbound_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种销售出库明细");
+
+    // 1) 0 元提交 → 422，details 指向 items[0].refund_cent，不落售后单与退款单。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.customer_token,
+        &format!("zero-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "0 元边界",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 0}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "0 元售后应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert!(
+        body["details"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["field"] == "items[0].refund_cent")),
+        "details 应指出 items[0].refund_cent：{body}"
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM after_sales WHERE order_id = $1")
+        .bind(order.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读售后行数");
+    assert_eq!(rows, 0, "0 元提交不得落售后单（更不能进入 refund_pending）");
+    let refund_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM refunds WHERE order_id = $1")
+        .bind(order.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读退款单数");
+    assert_eq!(refund_rows, 0, "0 元提交不得产生退款单");
+
+    // 2) 客户传 is_complaint=true → 422（字段 is_complaint），同样不落库。
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.customer_token,
+        &format!("complaint-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "客户冒充客诉",
+            "is_complaint": true,
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "客户传 is_complaint=true 应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert!(
+        body["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "is_complaint")),
+        "details 应指出 is_complaint：{body}"
+    );
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM after_sales WHERE order_id = $1")
+        .bind(order.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读售后行数");
+    assert_eq!(rows, 0, "is_complaint 非法提交不得落售后单");
+
+    // 3) 1 分售后 → pending_review → 审核 → awaiting_goods → 收货 → refund_pending → 线下发起退款。
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.customer_token,
+        &format!("one-cent-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "1 分边界",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 1}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "1 分售后应可提交：{created}");
+    assert_eq!(created["status"], "pending_review");
+    assert_eq!(created["items"][0]["refund_cent"], 1);
+    let after_sale_no = created["after_sale_no"].as_str().expect("单号").to_owned();
+
+    let flow_login = add_staff(
+        &fx.pool,
+        &tag,
+        "flow",
+        vec![
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+            "after_sale.receive".to_owned(),
+            "refund.execute".to_owned(),
+        ],
+        true,
+        Vec::new(),
+        None,
+    )
+    .await;
+    let flow = staff_login(&fx.router, &flow_login).await;
+
+    let (status, reviewed) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/review"),
+        &flow,
+        &format!("one-cent-review-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "1 分售后审核应成功：{reviewed}");
+    assert_eq!(reviewed["status"], "awaiting_goods");
+
+    let (status, received) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/receive"),
+        &flow,
+        &format!("one-cent-receive-{tag}"),
+        json!({
+            "warehouse_id": fx.warehouse_id,
+            "remark": "完好回库 1 箱",
+            "items": [{
+                "order_item_id": order.order_item_id,
+                "received_qty": 1,
+                "restock_qty": 1,
+                "damage_qty": 0
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "1 分售后收货应成功：{received}");
+    assert_eq!(received["status"], "refund_pending");
+
+    let voucher = fx.seed_private_file("one-cent-voucher", None).await;
+    let (status, refund) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+        &flow,
+        &format!("one-cent-refund-{tag}"),
+        json!({
+            "channel": "offline",
+            "refund_person": "客服",
+            "payee": "丁老板",
+            "voucher_file_id": voucher,
+            "remark": "1 分退款"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "1 分售后退款应可发起：{refund}");
+    assert_eq!(refund["amount_cent"], 1);
+    assert_eq!(refund["channel"], "offline");
+    assert_eq!(refund["status"], "pending");
+    assert!(
+        refund["refund_no"]
+            .as_str()
+            .is_some_and(|no| no.starts_with("TK")),
+        "退款单号应以 TK 开头：{refund}"
+    );
+
+    let after_sale_status: String =
+        sqlx::query_scalar("SELECT status FROM after_sales WHERE after_sale_no = $1")
+            .bind(&after_sale_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读售后状态");
+    assert_eq!(
+        after_sale_status, "refunding",
+        "发起退款后售后单应进入 refunding"
+    );
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &flow,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        detail["refund"]["amount_cent"], 1,
+        "详情退款摘要应为 1 分：{detail}"
+    );
+    assert_eq!(detail["refund"]["refund_no"], refund["refund_no"]);
+}

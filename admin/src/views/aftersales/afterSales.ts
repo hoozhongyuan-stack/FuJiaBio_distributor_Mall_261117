@@ -375,7 +375,12 @@ export function buildProxyCreatePayload(input: ProxyCreateInput): BuiltProxyCrea
     } else {
       try {
         const parsed = yuanToFen(refundRaw)
-        if (parsed > line.availableAmountCent) {
+        if (parsed < 1) {
+          issues.push({
+            field: `items[${itemIndex}].refund_cent`,
+            reason: '退款金额须 ≥ 0.01 元（至少 1 分）',
+          })
+        } else if (parsed > line.availableAmountCent) {
           issues.push({
             field: `items[${itemIndex}].refund_cent`,
             reason: `退款金额 ¥${formatCent(parsed)} 超过可退净额 ¥${formatCent(line.availableAmountCent)}`,
@@ -386,7 +391,7 @@ export function buildProxyCreatePayload(input: ProxyCreateInput): BuiltProxyCrea
       } catch {
         issues.push({
           field: `items[${itemIndex}].refund_cent`,
-          reason: '退款金额须 ≥ 0（元.角分，最多两位小数）',
+          reason: '退款金额须 ≥ 0.01 元（至少 1 分，元.角分最多两位小数）',
         })
       }
     }

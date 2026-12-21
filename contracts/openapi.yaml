@@ -4012,10 +4012,11 @@ paths:
                       refund_cent:
                         type: integer
                         format: int64
-                        minimum: 0
+                        minimum: 1
                         description: |
-                          退款金额（分）后端允许 0（如 0 元赠品/仅退货不退款）；
-                          小程序/后台表单按 > 0 校验只是交互层约束，不影响本契约。
+                          退款金额（分）必须 >= 1（至少 1 分）；0 元售后提交直接 422
+                          （details 字段 `items[i].refund_cent`），不进入 refund_pending。
+                          后端 / 契约 / 小程序与后台表单三处同口径。
       responses:
         '200':
           description: 幂等重放（同键同参返回首次售后单）

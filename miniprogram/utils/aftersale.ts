@@ -7,8 +7,8 @@
  * - 只有 `approved` / `awaiting_goods` / `refund_pending` / `refunding` 计入占用，`pending_review` 不占量；
  * - 动作可用性优先看响应自带的顶层 `allowed_actions`，缺失时撤回回退到 `pending_review` 状态门禁；
  * - 客户自助申请要求订单已签收且未过 `after_sale_deadline_at`。
- * - 退款金额 `refund_cent` 三处统一为 `>= 0`：后端（`item.refund_cent < 0` 才 422）、
- *   契约（`minimum: 0`）与前端校验一致，0 元行允许（如赠品/仅退货不退款）；最终以后端为准。
+ * - 退款金额 `refund_cent` 三处统一为 `>= 1`（至少 1 分）：后端（`item.refund_cent < 1` 即 422）、
+ *   契约（`minimum: 1`）与前端校验一致，0 元售后不允许；最终以后端为准。
  *
  * 本模块不发请求、不触碰 `wx`，页面与 `tests/aftersale.test.mjs` 共用。
  */
@@ -347,9 +347,9 @@ export function validateAfterSaleDraft(
       }
     }
 
-    // 与后端/契约同口径 `>= 0`（0 元行允许，如赠品/仅退货不退款）；负数/非整数才拒绝。
-    if (!Number.isSafeInteger(item.refund_cent) || item.refund_cent < 0) {
-      issues.push({ field: `items[${index}].refund_cent`, reason: '退款金额不能为负' })
+    // 与后端/契约同口径 `>= 1`（至少 1 分）：0 元/负数/非整数都拒绝，提交时后端 422 同字段。
+    if (!Number.isSafeInteger(item.refund_cent) || item.refund_cent < 1) {
+      issues.push({ field: `items[${index}].refund_cent`, reason: '退款金额必须大于 0（至少 1 分）' })
     } else if (line !== undefined) {
       const available = availableAmountCent(line, occupied[item.order_item_id])
       if (item.refund_cent > available) {

@@ -339,20 +339,28 @@ test('校验：数量必须大于 0 且不超过可申请数量', () => {
   assert.match(over[0].reason, /超过可申请数量 4/)
 })
 
-test('校验：退款金额口径 >= 0（0 元允许，负数拒绝）且不超过行净额扣减后的可退额', () => {
-  // 0 元行允许（如赠品/仅退货不退款）——与后端 `>= 0` / 契约 `minimum: 0` 同口径。
+test('校验：退款金额口径 >= 1 分（0 元/负数拒绝）且不超过行净额扣减后的可退额', () => {
+  // 与后端 `< 1` 即 422 / 契约 `minimum: 1` 同口径：0 元售后不允许。
   const zero = aftersale.validateAfterSaleDraft(
     makeDraft({ items: [{ order_item_id: 11, qty: 1, refund_cent: 0 }] }),
     [makeLine()],
   )
-  assert.deepEqual(fields(zero), [])
+  assert.deepEqual(fields(zero), ['items[0].refund_cent'])
+  assert.match(zero[0].reason, /至少 1 分/)
 
   const negative = aftersale.validateAfterSaleDraft(
     makeDraft({ items: [{ order_item_id: 11, qty: 1, refund_cent: -1 }] }),
     [makeLine()],
   )
   assert.deepEqual(fields(negative), ['items[0].refund_cent'])
-  assert.match(negative[0].reason, /不能为负/)
+  assert.match(negative[0].reason, /至少 1 分/)
+
+  // 1 分是合法下限。
+  const one = aftersale.validateAfterSaleDraft(
+    makeDraft({ items: [{ order_item_id: 11, qty: 1, refund_cent: 1 }] }),
+    [makeLine()],
+  )
+  assert.deepEqual(fields(one), [])
 
   const over = aftersale.validateAfterSaleDraft(
     makeDraft({ items: [{ order_item_id: 11, qty: 1, refund_cent: 5501 }] }),

@@ -1147,7 +1147,7 @@ onMounted(async () => {
             <el-radio-button value="wechat">在线（微信）</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="退款金额（元，≥0）">
+        <el-form-item label="退款金额（元，≥0.01）">
           <el-input v-model="refundForm.amountYuan" placeholder="留空按售后单合计" data-test="refund-amount" />
         </el-form-item>
         <template v-if="refundForm.channel === 'offline'">
@@ -1328,7 +1328,7 @@ onMounted(async () => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="退款金额（元，≥0）" width="140">
+            <el-table-column label="退款金额（元，≥0.01）" width="140">
               <template #default="{ row, $index }">
                 <el-input
                   v-model="row.refundYuanInput"

@@ -855,26 +855,36 @@ describe('售后与退款页（组件）', () => {
     expect(api.createAfterSale.mock.calls[1][1].is_complaint).toBe(false)
   })
 
-  it('代客发起：退款金额口径 ≥ 0（0 元可提交、负数按 422 字段定位）', async () => {
+  it('代客发起：退款金额口径 ≥ 0.01 元（0 元/负数被拒、0.01 元可提交为 1 分）', async () => {
     api.fetchAdminAfterSales.mockResolvedValue(paged([afterSale()]))
     api.createAfterSale.mockResolvedValue(afterSale({ after_sale_no: 'AS202612210013' }))
     api.fetchAfterSaleDetail.mockResolvedValue(afterSale({ after_sale_no: 'AS202612210013' }))
+
+    // 0 元：前端直接拦截，不发请求，提示至少 1 分（与后端 422 / 契约 minimum: 1 同口径）。
+    const zero = await mountView()
+    await openProxyDialog(zero)
+    await fillProxyMinimal(zero, { refund: '0' })
+    await zero.find('[data-test="proxy-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.createAfterSale).not.toHaveBeenCalled()
+    expect(zero.find('[data-test="proxy-line-refund-error"]').text()).toContain('至少 1 分')
+
+    const negative = await mountView()
+    await openProxyDialog(negative)
+    await fillProxyMinimal(negative, { refund: '-1' })
+    await negative.find('[data-test="proxy-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.createAfterSale).not.toHaveBeenCalled()
+    expect(negative.find('[data-test="proxy-line-refund-error"]').text()).toContain('≥ 0.01')
+
+    // 0.01 元 = 1 分是合法下限，可提交。
     const wrapper = await mountView()
     await openProxyDialog(wrapper)
-    await fillProxyMinimal(wrapper, { refund: '0' })
+    await fillProxyMinimal(wrapper, { refund: '0.01' })
     await wrapper.find('[data-test="proxy-submit"]').trigger('click')
     await flushPromises()
     expect(api.createAfterSale).toHaveBeenCalledTimes(1)
-    expect(api.createAfterSale.mock.calls[0][1].items[0].refund_cent).toBe(0)
-
-    // 负数输入（前端元解析拒绝）→ 不提交且给出 ≥ 0 提示。
-    const second = await mountView()
-    await openProxyDialog(second)
-    await fillProxyMinimal(second, { refund: '-1' })
-    await second.find('[data-test="proxy-submit"]').trigger('click')
-    await flushPromises()
-    expect(api.createAfterSale).toHaveBeenCalledTimes(1)
-    expect(second.find('[data-test="proxy-line-refund-error"]').text()).toContain('≥ 0')
+    expect(api.createAfterSale.mock.calls[0][1].items[0].refund_cent).toBe(1)
   })
 
   it('代客发起：403 页面提示且不刷新列表', async () => {

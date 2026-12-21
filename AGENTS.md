@@ -284,5 +284,5 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql 
 - **客诉代发起（复评 P2-2）**：`is_complaint` 请求缺省（`None`）时员工代客发起按 `true`（U129）、客户恒 `false`；显式 `false` 按 `false` 落库；客户传 `true` 422；PC 勾选框缺省勾选并真正传请求体。
 - **U144 附件鉴权**：`GET /files/{id}` 的 `after_sale_proof` 分支沿用既有口径——本人客户 200、他人 403、员工需 `after_sale.view/manage/receive` 之一且命中仓库/客户归属/近 N 月；证据由真库用例覆盖（四向鉴权 + 并发认领）。
 - **锁序（R3）**：本片不新增多行锁；提交售后沿用「订单（`FOR UPDATE`）→ 售后单 / 举证文件条件更新」；`files` 认领是单行条件更新，不引入新的锁环。
-- **前端约定**：`allowed_actions` 来自售后响应并用于驱动按钮（小程序详情撤回、PC 售后行内动作），缺失时回退状态闭集；`refund_cent` 三处统一 `>= 0`（后端 / 契约 `minimum: 0` / 表单校验，0 元行允许）；小程序 403 业务码只页面内提示不登出，409 读顶层 `current_status` + `allowed_actions`，422 按 `details[].field` 定位；上传与提交均带 `Idempotency-Key` 并复用（失败重试同键，403/409/422 换键）。
+- **前端约定**：`allowed_actions` 来自售后响应并用于驱动按钮（小程序详情撤回、PC 售后行内动作），缺失时回退状态闭集；`refund_cent` 三处统一 `>= 1` 分（后端 `< 1` 即 422 / 契约 `minimum: 1` / 表单校验 `≥ 0.01 元`，0 元售后不允许，1 分可走完审核/收货/发起退款）；小程序 403 业务码只页面内提示不登出，409 读顶层 `current_status` + `allowed_actions`，422 按 `details[].field` 定位；上传与提交均带 `Idempotency-Key` 并复用（失败重试同键，403/409/422 换键）。
 - **归属**：U129（PC 代客发起）与 U144（客户自助 + 举证附件）并入本片；U135 / U137 / U185 留给 M4-11。
