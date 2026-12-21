@@ -513,7 +513,7 @@ impl AfterSaleRepository for PgAfterSales {
         tx: &'a mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &'a [i64],
-        owner_user_id: i64,
+        allowed_owner_user_ids: &'a [i64],
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move {
             if file_ids.is_empty() {
@@ -521,7 +521,8 @@ impl AfterSaleRepository for PgAfterSales {
             }
             let tx = downcast_tx(tx)?;
             // M4-10 P1-3：原子认领——与发票/采购侧同口径的**条件更新**：
-            // 只认领私有、本人上传、尚未被任何单据占用（或已归属本售后单）的文件。
+            // 只认领私有、上传人属于允许集合（本人 / acting customer / 当前会话 user，
+            // 见复评 B1）、尚未被任何单据占用（或已归属本售后单）的文件。
             // 并发下两个售后单抢同一文件时，后写者 `rows_affected` 少 1 行即整体回滚（422），
             // 不会覆盖他人/其他单据已占用的附件。
             let affected = sqlx::query(
@@ -530,13 +531,13 @@ impl AfterSaleRepository for PgAfterSales {
                    SET owner_type = 'after_sale_proof', owner_id = $2
                  WHERE id = ANY($1)
                    AND visibility = 'private'
-                   AND (created_by IS NULL OR created_by = $3)
+                   AND (created_by IS NULL OR created_by = ANY($3))
                    AND (owner_id IS NULL OR (owner_type = 'after_sale_proof' AND owner_id = $2))
                 "#,
             )
             .bind(file_ids.to_vec())
             .bind(after_sale_id)
-            .bind(owner_user_id)
+            .bind(allowed_owner_user_ids.to_vec())
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?

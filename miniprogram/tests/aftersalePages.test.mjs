@@ -86,6 +86,7 @@ function createApiStub() {
     miniLogin: notStubbed('miniLogin'),
     cancelOrder: notStubbed('cancelOrder'),
     createPayment: notStubbed('createPayment'),
+    downloadProofFile: notStubbed('downloadProofFile'),
   }
 }
 
@@ -133,6 +134,12 @@ const wxCalls = {
   stopPullDownRefresh: 0,
   modalConfirm: true,
   files: new Map(),
+  download: [],
+  openDocument: [],
+  previewImage: [],
+  downloadStatus: 200,
+  downloadTempPath: 'wxfile://tmp/proof-77.pdf',
+  downloadFail: false,
 }
 
 globalThis.wx = {
@@ -162,6 +169,22 @@ globalThis.wx = {
       return wxCalls.files.get(filePath)
     },
   }),
+  downloadFile: (options) => {
+    wxCalls.download.push(options)
+    if (wxCalls.downloadFail) {
+      if (typeof options.fail === 'function') options.fail({ errMsg: 'downloadFile:fail' })
+      return
+    }
+    if (typeof options.success === 'function') {
+      options.success({ statusCode: wxCalls.downloadStatus, tempFilePath: wxCalls.downloadTempPath })
+    }
+  },
+  openDocument: (options) => {
+    wxCalls.openDocument.push(options)
+  },
+  previewImage: (options) => {
+    wxCalls.previewImage.push(options)
+  },
 }
 
 globalThis.getApp = () => ({ globalData: { baseUrl: '' } })
@@ -176,6 +199,12 @@ beforeEach(() => {
   wxCalls.stopPullDownRefresh = 0
   wxCalls.modalConfirm = true
   wxCalls.files = new Map()
+  wxCalls.download = []
+  wxCalls.openDocument = []
+  wxCalls.previewImage = []
+  wxCalls.downloadStatus = 200
+  wxCalls.downloadTempPath = 'wxfile://tmp/proof-77.pdf'
+  wxCalls.downloadFail = false
 })
 
 // ---------- 通用夹具 ----------
@@ -1035,4 +1064,66 @@ test('WXML：首页与订单详情的售后入口与处理器成对存在', () =
   assert.equal(typeof indexEnv.config.goAfterSales, 'function')
   const orderEnv = loadPageConfig(ORDER_DETAIL_PAGE)
   assert.equal(typeof orderEnv.config.goAfterSales, 'function')
+})
+
+// ---------- P2-1（复评）：举证材料回显与按本人权限下载 ----------
+
+test('detail：回显 proof_file_ids，点击举证按本人令牌下载并打开；WXML 有举证区块', async () => {
+  const env = loadPageConfig(DETAIL_PAGE)
+  // 用真实 request 层的 downloadStoredFile，验证 URL 与 Authorization 头。
+  env.apiStub.downloadProofFile = (fileId) => env.requestModule.downloadStoredFile(`/files/${fileId}`)
+  env.apiStub.fetchAfterSale = async () =>
+    makeAfterSale({ status: 'approved', allowed_actions: ['initiate_refund'], proof_file_ids: [77, 78] })
+  const page = createPage(env.config)
+  page.setData({ afterSaleNo: 'AS-1' })
+  await page.load()
+
+  assert.deepEqual(page.data.proofs, [
+    { file_id: 77, label: '举证材料 1' },
+    { file_id: 78, label: '举证材料 2' },
+  ])
+
+  await page.onOpenProof({ currentTarget: { dataset: { id: 77 } } })
+  assert.equal(wxCalls.download.length, 1)
+  assert.equal(wxCalls.download[0].url, '/api/v1/files/77')
+  assert.equal(wxCalls.download[0].header.Authorization, 'Bearer token-1')
+  assert.equal(wxCalls.openDocument.length, 1)
+  assert.equal(wxCalls.openDocument[0].filePath, 'wxfile://tmp/proof-77.pdf')
+  assert.equal(wxCalls.openDocument[0].showMenu, true)
+  assert.equal(page.data.openingProofId, 0)
+  assert.equal(env.sessionState.cleared, 0)
+
+  const detailWxml = readFileSync(
+    new URL('../packages/aftersale/pages/detail/index.wxml', import.meta.url),
+    'utf8',
+  )
+  assert.ok(detailWxml.includes('举证材料'))
+  assert.ok(detailWxml.includes('bindtap="onOpenProof"'))
+  assert.ok(detailWxml.includes('data-id="{{item.file_id}}"'))
+})
+
+test('detail：举证下载 403 只在页面内提示，不清令牌不跳登录；失败后可重试', async () => {
+  const env = loadPageConfig(DETAIL_PAGE)
+  env.apiStub.downloadProofFile = (fileId) => env.requestModule.downloadStoredFile(`/files/${fileId}`)
+  const page = createPage(env.config)
+  page.setData({
+    afterSaleNo: 'AS-1',
+    proofs: [{ file_id: 77, label: '举证材料 1' }],
+    detail: { after_sale_no: 'AS-1', order_no: 'SO-1' },
+  })
+
+  wxCalls.downloadStatus = 403
+  await page.onOpenProof({ currentTarget: { dataset: { id: 77 } } })
+  assert.equal(page.data.errorMessage, '无权下载该附件')
+  assert.equal(wxCalls.toast[0].title, '无权下载该附件')
+  assert.equal(wxCalls.openDocument.length, 0)
+  assert.equal(env.sessionState.cleared, 0)
+  assert.equal(wxCalls.reLaunch.length, 0)
+  assert.equal(page.data.openingProofId, 0, '失败后必须复位，允许重试')
+
+  // 网络失败同样只提示。
+  wxCalls.downloadFail = true
+  await page.onOpenProof({ currentTarget: { dataset: { id: 77 } } })
+  assert.match(page.data.errorMessage, /附件下载失败/)
+  assert.equal(wxCalls.download.length, 2)
 })

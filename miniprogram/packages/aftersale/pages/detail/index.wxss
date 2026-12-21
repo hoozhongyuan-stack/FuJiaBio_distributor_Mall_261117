@@ -77,3 +77,15 @@
 .step-skipped .step-label {
   color: #b6bdc9;
 }
+
+.proof-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f0f0f0;
+}
+
+.proof-row:last-child {
+  border-bottom: none;
+}

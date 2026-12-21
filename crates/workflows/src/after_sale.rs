@@ -61,7 +61,9 @@ pub struct CreateAfterSaleRequest {
     pub kind: String,
     pub reason: String,
     pub description: String,
-    pub is_complaint: bool,
+    /// `None` = 未显式传：员工代客发起缺省按客诉代发起（U129，`true`），客户缺省 `false`；
+    /// 显式 `false` 可关闭客诉标记（M4-10 复评 P2-2：PC 勾选框真正落库）。
+    pub is_complaint: Option<bool>,
     pub proof_file_ids: Vec<i64>,
     pub items: Vec<CreateAfterSaleItem>,
     pub acting_customer_id: Option<CustomerId>,
@@ -253,12 +255,19 @@ impl AfterSaleWorkflow {
             let (customer_id, proof_owner_user_id) = self
                 .resolve_customer(&mut *tx, session, request.acting_customer_id)
                 .await?;
-            if !is_staff && request.is_complaint {
+            if !is_staff && request.is_complaint == Some(true) {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "is_complaint",
                     "仅后台代客发起可标注客诉代发起",
                 )]));
             }
+            // M4-10 复评 P2-2：员工代客发起缺省为客诉代发起（U129），显式 false 可关闭；
+            // 客户侧恒为 false。
+            let is_complaint = if is_staff {
+                request.is_complaint.unwrap_or(true)
+            } else {
+                false
+            };
 
             let order = self
                 .trade
@@ -399,8 +408,8 @@ impl AfterSaleWorkflow {
                 initiated_by: if is_staff { "staff" } else { "customer" }.to_owned(),
                 initiator_id: Some(session.session.user_id.get()),
                 initiated_channel: if is_staff { "admin" } else { "miniprogram" }.to_owned(),
-                // 后台代客发起统一标注「客诉代发起」（PRD §9.1 / U129）。
-                is_complaint: is_staff,
+                // 后台代客发起缺省标注「客诉代发起」（PRD §9.1 / U129）；请求显式 false 时尊重之。
+                is_complaint,
                 reason: request.reason.trim().to_owned(),
                 description: request.description.trim().to_owned(),
                 items: request
@@ -422,12 +431,17 @@ impl AfterSaleWorkflow {
                     request.request_id.as_deref(),
                 )
                 .await?;
+            // M4-10 复评 B1：允许的上传人 = acting customer（或客户本人）的 users.id
+            // 与当前会话 user 的 users.id（客服代客发起时可用自己会话上传的举证凭证）。
+            let mut proof_owner_ids = vec![proof_owner_user_id, session.session.user_id.get()];
+            proof_owner_ids.sort_unstable();
+            proof_owner_ids.dedup();
             self.after_sales
                 .bind_proof_files(
                     &mut *tx,
                     record.after_sale_id,
                     &proof_files,
-                    proof_owner_user_id,
+                    &proof_owner_ids,
                 )
                 .await?;
 

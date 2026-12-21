@@ -69,6 +69,20 @@
       </view>
     </view>
 
+    <view class="card" wx:if="{{proofs.length > 0}}">
+      <view class="card-title">举证材料</view>
+      <view
+        class="proof-row"
+        wx:for="{{proofs}}"
+        wx:key="file_id"
+        data-id="{{item.file_id}}"
+        bindtap="onOpenProof"
+      >
+        <view>{{item.label}}</view>
+        <view class="link">{{openingProofId === item.file_id ? '打开中…' : '查看 / 下载'}}</view>
+      </view>
+    </view>
+
     <view class="card">
       <view class="card-title">售后明细</view>
       <view class="item" wx:for="{{items}}" wx:key="order_item_id">

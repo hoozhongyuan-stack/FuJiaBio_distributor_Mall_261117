@@ -13,6 +13,7 @@
 import {
   AfterSale,
   AfterSaleRefund,
+  downloadProofFile,
   fetchAfterSale,
   fetchRefund,
   Refund,
@@ -31,6 +32,7 @@ import {
   nextSubmitKey,
   refundStatusText,
 } from '../../../../utils/aftersale'
+import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import {
@@ -58,6 +60,11 @@ interface ItemView {
   restock_qty: number
   damage_qty: number
   received_visible: boolean
+}
+
+interface ProofView {
+  file_id: number
+  label: string
 }
 
 interface RefundView {
@@ -99,6 +106,9 @@ type DetailData = {
   detail: DetailView | null
   steps: StepView[]
   items: ItemView[]
+  proofs: ProofView[]
+  /** 正在下载/打开的举证文件 id（0 = 空闲）。 */
+  openingProofId: number
   refund: RefundView | null
   canWithdraw: boolean
   withdrawing: boolean
@@ -118,6 +128,12 @@ function toItemViews(afterSale: AfterSale): ItemView[] {
     damage_qty: item.damage_qty,
     received_visible: afterSale.received_at !== null,
   }))
+}
+
+/** 举证材料列表：由响应 `proof_file_ids` 生成；点击经 `GET /files/{id}` 鉴权下载（本人可下）。 */
+function toProofViews(afterSale: AfterSale): ProofView[] {
+  const ids = afterSale.proof_file_ids === undefined ? [] : afterSale.proof_file_ids
+  return ids.map((fileId, index) => ({ file_id: fileId, label: `举证材料 ${index + 1}` }))
 }
 
 function toStepViews(steps: AfterSaleStep[]): StepView[] {
@@ -185,6 +201,8 @@ Page({
     detail: null,
     steps: [],
     items: [],
+    proofs: [],
+    openingProofId: 0,
     refund: null,
     canWithdraw: false,
     withdrawing: false,
@@ -241,9 +259,38 @@ Page({
       detail: toDetailView(afterSale),
       steps: toStepViews(afterSaleProgress(afterSale)),
       items: toItemViews(afterSale),
+      proofs: toProofViews(afterSale),
       refund,
       canWithdraw: canPerformAfterSaleAction(afterSale, 'withdraw_after_sale'),
     })
+  },
+
+  /** 打开举证附件：下载到本地临时文件后调用 openDocument（失败回退图片预览）。 */
+  async onOpenProof(event: DatasetEvent<{ id: number }>) {
+    const fileId = Number(event.currentTarget.dataset.id)
+    if (!Number.isSafeInteger(fileId) || fileId <= 0 || this.data.openingProofId !== 0) return
+    this.setData({ openingProofId: fileId, errorMessage: '', requestId: '' })
+    try {
+      const filePath = await downloadProofFile(fileId)
+      if (typeof wx.openDocument === 'function') {
+        wx.openDocument({
+          filePath,
+          showMenu: true,
+          fail: () => {
+            wx.previewImage({ urls: [filePath] })
+          },
+        })
+      } else {
+        wx.previewImage({ urls: [filePath] })
+      }
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      wx.showToast({ title: view.message, icon: 'none' })
+    } finally {
+      this.setData({ openingProofId: 0 })
+    }
   },
 
   copyRequestId() {

@@ -7,8 +7,8 @@
  * - 只有 `approved` / `awaiting_goods` / `refund_pending` / `refunding` 计入占用，`pending_review` 不占量；
  * - 动作可用性优先看响应自带的顶层 `allowed_actions`，缺失时撤回回退到 `pending_review` 状态门禁；
  * - 客户自助申请要求订单已签收且未过 `after_sale_deadline_at`。
- * - 退款金额前端校验保持 `refund_cent > 0`：这是展示/交互层的提示（避免提交 0 元申请），
- *   不改变后端/契约口径（契约 `minimum: 0`，后端允许 0，最终以后端为准）。
+ * - 退款金额 `refund_cent` 三处统一为 `>= 0`：后端（`item.refund_cent < 0` 才 422）、
+ *   契约（`minimum: 0`）与前端校验一致，0 元行允许（如赠品/仅退货不退款）；最终以后端为准。
  *
  * 本模块不发请求、不触碰 `wx`，页面与 `tests/aftersale.test.mjs` 共用。
  */
@@ -297,8 +297,7 @@ export interface FieldIssue {
 /**
  * 提交前校验。字段名与后端一致（`reason` / `description` / `items` / `proof_file_ids` /
  * `items[i].qty` / `items[i].refund_cent` / `items[i].order_item_id`）。
- * 退款金额这里要求 > 0 只是前端展示/交互层守卫（避免提交 0 元申请），**不改变**后端/契约口径
- * （契约 `minimum: 0`，后端允许 `refund_cent = 0`，最终以后端为准）。
+ * 退款金额与后端/契约同口径 `>= 0`（0 元行允许，如赠品/仅退货不退款）；数量的 `>= 1` 亦与后端一致。
  * 可退量/可退额按「已退 + 处理中占用」扣减。
  */
 export function validateAfterSaleDraft(
@@ -348,9 +347,9 @@ export function validateAfterSaleDraft(
       }
     }
 
-    // 前端展示/交互层守卫：不提交 0 元申请；后端/契约口径为 `minimum: 0`（允许 0），不改后端规则。
-    if (!Number.isSafeInteger(item.refund_cent) || item.refund_cent < 1) {
-      issues.push({ field: `items[${index}].refund_cent`, reason: '退款金额必须大于 0' })
+    // 与后端/契约同口径 `>= 0`（0 元行允许，如赠品/仅退货不退款）；负数/非整数才拒绝。
+    if (!Number.isSafeInteger(item.refund_cent) || item.refund_cent < 0) {
+      issues.push({ field: `items[${index}].refund_cent`, reason: '退款金额不能为负' })
     } else if (line !== undefined) {
       const available = availableAmountCent(line, occupied[item.order_item_id])
       if (item.refund_cent > available) {

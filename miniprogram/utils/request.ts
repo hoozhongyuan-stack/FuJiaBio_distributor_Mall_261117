@@ -255,6 +255,55 @@ function send(options: RequestOptions): Promise<RawResponse> {
 }
 
 /**
+ * 私有附件下载（`GET /files/{file_id}`）：走 `wx.downloadFile` 带会话令牌，返回本地临时路径。
+ *
+ * 仍是本模块唯一出口（页面不直接调 `wx.downloadFile`）；非 2xx 抛 `ApiError`（403 保留
+ * 「无权下载该附件」文案，页面内提示，不登出——与请求层会话口径一致）。
+ */
+export function downloadStoredFile(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const header: Record<string, string> = {}
+    const token = getToken()
+    if (token !== '') header.Authorization = `Bearer ${token}`
+    const acting = getActingCustomerId()
+    if (acting !== null) header['X-Acting-Customer-Id'] = String(acting)
+    wx.downloadFile({
+      url: buildUrl(path),
+      header,
+      success: (response) => {
+        if (
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          typeof response.tempFilePath === 'string' &&
+          response.tempFilePath !== ''
+        ) {
+          resolve(response.tempFilePath)
+          return
+        }
+        const status = response.statusCode
+        const message =
+          status === 403
+            ? '无权下载该附件'
+            : status === 404
+              ? '附件不存在'
+              : fallbackMessage(status)
+        reject(
+          new ApiError({
+            status,
+            code: status === 403 ? 'FORBIDDEN' : `HTTP_${status}`,
+            message,
+            request_id: '',
+          }),
+        )
+      },
+      fail: () => {
+        reject(new Error('附件下载失败，请稍后重试'))
+      },
+    })
+  })
+}
+
+/**
  * 会话终止：`401`（未登录/旧会话失效）或 `403 IDENTITY_DISABLED`（身份停用）。
  *
  * 其余 `403 FORBIDDEN` 属业务拒绝（非责任人/无权限等），必须留在页面内提示并刷新数据，

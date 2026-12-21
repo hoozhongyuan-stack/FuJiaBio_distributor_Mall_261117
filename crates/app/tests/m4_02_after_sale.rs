@@ -1166,10 +1166,9 @@ async fn u144_proof_files_visible_and_download_auth() {
     let Some(fx) = fixture(&tag).await else {
         return;
     };
-    let Ok(storage_dir) = std::env::var("FILE_STORAGE_DIR") else {
-        eprintln!("跳过：未设置 FILE_STORAGE_DIR");
-        return;
-    };
+    // 复评 P3：本用例断言真实落盘字节，缺少 FILE_STORAGE_DIR 时显式失败（不得静默 return 假通过）。
+    let storage_dir = std::env::var("FILE_STORAGE_DIR")
+        .expect("u144 举证下载用例需要 FILE_STORAGE_DIR（CI 在 M4-02 步骤注入）");
     let within = Utc::now() - chrono::Duration::days(1);
     let order = fx
         .seed_order("pf", "completed", Some(within), fx.customer_id)
@@ -1536,5 +1535,241 @@ async fn p1_1_order_filter_survives_more_than_one_page_of_history() {
     assert_eq!(
         only_approved["items"][0]["after_sale_no"],
         target_pending.as_str()
+    );
+}
+
+async fn upload_raw(router: &Router, token: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/files")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/pdf")
+        .body(Body::from(bytes))
+        .expect("构造上传请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+/// 复评 B1（M4-10）：员工用自己会话上传的举证文件可用于代客发起（U129），
+/// 归属售后单/客户；本人与有权限客服可下载，他人 403；无关员工认领 403/422。
+#[tokio::test]
+async fn u129_staff_uploaded_proof_is_claimable_and_downloadable() {
+    let tag = format!("m402sp{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    assert!(
+        std::env::var("FILE_STORAGE_DIR").is_ok(),
+        "本用例断言真实上传/下载，需要 FILE_STORAGE_DIR"
+    );
+    let within = Utc::now() - chrono::Duration::days(1);
+
+    let uploader_login = add_staff(
+        &fx.pool,
+        &tag,
+        "upl",
+        vec![
+            "file.upload".to_owned(),
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+        ],
+        true,
+        Vec::new(),
+        None,
+    )
+    .await;
+    let uploader = staff_login(&fx.router, &uploader_login).await;
+    let other_manager_login = add_staff(
+        &fx.pool,
+        &tag,
+        "mgr2",
+        vec![
+            "file.upload".to_owned(),
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+        ],
+        true,
+        Vec::new(),
+        None,
+    )
+    .await;
+    let other_manager = staff_login(&fx.router, &other_manager_login).await;
+
+    // 员工 A 用自己的会话上传举证文件。
+    let bytes = format!("%PDF-1.4 staff proof {tag}").into_bytes();
+    let (status, uploaded) = upload_raw(&fx.router, &uploader, bytes.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "员工上传举证失败：{uploaded}");
+    let file_id = uploaded["id"].as_i64().expect("文件 id");
+
+    // 代客发起（未显式传 is_complaint → 缺省客诉代发起 true）。
+    let order = fx
+        .seed_order("sp", "completed", Some(within), fx.customer_id)
+        .await;
+    let (status, created) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &uploader,
+        &format!("proxy-staff-proof-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "客诉：包装破损",
+            "proof_file_ids": [file_id],
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 5200}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "员工代客发起应 201：{created}");
+    assert_eq!(created["initiated_by"], "staff");
+    assert_eq!(created["initiated_channel"], "admin");
+    assert_eq!(created["is_complaint"], true, "缺省应为客诉代发起");
+    assert_eq!(created["proof_file_ids"], json!([file_id]));
+    let after_sale_no = created["after_sale_no"].as_str().expect("单号").to_owned();
+
+    // 文件归属售后单，售后单单归属 acting customer。
+    let owner: (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT owner_type, owner_id FROM files WHERE id = $1")
+            .bind(file_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读文件归属");
+    assert_eq!(owner.0.as_deref(), Some("after_sale_proof"));
+    let after_sale_id: i64 =
+        sqlx::query_scalar("SELECT id FROM after_sales WHERE after_sale_no = $1")
+            .bind(&after_sale_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读售后 id");
+    assert_eq!(owner.1, Some(after_sale_id));
+    let owner_customer: i64 =
+        sqlx::query_scalar("SELECT customer_id FROM after_sales WHERE id = $1")
+            .bind(after_sale_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读售后客户");
+    assert_eq!(owner_customer, fx.customer_id, "客诉单归属 acting customer");
+
+    // 详情回显 proof_file_ids。
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &uploader,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "详情失败：{detail}");
+    assert_eq!(detail["proof_file_ids"], json!([file_id]));
+
+    // 下载：上传员工本人、有权限客服（manage/view）可下；无权限员工与客户（非本人）403。
+    let uri = format!("/api/v1/files/{file_id}");
+    let (status, body) = get_raw(&fx.router, &uri, &uploader).await;
+    assert_eq!(status, StatusCode::OK, "上传员工下载应 200");
+    assert_eq!(body, bytes, "下载内容应与上传一致");
+    let (status, _) = get_raw(&fx.router, &uri, &other_manager).await;
+    assert_eq!(status, StatusCode::OK, "有权限客服应可下载");
+    let (status, _) = get_raw(&fx.router, &uri, &fx.view_only).await;
+    assert_eq!(status, StatusCode::OK, "仅 after_sale.view 客服应可下载");
+    let (status, _) = get_raw(&fx.router, &uri, &fx.no_perm).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "无售后权限员工应 403");
+    let (status, _) = get_raw(&fx.router, &uri, &fx.other_customer_token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "非本人客户应 403");
+
+    // 显式 is_complaint=false / true：客诉标记按请求落库（不是空操作）。
+    let plain_order = fx
+        .seed_order("sp2", "completed", Some(within), fx.customer_id)
+        .await;
+    let (status, plain) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", plain_order.order_no),
+        &uploader,
+        &format!("proxy-plain-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "协商补偿",
+            "is_complaint": false,
+            "items": [{"order_item_id": plain_order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "代客发起失败：{plain}");
+    assert_eq!(plain["is_complaint"], false, "显式 false 必须落库为 false");
+    let complaint_order = fx
+        .seed_order("sp3", "completed", Some(within), fx.customer_id)
+        .await;
+    let (status, complaint) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", complaint_order.order_no),
+        &uploader,
+        &format!("proxy-complaint-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "客诉",
+            "is_complaint": true,
+            "items": [{"order_item_id": complaint_order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "代客发起失败：{complaint}");
+    assert_eq!(complaint["is_complaint"], true, "显式 true 必须落库为 true");
+
+    // 反例：员工 B 自己上传的文件，不得由无关员工（即使同权限同范围）认领 → 422；
+    // 无 after_sale.manage 的员工代客发起 → 403。
+    let stray_bytes = format!("%PDF-1.4 stray proof {tag}").into_bytes();
+    let (status, stray) = upload_raw(&fx.router, &other_manager, stray_bytes).await;
+    assert_eq!(status, StatusCode::CREATED, "无关员工上传失败：{stray}");
+    let stray_id = stray["id"].as_i64().expect("文件 id");
+    let claim_order = fx
+        .seed_order("sp4", "completed", Some(within), fx.customer_id)
+        .await;
+    let (status, denied) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", claim_order.order_no),
+        &uploader,
+        &format!("proxy-stray-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "引用他人文件",
+            "proof_file_ids": [stray_id],
+            "items": [{"order_item_id": claim_order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "无关员工认领他人上传的文件应 422：{denied}"
+    );
+    assert!(
+        denied["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "proof_file_ids")),
+        "details 应指出 proof_file_ids：{denied}"
+    );
+    let stray_owner: Option<i64> = sqlx::query_scalar("SELECT owner_id FROM files WHERE id = $1")
+        .bind(stray_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读无关文件归属");
+    assert_eq!(stray_owner, None, "认领失败的请求不得污染文件归属");
+
+    let (status, forbidden) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", claim_order.order_no),
+        &fx.no_perm,
+        &format!("proxy-noperm-{tag}"),
+        json!({
+            "kind": "refund_only",
+            "reason": "无权限代客发起",
+            "items": [{"order_item_id": claim_order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+        &[("x-acting-customer-id", fx.customer_id.to_string())],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "无 after_sale.manage 的员工代客发起应 403：{forbidden}"
     );
 }

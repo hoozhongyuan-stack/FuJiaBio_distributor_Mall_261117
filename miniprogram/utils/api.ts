@@ -5,7 +5,7 @@
  * 金额字段一律是整数分（`*_cent`），需要展示时走 `utils/money`。
  */
 
-import { del, get, PageMeta, patch, post, upload } from './request'
+import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
 
 // ---------- 会话 ----------
 
@@ -881,6 +881,14 @@ export function uploadProofFile(
   idempotencyKey?: string,
 ): Promise<FileUpload> {
   return upload<FileUpload>('/files', body, mime, { idempotencyKey })
+}
+
+/**
+ * 下载售后举证附件（`GET /files/{file_id}`）到本地临时路径。
+ * 鉴权在服务端按售后主体判定：本人客户可下；他人/无权限 403（页面内提示，不登出）。
+ */
+export function downloadProofFile(fileId: number): Promise<string> {
+  return downloadStoredFile(`/files/${fileId}`)
 }
 
 /** 退款详情：客户本人可查本人订单的退款（后端按 `customer_id` 判定），后台需 `refund.execute`。 */

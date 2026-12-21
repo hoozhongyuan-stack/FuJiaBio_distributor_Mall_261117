@@ -158,7 +158,8 @@ const proxyForm = reactive({
   kind: 'refund_only' as AfterSaleKind,
   reason: '',
   description: '',
-  isComplaint: false,
+  // 后台代客发起缺省按「客诉代发起」落库（U129）；取消勾选时显式传 is_complaint=false。
+  isComplaint: true,
   proofFileIds: [] as number[],
 })
 const proxyErrors = reactive<ProxyFieldErrorState>(emptyProxyFieldErrors())
@@ -276,7 +277,7 @@ function openProxyCreate(): void {
   proxyForm.kind = 'refund_only'
   proxyForm.reason = ''
   proxyForm.description = ''
-  proxyForm.isComplaint = false
+  proxyForm.isComplaint = true
   proxyForm.proofFileIds = []
   proxyOrder.value = null
   proxyLines.value = []
@@ -1146,7 +1147,7 @@ onMounted(async () => {
             <el-radio-button value="wechat">在线（微信）</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="退款金额（元）">
+        <el-form-item label="退款金额（元，≥0）">
           <el-input v-model="refundForm.amountYuan" placeholder="留空按售后单合计" data-test="refund-amount" />
         </el-form-item>
         <template v-if="refundForm.channel === 'offline'">
@@ -1327,7 +1328,7 @@ onMounted(async () => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="退款金额（元）" width="130">
+            <el-table-column label="退款金额（元，≥0）" width="140">
               <template #default="{ row, $index }">
                 <el-input
                   v-model="row.refundYuanInput"
@@ -1384,7 +1385,7 @@ onMounted(async () => {
 
         <el-form-item label="客诉代发起">
           <el-checkbox v-model="proxyForm.isComplaint" data-test="proxy-is-complaint">
-            标记为客诉代发起
+            标记为客诉代发起（缺省开启；取消勾选则按普通代客发起落库 `is_complaint=false`）
           </el-checkbox>
         </el-form-item>
 

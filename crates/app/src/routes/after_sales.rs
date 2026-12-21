@@ -90,7 +90,7 @@ pub async fn create(
         kind: body.kind,
         reason: body.reason,
         description: body.description.unwrap_or_default(),
-        is_complaint: body.is_complaint.unwrap_or(false),
+        is_complaint: body.is_complaint,
         proof_file_ids: body.proof_file_ids.unwrap_or_default(),
         items: body
             .items

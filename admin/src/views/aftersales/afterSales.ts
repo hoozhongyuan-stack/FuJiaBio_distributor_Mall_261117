@@ -386,7 +386,7 @@ export function buildProxyCreatePayload(input: ProxyCreateInput): BuiltProxyCrea
       } catch {
         issues.push({
           field: `items[${itemIndex}].refund_cent`,
-          reason: '退款金额格式须为 元.角分（最多两位小数）',
+          reason: '退款金额须 ≥ 0（元.角分，最多两位小数）',
         })
       }
     }

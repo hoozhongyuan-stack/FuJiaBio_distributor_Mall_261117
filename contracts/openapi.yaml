@@ -3989,7 +3989,11 @@ paths:
                   enum: [refund_only, return_refund]
                 reason: { type: string }
                 description: { type: string, default: '' }
-                is_complaint: { type: boolean, default: false }
+                is_complaint:
+                  type: boolean
+                  description: |
+                    客诉代发起标记。客户提交不得为 true（422）；后台代客发起缺省 true（U129），
+                    显式 false 可关闭；落库后由售后详情/列表 `is_complaint` 回显。
                 proof_file_ids:
                   type: array
                   items: { type: integer, format: int64 }
