@@ -326,6 +326,17 @@ async fn fixture(tag: &str, day_offset: i64) -> Fixture {
     .fetch_one(&pool)
     .await
     .expect("种销售单位");
+    // 第二 SKU：用于库存与流水对账（覆盖入库/出库/退货回补/报损，且成本金额与 unit_cost×qty
+    // 存在 1e-8 舍入差，验证期末成本取权威 amount_delta 而不是 unit_cost×qty_delta）。
+    let sku_b_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, spec_text, base_unit, status)
+         VALUES ($1, $2, '500ml×12-B', '瓶', 'on') RETURNING id",
+    )
+    .bind(product_id)
+    .bind(format!("M5S4B{tiny}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种第二规格");
 
     // 订单：货款 576.00，优惠 96.00，实付 480.00，已退 96.00 → 净收 384.00 元
     let quote_id: i64 = sqlx::query_scalar(
@@ -429,13 +440,18 @@ async fn fixture(tag: &str, day_offset: i64) -> Fixture {
     .await
     .expect("种售后明细");
 
-    // 库存流水：前一日入库 100 瓶 @2.00 元，当日出库 10 瓶 @2.00 元 → 期末 90 瓶 / 180.00 元
+    // 库存与流水（与 stock_balances.cost_value = SUM(amount_delta) 恒等）：
+    // - SKU A：前一日采购入库 100 瓶 @2.00 元（amount 200.00）、当日销售出库 10 瓶（amount -20.00）
+    //   → 期末 90 瓶 / 180.00 元；
+    // - SKU B：前一日入库 3 瓶（amount 100.00000000，unit_cost 33.33333333）、出库 1、退货回补 1、
+    //   报损 1（各 amount ±33.33333333）→ 期末 2 瓶 / 66.66666667 元（unit_cost×qty 只有 66.66666666）。
     sqlx::query(
         "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
-         VALUES ($1, $2, 90, 0, 180.00)",
+         VALUES ($1, $2, 90, 0, 180.00), ($1, $3, 2, 0, 66.66666667)",
     )
     .bind(warehouse_id)
     .bind(sku_id)
+    .bind(sku_b_id)
     .execute(&pool)
     .await
     .expect("种库存余额");
@@ -459,6 +475,36 @@ async fn fixture(tag: &str, day_offset: i64) -> Fixture {
         .execute(&pool)
         .await
         .expect("种库存流水");
+    }
+    for (kind, qty, amount, reason, hour) in [
+        ("purchase_in", 3_i64, "100.00000000", None, "09:10:00"),
+        ("sale_out", -1_i64, "-33.33333333", None, "09:20:00"),
+        ("return_in", 1_i64, "33.33333333", None, "09:30:00"),
+        (
+            "loss_out",
+            -1_i64,
+            "-33.33333333",
+            Some("M5-04 报损"),
+            "09:40:00",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO stock_movements
+               (warehouse_id, sku_id, kind, qty_delta, reserved_delta, unit_cost, amount_delta,
+                reason, created_by, created_at)
+             VALUES ($1, $2, $3, $4, 0, 33.33333333, $5::numeric, $6, $7, $8::timestamptz)",
+        )
+        .bind(warehouse_id)
+        .bind(sku_b_id)
+        .bind(kind)
+        .bind(qty)
+        .bind(amount)
+        .bind(reason)
+        .bind(customer_user_id)
+        .bind(format!("{opening_date} {hour}+08"))
+        .execute(&pool)
+        .await
+        .expect("种第二条 SKU 的入/出/退货/报损流水");
     }
 
     // 权限组：成本双条件（cost.view + can_view_cost）与独立导出授权
@@ -797,15 +843,72 @@ async fn u205_daily_reports_rebuild_and_cost_visibility() {
     assert_eq!(latest["in_qty"], 0);
     assert_eq!(latest["out_qty"], 10);
     assert_eq!(latest["net_qty"], -10);
-    assert_eq!(latest["closing_qty"], 90);
-    assert_eq!(norm_decimal(&latest["closing_cost_value"]), "180");
+    assert_eq!(latest["closing_qty"], 92);
+    assert_eq!(
+        norm_decimal(&latest["closing_cost_value"]),
+        "246.66666667",
+        "期末成本取 amount_delta 累计（SKU A 180 + SKU B 66.66666667）"
+    );
     let first = &stock["items"][1];
     assert_eq!(first["business_date"], opening);
-    assert_eq!(first["in_qty"], 100);
-    assert_eq!(first["out_qty"], 0);
-    assert_eq!(first["net_qty"], 100);
-    assert_eq!(first["closing_qty"], 100);
-    assert_eq!(norm_decimal(&first["closing_cost_value"]), "200");
+    assert_eq!(first["in_qty"], 104);
+    assert_eq!(first["out_qty"], 2);
+    assert_eq!(first["net_qty"], 102);
+    assert_eq!(first["closing_qty"], 102);
+    assert_eq!(
+        norm_decimal(&first["closing_cost_value"]),
+        "266.66666667",
+        "入库日期末成本 = 200 + 66.66666667（含退货回补与报损）"
+    );
+
+    // 对账断言：库存余额与流水恒等（cost_value = SUM(amount_delta)、on_hand = SUM(qty_delta)），
+    // 覆盖 purchase_in / sale_out / return_in / loss_out 四类流水，且报表期末成本等于余额合计。
+    let kinds: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT kind::text FROM stock_movements WHERE warehouse_id = $1 ORDER BY 1",
+    )
+    .bind(warehouse)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("查流水类型");
+    for expected in ["purchase_in", "sale_out", "return_in", "loss_out"] {
+        assert!(
+            kinds.iter().any(|kind| kind == expected),
+            "流水应覆盖 {expected}：{kinds:?}"
+        );
+    }
+    let mismatches: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint
+           FROM stock_balances b
+           JOIN (SELECT warehouse_id, sku_id, SUM(qty_delta) AS qty, SUM(amount_delta) AS amt
+                   FROM stock_movements
+                  WHERE warehouse_id = $1
+                  GROUP BY 1, 2) m
+             ON m.warehouse_id = b.warehouse_id AND m.sku_id = b.sku_id
+          WHERE b.on_hand <> m.qty OR b.cost_value <> m.amt",
+    )
+    .bind(warehouse)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("核对库存余额与流水");
+    assert_eq!(
+        mismatches, 0,
+        "stock_balances.cost_value 应等于 SUM(amount_delta)"
+    );
+    let (balance_qty, balance_cost): (i64, String) = sqlx::query_as(
+        "SELECT COALESCE(SUM(on_hand), 0)::bigint, COALESCE(SUM(cost_value), 0)::text
+           FROM stock_balances WHERE warehouse_id = $1",
+    )
+    .bind(warehouse)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("汇总库存余额");
+    assert_eq!(balance_qty, 92);
+    assert_eq!(norm_decimal(&Value::String(balance_cost)), "246.66666667");
+    assert_eq!(
+        norm_decimal(&latest["closing_cost_value"]),
+        "246.66666667",
+        "报表期末成本应与 stock_balances.cost_value 合计一致"
+    );
 
     for (label, token) in [
         ("缺 cost.view", &fx.viewer_no_cost_perm),
@@ -825,7 +928,7 @@ async fn u205_daily_reports_rebuild_and_cost_visibility() {
             hidden["items"][0]["closing_cost_value"].is_null(),
             "{label}"
         );
-        assert_eq!(hidden["items"][0]["closing_qty"], 90, "{label} 数量仍返回");
+        assert_eq!(hidden["items"][0]["closing_qty"], 92, "{label} 数量仍返回");
     }
 
     // 入参校验
@@ -1004,7 +1107,7 @@ async fn u206_snapshots_unique_immutable_and_cost_filtered() {
         "不同报表类型不应被拦截：{stock_rebuild}"
     );
 
-    // 日库存快照：total_sale_cost 取期末成本合计 200 + 180 = 380
+    // 日库存快照：total_sale_cost 取期末成本合计 266.66666667 + 246.66666667 = 513.33333334
     let (status, stock_snap) = post(
         &fx.router,
         "/api/v1/admin/reports/snapshots",
@@ -1020,11 +1123,11 @@ async fn u206_snapshots_unique_immutable_and_cost_filtered() {
     .await;
     assert_eq!(status, StatusCode::OK, "确认日库存快照失败：{stock_snap}");
     assert_eq!(stock_snap["row_count"], 2);
-    assert_eq!(norm_decimal(&stock_snap["total_sale_cost"]), "380");
+    assert_eq!(norm_decimal(&stock_snap["total_sale_cost"]), "513.33333334");
     assert_eq!(norm_decimal(&stock_snap["total_gross_profit"]), "0");
     assert_eq!(
         norm_decimal(&stock_snap["payload"][0]["closing_cost_value"]),
-        "180"
+        "246.66666667"
     );
     let (status, stock_dup) = post(
         &fx.router,
@@ -1113,18 +1216,120 @@ async fn u206_snapshots_unique_immutable_and_cost_filtered() {
     assert_eq!(status, StatusCode::OK, "日库存快照列表失败：{hidden_stock}");
     assert!(hidden_stock["items"][0]["total_sale_cost"].is_null());
     assert!(hidden_stock["items"][0]["payload"][0]["closing_cost_value"].is_null());
-    assert_eq!(hidden_stock["items"][0]["payload"][0]["closing_qty"], 90);
+    assert_eq!(hidden_stock["items"][0]["payload"][0]["closing_qty"], 92);
 
-    // 数据库层：快照只追加且同一期间仅一行（同类型 + 期间 + 仓库）
+    // 维度统一（复评「同批」）：唯一索引与重叠检查都按「报表类型 + 仓库（NULL 为全店独立维度）+ 期间」；
+    // 不同仓库同期间可各自确认快照，同仓库重叠期间 409。
+    let second_warehouse: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'M5-04第二仓', false) RETURNING id",
+    )
+    .bind(format!("M5R4W2{}", short_tag(&tag)))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种第二仓库");
+    let (status, second_snap) = post(
+        &fx.router,
+        "/api/v1/admin/reports/snapshots",
+        &fx.manager,
+        Some(&format!("snap-second-wh-{tag}")),
+        Some(json!({
+            "report_type": "daily_orders",
+            "period_start": date,
+            "period_end": date,
+            "warehouse_id": second_warehouse,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "不同仓库同期间应可各自确认快照：{second_snap}"
+    );
+    assert_eq!(second_snap["warehouse_id"], second_warehouse);
+    assert_ne!(second_snap["snapshot_id"], snapshot_id);
+    let (status, second_overlap) = post(
+        &fx.router,
+        "/api/v1/admin/reports/snapshots",
+        &fx.manager,
+        Some(&format!("snap-second-wh-overlap-{tag}")),
+        Some(json!({
+            "report_type": "daily_orders",
+            "period_start": date,
+            "period_end": next_date,
+            "warehouse_id": second_warehouse,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "同仓库重叠期间应 409：{second_overlap}"
+    );
+    assert_eq!(second_overlap["current_status"], "confirmed");
+    assert_eq!(second_overlap["allowed_actions"], json!([]));
+
+    // 非法 warehouse_id：FK 23503 统一 422 + details[].field=warehouse_id，不落 500、不落快照
+    let bad_date = (fx.order_date + ChronoDuration::days(5)).to_string();
+    let (status, invalid_wh) = post(
+        &fx.router,
+        "/api/v1/admin/reports/snapshots",
+        &fx.manager,
+        Some(&format!("snap-bad-wh-{tag}")),
+        Some(json!({
+            "report_type": "daily_orders",
+            "period_start": bad_date,
+            "period_end": bad_date,
+            "warehouse_id": 987_654_321_i64,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "不存在仓库应 422 而不是 500：{invalid_wh}"
+    );
+    assert_eq!(invalid_wh["code"], "VALIDATION_FAILED");
+    assert!(
+        invalid_wh["details"]
+            .as_array()
+            .expect("details")
+            .iter()
+            .any(|detail| detail["field"] == "warehouse_id"),
+        "422 details 应定位 warehouse_id：{invalid_wh}"
+    );
+    let bad_count: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM report_snapshots
+          WHERE period_start = $1::date AND period_end = $1::date",
+    )
+    .bind(&bad_date)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计非法仓库快照");
+    assert_eq!(bad_count, 0, "非法仓库不得落快照");
+
+    // 数据库层：同类型 + 期间 + 仓库 仅一行（主仓与第二仓各一份，互不阻塞）
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM report_snapshots
-          WHERE report_type = 'daily_orders' AND period_start = $1::date AND period_end = $1::date",
+          WHERE report_type = 'daily_orders' AND period_start = $1::date AND period_end = $1::date
+            AND warehouse_id = $2",
     )
     .bind(&date)
+    .bind(warehouse)
     .fetch_one(&fx.pool)
     .await
     .expect("统计快照");
-    assert_eq!(count, 1, "同期间快照应仅 1 行");
+    assert_eq!(count, 1, "主仓同期间快照应仅 1 行");
+    let second_count: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM report_snapshots
+          WHERE report_type = 'daily_orders' AND period_start = $1::date AND period_end = $1::date
+            AND warehouse_id = $2",
+    )
+    .bind(&date)
+    .bind(second_warehouse)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计第二仓快照");
+    assert_eq!(second_count, 1, "第二仓同期间快照应仅 1 行");
 }
 
 #[tokio::test]
@@ -1210,6 +1415,16 @@ async fn u207_async_export_jobs_csv_auth_and_retry() {
     let date = fx.order_date.to_string();
     let opening = fx.opening_date.to_string();
     let warehouse = fx.warehouse_id;
+    // CSV 公式注入负例：仓库编码首字符 `=`、名称首字符 `+` 且含逗号（管理员可维护字段）。
+    let evil_code = format!("=1+1{}", short_tag(&tag));
+    let evil_name = format!("+A1,{}东区", short_tag(&tag));
+    sqlx::query("UPDATE warehouses SET code = $1, name = $2 WHERE id = $3")
+        .bind(&evil_code)
+        .bind(&evil_name)
+        .bind(warehouse)
+        .execute(&fx.pool)
+        .await
+        .expect("更新仓库为公式注入探针");
 
     // 准备报表数据
     for (report_type, from, to, key) in [
@@ -1550,19 +1765,28 @@ async fn u207_async_export_jobs_csv_auth_and_retry() {
         )
     );
     let data_line = lines.next().expect("数据行");
+    let expected_quoted_name = format!("\"'+A1,{}东区\"", short_tag(&tag));
     assert!(
-        data_line.contains(&format!("\"{}\"", fx.warehouse_name)),
-        "仓库名含逗号必须用引号包裹且不得二次转义：{data_line}"
+        data_line.contains(&expected_quoted_name),
+        "仓库名首字符 + 应前置 ' 且含逗号用引号包裹（不二次转义）：{data_line}"
     );
     assert!(
-        !data_line.contains("\"\"0020"),
+        !data_line.contains("\"\"'+A1"),
         "仓库名不得出现双重转义：{data_line}"
     );
     let fields = parse_csv_line(data_line);
     assert_eq!(fields.len(), 10);
     assert_eq!(fields[0], date);
-    assert_eq!(fields[1], fx.warehouse_code);
-    assert_eq!(fields[2], fx.warehouse_name);
+    assert_eq!(
+        fields[1],
+        format!("'=1+1{}", short_tag(&tag)),
+        "编码首字符 = 应前置 '"
+    );
+    assert_eq!(
+        fields[2],
+        format!("'+A1,{}东区", short_tag(&tag)),
+        "名称首字符 + 应前置 '（含逗号仍为一个字段）"
+    );
     assert_eq!(fields[3], "1");
     assert_eq!(fields[4], "57600");
     assert_eq!(fields[5], "9600");
@@ -1596,17 +1820,21 @@ async fn u207_async_export_jobs_csv_auth_and_retry() {
     let stock_latest = parse_csv_line(stock_lines.next().expect("日库存数据行 1"));
     assert_eq!(stock_latest.len(), 8);
     assert_eq!(stock_latest[0], date);
-    assert_eq!(stock_latest[1], fx.warehouse_code);
-    assert_eq!(stock_latest[2], fx.warehouse_name);
+    assert_eq!(stock_latest[1], format!("'=1+1{}", short_tag(&tag)));
+    assert_eq!(stock_latest[2], format!("'+A1,{}东区", short_tag(&tag)));
     assert_eq!(stock_latest[3], "0");
     assert_eq!(stock_latest[4], "10");
-    assert_eq!(stock_latest[5], "-10");
-    assert_eq!(stock_latest[6], "90");
+    assert_eq!(stock_latest[5], "-10", "数字列负值不得前置 '");
+    assert_eq!(stock_latest[6], "92");
     assert_eq!(stock_latest[7], "", "无成本权限导出成本列应为空");
     let stock_first = parse_csv_line(stock_lines.next().expect("日库存数据行 2"));
     assert_eq!(stock_first[0], opening);
-    assert_eq!(stock_first[3], "100");
-    assert_eq!(stock_first[6], "100");
+    assert_eq!(stock_first[1], format!("'=1+1{}", short_tag(&tag)));
+    assert_eq!(stock_first[2], format!("'+A1,{}东区", short_tag(&tag)));
+    assert_eq!(stock_first[3], "104");
+    assert_eq!(stock_first[4], "2");
+    assert_eq!(stock_first[5], "102");
+    assert_eq!(stock_first[6], "102");
     assert_eq!(stock_first[7], "");
     assert!(stock_lines.next().is_none());
 
@@ -1815,4 +2043,261 @@ async fn u207_async_export_jobs_csv_auth_and_retry() {
         .await
         .expect("查文件创建人");
     assert_eq!(owner, Some(fx.exporter_user_id));
+}
+
+/// 种一条 `running` 导出任务（模拟认领后进程崩溃：`processing_at` 为 N 分钟前）。
+async fn seed_running_export_job(
+    fx: &Fixture,
+    job_no: &str,
+    filters: &Value,
+    attempts: i32,
+    minutes_ago: i32,
+) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO export_jobs
+           (job_no, export_type, filters, cost_visible, status, attempts, created_by,
+            started_at, processing_at, updated_at, created_at)
+         VALUES ($1, 'daily_orders', $2, true, 'running', $3, $4,
+                 now() - ($5::int * interval '1 minute'),
+                 now() - ($5::int * interval '1 minute'),
+                 now() - ($5::int * interval '1 minute'),
+                 now() - ($5::int * interval '1 minute'))
+         RETURNING id",
+    )
+    .bind(job_no)
+    .bind(filters)
+    .bind(attempts)
+    .bind(fx.exporter_user_id)
+    .bind(minutes_ago)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种 running 导出任务")
+}
+
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
+async fn u207b_export_stale_reclaim_attempts_cap_and_no_duplicate_artifacts() {
+    let tag = format!("m504e{}", run_suffix());
+    let fx = fixture(&tag, 12).await;
+    let date = fx.order_date.to_string();
+    let warehouse = fx.warehouse_id;
+    let tiny = short_tag(&tag).to_owned();
+    let (status, rebuilt) = post(
+        &fx.router,
+        "/api/v1/admin/reports/rebuild",
+        &fx.manager,
+        Some(&format!("rb-stale-{tag}")),
+        Some(json!({"report_type": "daily_orders", "date_from": date, "date_to": date})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "准备报表数据失败：{rebuilt}");
+    let filters = json!({"date_from": date, "date_to": date, "warehouse_id": warehouse});
+
+    // ① 认领后崩溃（attempts=1、20 分钟前）且磁盘留有上次未提交的孤儿产物；
+    // ② 超限（attempts=3 已达上限、20 分钟前）；
+    // ③ 处理中（5 分钟前，600 秒阈值内不应被回收，60 秒阈值下应被回收）。
+    let recover_no = format!("EXRECOVER{tiny}");
+    let limit_no = format!("EXLIMIT{tiny}");
+    let fresh_no = format!("EXFRESH{tiny}");
+    seed_running_export_job(&fx, &recover_no, &filters, 1, 20).await;
+    seed_running_export_job(&fx, &limit_no, &filters, 3, 20).await;
+    seed_running_export_job(&fx, &fresh_no, &filters, 1, 5).await;
+    let storage = std::env::var("FILE_STORAGE_DIR").expect("FILE_STORAGE_DIR 必填");
+    let orphan_path = std::path::Path::new(&storage).join(format!("export/{recover_no}.csv"));
+    std::fs::create_dir_all(orphan_path.parent().expect("父目录")).expect("建导出目录");
+    std::fs::write(&orphan_path, b"orphan-from-crashed-run\n").expect("写崩溃残留产物");
+
+    // 长阈值（600 秒，同默认）：回收 20 分钟前的两条；5 分钟前的不回收。
+    let long_policy = fx.state.report_workflow().with_export_policy(600, 3);
+    let reclaimed = long_policy
+        .reclaim_stale_export_jobs(20)
+        .await
+        .expect("超时回收");
+    assert!(reclaimed >= 2, "应至少回收两条超时任务：{reclaimed}");
+    let recover_status: String =
+        sqlx::query_scalar("SELECT status FROM export_jobs WHERE job_no = $1")
+            .bind(&recover_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查恢复任务状态");
+    assert_eq!(recover_status, "pending", "未达上限应回收为 pending");
+    assert_eq!(
+        audit_count(&fx, "export.reclaimed", "job_no", &recover_no).await,
+        1,
+        "回收为 pending 应写 export.reclaimed 审计"
+    );
+    let limit_status: String = sqlx::query_scalar(
+        "SELECT status || '|' || COALESCE(error, '') || '|' || (finished_at IS NOT NULL)::text
+           FROM export_jobs WHERE job_no = $1",
+    )
+    .bind(&limit_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查超限任务状态");
+    assert!(
+        limit_status.starts_with("failed|") && limit_status.ends_with("|true"),
+        "达到上限应回收为 failed 且写 error/finished_at：{limit_status}"
+    );
+    let limit_error = limit_status
+        .split('|')
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!limit_error.is_empty(), "failed 必须带非空 error");
+    assert_eq!(
+        audit_count(&fx, "export.failed", "job_no", &limit_no).await,
+        1,
+        "超限回收转 failed 应写终态审计 export.failed"
+    );
+    let fresh_status: String =
+        sqlx::query_scalar("SELECT status FROM export_jobs WHERE job_no = $1")
+            .bind(&fresh_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查处理中任务状态");
+    assert_eq!(fresh_status, "running", "600 秒阈值内不得回收 5 分钟前任务");
+
+    // 超限终态：详情可查 failed（attempts=3、error 非空、无 file_id）；人工重试被 409 拒绝且不产生产物。
+    let (status, limit_detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/export-jobs/{limit_no}"),
+        &fx.exporter,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "超限任务详情失败：{limit_detail}");
+    assert_eq!(limit_detail["status"], "failed");
+    assert_eq!(limit_detail["attempts"], 3);
+    assert!(
+        limit_detail["error"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert!(limit_detail["file_id"].is_null());
+    let (status, retry_limit) = post(
+        &fx.router,
+        &format!("/api/v1/admin/export-jobs/{limit_no}/retry"),
+        &fx.exporter,
+        Some(&format!("retry-limit-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "达到最大尝试次数的 failed 任务重试应 409：{retry_limit}"
+    );
+    assert_eq!(retry_limit["current_status"], "failed");
+    assert_eq!(retry_limit["allowed_actions"], json!([]));
+    assert_eq!(
+        audit_count(&fx, "export.retried", "job_no", &limit_no).await,
+        0,
+        "被拒绝的重试不得写 export.retried 审计"
+    );
+    let limit_files: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM files WHERE storage_key LIKE $1")
+            .bind(format!("export/{limit_no}%"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("统计超限任务产物");
+    assert_eq!(limit_files, 0, "超限 failed 不得产生文件");
+
+    // 短阈值（60 秒，N 可配）：5 分钟前任务此时视为超时并回收为 pending。
+    let short_policy = fx.state.report_workflow().with_export_policy(60, 3);
+    let reclaimed2 = short_policy
+        .reclaim_stale_export_jobs(20)
+        .await
+        .expect("短阈值回收");
+    assert!(reclaimed2 >= 1, "短阈值应回收处理中任务：{reclaimed2}");
+    let fresh_after: String =
+        sqlx::query_scalar("SELECT status FROM export_jobs WHERE job_no = $1")
+            .bind(&fresh_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查短阈值回收后状态");
+    assert_eq!(fresh_after, "pending");
+    assert_eq!(
+        audit_count(&fx, "export.reclaimed", "job_no", &fresh_no).await,
+        1
+    );
+
+    // 重启后 worker 认领 pending 并成功：恢复任务 attempts=2、生成产物并覆盖崩溃残留文件；
+    // 再次回收/处理不重复生成产物。
+    process_exports(&fx, &[recover_no.clone(), fresh_no.clone()]).await;
+    let (status, recover_detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/export-jobs/{recover_no}"),
+        &fx.exporter,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "恢复任务详情失败：{recover_detail}");
+    assert_eq!(recover_detail["status"], "succeeded");
+    assert_eq!(recover_detail["attempts"], 2);
+    assert_eq!(recover_detail["row_count"], 1);
+    let recovered_file_id = recover_detail["file_id"]
+        .as_i64()
+        .expect("恢复任务应生成文件");
+    assert!(
+        audit_count(&fx, "export.succeeded", "job_no", &recover_no).await >= 1,
+        "恢复成功后应写 export.succeeded 审计"
+    );
+    let (status, fresh_detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/export-jobs/{fresh_no}"),
+        &fx.exporter,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "处理中任务恢复详情失败：{fresh_detail}"
+    );
+    assert_eq!(fresh_detail["status"], "succeeded");
+    assert_eq!(fresh_detail["attempts"], 2);
+    let recover_files: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM files WHERE storage_key = $1")
+            .bind(format!("export/{recover_no}.csv"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("统计恢复任务产物行");
+    assert_eq!(recover_files, 1, "回收恢复后仅一份库内产物");
+    let disk = std::fs::read(&orphan_path).expect("读恢复后的产物文件");
+    let disk_text = String::from_utf8(disk).expect("产物应为 UTF-8");
+    assert!(
+        disk_text.starts_with("business_date,warehouse_code,warehouse_name,"),
+        "恢复后应覆盖崩溃残留为有效 CSV：{disk_text}"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT storage_key FROM files WHERE id = $1")
+            .bind(recovered_file_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查产物存储键"),
+        format!("export/{recover_no}.csv")
+    );
+
+    let _ = long_policy
+        .run_pending_export_jobs_once(20)
+        .await
+        .expect("重复 worker 批次");
+    let _ = long_policy
+        .reclaim_stale_export_jobs(20)
+        .await
+        .expect("重复回收");
+    let (status, after_detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/export-jobs/{recover_no}"),
+        &fx.exporter,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_detail["status"], "succeeded");
+    assert_eq!(after_detail["attempts"], 2, "终态任务不得被再次认领");
+    assert_eq!(after_detail["file_id"], recovered_file_id);
+    let recover_files_after: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM files WHERE storage_key = $1")
+            .bind(format!("export/{recover_no}.csv"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("统计重复处理后产物行");
+    assert_eq!(recover_files_after, 1, "重复回收/处理不得重复生成产物");
 }

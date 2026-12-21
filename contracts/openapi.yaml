@@ -5449,7 +5449,8 @@ paths:
       summary: 重算日订单/日库存报表（M5-04；report.manage）
       description: |
         按店铺时区业务日区间重建 `report_daily_orders` / `report_daily_stock`（同事务覆盖写，可重复执行）；
-        与已确认快照期间重叠时 409 `STATE_CONFLICT` 平铺 `current_status="confirmed"` + 空 `allowed_actions`（已确认期间不可变）。
+        区间内存在任意仓库（含全店，`warehouse_id IS NULL`）的已确认快照且期间重叠时 409 `STATE_CONFLICT`
+        平铺 `current_status="confirmed"` + 空 `allowed_actions`（已确认期间不可变；区间重建覆盖所有仓库）。
         `Idempotency-Key` 必填（`report.rebuild`，按 actor 隔离，同键同参重放首次 200，同键异参 409）；写审计 `report.rebuilt`。
         **R12 全店**（`customer_target` 仅做角色门禁），未授权 403。
       security:
@@ -5525,7 +5526,10 @@ paths:
       summary: 确认报表快照（M5-04；report.manage）
       description: |
         将期间内的报表汇总与全量行作为快照只追加落库（运行账号对 `report_snapshots` 无 UPDATE/DELETE）；
-        同一报表类型与重叠期间重复确认 409 平铺 `current_status="confirmed"` + 空 `allowed_actions`；同键同参重放同快照。
+        维度与唯一索引一致 = 报表类型 + 仓库（`warehouse_id IS NOT DISTINCT FROM`，`null` 为全店独立维度）+ 期间：
+        **不同仓库同期间可各自确认快照，同仓库重叠期间** 409 平铺 `current_status="confirmed"` + 空 `allowed_actions`；
+        按报表类型事务级咨询锁串行化重叠检查与写入；同键同参重放同快照。
+        非法/不存在的 `warehouse_id`（外键 23503）统一 422 `VALIDATION_FAILED` + `details[].field=warehouse_id`，不落 500。
         `Idempotency-Key` 必填（`report.snapshot.confirm`）；写审计 `report.snapshot_confirmed`。
       security:
         - pcSession: []
@@ -5597,8 +5601,12 @@ paths:
       description: |
         未授权 403 且不创建任务；`filters` 必填 `date_from`/`date_to`（闭区间，最大 366 天），可选 `warehouse_id`。
         任务初始 `pending`，由后台 worker 异步认领执行（`pending → running → succeeded | failed`；C27：10 万行目标 ≤30s 或自动转异步任务）；
+        认领写 `processing_at`（处理时间戳/心跳）与 `attempts+1`；worker 先回收 `processing_at` 超过 `EXPORT_JOB_STALE_SECONDS`（默认 600 秒，可配）
+        的超时 `running` 任务：`attempts` 未达 `EXPORT_JOB_MAX_ATTEMPTS`（默认 3，可配）回 `pending`（审计 `export.reclaimed`），
+        达到上限转 `failed`（写非空 error + 终态审计 `export.failed`），回收不重复生成产物；
         成功后产物为 `files.visibility='private'` 的 `text/csv` 文件，仅任务创建人且具备 `export.execute` 可经 `GET /files/{id}` 下载；
-        成本列按创建时 `cost.view` + `can_view_cost` 双条件决定是否填充（缺一留空）。
+        成本列按创建时 `cost.view` + `can_view_cost` 双条件决定是否填充（缺一留空）；CSV 文本列复用 `csv_text` 防公式注入
+        （首字符 `= + - @`/制表符/回车前置 `'` 再按 RFC4180 引用，数字列保持原样）。
         `Idempotency-Key` 必填（`export.job.create`，首次 201 / 同键同参重放 200 / 同键异参 409）；写审计 `export.created`。
       security:
         - pcSession: []
@@ -5666,7 +5674,8 @@ paths:
       summary: 重试失败导出任务（M5-04；export.execute，仅创建人）
       description: |
         仅 `failed` 可重试（重置为 `pending`、清空 error/finished_at、attempts 保留并在下次执行累加）；非 `failed` 返回 409 平铺
-        `current_status` + 空 `allowed_actions`；重试不产生重复产物；`Idempotency-Key` 必填（`export.job.retry`）；写审计 `export.retried`。
+        `current_status` + 空 `allowed_actions`；`attempts` 已达上限（`EXPORT_JOB_MAX_ATTEMPTS`）的终态 `failed` 同样返回 409
+        `current_status="failed"` + 空 `allowed_actions`（需重新创建任务）；重试不产生重复产物；`Idempotency-Key` 必填（`export.job.retry`）；写审计 `export.retried`。
       security:
         - pcSession: []
       parameters:
@@ -10061,7 +10070,7 @@ components:
         closing_qty: { type: integer, format: int64 }
         closing_cost_value:
           type: [string, 'null']
-          description: 期末库存成本金额（numeric(28,8) 元字符串，按仓库按日累计）；成本双条件缺一为 null
+          description: 期末库存成本金额（numeric(28,8) 元字符串，按仓库按日累计流水 `amount_delta`（缺省 `unit_cost×qty_delta`），与 `stock_balances.cost_value = SUM(amount_delta)` 对账一致）；成本双条件缺一为 null
         rebuilt_at: { type: string, format: date-time }
 
     DailyStockReportList:
@@ -10133,7 +10142,8 @@ components:
     ExportJob:
       type: object
       description: |
-        异步导出任务（M5-04；`pending → running → succeeded | failed`，失败可重试且不重复产物；产物为
+        异步导出任务（M5-04；`pending → running → succeeded | failed`，失败可重试且不重复产物；`running` 超时按
+        `processing_at` 回收、`attempts` 有上限（`EXPORT_JOB_MAX_ATTEMPTS`），超限转 `failed` 并写终态审计；产物为
         `visibility='private'` 的 `text/csv` 私有文件，仅创建人 + `export.execute` 可经 `GET /files/{file_id}` 下载）。
       required: [job_no, export_type, filters, status, file_id, row_count, error, attempts, created_at, updated_at]
       properties:

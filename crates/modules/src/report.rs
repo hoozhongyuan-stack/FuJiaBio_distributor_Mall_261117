@@ -175,14 +175,27 @@ pub trait ReportRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("report::list_daily_stock")) })
     }
 
+    /// 同报表类型 + 同仓库维度（`warehouse_id IS NOT DISTINCT FROM`）+ 重叠期间是否存在快照。
     fn has_snapshot_overlap<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _report_type: &'a str,
         _period_start: NaiveDate,
         _period_end: NaiveDate,
+        _warehouse_id: Option<i64>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("report::has_snapshot_overlap")) })
+    }
+
+    /// 同报表类型 + 重叠期间是否存在任意仓库（含全店）快照（区间重建使用）。
+    fn has_any_snapshot_overlap<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _report_type: &'a str,
+        _period_start: NaiveDate,
+        _period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("report::has_any_snapshot_overlap")) })
     }
 
     fn insert_snapshot<'a>(
@@ -222,6 +235,18 @@ pub trait ReportRepository: Send + Sync + std::fmt::Debug {
     fn claim_next_pending_export_job<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
+        _now: DateTime<Utc>,
+        _max_attempts: i32,
+    ) -> BoxFuture<'a, Result<Option<ExportJobRecord>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// 回收处理超时的 `running` 任务：`attempts` 未达上限回 `pending`，达到上限转 `failed`。
+    fn reclaim_next_stale_export_job<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _stale_before: DateTime<Utc>,
+        _max_attempts: i32,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<ExportJobRecord>, AppError>> {
         Box::pin(async { Ok(None) })
@@ -338,9 +363,22 @@ impl ReportFacade {
         report_type: &str,
         period_start: NaiveDate,
         period_end: NaiveDate,
+        warehouse_id: Option<i64>,
     ) -> Result<bool, AppError> {
         self.repo
-            .has_snapshot_overlap(tx, report_type, period_start, period_end)
+            .has_snapshot_overlap(tx, report_type, period_start, period_end, warehouse_id)
+            .await
+    }
+
+    pub async fn has_any_snapshot_overlap(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        report_type: &str,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .has_any_snapshot_overlap(tx, report_type, period_start, period_end)
             .await
     }
 
@@ -386,8 +424,23 @@ impl ReportFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         now: DateTime<Utc>,
+        max_attempts: i32,
     ) -> Result<Option<ExportJobRecord>, AppError> {
-        self.repo.claim_next_pending_export_job(tx, now).await
+        self.repo
+            .claim_next_pending_export_job(tx, now, max_attempts)
+            .await
+    }
+
+    pub async fn reclaim_next_stale_export_job(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        stale_before: DateTime<Utc>,
+        max_attempts: i32,
+        now: DateTime<Utc>,
+    ) -> Result<Option<ExportJobRecord>, AppError> {
+        self.repo
+            .reclaim_next_stale_export_job(tx, stale_before, max_attempts, now)
+            .await
     }
 
     pub async fn complete_export_job(

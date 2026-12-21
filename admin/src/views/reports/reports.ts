@@ -108,6 +108,9 @@ export function describeExportError(caught: unknown): string {
     }
     if (caught.status === 404) return '导出任务不存在'
     if (caught.status === 409) {
+      if (caught.currentStatus === 'failed') {
+        return '状态冲突：任务已达到最大尝试次数（当前状态 failed），请重新创建导出任务'
+      }
       const actions = caught.allowedActions.length
         ? `；可执行：${caught.allowedActions.join('、')}`
         : ''

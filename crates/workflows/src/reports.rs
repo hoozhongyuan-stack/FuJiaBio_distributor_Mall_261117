@@ -6,7 +6,9 @@
 //!   双条件同时满足时返回，否则字段为 `null`（导出 CSV 对应列为空）；
 //! - 导出任务：`pending → running → succeeded | failed`；产物为私有文件（`files`），
 //!   仅创建人且具备 `export.execute` 可下载；失败可由 retry 重置为 pending 后重试且不重复产物；
-//!   worker 循环认领 pending 任务，事务内不发外部 IO（仅本地文件落盘，沿用上传收尾模式）。
+//!   worker 循环认领 pending 任务，先把处理超时（`processing_at` 超过 N 秒）的 `running` 任务回收
+//!   （未达 `attempts` 上限回 `pending`，达到上限转 `failed` 并写终态审计），再认领 pending；
+//!   事务内不发外部 IO（仅本地文件落盘，沿用上传收尾模式）。
 
 use std::sync::Arc;
 
@@ -18,10 +20,12 @@ use b2b_modules::{
     IdempotencyOutcome, IdentityKind, InvoiceFacade, NewExportJob, NewReportSnapshot,
     PlatformFacade, ReportFacade, ReportFilter, ReportSnapshotRecord, SessionView, SnapshotFilter,
 };
-use chrono::NaiveDate;
+use chrono::{Duration as ChronoDuration, NaiveDate};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use tracing::warn;
+use tracing::{info, warn};
+
+use crate::csv::csv_text;
 
 /// 幂等作用域（M5-04）。
 pub const REPORT_REBUILD_SCOPE: &str = "report.rebuild";
@@ -34,6 +38,27 @@ pub const EXPORT_JOB_PREFIX: &str = "EX";
 const EXPORT_PAGE_SIZE: i64 = 500;
 /// 单次重建/查询最大日期跨度（含首尾）。
 const MAX_RANGE_DAYS: i64 = 366;
+/// 导出 worker 默认 `running` 超时回收阈值（秒）与最大尝试次数（环境变量可覆盖）。
+pub const EXPORT_STALE_SECONDS_DEFAULT: i64 = 600;
+pub const EXPORT_MAX_ATTEMPTS_DEFAULT: i32 = 3;
+
+/// 导出 worker 策略（M5-04 复评 P2-3：超时回收阈值与 attempts 上限均可配）。
+#[derive(Debug, Clone, Copy)]
+pub struct ExportWorkerPolicy {
+    /// `running` 任务 `processing_at` 超过该秒数视为处理超时（默认 600 秒）。
+    pub stale_seconds: i64,
+    /// 单任务最多被认领处理的次数（含首次）；达到上限后超时回收直接转 `failed`（默认 3）。
+    pub max_attempts: i32,
+}
+
+impl Default for ExportWorkerPolicy {
+    fn default() -> Self {
+        Self {
+            stale_seconds: EXPORT_STALE_SECONDS_DEFAULT,
+            max_attempts: EXPORT_MAX_ATTEMPTS_DEFAULT,
+        }
+    }
+}
 
 /// 报表/导出用例。
 #[derive(Clone)]
@@ -44,6 +69,7 @@ pub struct ReportWorkflow {
     platform: Arc<PlatformFacade>,
     reports: Arc<ReportFacade>,
     invoices: Arc<InvoiceFacade>,
+    export_policy: ExportWorkerPolicy,
 }
 
 impl ReportWorkflow {
@@ -63,7 +89,18 @@ impl ReportWorkflow {
             platform,
             reports,
             invoices,
+            export_policy: ExportWorkerPolicy::default(),
         }
+    }
+
+    /// 覆盖导出 worker 策略（`stale_seconds` / `max_attempts` 下限均为 1）。
+    #[must_use]
+    pub fn with_export_policy(mut self, stale_seconds: i64, max_attempts: i32) -> Self {
+        self.export_policy = ExportWorkerPolicy {
+            stale_seconds: stale_seconds.max(1),
+            max_attempts: max_attempts.max(1),
+        };
+        self
     }
 
     /// 报表重建（日订单/日库存）：`report.manage`；幂等 `report.rebuild`；审计 `report.rebuilt`。
@@ -107,9 +144,11 @@ impl ReportWorkflow {
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
                 IdempotencyOutcome::Proceed => {}
             }
+            // 区间重建会覆盖该期间内所有仓库的日聚合行：只要区间内存在任意仓库（含全店）
+            // 的已确认快照即拒绝（409 平铺），已确认期间不可变。
             if self
                 .reports
-                .has_snapshot_overlap(&mut *tx, report_type, date_from, date_to)
+                .has_any_snapshot_overlap(&mut *tx, report_type, date_from, date_to)
                 .await?
             {
                 return Err(AppError::StateConflict {
@@ -280,9 +319,17 @@ impl ReportWorkflow {
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
                 IdempotencyOutcome::Proceed => {}
             }
+            // 与唯一索引同一维度：同报表类型 + 同仓库（NULL 为全店独立维度）+ 重叠期间才 409；
+            // 不同仓库同期间可各自确认快照。
             if self
                 .reports
-                .has_snapshot_overlap(&mut *tx, report_type, period_start, period_end)
+                .has_snapshot_overlap(
+                    &mut *tx,
+                    report_type,
+                    period_start,
+                    period_end,
+                    warehouse_id,
+                )
                 .await?
             {
                 return Err(AppError::StateConflict {
@@ -632,6 +679,12 @@ impl ReportWorkflow {
                     allowed_actions: Vec::new(),
                 });
             }
+            if job.attempts >= self.export_policy.max_attempts {
+                return Err(AppError::StateConflict {
+                    current_status: "failed".to_owned(),
+                    allowed_actions: Vec::new(),
+                });
+            }
             let requeued = self
                 .reports
                 .requeue_failed_export_job(&mut *tx, job_no, now)
@@ -672,15 +725,91 @@ impl ReportWorkflow {
         }
     }
 
-    /// worker：认领并处理至多 `limit` 个 pending 导出任务；返回本轮处理数量。
+    /// 回收处理超时的 `running` 导出任务（至多 `limit` 个）：未达 `attempts` 上限回 `pending`
+    /// 并写审计 `export.reclaimed`；达到上限转 `failed`（写非空 error + 终态审计 `export.failed`）。
+    /// 每次回收单独短事务；`processing_at` 超过策略阈值（默认 600 秒，可配）才视为超时。
+    pub async fn reclaim_stale_export_jobs(&self, limit: usize) -> Result<usize, AppError> {
+        let now = self.clock.now();
+        let stale_before = now - ChronoDuration::seconds(self.export_policy.stale_seconds);
+        let mut reclaimed = 0_usize;
+        for _ in 0..limit {
+            let mut tx = self.uow.begin().await?;
+            let result: Result<Option<ExportJobRecord>, AppError> = async {
+                let Some(job) = self
+                    .reports
+                    .reclaim_next_stale_export_job(
+                        &mut *tx,
+                        stale_before,
+                        self.export_policy.max_attempts,
+                        now,
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let action = if job.status == "failed" {
+                    "export.failed"
+                } else {
+                    "export.reclaimed"
+                };
+                let mut entry = AuditEntry::ok(action, "export_job", Some(job.job_id));
+                entry.actor_user_id = job.created_by.map(UserId::new);
+                entry.actor_identity = Some("system:export-worker".to_owned());
+                entry.after_data = Some(json!({
+                    "job_no": job.job_no,
+                    "export_type": job.export_type,
+                    "status": job.status,
+                    "attempts": job.attempts,
+                    "error": job.error,
+                    "reason": "stale_timeout",
+                }));
+                entry.result = AuditResult::Ok;
+                self.platform.append_audit(&mut *tx, &entry).await?;
+                Ok(Some(job))
+            }
+            .await;
+            match result {
+                Ok(Some(job)) => {
+                    tx.commit().await?;
+                    reclaimed += 1;
+                    if job.status == "failed" {
+                        warn!(
+                            job_no = %job.job_no,
+                            attempts = job.attempts,
+                            "导出任务处理超时且达到最大尝试次数，已转 failed"
+                        );
+                    } else {
+                        info!(
+                            job_no = %job.job_no,
+                            attempts = job.attempts,
+                            "导出任务处理超时，已回收为 pending"
+                        );
+                    }
+                }
+                Ok(None) => {
+                    tx.commit().await?;
+                    break;
+                }
+                Err(error) => {
+                    let _ = tx.rollback().await;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(reclaimed)
+    }
+
+    /// worker：先回收超时的 `running` 任务，再认领并处理至多 `limit` 个 pending 导出任务；
+    /// 返回本轮处理数量（不含仅回收未处理的任务）。
     pub async fn run_pending_export_jobs_once(&self, limit: usize) -> Result<usize, AppError> {
+        let _ = self.reclaim_stale_export_jobs(limit.max(1)).await?;
         let mut processed = 0_usize;
         for _ in 0..limit {
             let now = self.clock.now();
             let mut tx = self.uow.begin().await?;
             let claimed = self
                 .reports
-                .claim_next_pending_export_job(&mut *tx, now)
+                .claim_next_pending_export_job(&mut *tx, now, self.export_policy.max_attempts)
                 .await;
             match claimed {
                 Ok(Some(job)) => {
@@ -838,8 +967,8 @@ impl ReportWorkflow {
                             };
                             csv.push_str(&csv_line(&[
                                 row.business_date.to_string(),
-                                row.warehouse_code.clone(),
-                                row.warehouse_name.clone(),
+                                csv_text(&row.warehouse_code),
+                                csv_text(&row.warehouse_name),
                                 row.order_count.to_string(),
                                 row.gross_amount_cent.to_string(),
                                 row.discount_cent.to_string(),
@@ -879,8 +1008,8 @@ impl ReportWorkflow {
                             };
                             csv.push_str(&csv_line(&[
                                 row.business_date.to_string(),
-                                row.warehouse_code.clone(),
-                                row.warehouse_name.clone(),
+                                csv_text(&row.warehouse_code),
+                                csv_text(&row.warehouse_name),
                                 row.in_qty.to_string(),
                                 row.out_qty.to_string(),
                                 row.net_qty.to_string(),
@@ -1211,21 +1340,9 @@ fn export_job_json(job: &ExportJobRecord) -> Value {
     })
 }
 
-/// RFC4180 CSV 字段转义：含逗号/引号/换行时加引号并把 `"` 双写。
-fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_owned()
-    }
-}
-
+/// 拼接一行 CSV：文本列由调用方先经 [`csv_text`] 转义，数字列原样输出（如 `net_qty=-10` 不得前置 `'`）。
 fn csv_line(fields: &[String]) -> String {
-    let mut line = fields
-        .iter()
-        .map(|field| csv_escape(field))
-        .collect::<Vec<_>>()
-        .join(",");
+    let mut line = fields.join(",");
     line.push('\n');
     line
 }
@@ -1273,15 +1390,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn csv_escaping_quotes_comma_quote_newline() {
-        assert_eq!(csv_escape("plain"), "plain");
-        assert_eq!(csv_escape("a,b"), "\"a,b\"");
-        assert_eq!(csv_escape("a\"b"), "\"a\"\"b\"");
-        assert_eq!(csv_escape("line1\nline2"), "\"line1\nline2\"");
-        assert_eq!(csv_line(&["1".to_owned(), "x,y".to_owned()]), "1,\"x,y\"\n");
+    fn csv_line_uses_csv_text_for_text_columns_and_keeps_numbers_raw() {
         assert_eq!(
-            csv_line(&["a\"b".to_owned(), "line1\nline2".to_owned()]),
-            "\"a\"\"b\",\"line1\nline2\"\n"
+            csv_line(&[
+                "2026-12-20".to_owned(),
+                csv_text("=1+1"),
+                csv_text("+A1,东区"),
+                "-10".to_owned(),
+            ]),
+            "2026-12-20,'=1+1,\"'+A1,东区\",-10\n"
+        );
+        assert_eq!(
+            csv_line(&[
+                csv_text("@cmd"),
+                csv_text("-1"),
+                csv_text("\tfoo"),
+                csv_text("a\"b"),
+            ]),
+            "'@cmd,'-1,\"'\tfoo\",\"a\"\"b\"\n"
         );
     }
 

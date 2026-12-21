@@ -89,6 +89,11 @@ describe('reports 纯逻辑（M5-04）', () => {
     )
     expect(exportConflict).toContain('succeeded')
     expect(exportConflict).toContain('仅失败任务可重试')
+    const attemptsCap = describeExportError(
+      apiError(409, 'STATE_CONFLICT', { currentStatus: 'failed', allowedActions: [] }),
+    )
+    expect(attemptsCap).toContain('最大尝试次数')
+    expect(attemptsCap).toContain('重新创建')
     expect(describeExportError(new Error('网络错误'))).toBe('网络错误')
   })
 })

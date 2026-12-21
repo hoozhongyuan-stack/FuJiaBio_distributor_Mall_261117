@@ -72,6 +72,7 @@ CREATE TABLE export_jobs (
   attempts      integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   created_by    bigint REFERENCES users(id) ON DELETE SET NULL,
   started_at    timestamptz,
+  processing_at timestamptz,                       -- 本次处理心跳/认领时间（running 超时回收判据，M5-04 复评 P2-3）
   finished_at   timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
@@ -79,6 +80,7 @@ CREATE TABLE export_jobs (
 );
 CREATE INDEX ix_export_jobs_creator ON export_jobs (created_by, created_at DESC);
 CREATE INDEX ix_export_jobs_status ON export_jobs (status, created_at);
+CREATE INDEX ix_export_jobs_running ON export_jobs (processing_at) WHERE status = 'running';
 CREATE INDEX ix_export_jobs_file ON export_jobs (file_id) WHERE file_id IS NOT NULL;
 
 COMMENT ON TABLE report_daily_orders IS '经营报表：日订单聚合（店铺时区业务日；净收款=实付+代收-已退，毛利=净收款-销售成本）';

@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, TransactionHandle};
+use b2b_core::{AppError, FieldError, TransactionHandle};
 
 use b2b_modules::report::{
     DailyOrderRow, DailyStockRow, ExportJobFilter, ExportJobRecord, NewExportJob,
@@ -137,7 +137,8 @@ impl ReportRepository for PgReports {
                          GREATEST(m.qty_delta, 0)::bigint AS in_qty,
                          GREATEST(-m.qty_delta, 0)::bigint AS out_qty,
                          m.qty_delta::bigint AS net_qty,
-                         (COALESCE(m.unit_cost, 0) * m.qty_delta)::numeric(28,8) AS value_delta
+                         COALESCE(m.amount_delta, COALESCE(m.unit_cost, 0) * m.qty_delta)
+                           ::numeric(28,8) AS value_delta
                     FROM stock_movements m
                    WHERE m.qty_delta <> 0
                 ),
@@ -288,16 +289,41 @@ impl ReportRepository for PgReports {
         report_type: &'a str,
         period_start: NaiveDate,
         period_end: NaiveDate,
+        warehouse_id: Option<i64>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // R3：按报表类型串行化「重叠检查 + 快照确认/区间重建」（事务级咨询锁，到提交释放；
             // 防止不同但重叠期间并发确认绕过唯一索引造成已确认期间被叠加）。
-            sqlx::query("SELECT pg_advisory_xact_lock(1295331380, hashtext($1))")
-                .bind(report_type)
-                .execute(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
+            lock_report_snapshots(tx, report_type).await?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                   SELECT 1 FROM report_snapshots
+                    WHERE report_type = $1 AND period_start <= $3 AND period_end >= $2
+                      AND warehouse_id IS NOT DISTINCT FROM $4
+                 )",
+            )
+            .bind(report_type)
+            .bind(period_start)
+            .bind(period_end)
+            .bind(warehouse_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
+
+    fn has_any_snapshot_overlap<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        report_type: &'a str,
+        period_start: NaiveDate,
+        period_end: NaiveDate,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            lock_report_snapshots(tx, report_type).await?;
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                    SELECT 1 FROM report_snapshots
@@ -354,6 +380,13 @@ impl ReportRepository for PgReports {
                         current_status: "confirmed".to_owned(),
                         allowed_actions: Vec::new(),
                     })
+                }
+                Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23503") => {
+                    // 快照的仓库外键（report_snapshots.warehouse_id）不存在：统一 422 字段定位，不落 500。
+                    Err(AppError::Validation(vec![FieldError::new(
+                        "warehouse_id",
+                        "仓库不存在",
+                    )]))
                 }
                 Err(err) => Err(map_sqlx_error(err)),
             }
@@ -455,15 +488,17 @@ impl ReportRepository for PgReports {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         now: DateTime<Utc>,
+        max_attempts: i32,
     ) -> BoxFuture<'a, Result<Option<ExportJobRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 "UPDATE export_jobs
-                    SET status = 'running', attempts = attempts + 1, started_at = $1, updated_at = $1
+                    SET status = 'running', attempts = attempts + 1, started_at = $1,
+                        processing_at = $1, updated_at = $1
                   WHERE id = (
                     SELECT id FROM export_jobs
-                     WHERE status = 'pending'
+                     WHERE status = 'pending' AND attempts < $2
                      ORDER BY id
                      LIMIT 1
                      FOR UPDATE SKIP LOCKED
@@ -473,6 +508,47 @@ impl ReportRepository for PgReports {
                            created_at, updated_at",
             )
             .bind(now)
+            .bind(max_attempts)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(export_job).transpose()
+        })
+    }
+
+    fn reclaim_next_stale_export_job<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        stale_before: DateTime<Utc>,
+        max_attempts: i32,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Option<ExportJobRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let fail_error = format!("处理超时且达到最大尝试次数（上限 {max_attempts} 次）");
+            let row = sqlx::query(
+                "UPDATE export_jobs
+                    SET status = CASE WHEN attempts >= $2 THEN 'failed' ELSE 'pending' END,
+                        error = CASE WHEN attempts >= $2 THEN $4 ELSE NULL END,
+                        finished_at = CASE WHEN attempts >= $2 THEN $3 ELSE NULL END,
+                        processing_at = NULL,
+                        updated_at = $3
+                  WHERE id = (
+                    SELECT id FROM export_jobs
+                     WHERE status = 'running'
+                       AND COALESCE(processing_at, updated_at) < $1
+                     ORDER BY id
+                     LIMIT 1
+                     FOR UPDATE SKIP LOCKED
+                  )
+                 RETURNING id, job_no, export_type, filters, cost_visible, status, file_id,
+                           row_count, error, attempts, created_by, started_at, finished_at,
+                           created_at, updated_at",
+            )
+            .bind(stale_before)
+            .bind(max_attempts)
+            .bind(now)
+            .bind(&fail_error)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -493,7 +569,7 @@ impl ReportRepository for PgReports {
             let row = sqlx::query(
                 "UPDATE export_jobs
                     SET status = 'succeeded', file_id = $2, row_count = $3, error = NULL,
-                        finished_at = $4, updated_at = $4
+                        finished_at = $4, processing_at = NULL, updated_at = $4
                   WHERE job_no = $1 AND status = 'running'
                  RETURNING id, job_no, export_type, filters, cost_visible, status, file_id,
                            row_count, error, attempts, created_by, started_at, finished_at,
@@ -521,7 +597,8 @@ impl ReportRepository for PgReports {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 "UPDATE export_jobs
-                    SET status = 'failed', error = $2, finished_at = $3, updated_at = $3
+                    SET status = 'failed', error = $2, finished_at = $3, processing_at = NULL,
+                        updated_at = $3
                   WHERE job_no = $1 AND status IN ('pending', 'running')
                  RETURNING id, job_no, export_type, filters, cost_visible, status, file_id,
                            row_count, error, attempts, created_by, started_at, finished_at,
@@ -547,7 +624,8 @@ impl ReportRepository for PgReports {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 "UPDATE export_jobs
-                    SET status = 'pending', error = NULL, finished_at = NULL, updated_at = $2
+                    SET status = 'pending', error = NULL, finished_at = NULL, processing_at = NULL,
+                        updated_at = $2
                   WHERE job_no = $1 AND status = 'failed'
                  RETURNING id, job_no, export_type, filters, cost_visible, status, file_id,
                            row_count, error, attempts, created_by, started_at, finished_at,
@@ -602,6 +680,18 @@ impl ReportRepository for PgReports {
             Ok((items, total))
         })
     }
+}
+
+async fn lock_report_snapshots(
+    conn: &mut sqlx::PgConnection,
+    report_type: &str,
+) -> Result<(), AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(1295331380, hashtext($1))")
+        .bind(report_type)
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+    Ok(())
 }
 
 fn order_row(row: &sqlx::postgres::PgRow) -> Result<DailyOrderRow, AppError> {

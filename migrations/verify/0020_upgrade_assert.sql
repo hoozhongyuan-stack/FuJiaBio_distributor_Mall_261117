@@ -33,6 +33,14 @@ BEGIN
                   WHERE tablename = 'export_jobs' AND indexname = 'ix_export_jobs_status') THEN
     RAISE EXCEPTION '0020 升级断言失败：缺少 ix_export_jobs_status';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes
+                  WHERE tablename = 'export_jobs' AND indexname = 'ix_export_jobs_running') THEN
+    RAISE EXCEPTION '0020 升级断言失败：缺少 ix_export_jobs_running';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_name = 'export_jobs' AND column_name = 'processing_at') THEN
+    RAISE EXCEPTION '0020 升级断言失败：缺少 export_jobs.processing_at';
+  END IF;
   IF (SELECT count(*) FROM pg_constraint
        WHERE conrelid IN ('report_daily_orders'::regclass,'report_daily_stock'::regclass,
                           'report_snapshots'::regclass,'export_jobs'::regclass)

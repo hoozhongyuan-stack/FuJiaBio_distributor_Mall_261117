@@ -105,7 +105,17 @@ SELECT pg_temp.expect_sqlstate(
   '快照报表类型闭集'
 );
 
--- 导出任务：状态/类型闭集，failed 必填 error，job_no 唯一
+-- 导出任务：状态/类型闭集，failed 必填 error，job_no 唯一，processing_at 列（超时回收判据）
+SELECT pg_temp.expect_true(
+  EXISTS (SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'export_jobs' AND column_name = 'processing_at'),
+  '导出任务 processing_at 列存在'
+);
+SELECT pg_temp.expect_true(
+  EXISTS (SELECT 1 FROM pg_indexes
+           WHERE tablename = 'export_jobs' AND indexname = 'ix_export_jobs_running'),
+  '导出任务 running 回收索引存在'
+);
 INSERT INTO export_jobs (job_no, export_type) VALUES ('EX209901010001', 'daily_orders');
 SELECT pg_temp.expect_sqlstate(
   '23505',
