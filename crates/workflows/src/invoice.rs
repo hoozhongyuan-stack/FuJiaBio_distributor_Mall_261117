@@ -1514,6 +1514,14 @@ impl InvoiceWorkflow {
                         now,
                     )?;
                 }
+            } else if let Some(created_by) = record.export_job_created_by {
+                // M5-04：导出产物（私有文件）仅任务创建人且具备 export.execute 可下载。
+                if session.session.identity_kind == IdentityKind::Customer
+                    || !session.group.has_permission("export.execute")
+                    || session.session.user_id.get() != created_by
+                {
+                    return Err(AppError::Forbidden);
+                }
             } else if record.visibility == "public" {
                 // M5-02：公开营销素材（未绑定单据主体、visibility='public'）——
                 // 任意已认证主体可读（仍要求登录，不匿名）；私有文件未识别主体继续 fail-closed。
@@ -1885,6 +1893,10 @@ pub(crate) fn magic_matches(mime: &str, bytes: &[u8]) -> bool {
 
 /// 下载响应类型只回白名单，其余降级为二进制流（配合 nosniff）。
 fn response_mime(mime: &str) -> String {
+    // M5-04：导出产物 CSV 直接返回文本类型（其余未知类型仍按二进制下载，防嗅探）。
+    if mime == "text/csv" {
+        return "text/csv; charset=utf-8".to_owned();
+    }
     if ALLOWED_UPLOAD_MIMES
         .iter()
         .any(|(allowed, _)| *allowed == mime)

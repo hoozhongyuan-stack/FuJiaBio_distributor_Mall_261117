@@ -157,6 +157,20 @@ pub fn spawn_close_orders(state: &AppState, interval: Duration) -> Option<JoinHa
     }))
 }
 
+/// M5-04：导出任务 worker 循环（每 `interval` 认领并处理 pending 导出任务）。
+pub fn spawn_export_jobs(state: &AppState, interval: Duration) -> Option<JoinHandle<()>> {
+    if !state.has_database() {
+        return None;
+    }
+    let workflow = state.report_workflow();
+    Some(tokio::spawn(async move {
+        loop {
+            b2b_workflows::run_export_jobs_once(&workflow, 5).await;
+            tokio::time::sleep(interval).await;
+        }
+    }))
+}
+
 /// 执行一次关单扫描，失败只记日志（下一轮会重试同一批订单）。
 pub async fn run_close_orders_once(workflow: &CloseOrdersWorkflow) {
     match workflow.run_once(50, None).await {

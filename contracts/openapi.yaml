@@ -5363,6 +5363,335 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
+  /admin/reports/daily-orders:
+    get:
+      tags: [admin, report]
+      summary: 日订单经营报表查询（M5-04；report.view）
+      description: |
+        按店铺时区（Asia/Shanghai）业务日 + 仓库聚合（排除 cancelled 订单）：`net_received_cent = paid_cent + collected_cent - refunded_cent`，
+        `sale_cost = confirmed 销售出库 total_cost − 退款/关闭售后回库 restock_value`，`gross_profit = net_received_cent/100 − sale_cost`。
+        成本/毛利为 `numeric(28,8)` 字符串，仅在 `cost.view` 且权限组 `can_view_cost` **双条件同时满足**时返回，缺一为 `null`；
+        响应带 `cost_visible`。日期闭区间（最大 366 天）。**R12 全店经营报表**（不受仓库维度约束；`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: 日订单报表分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyOrderReportList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/reports/daily-stock:
+    get:
+      tags: [admin, report]
+      summary: 日库存经营报表查询（M5-04；report.view）
+      description: |
+        按店铺时区业务日 + 仓库聚合 `stock_movements` 非零数量流水：`in_qty`/`out_qty`/`net_qty` 为当日入/出/净，
+        `closing_qty`/`closing_cost_value` 为按仓库按日累计的期末数量与成本金额（`unit_cost*qty_delta`）。
+        成本金额 `closing_cost_value`（numeric(28,8) 字符串）按 `cost.view` + `can_view_cost` 双条件返回，缺一为 `null`；
+        响应带 `cost_visible`。**R12 全店经营报表**（`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: 日库存报表分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyStockReportList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/reports/rebuild:
+    post:
+      tags: [admin, report]
+      summary: 重算日订单/日库存报表（M5-04；report.manage）
+      description: |
+        按店铺时区业务日区间重建 `report_daily_orders` / `report_daily_stock`（同事务覆盖写，可重复执行）；
+        与已确认快照期间重叠时 409 `STATE_CONFLICT` 平铺 `current_status="confirmed"` + 空 `allowed_actions`（已确认期间不可变）。
+        `Idempotency-Key` 必填（`report.rebuild`，按 actor 隔离，同键同参重放首次 200，同键异参 409）；写审计 `report.rebuilt`。
+        **R12 全店**（`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [report_type, date_from, date_to]
+              properties:
+                report_type: { type: string, enum: [daily_orders, daily_stock] }
+                date_from: { type: string, format: date }
+                date_to: { type: string, format: date }
+      responses:
+        '200':
+          description: 重建结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportRebuildResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/reports/snapshots:
+    get:
+      tags: [admin, report]
+      summary: 报表快照列表（M5-04；report.view）
+      description: |
+        快照只追加、已确认期间不可变；`payload` 为确认时的全量报表行，非成本可见者（缺 `cost.view` 或 `can_view_cost=false`）的
+        `total_sale_cost`/`total_gross_profit` 与 `payload[].sale_cost`/`gross_profit`/`closing_cost_value` 一律返回 `null`。
+        **R12 全店**（`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: report_type
+          in: query
+          schema: { type: string, enum: [daily_orders, daily_stock] }
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 快照分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSnapshotList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, report]
+      summary: 确认报表快照（M5-04；report.manage）
+      description: |
+        将期间内的报表汇总与全量行作为快照只追加落库（运行账号对 `report_snapshots` 无 UPDATE/DELETE）；
+        同一报表类型与重叠期间重复确认 409 平铺 `current_status="confirmed"` + 空 `allowed_actions`；同键同参重放同快照。
+        `Idempotency-Key` 必填（`report.snapshot.confirm`）；写审计 `report.snapshot_confirmed`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [report_type, period_start, period_end]
+              properties:
+                report_type: { type: string, enum: [daily_orders, daily_stock] }
+                period_start: { type: string, format: date }
+                period_end: { type: string, format: date }
+                warehouse_id: { type: [integer, 'null'], format: int64 }
+      responses:
+        '200':
+          description: 已确认快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSnapshot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/export-jobs:
+    get:
+      tags: [admin, report]
+      summary: 导出任务列表（M5-04；export.execute）
+      description: |
+        仅返回当前登录员工本人创建的导出任务（按 `id` 倒序）；独立授权项 `export.execute`（R12；未授权 403）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: export_type
+          in: query
+          schema: { type: string, enum: [daily_orders, daily_stock] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, running, succeeded, failed] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 导出任务分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJobList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, report]
+      summary: 创建异步导出任务（M5-04；export.execute）
+      description: |
+        未授权 403 且不创建任务；`filters` 必填 `date_from`/`date_to`（闭区间，最大 366 天），可选 `warehouse_id`。
+        任务初始 `pending`，由后台 worker 异步认领执行（`pending → running → succeeded | failed`；C27：10 万行目标 ≤30s 或自动转异步任务）；
+        成功后产物为 `files.visibility='private'` 的 `text/csv` 文件，仅任务创建人且具备 `export.execute` 可经 `GET /files/{id}` 下载；
+        成本列按创建时 `cost.view` + `can_view_cost` 双条件决定是否填充（缺一留空）。
+        `Idempotency-Key` 必填（`export.job.create`，首次 201 / 同键同参重放 200 / 同键异参 409）；写审计 `export.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [export_type, filters]
+              properties:
+                export_type: { type: string, enum: [daily_orders, daily_stock] }
+                filters: { $ref: '#/components/schemas/ExportJobFilters' }
+      responses:
+        '201':
+          description: 已创建（pending）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '200':
+          description: 同键同参重放首次响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/export-jobs/{job_no}:
+    get:
+      tags: [admin, report]
+      summary: 导出任务详情（M5-04；export.execute，仅创建人）
+      description: 非创建人 403；不存在 404；`succeeded` 返回 `file_id`/`row_count`，`failed` 返回非空 `error`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: job_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 导出任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/export-jobs/{job_no}/retry:
+    post:
+      tags: [admin, report]
+      summary: 重试失败导出任务（M5-04；export.execute，仅创建人）
+      description: |
+        仅 `failed` 可重试（重置为 `pending`、清空 error/finished_at、attempts 保留并在下次执行累加）；非 `failed` 返回 409 平铺
+        `current_status` + 空 `allowed_actions`；重试不产生重复产物；`Idempotency-Key` 必填（`export.job.retry`）；写审计 `export.retried`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: job_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 重置为 pending 的任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportJob'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /admin/coupon-batches:
     get:
       tags: [admin, marketing]
@@ -9670,6 +9999,166 @@ components:
         status: { type: string, enum: [sent, failed, untouched] }
         reason: { type: string }
         attempt_id: { type: integer, format: int64 }
+
+    ReportPageMeta:
+      type: object
+      description: 报表/导出分页元信息（M5-04）
+      required: [page, page_size, total]
+      properties:
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1 }
+        total: { type: integer, format: int64, minimum: 0 }
+
+    DailyOrderReportRow:
+      type: object
+      description: 日订单经营报表行（M5-04；店铺时区业务日 + 仓库）
+      required: [business_date, warehouse_id, warehouse_code, warehouse_name, order_count, gross_amount_cent, discount_cent, net_received_cent, refund_cent, sale_cost, gross_profit, rebuilt_at]
+      properties:
+        business_date: { type: string, format: date }
+        warehouse_id: { type: integer, format: int64 }
+        warehouse_code: { type: string }
+        warehouse_name: { type: string }
+        order_count: { type: integer, format: int64 }
+        gross_amount_cent: { type: integer, format: int64 }
+        discount_cent: { type: integer, format: int64 }
+        net_received_cent:
+          type: integer
+          format: int64
+          description: 净收款（分）= paid_cent + collected_cent − refunded_cent
+        refund_cent: { type: integer, format: int64 }
+        sale_cost:
+          type: [string, 'null']
+          description: 销售成本（numeric(28,8) 元字符串）= confirmed 销售出库 total_cost − 售后回库 restock_value；成本双条件缺一为 null
+        gross_profit:
+          type: [string, 'null']
+          description: 毛利（numeric(28,8) 元字符串）= net_received_cent/100 − sale_cost；成本双条件缺一为 null
+        rebuilt_at: { type: string, format: date-time }
+
+    DailyOrderReportList:
+      type: object
+      description: 日订单报表分页（M5-04）
+      required: [items, page, cost_visible]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DailyOrderReportRow' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+        cost_visible:
+          type: boolean
+          description: 当前会话是否同时满足 cost.view 与 can_view_cost（成本双条件）
+    DailyStockReportRow:
+      type: object
+      description: 日库存经营报表行（M5-04；店铺时区业务日 + 仓库）
+      required: [business_date, warehouse_id, warehouse_code, warehouse_name, in_qty, out_qty, net_qty, closing_qty, closing_cost_value, rebuilt_at]
+      properties:
+        business_date: { type: string, format: date }
+        warehouse_id: { type: integer, format: int64 }
+        warehouse_code: { type: string }
+        warehouse_name: { type: string }
+        in_qty: { type: integer, format: int64 }
+        out_qty: { type: integer, format: int64 }
+        net_qty: { type: integer, format: int64 }
+        closing_qty: { type: integer, format: int64 }
+        closing_cost_value:
+          type: [string, 'null']
+          description: 期末库存成本金额（numeric(28,8) 元字符串，按仓库按日累计）；成本双条件缺一为 null
+        rebuilt_at: { type: string, format: date-time }
+
+    DailyStockReportList:
+      type: object
+      description: 日库存报表分页（M5-04）
+      required: [items, page, cost_visible]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DailyStockReportRow' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+        cost_visible: { type: boolean }
+
+    ReportRebuildResult:
+      type: object
+      description: 报表重建结果（M5-04；report.rebuilt）
+      required: [report_type, date_from, date_to, row_count, rebuilt_at]
+      properties:
+        report_type: { type: string, enum: [daily_orders, daily_stock] }
+        date_from: { type: string, format: date }
+        date_to: { type: string, format: date }
+        row_count: { type: integer, format: int64, minimum: 0 }
+        rebuilt_at: { type: string, format: date-time }
+
+    ReportSnapshot:
+      type: object
+      description: 报表快照（M5-04；只追加，同一报表类型 + 期间唯一确认，已确认期间不可变）
+      required: [snapshot_id, report_type, period_start, period_end, row_count, total_net_received_cent, total_sale_cost, total_gross_profit, payload, created_at]
+      properties:
+        snapshot_id: { type: integer, format: int64 }
+        report_type: { type: string, enum: [daily_orders, daily_stock] }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        warehouse_id: { type: [integer, 'null'], format: int64 }
+        row_count: { type: integer, format: int64, minimum: 0 }
+        total_net_received_cent: { type: integer, format: int64 }
+        total_sale_cost:
+          type: [string, 'null']
+          description: 成本合计（numeric(28,8) 字符串；日库存快照为期末成本合计）；成本双条件缺一为 null
+        total_gross_profit:
+          type: [string, 'null']
+          description: 毛利合计（numeric(28,8) 字符串）；成本双条件缺一为 null
+        payload:
+          type: array
+          description: 确认时的全量报表行（成本字段按成本双条件脱敏为 null）
+          items: { type: object }
+        confirmed_by: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+
+    ReportSnapshotList:
+      type: object
+      description: 报表快照分页（M5-04）
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReportSnapshot' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+
+    ExportJobFilters:
+      type: object
+      description: 导出筛选（M5-04；date_from/date_to 必填闭区间，最大 366 天，warehouse_id 可选）
+      required: [date_from, date_to]
+      properties:
+        date_from: { type: string, format: date }
+        date_to: { type: string, format: date }
+        warehouse_id: { type: integer, format: int64 }
+
+    ExportJob:
+      type: object
+      description: |
+        异步导出任务（M5-04；`pending → running → succeeded | failed`，失败可重试且不重复产物；产物为
+        `visibility='private'` 的 `text/csv` 私有文件，仅创建人 + `export.execute` 可经 `GET /files/{file_id}` 下载）。
+      required: [job_no, export_type, filters, status, file_id, row_count, error, attempts, created_at, updated_at]
+      properties:
+        job_no: { type: string, description: 任务号（EX 前缀） }
+        export_type: { type: string, enum: [daily_orders, daily_stock] }
+        filters: { $ref: '#/components/schemas/ExportJobFilters' }
+        status: { type: string, enum: [pending, running, succeeded, failed] }
+        file_id: { type: [integer, 'null'], format: int64 }
+        row_count: { type: integer, format: int64, minimum: 0 }
+        error: { type: [string, 'null'], description: 失败原因（failed 时非空） }
+        attempts: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ExportJobList:
+      type: object
+      description: 导出任务分页（M5-04；仅本人创建的任务）
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ExportJob' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
 
     DecorationSlot:
       type: object

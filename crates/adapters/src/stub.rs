@@ -3079,3 +3079,5 @@ impl NotificationRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("notify::list_for_customer")) })
     }
 }
+
+impl b2b_modules::ReportRepository for StubRepositories {}

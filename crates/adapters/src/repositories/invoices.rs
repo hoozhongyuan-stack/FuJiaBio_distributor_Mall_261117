@@ -793,7 +793,8 @@ impl InvoiceRepository for PgInvoices {
                        a.customer_id AS after_sale_customer_id,
                        ao.warehouse_id AS after_sale_warehouse_id,
                        acu.salesperson_id AS after_sale_salesperson_id,
-                       ao.placed_at AS after_sale_placed_at
+                       ao.placed_at AS after_sale_placed_at,
+                       ej.created_by AS export_job_created_by
                   FROM files f
                   LEFT JOIN LATERAL (
                     SELECT i.id, i.customer_id, o.warehouse_id,
@@ -814,6 +815,7 @@ impl InvoiceRepository for PgInvoices {
                     ON f.owner_type = 'after_sale_proof' AND a.id = f.owner_id
                   LEFT JOIN orders ao ON ao.id = a.order_id
                   LEFT JOIN customers acu ON acu.id = a.customer_id
+                  LEFT JOIN export_jobs ej ON ej.file_id = f.id AND ej.status = 'succeeded'
                  WHERE f.id = $1
                 "#,
             )
@@ -855,6 +857,9 @@ impl InvoiceRepository for PgInvoices {
                     after_sale_salesperson_id: opt_identity("after_sale_salesperson_id")?,
                     after_sale_placed_at: row
                         .try_get("after_sale_placed_at")
+                        .map_err(map_sqlx_error)?,
+                    export_job_created_by: row
+                        .try_get("export_job_created_by")
                         .map_err(map_sqlx_error)?,
                 })
             })

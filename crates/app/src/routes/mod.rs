@@ -25,6 +25,7 @@ pub mod platform;
 pub mod purchase;
 pub mod quotes;
 pub mod refunds;
+pub mod reports;
 pub mod sales;
 pub mod settlement;
 pub mod stock_ops;

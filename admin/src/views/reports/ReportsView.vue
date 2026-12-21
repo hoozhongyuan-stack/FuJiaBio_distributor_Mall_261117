@@ -1,0 +1,710 @@
+<script setup lang="ts">
+/**
+ * 经营报表与异步导出（M5-04）。
+ *
+ * - 报表查询（`report.view`）：日订单/日库存按店铺时区业务日 + 仓库聚合；成本字段按
+ *   `cost.view` + 权限组 `can_view_cost` 双条件返回（缺一为 null，页面隐藏成本列）；
+ * - 重算与快照确认（`report.manage`）：已确认期间不可变（409 平铺 current_status 提示后刷新）；
+ * - 导出任务（独立授权 `export.execute`）：创建 pending 任务，后台 worker 异步生成 CSV 私有文件；
+ *   仅本人任务可见，下载按创建人 + `export.execute` 鉴权；失败任务可重试且不重复产物。
+ */
+import { reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+
+import {
+  confirmReportSnapshot,
+  createExportJob,
+  downloadExportFile,
+  fetchDailyOrders,
+  fetchDailyStock,
+  fetchExportJobs,
+  fetchReportSnapshots,
+  rebuildReport,
+  retryExportJob,
+} from '@/api/endpoints'
+import { ApiError, newIdempotencyKey } from '@/api/http'
+import type {
+  DailyOrderReportRow,
+  DailyStockReportRow,
+  ExportJob,
+  ExportJobFilters,
+  ReportSnapshot,
+} from '@/api/types'
+import { hasPermission } from '@/stores/session'
+import { saveBlob } from '@/utils/download'
+import { formatCent } from '@/utils/money'
+import {
+  decimalYuanText,
+  describeExportError,
+  describeReportError,
+  exportCanDownload,
+  exportCanRetry,
+  exportStatusLabel,
+  reportTypeLabel,
+  validateDateRange,
+} from './reports'
+import type { ReportType } from './reports'
+
+type Tab = 'reports' | 'snapshots' | 'exports'
+
+const activeTab = ref<Tab>('reports')
+
+const reportType = ref<ReportType>('daily_orders')
+const filters = reactive({ dateFrom: '', dateTo: '', warehouseId: '' })
+const reportLoading = ref(false)
+const actionLoading = ref(false)
+const reportForbidden = ref('')
+const reportError = ref('')
+const reportNotice = ref('')
+const orderRows = ref<DailyOrderReportRow[]>([])
+const stockRows = ref<DailyStockReportRow[]>([])
+const costVisible = ref(false)
+const reportPage = reactive({ page: 1, pageSize: 20, total: 0 })
+
+const snapshotLoading = ref(false)
+const snapshotForbidden = ref('')
+const snapshotError = ref('')
+const snapshots = ref<ReportSnapshot[]>([])
+const snapshotTotal = ref(0)
+
+const exportLoading = ref(false)
+const exportForbidden = ref('')
+const exportError = ref('')
+const exportNotice = ref('')
+const exportJobs = ref<ExportJob[]>([])
+const exportDownloading = ref('')
+const exportPage = reactive({ page: 1, pageSize: 20, total: 0 })
+const exportForm = reactive<{
+  exportType: ReportType
+  dateFrom: string
+  dateTo: string
+  warehouseId: string
+}>({
+  exportType: 'daily_orders',
+  dateFrom: '',
+  dateTo: '',
+  warehouseId: '',
+})
+
+function canManageReports(): boolean {
+  return hasPermission('report.manage')
+}
+
+function positiveInt(raw: string): number | undefined {
+  const text = raw.trim()
+  if (!text) return undefined
+  const value = Number(text)
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+function warehouseInputError(raw: string): string {
+  if (!raw.trim()) return ''
+  return positiveInt(raw) === undefined ? '仓库 ID 必须为正整数' : ''
+}
+
+async function loadReports(targetPage = reportPage.page): Promise<void> {
+  reportLoading.value = true
+  reportError.value = ''
+  try {
+    const query = {
+      date_from: filters.dateFrom.trim() || undefined,
+      date_to: filters.dateTo.trim() || undefined,
+      warehouse_id: positiveInt(filters.warehouseId),
+      page: targetPage,
+      page_size: reportPage.pageSize,
+    }
+    if (reportType.value === 'daily_orders') {
+      const res = await fetchDailyOrders(query)
+      orderRows.value = res.items
+      stockRows.value = []
+      costVisible.value = res.cost_visible
+      Object.assign(reportPage, res.page)
+    } else {
+      const res = await fetchDailyStock(query)
+      stockRows.value = res.items
+      orderRows.value = []
+      costVisible.value = res.cost_visible
+      Object.assign(reportPage, res.page)
+    }
+    reportForbidden.value = ''
+  } catch (caught) {
+    const text = describeReportError(caught)
+    reportError.value = text
+    if (caught instanceof ApiError && caught.status === 403) {
+      reportForbidden.value = text
+      orderRows.value = []
+      stockRows.value = []
+    }
+    ElMessage.error(text)
+  } finally {
+    reportLoading.value = false
+  }
+}
+
+function searchReports(): void {
+  reportNotice.value = ''
+  reportPage.page = 1
+  void loadReports(1)
+}
+
+function goReportPage(target: number): void {
+  if (target < 1) return
+  if ((target - 1) * reportPage.pageSize >= reportPage.total) return
+  reportPage.page = target
+  void loadReports(target)
+}
+
+async function rebuildReportNow(): Promise<void> {
+  reportNotice.value = ''
+  reportError.value = ''
+  const dateError = validateDateRange(filters.dateFrom, filters.dateTo)
+  if (dateError) {
+    reportError.value = dateError
+    ElMessage.error(dateError)
+    return
+  }
+  actionLoading.value = true
+  try {
+    const result = await rebuildReport(
+      {
+        report_type: reportType.value,
+        date_from: filters.dateFrom.trim(),
+        date_to: filters.dateTo.trim(),
+      },
+      newIdempotencyKey('report-rebuild'),
+    )
+    reportNotice.value = `重算完成（${reportTypeLabel(result.report_type)}）：${result.row_count} 行`
+    ElMessage.success(reportNotice.value)
+    await loadReports(1)
+  } catch (caught) {
+    const text = describeReportError(caught)
+    reportError.value = text
+    ElMessage.error(text)
+    if (caught instanceof ApiError && caught.status === 409) {
+      await loadReports(reportPage.page)
+      reportError.value = text
+    }
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function confirmSnapshotNow(): Promise<void> {
+  reportNotice.value = ''
+  reportError.value = ''
+  const dateError = validateDateRange(filters.dateFrom, filters.dateTo, '期间开始', '期间结束')
+  if (dateError) {
+    reportError.value = dateError
+    ElMessage.error(dateError)
+    return
+  }
+  const warehouseError = warehouseInputError(filters.warehouseId)
+  if (warehouseError) {
+    reportError.value = warehouseError
+    ElMessage.error(warehouseError)
+    return
+  }
+  actionLoading.value = true
+  try {
+    const snapshot = await confirmReportSnapshot(
+      {
+        report_type: reportType.value,
+        period_start: filters.dateFrom.trim(),
+        period_end: filters.dateTo.trim(),
+        warehouse_id: positiveInt(filters.warehouseId) ?? null,
+      },
+      newIdempotencyKey('report-snapshot'),
+    )
+    reportNotice.value = `快照已确认：#${snapshot.snapshot_id}（${snapshot.row_count} 行）`
+    ElMessage.success(reportNotice.value)
+  } catch (caught) {
+    const text = describeReportError(caught)
+    reportError.value = text
+    ElMessage.error(text)
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function loadSnapshots(): Promise<void> {
+  snapshotLoading.value = true
+  snapshotError.value = ''
+  try {
+    const res = await fetchReportSnapshots({ page: 1, page_size: 50 })
+    snapshots.value = res.items
+    snapshotTotal.value = res.page.total
+    snapshotForbidden.value = ''
+  } catch (caught) {
+    const text = describeReportError(caught)
+    snapshotError.value = text
+    if (caught instanceof ApiError && caught.status === 403) {
+      snapshotForbidden.value = text
+      snapshots.value = []
+    }
+    ElMessage.error(text)
+  } finally {
+    snapshotLoading.value = false
+  }
+}
+
+async function loadExports(): Promise<void> {
+  exportLoading.value = true
+  exportError.value = ''
+  try {
+    const res = await fetchExportJobs({ page: exportPage.page, page_size: exportPage.pageSize })
+    exportJobs.value = res.items
+    Object.assign(exportPage, res.page)
+    exportForbidden.value = ''
+  } catch (caught) {
+    const text = describeExportError(caught)
+    exportError.value = text
+    if (caught instanceof ApiError && caught.status === 403) {
+      exportForbidden.value = text
+      exportJobs.value = []
+    }
+    ElMessage.error(text)
+  } finally {
+    exportLoading.value = false
+  }
+}
+
+async function createExportNow(): Promise<void> {
+  exportNotice.value = ''
+  exportError.value = ''
+  const dateError = validateDateRange(exportForm.dateFrom, exportForm.dateTo, '导出开始日期', '导出结束日期')
+  if (dateError) {
+    exportError.value = dateError
+    ElMessage.error(dateError)
+    return
+  }
+  const warehouseError = warehouseInputError(exportForm.warehouseId)
+  if (warehouseError) {
+    exportError.value = warehouseError
+    ElMessage.error(warehouseError)
+    return
+  }
+  const filtersPayload: ExportJobFilters = {
+    date_from: exportForm.dateFrom.trim(),
+    date_to: exportForm.dateTo.trim(),
+  }
+  const warehouseId = positiveInt(exportForm.warehouseId)
+  if (warehouseId !== undefined) filtersPayload.warehouse_id = warehouseId
+  exportLoading.value = true
+  try {
+    const job = await createExportJob(
+      { export_type: exportForm.exportType, filters: filtersPayload },
+      newIdempotencyKey('export-create'),
+    )
+    exportNotice.value = `导出任务已创建：${job.job_no}（后台异步生成，完成后可下载）`
+    ElMessage.success(exportNotice.value)
+    await loadExports()
+  } catch (caught) {
+    const text = describeExportError(caught)
+    exportError.value = text
+    ElMessage.error(text)
+  } finally {
+    exportLoading.value = false
+  }
+}
+
+async function retryJobNow(job: ExportJob): Promise<void> {
+  exportNotice.value = ''
+  exportError.value = ''
+  try {
+    const retried = await retryExportJob(job.job_no, newIdempotencyKey('export-retry'))
+    exportNotice.value = `已重置为等待执行：${retried.job_no}`
+    ElMessage.success(exportNotice.value)
+    await loadExports()
+  } catch (caught) {
+    const text = describeExportError(caught)
+    exportError.value = text
+    ElMessage.error(text)
+    if (caught instanceof ApiError && caught.status === 409) {
+      await loadExports()
+      exportError.value = text
+    }
+  }
+}
+
+async function downloadJobNow(job: ExportJob): Promise<void> {
+  if (job.file_id === null) return
+  exportError.value = ''
+  exportDownloading.value = job.job_no
+  try {
+    const file = await downloadExportFile(job.file_id)
+    saveBlob(file.blob, `export-${job.job_no}.csv`)
+    exportNotice.value = `已开始下载：${job.job_no}`
+  } catch (caught) {
+    const text = describeExportError(caught)
+    exportError.value = text
+    ElMessage.error(text)
+  } finally {
+    exportDownloading.value = ''
+  }
+}
+
+watch(
+  activeTab,
+  (tab) => {
+    if (tab === 'reports') void loadReports(reportPage.page)
+    else if (tab === 'snapshots') void loadSnapshots()
+    else void loadExports()
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <div class="reports-view">
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="报表查询" name="reports">
+        <el-alert
+          v-if="reportForbidden"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="reportForbidden"
+          data-test="report-forbidden"
+          style="margin-bottom: 12px"
+        />
+        <el-card shadow="never">
+          <template #header>
+            <div class="card-header">
+              <span>经营报表（按店铺时区业务日 + 仓库聚合；金额单位：元）</span>
+              <el-button @click="loadReports(reportPage.page)">刷新</el-button>
+            </div>
+          </template>
+          <div class="toolbar">
+            <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
+              <option value="daily_orders">日订单</option>
+              <option value="daily_stock">日库存</option>
+            </select>
+            <el-input
+              v-model="filters.dateFrom"
+              data-test="report-date-from"
+              placeholder="开始日期 YYYY-MM-DD"
+              style="width: 170px"
+            />
+            <el-input
+              v-model="filters.dateTo"
+              data-test="report-date-to"
+              placeholder="结束日期 YYYY-MM-DD"
+              style="width: 170px"
+            />
+            <el-input
+              v-model="filters.warehouseId"
+              data-test="report-warehouse"
+              placeholder="仓库 ID（可选）"
+              style="width: 150px"
+            />
+            <el-button type="primary" :loading="reportLoading" data-test="search-report" @click="searchReports">
+              查询
+            </el-button>
+            <el-button
+              v-if="canManageReports()"
+              data-test="rebuild-report"
+              :loading="actionLoading"
+              @click="rebuildReportNow"
+            >
+              重算报表
+            </el-button>
+            <el-button
+              v-if="canManageReports()"
+              data-test="confirm-snapshot"
+              :loading="actionLoading"
+              @click="confirmSnapshotNow"
+            >
+              确认快照
+            </el-button>
+          </div>
+          <el-alert
+            v-if="reportError"
+            type="error"
+            :closable="false"
+            :title="reportError"
+            data-test="report-error"
+            style="margin-bottom: 8px"
+          />
+          <el-alert
+            v-if="reportNotice"
+            type="success"
+            :closable="false"
+            :title="reportNotice"
+            data-test="report-notice"
+            style="margin-bottom: 8px"
+          />
+          <el-alert
+            v-if="!costVisible && (orderRows.length > 0 || stockRows.length > 0)"
+            type="info"
+            :closable="false"
+            title="成本字段已隐藏（需同时具备 cost.view 授权与权限组 can_view_cost）"
+            data-test="cost-hidden"
+            style="margin-bottom: 8px"
+          />
+
+          <el-table
+            v-if="reportType === 'daily_orders'"
+            v-loading="reportLoading"
+            :data="orderRows"
+            border
+            stripe
+            data-test="daily-orders-table"
+          >
+            <el-table-column prop="business_date" label="业务日" width="120" />
+            <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
+            <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
+            <el-table-column prop="order_count" label="订单数" width="90" />
+            <el-table-column label="货款(元)" width="120">
+              <template #default="{ row }">{{ formatCent(row.gross_amount_cent) }}</template>
+            </el-table-column>
+            <el-table-column label="优惠(元)" width="120">
+              <template #default="{ row }">{{ formatCent(row.discount_cent) }}</template>
+            </el-table-column>
+            <el-table-column label="净收(元)" width="120">
+              <template #default="{ row }">{{ formatCent(row.net_received_cent) }}</template>
+            </el-table-column>
+            <el-table-column label="退款(元)" width="120">
+              <template #default="{ row }">{{ formatCent(row.refund_cent) }}</template>
+            </el-table-column>
+            <el-table-column v-if="costVisible" label="销售成本(元)" width="140">
+              <template #default="{ row }">{{ decimalYuanText(row.sale_cost) }}</template>
+            </el-table-column>
+            <el-table-column v-if="costVisible" label="毛利(元)" width="130">
+              <template #default="{ row }">{{ decimalYuanText(row.gross_profit) }}</template>
+            </el-table-column>
+          </el-table>
+
+          <el-table
+            v-else
+            v-loading="reportLoading"
+            :data="stockRows"
+            border
+            stripe
+            data-test="daily-stock-table"
+          >
+            <el-table-column prop="business_date" label="业务日" width="120" />
+            <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
+            <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
+            <el-table-column prop="in_qty" label="入库数量" width="100" />
+            <el-table-column prop="out_qty" label="出库数量" width="100" />
+            <el-table-column prop="net_qty" label="净变动" width="100" />
+            <el-table-column prop="closing_qty" label="期末数量" width="100" />
+            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160">
+              <template #default="{ row }">{{ decimalYuanText(row.closing_cost_value) }}</template>
+            </el-table-column>
+          </el-table>
+
+          <div class="pager">
+            <span>共 {{ reportPage.total }} 行 · 第 {{ reportPage.page }} 页</span>
+            <el-button size="small" :disabled="reportPage.page <= 1 || reportLoading" @click="goReportPage(reportPage.page - 1)">
+              上一页
+            </el-button>
+            <el-button
+              size="small"
+              :disabled="reportPage.page * reportPage.pageSize >= reportPage.total || reportLoading"
+              @click="goReportPage(reportPage.page + 1)"
+            >
+              下一页
+            </el-button>
+          </div>
+        </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="报表快照" name="snapshots">
+        <el-alert
+          v-if="snapshotForbidden"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="snapshotForbidden"
+          data-test="snapshot-forbidden"
+          style="margin-bottom: 12px"
+        />
+        <el-card shadow="never">
+          <template #header>
+            <div class="card-header">
+              <span>已确认报表快照（只追加；已确认期间不可变）</span>
+              <el-button :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
+            </div>
+          </template>
+          <el-alert
+            v-if="snapshotError"
+            type="error"
+            :closable="false"
+            :title="snapshotError"
+            data-test="snapshot-error"
+            style="margin-bottom: 8px"
+          />
+          <el-table v-loading="snapshotLoading" :data="snapshots" border stripe data-test="snapshots-table">
+            <el-table-column prop="snapshot_id" label="快照 ID" width="90" />
+            <el-table-column label="报表类型" width="100">
+              <template #default="{ row }">{{ reportTypeLabel(row.report_type) }}</template>
+            </el-table-column>
+            <el-table-column label="期间" min-width="200">
+              <template #default="{ row }">{{ row.period_start }} ~ {{ row.period_end }}</template>
+            </el-table-column>
+            <el-table-column label="仓库" width="90">
+              <template #default="{ row }">{{ row.warehouse_id ?? '全店' }}</template>
+            </el-table-column>
+            <el-table-column prop="row_count" label="行数" width="80" />
+            <el-table-column label="净收(元)" width="120">
+              <template #default="{ row }">{{ formatCent(row.total_net_received_cent) }}</template>
+            </el-table-column>
+            <el-table-column label="销售成本(元)" width="140">
+              <template #default="{ row }">{{ decimalYuanText(row.total_sale_cost) }}</template>
+            </el-table-column>
+            <el-table-column label="毛利(元)" width="120">
+              <template #default="{ row }">{{ decimalYuanText(row.total_gross_profit) }}</template>
+            </el-table-column>
+            <el-table-column prop="created_at" label="确认时间" min-width="180" />
+          </el-table>
+          <div class="pager">共 {{ snapshotTotal }} 条快照</div>
+        </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="导出任务" name="exports">
+        <el-alert
+          v-if="exportForbidden"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="exportForbidden"
+          data-test="export-forbidden"
+          style="margin-bottom: 12px"
+        />
+        <el-card shadow="never">
+          <template #header>创建异步导出任务（CSV 私有文件；仅本人可下载）</template>
+          <div class="toolbar">
+            <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
+              <option value="daily_orders">日订单</option>
+              <option value="daily_stock">日库存</option>
+            </select>
+            <el-input
+              v-model="exportForm.dateFrom"
+              data-test="export-date-from"
+              placeholder="导出开始日期 YYYY-MM-DD"
+              style="width: 190px"
+            />
+            <el-input
+              v-model="exportForm.dateTo"
+              data-test="export-date-to"
+              placeholder="导出结束日期 YYYY-MM-DD"
+              style="width: 190px"
+            />
+            <el-input
+              v-model="exportForm.warehouseId"
+              data-test="export-warehouse"
+              placeholder="仓库 ID（可选）"
+              style="width: 150px"
+            />
+            <el-button type="primary" :loading="exportLoading" data-test="create-export" @click="createExportNow">
+              创建导出任务
+            </el-button>
+          </div>
+          <el-alert
+            v-if="exportError"
+            type="error"
+            :closable="false"
+            :title="exportError"
+            data-test="export-error"
+            style="margin-bottom: 8px"
+          />
+          <el-alert
+            v-if="exportNotice"
+            type="success"
+            :closable="false"
+            :title="exportNotice"
+            data-test="export-notice"
+            style="margin-bottom: 8px"
+          />
+        </el-card>
+
+        <el-card shadow="never" style="margin-top: 12px">
+          <template #header>
+            <div class="card-header">
+              <span>我的导出任务（仅显示本人创建；失败可重试且不重复产物）</span>
+              <el-button :loading="exportLoading" @click="loadExports">刷新</el-button>
+            </div>
+          </template>
+          <el-table v-loading="exportLoading" :data="exportJobs" border stripe row-key="job_no" data-test="export-jobs-table">
+            <el-table-column prop="job_no" label="任务号" min-width="170" />
+            <el-table-column label="类型" width="90">
+              <template #default="{ row }">{{ reportTypeLabel(row.export_type) }}</template>
+            </el-table-column>
+            <el-table-column label="筛选期间" min-width="190">
+              <template #default="{ row }">{{ row.filters.date_from }} ~ {{ row.filters.date_to }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">{{ exportStatusLabel(row.status) }}</template>
+            </el-table-column>
+            <el-table-column prop="row_count" label="行数" width="80" />
+            <el-table-column prop="attempts" label="尝试次数" width="90" />
+            <el-table-column label="错误" min-width="160">
+              <template #default="{ row }">{{ row.error ?? '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="160">
+              <template #default="{ row }">
+                <el-button
+                  v-if="exportCanDownload(row)"
+                  link
+                  type="primary"
+                  size="small"
+                  data-test="download-job"
+                  :loading="exportDownloading === row.job_no"
+                  @click="downloadJobNow(row)"
+                >
+                  下载 CSV
+                </el-button>
+                <el-button
+                  v-if="exportCanRetry(row.status)"
+                  link
+                  type="warning"
+                  size="small"
+                  data-test="retry-job"
+                  @click="retryJobNow(row)"
+                >
+                  重试
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="pager">共 {{ exportPage.total }} 条任务</div>
+        </el-card>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<style scoped>
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.native-select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #fff;
+  color: #303133;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: #4b5563;
+}
+</style>

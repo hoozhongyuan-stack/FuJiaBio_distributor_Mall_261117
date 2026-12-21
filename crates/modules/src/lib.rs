@@ -29,6 +29,7 @@ pub mod platform;
 pub mod pricing;
 pub mod purchase;
 pub mod refund;
+pub mod report;
 pub mod settlement;
 pub mod stock_ops;
 pub mod trade;
@@ -159,6 +160,11 @@ pub use purchase::{
 pub use refund::{
     NewRefundNotification, NewRefundRecord, RefundExecutionFacade, RefundExecutionRepository,
     RefundListFilter, RefundNotificationRecord, RefundRecord, refund_allowed_actions, refund_json,
+};
+pub use report::{
+    DailyOrderRow, DailyStockRow, ExportJobFilter, ExportJobRecord, NewExportJob,
+    NewReportSnapshot, ReportFacade, ReportFilter, ReportRepository, ReportSnapshotRecord,
+    SnapshotFilter,
 };
 pub use settlement::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,

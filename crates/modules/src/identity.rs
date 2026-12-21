@@ -273,6 +273,9 @@ pub const PERMISSION_CODES: &[&str] = &[
     "file.upload", // 员工上传附件（发票/售后举证/退款凭证/采购凭证）
     // M5-03：通知中心后台配置（模板/开关/人工重发；R12 全店）。
     "notification.manage",
+    // M5-04：经营报表查看 / 快照重算（导出仍复用 export.execute）。
+    "report.view",
+    "report.manage",
 ];
 
 /// 权限组（角色）。

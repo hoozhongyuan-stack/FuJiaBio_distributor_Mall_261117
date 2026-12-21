@@ -3,6 +3,7 @@
  */
 
 import { request, requestDownload, requestRaw } from './http'
+import type { DownloadedFile } from './http'
 import type {
   AdminCustomerQuery,
   AdminOrderQuery,
@@ -11,7 +12,12 @@ import type {
   CouponConfig,
   CustomerLevel,
   CustomerSummary,
+  DailyOrderReportList,
+  DailyStockReportList,
   DecorationSlot,
+  ExportJob,
+  ExportJobFilters,
+  ExportJobList,
   Material,
   MeResponse,
   NotificationResendResult,
@@ -23,6 +29,9 @@ import type {
   PageItem,
   PageRollbackResult,
   Paged,
+  ReportRebuildResult,
+  ReportSnapshot,
+  ReportSnapshotList,
   StaffLoginResponse,
 } from './types'
 
@@ -393,4 +402,109 @@ export function resendNotification(
     `/admin/notifications/${notificationId}/resend`,
     { idempotencyKey },
   )
+}
+
+/** 报表查询公共筛选（M5-04）。 */
+export interface ReportQuery {
+  date_from?: string
+  date_to?: string
+  warehouse_id?: number
+  page?: number
+  page_size?: number
+}
+
+/** 日订单经营报表（report.view；成本字段按双条件返回）。 */
+export function fetchDailyOrders(query: ReportQuery = {}): Promise<DailyOrderReportList> {
+  return request<DailyOrderReportList>('GET', '/admin/reports/daily-orders', {
+    query: { ...query },
+  })
+}
+
+/** 日库存经营报表（report.view；成本字段按双条件返回）。 */
+export function fetchDailyStock(query: ReportQuery = {}): Promise<DailyStockReportList> {
+  return request<DailyStockReportList>('GET', '/admin/reports/daily-stock', {
+    query: { ...query },
+  })
+}
+
+/** 重算报表（report.manage；幂等键必填）。 */
+export function rebuildReport(
+  body: { report_type: 'daily_orders' | 'daily_stock'; date_from: string; date_to: string },
+  idempotencyKey: string,
+): Promise<ReportRebuildResult> {
+  return request<ReportRebuildResult>('POST', '/admin/reports/rebuild', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 报表快照列表（report.view）。 */
+export function fetchReportSnapshots(
+  query: {
+    report_type?: 'daily_orders' | 'daily_stock'
+    date_from?: string
+    date_to?: string
+    page?: number
+    page_size?: number
+  } = {},
+): Promise<ReportSnapshotList> {
+  return request<ReportSnapshotList>('GET', '/admin/reports/snapshots', {
+    query: { ...query },
+  })
+}
+
+/** 确认报表快照（report.manage；幂等键必填；已确认期间不可变）。 */
+export function confirmReportSnapshot(
+  body: {
+    report_type: 'daily_orders' | 'daily_stock'
+    period_start: string
+    period_end: string
+    warehouse_id?: number | null
+  },
+  idempotencyKey: string,
+): Promise<ReportSnapshot> {
+  return request<ReportSnapshot>('POST', '/admin/reports/snapshots', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 导出任务列表（export.execute；仅本人创建）。 */
+export function fetchExportJobs(
+  query: {
+    export_type?: 'daily_orders' | 'daily_stock'
+    status?: 'pending' | 'running' | 'succeeded' | 'failed'
+    page?: number
+    page_size?: number
+  } = {},
+): Promise<ExportJobList> {
+  return request<ExportJobList>('GET', '/admin/export-jobs', { query: { ...query } })
+}
+
+/** 创建异步导出任务（export.execute；幂等键必填；首次 201 / 重放 200）。 */
+export function createExportJob(
+  body: { export_type: 'daily_orders' | 'daily_stock'; filters: ExportJobFilters },
+  idempotencyKey: string,
+): Promise<ExportJob> {
+  return request<ExportJob>('POST', '/admin/export-jobs', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 导出任务详情（export.execute；仅创建人）。 */
+export function fetchExportJob(jobNo: string): Promise<ExportJob> {
+  return request<ExportJob>('GET', `/admin/export-jobs/${encodeURIComponent(jobNo)}`)
+}
+
+/** 重试失败导出任务（export.execute；仅创建人，仅 failed 可重试）。 */
+export function retryExportJob(jobNo: string, idempotencyKey: string): Promise<ExportJob> {
+  return request<ExportJob>('POST', `/admin/export-jobs/${encodeURIComponent(jobNo)}/retry`, {
+    idempotencyKey,
+  })
+}
+
+/** 下载导出产物（私有文件，仅创建人 + export.execute；带会话头取回 Blob）。 */
+export function downloadExportFile(fileId: number): Promise<DownloadedFile> {
+  return requestDownload(`/files/${fileId}`)
 }
