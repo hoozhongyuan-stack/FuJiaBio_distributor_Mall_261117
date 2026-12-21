@@ -59,6 +59,7 @@ struct Fixture {
     address_id: i64,
     customer_b_id: i64,
     customer_b_token: String,
+    salesperson_id: i64,
     courier_id: i64,
     courier_token: String,
     ops: Staff,
@@ -443,6 +444,19 @@ async fn fixture(tag: &str) -> Fixture {
     .fetch_one(&pool)
     .await
     .expect("种销售单位");
+    // 提成/配送费规则：固定提成 2.00 元/箱、配送费 15.00 元/箱（2 箱 → 提成 400 分、配送费 3000 分）。
+    sqlx::query(
+        "INSERT INTO commission_rules (sku_unit_id, kind, amount_cent) VALUES ($1, 'fixed', 200)",
+    )
+    .bind(box_unit_id)
+    .execute(&pool)
+    .await
+    .expect("种提成规则");
+    sqlx::query("INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 1500)")
+        .bind(box_unit_id)
+        .execute(&pool)
+        .await
+        .expect("种配送费规则");
     // 期初库存 1200 瓶 / 3900.00 元（均价 3.25 元/瓶 = 39.00 元/箱），当日入账。
     sqlx::query(
         "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
@@ -476,6 +490,27 @@ async fn fixture(tag: &str) -> Fixture {
     let customer_token = format!("m5-06-c-a-{tag}");
     let (customer_b_id, _, _, _) = seed_customer(&pool, tag, "b", level_id).await;
     let customer_b_token = format!("m5-06-c-b-{tag}");
+    // 业务员身份（提成归属：客户 A 的 salesperson_id）。
+    let salesperson_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+            .bind(format!("m5_06_sales_{tiny}"))
+            .fetch_one(&pool)
+            .await
+            .expect("种业务员用户");
+    let salesperson_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(salesperson_user_id)
+    .bind(format!("M506SA{tiny}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种业务员身份");
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(salesperson_id)
+        .bind(customer_id)
+        .execute(&pool)
+        .await
+        .expect("设置客户归属业务员");
 
     let courier_user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
@@ -683,6 +718,7 @@ async fn fixture(tag: &str) -> Fixture {
         address_id,
         customer_b_id,
         customer_b_token,
+        salesperson_id,
         courier_id,
         courier_token,
         ops,
@@ -710,6 +746,17 @@ impl Fixture {
         .fetch_one(&self.pool)
         .await
         .expect("读店铺今日")
+    }
+
+    async fn shop_month(&self) -> (String, String) {
+        sqlx::query_as(
+            "SELECT to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Shanghai')::date), 'YYYY-MM-DD'),
+                    to_char((date_trunc('month', (now() AT TIME ZONE 'Asia/Shanghai')::date)
+                             + interval '1 month - 1 day')::date, 'YYYY-MM-DD')",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .expect("读店铺本月")
     }
 
     async fn seed_voucher_file(&self, suffix: &str) -> i64 {
@@ -849,6 +896,7 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "定向发券失败：{batch}");
     let batch_no = batch["batch_no"].as_str().expect("batch_no").to_owned();
+    assert!(batch_no.starts_with("FF"), "批次号前缀应为 FF：{batch_no}");
     assert_eq!(batch["success_count"], 1);
     assert_eq!(batch["fail_count"], 0);
     assert_eq!(
@@ -929,6 +977,18 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
         .fetch_one(&fx.pool)
         .await
         .expect("查订单行");
+    let item_rules: (i64, i64, String) = sqlx::query_as(
+        "SELECT commission_cent, delivery_fee_cent, commission_kind FROM order_items WHERE id = $1",
+    )
+    .bind(order_item_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查订单行提成/配送费规则快照");
+    assert_eq!(
+        item_rules,
+        (400, 1500, "fixed".to_owned()),
+        "2 箱：固定提成 2.00×2=4.00，单位配送费 15.00/箱"
+    );
 
     // ---- 3. 装修发布（公共素材 → Banner + 微页面）→ 小程序首页/微页面读取 ----
     let slug = format!("m5-06-page-{tiny}");
@@ -1100,6 +1160,10 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
     assert_eq!(signed["order_status"], "completed");
     assert_eq!(signed["actual_collected_cent"], 8000);
+    assert_eq!(
+        signed["delivery_fee_cent"], 3000,
+        "配送费 = 15.00 元/箱 × 2 箱 = 30.00 元"
+    );
 
     let (status, applied) = post(
         &fx.router,
@@ -1200,6 +1264,18 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     .await
     .expect("读券回退");
     assert_eq!(coupon_state, (1000, "available".to_owned()));
+    let commission_reversal: i64 = sqlx::query_scalar(
+        "SELECT commission_reversal_cent FROM after_sale_items
+          WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = $1)",
+    )
+    .bind(&after_sale_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查退 1 箱提成冲减");
+    assert_eq!(
+        commission_reversal, 200,
+        "固定提成 2.00 元/箱 × 退 1 箱 = 2.00 元"
+    );
     assert_eq!(
         fx.audit_count("coupon_batch.issued", "batch_no", &batch_no)
             .await,
@@ -1432,6 +1508,19 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     .fetch_one(&fx.pool)
     .await
     .expect("种旧库存流水");
+    // 配平流水（净 0）：历史归档探针不改变当前库存余额，使「库存余额 = 流水累计」全表恒等式无例外。
+    let _old_mv_offset_id: i64 = sqlx::query_scalar(
+        "INSERT INTO stock_movements
+           (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta, reason, created_at)
+         VALUES ($1, $2, 'adjust_out', -10, 2, -20, 'M5-06 历史归档探针配平',
+                 '2024-01-10 09:05:00+08'::timestamptz)
+         RETURNING id",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种旧库存配平流水");
 
     let (status, orders_batch) = post(
         &fx.router,
@@ -1505,6 +1594,12 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     assert_eq!(
         stock_done["status"], "completed",
         "库存归档批次应完成：{stock_done}"
+    );
+    assert_eq!(
+        fx.audit_count("archive.batch_completed", "batch_no", &stock_batch_no)
+            .await,
+        1,
+        "库存归档批次应写 archive.batch_completed 审计"
     );
     let (status, cold_orders) = get(
         &fx.router,
@@ -1607,18 +1702,17 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     assert_eq!(report_bad, 0, "U215④ 日订单报表与源表不一致");
     println!("U215 ④ 日订单报表 = 源表聚合：{report_bad} 行");
 
-    // ⑤ 库存余额 = 流水累计（数量与成本金额均一致；排除为归档验收单独注入的历史探针流水 old_mv_id）。
+    // ⑤ 库存余额 = 流水累计（数量与成本金额均一致；历史归档探针与配平流水净 0，全表恒等式无例外）。
     let flow_bad: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM stock_balances b
           WHERE b.warehouse_id = $1 AND b.sku_id = $2
             AND (b.on_hand <> (SELECT COALESCE(SUM(qty_delta), 0)::bigint FROM stock_movements
-                                WHERE warehouse_id = $1 AND sku_id = $2 AND id <> $3)
+                                WHERE warehouse_id = $1 AND sku_id = $2)
                  OR b.cost_value <> (SELECT COALESCE(SUM(amount_delta), 0) FROM stock_movements
-                                      WHERE warehouse_id = $1 AND sku_id = $2 AND id <> $3))",
+                                      WHERE warehouse_id = $1 AND sku_id = $2))",
     )
     .bind(fx.warehouse_id)
     .bind(fx.sku_id)
-    .bind(old_mv_id)
     .fetch_one(&fx.pool)
     .await
     .expect("U215⑤ 库存余额对账");
@@ -1762,6 +1856,159 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
         "U215 ⑦ 归档台账/冷表/热表/通知去重：{archive_bad} + {archive_stock_bad} + {notif_dup} + {attempt_dup} 行"
     );
 
+    // ⑧ 佣金 / 配送费 / 结算闭环：本单固定提成 4.00 退 1 箱冲 2.00 → 净提成 2.00；
+    //    配送费 15.00/箱 × 2 箱 = 30.00（退货不冲）；生成/确认/付款两结算单后账实一致。
+    let (month_start, month_end) = fx.shop_month().await;
+    let (status, commission_settlement) = post(
+        &fx.router,
+        "/api/v1/admin/commission/settlements",
+        &fx.ops.token,
+        Some(&format!("u215-cs-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": month_start,
+            "period_end": month_end,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成提成结算失败：{commission_settlement}"
+    );
+    assert_eq!(
+        commission_settlement["accrual_cent"], 200,
+        "净提成 = 4.00 − 冲减 2.00 = 2.00 元"
+    );
+    let commission_no = commission_settlement["settlement_no"]
+        .as_str()
+        .expect("提成结算单号")
+        .to_owned();
+    let (status, commission_confirmed) = post(
+        &fx.router,
+        &format!("/api/v1/admin/commission/settlements/{commission_no}/confirm"),
+        &fx.ops.token,
+        Some(&format!("u215-csc-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "确认提成结算失败：{commission_confirmed}"
+    );
+    let (status, commission_paid) = post(
+        &fx.router,
+        &format!("/api/v1/admin/commission/settlements/{commission_no}/pay"),
+        &fx.ops.token,
+        Some(&format!("u215-csp-{tag}")),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "提成结算付款失败：{commission_paid}"
+    );
+    assert_eq!(commission_paid["status"], "paid");
+
+    let (status, fee_settlement) = post(
+        &fx.router,
+        "/api/v1/admin/delivery-fee/settlements",
+        &fx.ops.token,
+        Some(&format!("u215-dfs-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": month_start,
+            "period_end": month_end,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成配送费结算失败：{fee_settlement}"
+    );
+    assert_eq!(
+        fee_settlement["accrual_cent"], 3000,
+        "配送费 15.00 元/箱 × 2 箱 = 30.00 元（退货不冲）"
+    );
+    let fee_no = fee_settlement["settlement_no"]
+        .as_str()
+        .expect("配送费结算单号")
+        .to_owned();
+    let (status, fee_confirmed) = post(
+        &fx.router,
+        &format!("/api/v1/admin/delivery-fee/settlements/{fee_no}/confirm"),
+        &fx.ops.token,
+        Some(&format!("u215-dfc-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "确认配送费结算失败：{fee_confirmed}"
+    );
+    let (status, fee_paid) = post(
+        &fx.router,
+        &format!("/api/v1/admin/delivery-fee/settlements/{fee_no}/pay"),
+        &fx.ops.token,
+        Some(&format!("u215-dfp-{tag}")),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "配送费结算付款失败：{fee_paid}");
+    assert_eq!(fee_paid["status"], "paid");
+
+    let commission_bad: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM commission_settlements cs
+           JOIN order_items oi ON oi.id = $2
+           LEFT JOIN after_sale_items asi ON asi.order_item_id = oi.id
+          WHERE cs.settlement_no = $1
+            AND (cs.status <> 'paid'
+                 OR cs.accrual_cent <> 200 OR cs.reversal_cent <> 0
+                 OR cs.paid_cent <> 200 OR cs.closing_unpaid_cent <> 0
+                 OR oi.commission_cent <> 400
+                 OR COALESCE(asi.commission_reversal_cent, 0) <> 200
+                 OR cs.accrual_cent <> (SELECT COALESCE(SUM(amount_cent), 0)::bigint
+                                         FROM commission_settlement_items
+                                        WHERE settlement_id = cs.id)
+                 OR cs.paid_cent <> (SELECT COALESCE(SUM(amount_cent), 0)::bigint
+                                      FROM settlement_payments
+                                     WHERE object_type = 'commission_settlement'
+                                       AND settlement_id = cs.id))",
+    )
+    .bind(&commission_no)
+    .bind(order_item_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("U215⑧ 提成结算对账");
+    assert_eq!(commission_bad, 0, "U215⑧ 提成/冲减/结算/付款不一致");
+    let fee_bad: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM delivery_fee_settlements ds
+           JOIN delivery_tasks dt ON dt.task_no = $2
+          WHERE ds.settlement_no = $1
+            AND (ds.status <> 'paid'
+                 OR ds.accrual_cent <> 3000 OR ds.reversal_cent <> 0
+                 OR ds.paid_cent <> 3000 OR ds.closing_unpaid_cent <> 0
+                 OR dt.delivery_fee_cent <> 3000
+                 OR ds.accrual_cent <> (SELECT COALESCE(SUM(amount_cent), 0)::bigint
+                                         FROM delivery_fee_settlement_items
+                                        WHERE settlement_id = ds.id)
+                 OR ds.paid_cent <> (SELECT COALESCE(SUM(amount_cent), 0)::bigint
+                                      FROM settlement_payments
+                                     WHERE object_type = 'delivery_fee_settlement'
+                                       AND settlement_id = ds.id))",
+    )
+    .bind(&fee_no)
+    .bind(&task_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("U215⑧ 配送费结算对账");
+    assert_eq!(fee_bad, 0, "U215⑧ 配送费/任务/结算/付款不一致");
+    println!("U215 ⑧ 佣金/配送费/结算闭环：{commission_bad} + {fee_bad} 行");
+
     // U215 提醒：清理今日本仓报表快照不可删（只追加），留作验收证据。
     assert!(snapshot_id > 0);
 }
@@ -1819,6 +2066,16 @@ async fn u212_cross_role_permission_matrix() {
     let coupon_batches_before = count("SELECT count(*)::bigint FROM coupon_batches").await;
     let export_jobs_before = count("SELECT count(*)::bigint FROM export_jobs").await;
     let pages_before = count("SELECT count(*)::bigint FROM pages").await;
+    let orders_before = count("SELECT count(*)::bigint FROM orders").await;
+    let refunds_before = count("SELECT count(*)::bigint FROM refunds").await;
+    let movements_before = count("SELECT count(*)::bigint FROM stock_movements").await;
+    let notifications_before = count("SELECT count(*)::bigint FROM notifications").await;
+    let snapshots_before = count("SELECT count(*)::bigint FROM report_snapshots").await;
+    let payments_before = count("SELECT count(*)::bigint FROM settlement_payments").await;
+    let access_denied_before =
+        count("SELECT count(*)::bigint FROM audit_logs WHERE action = 'access.denied'").await;
+    let business_audit_before =
+        count("SELECT count(*)::bigint FROM audit_logs WHERE action <> 'access.denied'").await;
 
     // 营销编辑：可看券配置，不能装饰/通知/报表/导出/归档。
     let edit_cases = [
@@ -2022,7 +2279,9 @@ async fn u212_cross_role_permission_matrix() {
         assert_eq!(status, StatusCode::UNAUTHORIZED, "匿名 GET {uri}：{body}");
     }
 
-    // 越权无副作用：批次/导出任务/页面数量不变。
+    // 越权无业务副作用：业务单据/资金/库存/通知/快照零新增，业务审计不变；
+    // 403 按设计写 access.denied 安全审计：49 个越权请求中 48 个由路由 require_permission 拒绝并落安全审计，
+    // 另 1 个为客户端访问 /admin/dashboard 由工作台用例层拒绝（非授权项入口，不落 access.denied）。
     assert_eq!(
         count("SELECT count(*)::bigint FROM coupon_batches").await,
         coupon_batches_before,
@@ -2038,7 +2297,56 @@ async fn u212_cross_role_permission_matrix() {
         pages_before,
         "越权不得落页面"
     );
-    println!("U212 跨角色越权矩阵：六向隔离 + 客户 403 + 匿名 401 + 无副作用均通过");
+    for (label, sql, before) in [
+        (
+            "orders",
+            "SELECT count(*)::bigint FROM orders",
+            orders_before,
+        ),
+        (
+            "refunds",
+            "SELECT count(*)::bigint FROM refunds",
+            refunds_before,
+        ),
+        (
+            "stock_movements",
+            "SELECT count(*)::bigint FROM stock_movements",
+            movements_before,
+        ),
+        (
+            "notifications",
+            "SELECT count(*)::bigint FROM notifications",
+            notifications_before,
+        ),
+        (
+            "report_snapshots",
+            "SELECT count(*)::bigint FROM report_snapshots",
+            snapshots_before,
+        ),
+        (
+            "settlement_payments",
+            "SELECT count(*)::bigint FROM settlement_payments",
+            payments_before,
+        ),
+    ] {
+        assert_eq!(count(sql).await, before, "越权不得写业务表 {label}");
+    }
+    let access_denied_after =
+        count("SELECT count(*)::bigint FROM audit_logs WHERE action = 'access.denied'").await;
+    assert_eq!(
+        access_denied_after - access_denied_before,
+        48,
+        "48 次路由授权拒绝各写 1 条 access.denied 安全审计（/admin/dashboard 客户 403 由用例层拒绝）"
+    );
+    let business_audit_after =
+        count("SELECT count(*)::bigint FROM audit_logs WHERE action <> 'access.denied'").await;
+    assert_eq!(
+        business_audit_after, business_audit_before,
+        "越权不得新增业务审计（仅允许安全审计 access.denied）"
+    );
+    println!(
+        "U212 跨角色越权矩阵：六向隔离 + 客户 403 + 匿名 401 + 业务零副作用 + access.denied 安全审计 48 条均通过"
+    );
 }
 
 /// U213：幂等按 `(scope, key, actor_identity_id)` 隔离（跨操作者同键不重放/不冲突；同键异参 409）。
