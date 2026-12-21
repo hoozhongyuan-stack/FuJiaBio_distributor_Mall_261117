@@ -276,6 +276,9 @@ pub const PERMISSION_CODES: &[&str] = &[
     // M5-04：经营报表查看 / 快照重算（导出仍复用 export.execute）。
     "report.view",
     "report.manage",
+    // M5-05：归档执行（批次创建/列表/详情）与冷表查询（独立授权项）。
+    "archive.manage",
+    "archive.view",
 ];
 
 /// 权限组（角色）。

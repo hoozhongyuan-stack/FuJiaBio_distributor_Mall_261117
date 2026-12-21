@@ -101,4 +101,17 @@ describe('后台路由守卫', () => {
 
     expect(router.currentRoute.value.path).toBe('/reports')
   })
+
+  it('工作台与归档页不设单一授权项（按模块权限裁剪 / 逐页签后端 403）', async () => {
+    setToken('token-1')
+    session.permissions = ['archive.view']
+    const router = newRouter()
+    await router.push('/dashboard')
+    await router.isReady()
+    expect(router.currentRoute.value.path).toBe('/dashboard')
+
+    await router.push('/archive')
+    await router.isReady()
+    expect(router.currentRoute.value.path).toBe('/archive')
+  })
 })

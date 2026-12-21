@@ -3081,3 +3081,7 @@ impl NotificationRepository for StubRepositories {
 }
 
 impl b2b_modules::ReportRepository for StubRepositories {}
+
+impl b2b_modules::archive_center::ArchiveRepository for StubRepositories {}
+
+impl b2b_modules::dashboard::DashboardRepository for StubRepositories {}

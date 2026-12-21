@@ -18,9 +18,10 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
-    delivery, documents, finance, fulfillment, health, invoice, marketing, notifications, orders,
-    payments, platform, purchase, quotes, refunds, reports, sales, settlement, stock_ops,
+    admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
+    customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
+    notifications, orders, payments, platform, purchase, quotes, refunds, reports, sales,
+    settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -384,6 +385,15 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/export-jobs/{job_no}/retry",
             post(reports::export_jobs_retry),
         )
+        // M5-05：归档冷表与工作台（archive.manage / archive.view；dashboard 按模块权限裁剪）
+        .route(
+            "/admin/archive-batches",
+            get(archive::list_batches).post(archive::create_batch),
+        )
+        .route("/admin/archive-batches/{batch_no}", get(archive::get_batch))
+        .route("/admin/archive-orders", get(archive::archived_orders))
+        .route("/admin/archive-stock", get(archive::archived_stock))
+        .route("/admin/dashboard", get(dashboard::summary))
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

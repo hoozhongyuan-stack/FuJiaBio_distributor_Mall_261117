@@ -794,3 +794,119 @@ export interface ExportJobList {
   items: ExportJob[]
   page: ReportPageMeta
 }
+
+/** 归档批次（M5-05；pending → running → completed | failed）。 */
+export interface ArchiveBatch {
+  batch_no: string
+  archive_type: 'orders' | 'stock'
+  retention_months: number
+  cutoff_at: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  row_count: number
+  amount_cent: number
+  qty_total: number
+  cost_total: string
+  error: string | null
+  created_by: number | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** 归档批次分页（M5-05）。 */
+export interface ArchiveBatchList {
+  items: ArchiveBatch[]
+  page: ReportPageMeta
+}
+
+/** 订单冷表行（M5-05）。 */
+export interface ArchivedOrderRow {
+  order_id: number
+  order_no: string
+  customer_id: number
+  customer_name: string
+  salesperson_id: number | null
+  warehouse_id: number
+  warehouse_code: string
+  warehouse_name: string
+  status: string
+  payment_method: string
+  goods_amount_cent: number
+  discount_cent: number
+  payable_cent: number
+  paid_cent: number
+  collected_cent: number
+  refunded_cent: number
+  placed_at: string
+  closed_reason: string | null
+  batch_id: number
+  archived_at: string
+}
+
+/** 订单冷表分页（M5-05）。 */
+export interface ArchivedOrderList {
+  items: ArchivedOrderRow[]
+  page: ReportPageMeta
+}
+
+/** 库存流水冷表行（M5-05；成本字段按双条件，缺一为 null）。 */
+export interface ArchivedStockRow {
+  movement_id: number
+  warehouse_id: number
+  warehouse_code: string
+  warehouse_name: string
+  sku_id: number
+  sku_code: string
+  product_name: string
+  kind: string
+  qty_delta: number
+  reserved_delta: number
+  unit_cost: string | null
+  amount_delta: string | null
+  ref_type: string | null
+  ref_id: number | null
+  ref_no: string | null
+  reason: string | null
+  created_at: string
+  batch_id: number
+  archived_at: string
+}
+
+/** 库存流水冷表分页（M5-05）。 */
+export interface ArchivedStockList {
+  items: ArchivedStockRow[]
+  page: ReportPageMeta
+  cost_visible: boolean
+}
+
+/** 工作台待办卡片（M5-05；count 为同范围去重订单数）。 */
+export interface DashboardCard {
+  key: 'pending_print' | 'pending_outbound' | 'pending_delivery' | 'after_sale_pending_review' | 'refund_pending'
+  label: string
+  count: number
+}
+
+/** 工作台会话数据范围（M5-05）。 */
+export interface DashboardScope {
+  warehouse_ids: number[] | null
+  owner_salesperson: number | null
+  months_limit: number | null
+}
+
+/** 工作台今日经营指标（M5-05）。 */
+export interface DashboardMetrics {
+  today_order_count: number
+  today_net_received_cent: number
+  today_sale_cost: string | null
+  today_gross_profit: string | null
+}
+
+/** 工作台摘要（M5-05；无 order.view 时 metrics=null）。 */
+export interface DashboardSummary {
+  as_of: string
+  scope: DashboardScope
+  cost_visible: boolean
+  cards: DashboardCard[]
+  metrics: DashboardMetrics | null
+}

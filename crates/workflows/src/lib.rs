@@ -7,6 +7,7 @@ pub mod access_denied;
 pub mod actor;
 pub mod after_sale;
 pub mod archive;
+mod archive_center;
 pub mod cancellation;
 pub mod cart;
 pub mod catalog_admin;
@@ -17,6 +18,7 @@ pub mod confirm_outbound;
 mod csv;
 pub mod customer_admin;
 pub mod customer_pricing;
+pub mod dashboard;
 pub mod delivery_note;
 pub mod delivery_reject;
 pub mod delivery_task;
@@ -64,6 +66,10 @@ pub use archive::{
     ArchiveWorkflow, CreateCourierRequest, CreateRecoveryProductRequest, courier_json,
     recovery_product_json,
 };
+pub use archive_center::{
+    ARCHIVE_BATCH_PREFIX, ARCHIVE_CREATE_SCOPE, ARCHIVE_ORDERS_RETENTION_MONTHS,
+    ARCHIVE_STOCK_RETENTION_MONTHS, ArchiveCenterWorkflow, run_archive_jobs_once,
+};
 pub use cancellation::{
     CANCELLATION_INBOUND_PREFIX, CANCELLATION_PREFIX, CREATE_CANCELLATION_SCOPE,
     CancellationItemInput, CancellationResult, CancellationWorkflow, CreateCancellationRequest,
@@ -85,6 +91,7 @@ pub use confirm_outbound::{
 };
 pub use customer_admin::{ApplicationOutcome, CustomerAdminWorkflow};
 pub use customer_pricing::{CustomerPricingWorkflow, PriceOverview};
+pub use dashboard::DashboardWorkflow;
 pub use delivery_note::{
     DELIVERY_NOTE_PREFIX, DeliveryNoteResult, DeliveryNoteWorkflow, ENSURE_NOTE_SCOPE,
     EnsureDeliveryNoteRequest, REISSUE_NOTE_SCOPE, ReissueDeliveryNoteRequest,
