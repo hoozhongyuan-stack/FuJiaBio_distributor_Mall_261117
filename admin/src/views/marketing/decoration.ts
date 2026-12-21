@@ -144,7 +144,15 @@ export function describeApiError(caught: unknown): DecoratorErrorView {
     }
     if (caught.status === 422) {
       const fields = caught.details.map((detail) => detail.field).filter(Boolean)
-      const suffix = fields.length > 0 ? `（${fields.join('、')}）` : ''
+      const detailText = caught.details
+        .map((detail) => (detail.field ? `${detail.field}：${detail.reason}` : detail.reason))
+        .filter(Boolean)
+        .join('；')
+      const suffix = detailText
+        ? `（${detailText}）`
+        : fields.length > 0
+          ? `（${fields.join('、')}）`
+          : ''
       return {
         message: `${caught.message || '参数校验失败'}${suffix}`,
         forbidden: false,

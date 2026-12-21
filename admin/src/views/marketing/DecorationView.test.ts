@@ -351,6 +351,28 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(buttonByText(wrapper, '保存草稿')).toBeTruthy()
   })
 
+  it('新建页面 slug 重复 422：提示 details[].field=slug 与原因', async () => {
+    mockedCreatePage.mockRejectedValueOnce(
+      apiError(422, 'VALIDATION_FAILED', '参数校验失败', {
+        details: [{ field: 'slug', reason: '页面 slug 已存在' }],
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '新建微页面').trigger('click')
+    await wrapper
+      .find('input[placeholder="小写字母/数字/连字符，例如 member-day"]')
+      .setValue('member-day')
+    await wrapper.find('input[placeholder="页面标题"]').setValue('重复页面')
+    await buttonByText(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+
+    expect(mockedCreatePage).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('slug：页面 slug 已存在')
+    expect(mockedMessage.error).toHaveBeenCalled()
+  })
+
   it('运营位上下线 409：提示当前状态并刷新列表', async () => {
     mockedFetchSlots.mockResolvedValue(paged([slot({ status: 'enabled' })]))
     mockedChangeSlotStatus.mockRejectedValueOnce(

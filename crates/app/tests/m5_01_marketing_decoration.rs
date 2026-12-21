@@ -780,7 +780,7 @@ async fn u198_component_validation_and_draft_isolation() {
         "草稿不对外（无 published 版本）"
     );
 
-    // slug 重复：统一 409 平铺（顺序与并发一致，不落 500）。
+    // slug 重复：422 VALIDATION_FAILED + details[].field=slug（顺序与并发同一口径）。
     let (status, body) = post(
         &fx.router,
         "/api/v1/admin/pages",
@@ -789,10 +789,9 @@ async fn u198_component_validation_and_draft_isolation() {
         Some(json!({"slug": slug, "title": "重复 slug", "components": [notice_component()]})),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "STATE_CONFLICT");
-    assert_eq!(body["current_status"], "exists");
-    assert_eq!(body["allowed_actions"], json!([]));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "slug");
 
     // 保存草稿引用下架商品：422 且不新增版本。
     let (status, body) = put(
@@ -1879,10 +1878,10 @@ async fn p2_1_concurrent_offline_and_rollback_serialized() {
     );
 }
 
-/// P3：同名 slug 并发唯一冲突统一 409 平铺（不落 500），只落一行。
+/// P3：同名 slug 并发唯一冲突统一 422 VALIDATION_FAILED + details[].field=slug（不落 500），只落一行。
 #[tokio::test]
 #[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
-async fn p3_concurrent_duplicate_slug_returns_409() {
+async fn p3_concurrent_duplicate_slug_returns_422() {
     let tag = run_suffix();
     let fx = fixture(&tag).await;
 
@@ -1916,19 +1915,18 @@ async fn p3_concurrent_duplicate_slug_returns_409() {
     statuses.sort_by_key(|status| status.as_u16());
     assert_eq!(
         statuses,
-        vec![StatusCode::CREATED, StatusCode::CONFLICT],
-        "并发同名 slug 应恰一 201、一 409：a={} b={}",
+        vec![StatusCode::CREATED, StatusCode::UNPROCESSABLE_ENTITY],
+        "并发同名 slug 应恰一 201、一 422：a={} b={}",
         res_a.1,
         res_b.1
     );
-    let conflict_body = if res_a.0 == StatusCode::CONFLICT {
+    let conflict_body = if res_a.0 == StatusCode::UNPROCESSABLE_ENTITY {
         &res_a.1
     } else {
         &res_b.1
     };
-    assert_eq!(conflict_body["code"], "STATE_CONFLICT");
-    assert_eq!(conflict_body["current_status"], "exists");
-    assert_eq!(conflict_body["allowed_actions"], json!([]));
+    assert_eq!(conflict_body["code"], "VALIDATION_FAILED");
+    assert_eq!(conflict_body["details"][0]["field"], "slug");
 
     // ② 命中外键唯一冲突路径（未提交行占位后发起创建）：仍 409，不 500。
     let locked_slug = format!("p3-lock-{tag}");
@@ -1958,10 +1956,13 @@ async fn p3_concurrent_duplicate_slug_returns_409() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     tx.commit().await.expect("提交占位事务");
     let (status, body) = handle.await.expect("等待创建响应");
-    assert_eq!(status, StatusCode::CONFLICT, "唯一冲突应 409：{body}");
-    assert_eq!(body["code"], "STATE_CONFLICT");
-    assert_eq!(body["current_status"], "exists");
-    assert_eq!(body["allowed_actions"], json!([]));
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "唯一冲突应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "slug");
 
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM pages WHERE slug = ANY($1)")
         .bind(vec![slug, locked_slug])

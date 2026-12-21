@@ -2362,12 +2362,9 @@ fn slot_select(table: &str) -> String {
     )
 }
 
-/// 同名 slug 冲突：顺序与并发统一 409 平铺（不落 500）。
+/// 同名 slug 冲突：顺序与并发（含 DB 唯一约束 23505）统一 422 `VALIDATION_FAILED` + `details[].field=slug`。
 fn slug_conflict() -> AppError {
-    AppError::StateConflict {
-        current_status: "exists".to_owned(),
-        allowed_actions: Vec::new(),
-    }
+    AppError::Validation(vec![FieldError::new("slug", "页面 slug 已存在")])
 }
 
 fn is_unique_violation(err: &sqlx::Error) -> bool {

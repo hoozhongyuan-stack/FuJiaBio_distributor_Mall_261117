@@ -716,7 +716,7 @@ for (const path of M5_DECORATION_PATHS) {
     'R12 全店',
     'decoration.draft_superseded',
     "visibility='public'",
-    'current_status=\'exists\'',
+    'details[].field=slug',
     '64 KiB',
     'save_draft',
   ]) {

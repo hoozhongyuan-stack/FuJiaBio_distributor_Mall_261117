@@ -4023,8 +4023,8 @@ paths:
       tags: [admin, marketing]
       summary: 新建微页面（草稿 v1，M5-01；U198）
       description: |
-        slug 全店唯一（2–64 位小写字母/数字/连字符；重复/并发同名冲突 409 顶层 `current_status='exists'`
-        + `allowed_actions=[]`）；组件 1–50 个，`component_type` 闭集
+        slug 全店唯一（2–64 位小写字母/数字/连字符；重复/并发同名冲突统一 422 `VALIDATION_FAILED` +
+        `details[].field=slug`）；组件 1–50 个，`component_type` 闭集
         （banner/notice/product_grid/category_grid/coupon_grid/rich_text/image），`sort_no` 版本内唯一且 > 0，
         `config` 须为 JSON 对象且序列化后 ≤ 64 KiB；`ref_ids` 每组件 ≤ 100 且去重后入库；
         product_grid/category_grid/coupon_grid 的 `ref_ids` 非空且引用对象存在：商品 `status='on'`、分类
@@ -4060,14 +4060,14 @@ paths:
                 $ref: '#/components/schemas/Page'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '409':
-          description: 同名 slug 已存在（顺序与并发统一；顶层 `current_status='exists'`，`allowed_actions=[]`）
+        '422':
+          description: |
+            参数/组件校验失败，或同名 slug 已存在（顺序与并发唯一冲突 23505 统一 422 `VALIDATION_FAILED`，
+            `details[].field=slug`）；组件字段错误定位 `details[].field=components[i].xxx` 与 `details[].index=i`
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
 
   /admin/pages/{page_id}:
     get:
