@@ -280,6 +280,21 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0018_marketing_decoration_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0019_notification_center_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_report_daily_and_export_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_archive_and_dashboard_assert.sql
+
+      # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
+      - name: 恢复演练脚本守卫校验（非破坏性）
+        run: |
+          sh -n scripts/db/0006_rollback_drill.sh
+          sh -n scripts/db/0009_rollback_drill.sh
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在未显式确认的 CI 库上不应通过" >&2
+            exit 1
+          fi
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v DRILL_CONFIRM=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在非 b2b_drill* 库上不应通过" >&2
+            exit 1
+          fi
 
       # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
       - name: secure_ops 安全审计与范围端到端（真库，干净库）
@@ -437,6 +452,14 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: cargo test -p b2b-app --test m5_04_reports_export -- --include-ignored --nocapture
+
+      # M5-05 归档冷表与工作台（真库）：U208–U209（归档批次/冷查询/失败不半写/工作台四维范围与成本双条件）。
+      - name: M5-05 归档冷表与工作台（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: cargo test -p b2b-app --test m5_05_archive_dashboard -- --include-ignored --nocapture
 
       # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
       # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。
@@ -765,7 +788,7 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0019_upgrade_assert.sql
           # 4m) 0019 → 0020：只执行 0020（报表/快照/导出 4 表），并跑 0020 升级断言
           mkdir -p /tmp/migrations-0020
-          cp migrations/*.sql /tmp/migrations-0020/
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/0020_*.sql /tmp/migrations-0020/
           out=$(MIGRATIONS_DIR=/tmp/migrations-0020 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[20\]'
@@ -774,8 +797,19 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20' ] || { echo "::error::版本表应为 1..20，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_upgrade_assert.sql
+          # 4n) 0020 → 0021：只执行 0021（归档批次/冷表 3 表 + 只追加授权），并跑 0021 升级断言
+          mkdir -p /tmp/migrations-0021
+          cp migrations/*.sql /tmp/migrations-0021/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0021 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[21\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21' ] || { echo "::error::版本表应为 1..21，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0020 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0021 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

@@ -31,6 +31,18 @@ const routes = [
       children: [
         { path: '', redirect: '/orders' },
         {
+          // M5-05：工作台（登录员工；按模块权限裁剪，无单一页面授权项）。
+          path: 'dashboard',
+          name: 'dashboard',
+          component: () => import('@/views/dashboard/DashboardView.vue'),
+        },
+        {
+          // M5-05：归档中心（archive.manage 批次 / archive.view 冷表查询，逐页签由后端 403 判定）。
+          path: 'archive',
+          name: 'archive',
+          component: () => import('@/views/archive/ArchiveView.vue'),
+        },
+        {
           path: 'orders',
           name: 'orders',
           component: () => import('@/views/orders/OrdersEntryView.vue'),

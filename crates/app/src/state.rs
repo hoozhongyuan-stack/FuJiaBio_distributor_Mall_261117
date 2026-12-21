@@ -8,16 +8,18 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAfterSales, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCashLedger, PgCatalog,
-    PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence,
-    PgIdempotency, PgImports, PgInvoices, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds,
-    PgOutbox, PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgPurchases, PgQuotes,
-    PgRecoveryProducts, PgRefunds, PgReports, PgReservations, PgReturnInbounds, PgSessions,
-    PgSettlements, PgSigns, PgStockOps, PgTransferRequests,
+    PgAfterSales, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCashLedger,
+    PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes, PgDeliveryTasks,
+    PgDocumentSequence, PgIdempotency, PgImports, PgInvoices, PgNotifications, PgOpeningStock,
+    PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs,
+    PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
+    PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgStockOps, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
+use b2b_modules::archive_center::ArchiveFacade;
+use b2b_modules::dashboard::DashboardFacade;
 use b2b_modules::{
     AfterSaleFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade, CustomerFacade,
     DeliveryFacade, DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade,
@@ -27,16 +29,17 @@ use b2b_modules::{
     SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
-    AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
-    CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow,
-    CustomerAdminWorkflow, CustomerPricingWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow,
-    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, ImportWorkflow,
-    InventoryReportWorkflow, InvoiceWorkflow, IssueDocumentNoWorkflow, LoginWorkflow,
-    LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher,
-    OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow,
-    PurchaseWorkflow, QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow,
-    ReportWorkflow, ReturnAcceptWorkflow, SessionAuthenticator, SettlementWorkflow, SignWorkflow,
-    StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow,
+    CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow,
+    ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DashboardWorkflow,
+    DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
+    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, InvoiceWorkflow,
+    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
+    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
+    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
+    ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow,
+    SessionAuthenticator, SettlementWorkflow, SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -120,6 +123,10 @@ pub struct AppState {
     pub notifications: Arc<NotificationFacade>,
     /// 报表/导出门面（M5-04）：日订单/日库存、快照与导出任务。
     pub reports: Arc<ReportFacade>,
+    /// 归档中心门面（M5-05）：归档批次与订单/库存流水冷表。
+    pub archive_center: Arc<ArchiveFacade>,
+    /// 工作台门面（M5-05）：只读聚合摘要。
+    pub dashboard: Arc<DashboardFacade>,
     /// 支付仓库端口（门面按需组装，便于测试替换网关）。
     payment_repo: Arc<dyn PaymentRepository>,
     /// 支付渠道：开发/测试用本地网关，生产装配会失败或被显式禁用。
@@ -161,6 +168,8 @@ impl AppState {
             recovery_products,
             notifications,
             reports,
+            archive_center,
+            dashboard,
             after_sales,
             refunds,
             invoices,
@@ -215,6 +224,8 @@ impl AppState {
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
                 Arc::new(ReportFacade::new(Arc::new(PgReports))),
+                Arc::new(ArchiveFacade::new(Arc::new(PgArchive))),
+                Arc::new(DashboardFacade::new(Arc::new(PgDashboard))),
                 Arc::new(AfterSaleFacade::new(Arc::new(PgAfterSales))),
                 Arc::new(RefundExecutionFacade::new(Arc::new(PgRefunds))),
                 Arc::new(InvoiceFacade::new(Arc::new(PgInvoices))),
@@ -258,6 +269,8 @@ impl AppState {
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub.clone())),
                     Arc::new(ReportFacade::new(stub.clone())),
+                    Arc::new(ArchiveFacade::new(stub.clone())),
+                    Arc::new(DashboardFacade::new(stub.clone())),
                     Arc::new(AfterSaleFacade::new(stub.clone())),
                     Arc::new(RefundExecutionFacade::new(stub.clone())),
                     Arc::new(InvoiceFacade::new(stub.clone())),
@@ -304,6 +317,8 @@ impl AppState {
             imports,
             notifications,
             reports,
+            archive_center,
+            dashboard,
             payment_repo,
             // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
             // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
@@ -949,6 +964,29 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.reports),
             Arc::clone(&self.invoices),
+        )
+    }
+
+    /// 组装归档中心用例（M5-05：归档批次与冷表）。
+    #[must_use]
+    pub fn archive_center_workflow(&self) -> ArchiveCenterWorkflow {
+        ArchiveCenterWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.archive_center),
+        )
+    }
+
+    /// 组装工作台用例（M5-05：只读聚合摘要）。
+    #[must_use]
+    pub fn dashboard_workflow(&self) -> DashboardWorkflow {
+        DashboardWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.dashboard),
         )
     }
 

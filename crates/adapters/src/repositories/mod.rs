@@ -4,6 +4,7 @@
 //! 表名与 SQL 只允许出现在本层（AGENTS.md R1/R2）。
 
 mod after_sales;
+mod archive_center;
 mod cancellations;
 mod cart;
 mod cash_collections;
@@ -12,6 +13,7 @@ mod catalog;
 mod coupons;
 mod couriers;
 mod customers;
+mod dashboard;
 mod delivery_notes;
 mod delivery_tasks;
 mod document_sequence;
@@ -40,6 +42,7 @@ mod stock_ops;
 mod transfer_requests;
 
 pub use after_sales::PgAfterSales;
+pub use archive_center::PgArchive;
 pub use cancellations::PgCancellations;
 pub use cart::PgCarts;
 pub use cash_collections::PgCashCollections;
@@ -48,6 +51,7 @@ pub use catalog::PgCatalog;
 pub use coupons::PgCoupons;
 pub use couriers::PgCouriers;
 pub use customers::PgCustomers;
+pub use dashboard::PgDashboard;
 pub use delivery_notes::PgDeliveryNotes;
 pub use delivery_tasks::PgDeliveryTasks;
 pub use document_sequence::PgDocumentSequence;

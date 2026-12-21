@@ -7,6 +7,10 @@ import type { DownloadedFile } from './http'
 import type {
   AdminCustomerQuery,
   AdminOrderQuery,
+  ArchiveBatch,
+  ArchiveBatchList,
+  ArchivedOrderList,
+  ArchivedStockList,
   CouponBatch,
   CouponBatchPreview,
   CouponConfig,
@@ -14,6 +18,7 @@ import type {
   CustomerSummary,
   DailyOrderReportList,
   DailyStockReportList,
+  DashboardSummary,
   DecorationSlot,
   ExportJob,
   ExportJobFilters,
@@ -507,4 +512,72 @@ export function retryExportJob(jobNo: string, idempotencyKey: string): Promise<E
 /** 下载导出产物（私有文件，仅创建人 + export.execute；带会话头取回 Blob）。 */
 export function downloadExportFile(fileId: number): Promise<DownloadedFile> {
   return requestDownload(`/files/${fileId}`)
+}
+
+/** 归档批次列表（archive.manage）。 */
+export function fetchArchiveBatches(
+  query: {
+    archive_type?: 'orders' | 'stock'
+    status?: 'pending' | 'running' | 'completed' | 'failed'
+    page?: number
+    page_size?: number
+  } = {},
+): Promise<ArchiveBatchList> {
+  return request<ArchiveBatchList>('GET', '/admin/archive-batches', { query: { ...query } })
+}
+
+/** 创建归档批次（archive.manage；幂等键必填，首次 201 / 重放 200）。 */
+export function createArchiveBatch(
+  body: { archive_type: 'orders' | 'stock' },
+  idempotencyKey: string,
+): Promise<ArchiveBatch> {
+  return request<ArchiveBatch>('POST', '/admin/archive-batches', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 归档批次详情（archive.manage）。 */
+export function fetchArchiveBatch(batchNo: string): Promise<ArchiveBatch> {
+  return request<ArchiveBatch>('GET', `/admin/archive-batches/${encodeURIComponent(batchNo)}`)
+}
+
+/** 手工取消/置失败归档批次（archive.manage；幂等键必填）。 */
+export function cancelArchiveBatch(
+  batchNo: string,
+  idempotencyKey: string,
+): Promise<ArchiveBatch> {
+  return request<ArchiveBatch>(
+    'POST',
+    `/admin/archive-batches/${encodeURIComponent(batchNo)}/cancel`,
+    { idempotencyKey },
+  )
+}
+
+/** 订单冷表查询（archive.view；from/to 必填）。 */
+export function fetchArchivedOrders(query: {
+  from: string
+  to: string
+  warehouse_id?: number
+  page?: number
+  page_size?: number
+}): Promise<ArchivedOrderList> {
+  return request<ArchivedOrderList>('GET', '/admin/archive-orders', { query: { ...query } })
+}
+
+/** 库存流水冷表查询（archive.view；from/to 必填；成本字段按双条件）。 */
+export function fetchArchivedStock(query: {
+  from: string
+  to: string
+  warehouse_id?: number
+  sku_id?: number
+  page?: number
+  page_size?: number
+}): Promise<ArchivedStockList> {
+  return request<ArchivedStockList>('GET', '/admin/archive-stock', { query: { ...query } })
+}
+
+/** 工作台摘要（登录员工；按模块权限与四维范围裁剪）。 */
+export function fetchDashboard(): Promise<DashboardSummary> {
+  return request<DashboardSummary>('GET', '/admin/dashboard')
 }

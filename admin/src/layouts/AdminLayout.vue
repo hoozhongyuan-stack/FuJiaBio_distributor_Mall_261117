@@ -18,6 +18,9 @@ interface NavItem {
 
 /** 导航按 `GET /auth/me` 的 permissions 渲染；未授权页面直接 403，不做「隐藏但可直达」。 */
 const allNav: NavItem[] = [
+  // 工作台：登录员工可见，卡片/指标由后端按模块权限裁剪（空数组 = 不设页面授权项）。
+  { path: '/dashboard', label: '工作台', permission: [] },
+  { path: '/archive', label: '归档中心', permission: ['archive.manage', 'archive.view'] },
   { path: '/orders', label: '订单管理', permission: 'order.view' },
   { path: '/orders?tab=to_print', label: '待打印队列', permission: 'order.view' },
   { path: '/print/workbench', label: '打印工作台', permission: 'print.execute' },
@@ -43,9 +46,10 @@ const allNav: NavItem[] = [
 ]
 
 function navVisible(item: NavItem): boolean {
-  return Array.isArray(item.permission)
-    ? item.permission.some((code) => hasPermission(code))
-    : hasPermission(item.permission)
+  if (Array.isArray(item.permission)) {
+    return item.permission.length === 0 || item.permission.some((code) => hasPermission(code))
+  }
+  return hasPermission(item.permission)
 }
 
 const navItems = computed(() => allNav.filter(navVisible))

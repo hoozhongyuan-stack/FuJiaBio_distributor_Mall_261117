@@ -981,6 +981,149 @@ for (const path of M5_04_PATHS) {
   )
 }
 
+// ---------- 3j. M5-05 归档冷表与工作台 ----------
+const M5_05_PATHS = [
+  '/admin/archive-batches',
+  '/admin/archive-batches/{batch_no}',
+  '/admin/archive-batches/{batch_no}/cancel',
+  '/admin/archive-orders',
+  '/admin/archive-stock',
+  '/admin/dashboard',
+]
+for (const path of M5_05_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M5-05 归档/工作台端点 ${path}（R10 契约先行）`)
+}
+{
+  const schemaFields = {
+    ArchiveBatch: [
+      'batch_no',
+      'archive_type',
+      'retention_months',
+      'cutoff_at',
+      'status',
+      'row_count',
+      'amount_cent',
+      'qty_total',
+      'cost_total',
+      'cost_visible',
+      'error',
+      'created_by',
+      'started_at',
+      'processing_at',
+      'finished_at',
+      'created_at',
+      'updated_at',
+    ],
+    ArchiveBatchList: ['items', 'page'],
+    ArchivedOrderRow: [
+      'order_id',
+      'order_no',
+      'customer_id',
+      'customer_name',
+      'salesperson_id',
+      'warehouse_id',
+      'warehouse_code',
+      'warehouse_name',
+      'status',
+      'payment_method',
+      'goods_amount_cent',
+      'discount_cent',
+      'payable_cent',
+      'paid_cent',
+      'collected_cent',
+      'refunded_cent',
+      'placed_at',
+      'closed_reason',
+      'batch_id',
+      'archived_at',
+    ],
+    ArchivedOrderList: ['items', 'page'],
+    ArchivedStockRow: [
+      'movement_id',
+      'warehouse_id',
+      'warehouse_code',
+      'warehouse_name',
+      'sku_id',
+      'sku_code',
+      'product_name',
+      'kind',
+      'qty_delta',
+      'reserved_delta',
+      'unit_cost',
+      'amount_delta',
+      'ref_type',
+      'ref_id',
+      'ref_no',
+      'reason',
+      'created_at',
+      'batch_id',
+      'archived_at',
+    ],
+    ArchivedStockList: ['items', 'page', 'cost_visible'],
+    DashboardScope: ['warehouse_ids', 'owner_salesperson', 'months_limit'],
+    DashboardCard: ['key', 'label', 'count'],
+    DashboardMetrics: [
+      'today_order_count',
+      'today_net_received_cent',
+      'today_sale_cost',
+      'today_gross_profit',
+    ],
+    DashboardSummary: ['as_of', 'scope', 'cost_visible', 'cards', 'metrics'],
+  }
+  for (const [name, fields] of Object.entries(schemaFields)) {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    check(start >= 0, `契约缺少 M5-05 schema ${name}`)
+    if (start < 0) continue
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of fields) {
+      check(new RegExp(`^ {8}${field}:`, 'm').test(block), `M5-05 ${name} 缺少字段 ${field}`)
+    }
+  }
+  for (const marker of [
+    'archive.manage',
+    'archive.view',
+    'archive.batch.create',
+    'archive.batch.cancel',
+    'archive.batch_created',
+    'archive.batch_completed',
+    'archive.batch_failed',
+    'archive.batch_cancelled',
+    'archive.reclaimed',
+    'ARCHIVE_JOB_STALE_SECONDS',
+    'processing_at',
+    'REPEATABLE READ',
+    "cost_total: { type: [string, 'null']",
+    '无 `cost.view` 的 `archive.manage` 员工/客户不得见成本',
+    'DRILL_CONFIRM=1',
+    'b2b_drill*',
+    '0021_archive_restore_drill.sql',
+    'archived_orders',
+    'archived_stock_movements',
+    '24 个月',
+    '12 个月',
+    '冷表只追加',
+    '不删除热表数据',
+    'fail-closed',
+    'COUNT(DISTINCT order_id)',
+    '成本双条件',
+    'R12 全店',
+    'details[].field=from',
+    '客户身份 403',
+  ]) {
+    check(raw.includes(marker), `M5-05 契约缺少口径标记 ${marker}`)
+  }
+  check(
+    raw.includes("status: { type: string, enum: [pending, running, completed, failed] }"),
+    'M5-05 ArchiveBatch.status 必须为 pending/running/completed/failed 闭集',
+  )
+  check(
+    raw.includes('archive_type: { type: string, enum: [orders, stock] }'),
+    'M5-05 archive_type 必须为 orders/stock 闭集',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -1024,4 +1167,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，$ref 无悬空')

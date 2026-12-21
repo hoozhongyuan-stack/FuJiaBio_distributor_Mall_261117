@@ -97,6 +97,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let _closer = crate::worker::spawn_close_orders(&state, std::time::Duration::from_secs(30));
     // M5-04：导出任务 worker 循环（每 3 秒认领 pending 任务）。
     let _exporter = crate::worker::spawn_export_jobs(&state, std::time::Duration::from_secs(3));
+    // M5-05：归档批次 worker 循环（每 5 秒认领 pending 批次）。
+    let _archiver = crate::worker::spawn_archive_jobs(&state, std::time::Duration::from_secs(5));
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;

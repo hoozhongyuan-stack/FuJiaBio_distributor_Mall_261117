@@ -11,10 +11,12 @@
 //! M1 增补 `customer`、`catalog`、`pricing` 与只读 `cart`。
 
 pub mod after_sales;
+pub mod archive_center;
 pub mod cart;
 pub mod cash_ledger;
 pub mod catalog;
 pub mod customer;
+pub mod dashboard;
 pub mod delivery;
 pub mod documents;
 pub mod finance_lite;

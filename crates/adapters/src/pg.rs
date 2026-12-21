@@ -237,6 +237,17 @@ impl UnitOfWork for PgUnitOfWork {
         })
     }
 
+    fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+            // 必须在事务内第一条语句/查询之前设置，快照在同一事务内保持一致（M5-05 P2-3）。
+            tx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(Box::new(PgTransaction { tx: Some(tx) }) as Box<dyn TransactionHandle>)
+        })
+    }
+
     fn begin_funds(&self) -> BoxFuture<'_, Result<FundsTx, AppError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;

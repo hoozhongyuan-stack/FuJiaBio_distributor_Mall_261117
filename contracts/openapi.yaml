@@ -5701,6 +5701,262 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
+  /admin/archive-batches:
+    get:
+      tags: [admin, archive]
+      summary: 归档批次列表（M5-05；archive.manage）
+      description: |
+        按 `id` 倒序返回归档批次台账；可按 `archive_type`（orders/stock）与 `status`
+        （pending/running/completed/failed）筛选。归档为独立授权项，**R12 全店**（`customer_target` 仅做角色门禁），
+        未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: archive_type
+          in: query
+          schema: { type: string, enum: [orders, stock] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, running, completed, failed] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 归档批次分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatchList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, archive]
+      summary: 创建归档批次（M5-05；archive.manage）
+      description: |
+        归档任务保留期：**订单 24 个月、库存流水 12 个月**（D-M5-15）；批次初始 `pending`，由后台 worker 认领执行
+        （`pending → running → completed | failed`，认领写 `processing_at` 供 `ARCHIVE_JOB_STALE_SECONDS` 超时回收）：
+        在 `REPEATABLE READ` 快照事务内复制冷表（`archived_orders` / `archived_stock_movements`，只追加、不删除热表数据）
+        并按**本批 `batch_id`** 校验冷行与对应热行（逐字段 + 行数 + 金额/数量，不按 cutoff 全量）一致后才置 `completed`；
+        失败整体回滚本批冷表写入并置 `failed`（不半写）；超时 `running` 回收为 `failed` + 审计 `archive.reclaimed`；
+        支持手工取消/置失败（`POST /admin/archive-batches/{batch_no}/cancel`，审计 `archive.batch_cancelled`）。
+        `failed` 不占活跃唯一槽位；同一 `archive_type` 同时仅允许一个活跃批次（pending/running），冲突返回 409 平铺
+        `current_status` + 空 `allowed_actions`。**`cost_total` 按 `cost.view` + `can_view_cost` 双条件返回，缺一为 `null`
+        且 `cost_visible=false`（无 `cost.view` 的 `archive.manage` 员工/客户不得见成本）**。
+        未授权 403 且不创建批次；`Idempotency-Key` 必填（`archive.batch.create`，首次 201 / 同键同参重放 200 / 同键异参 409）；
+        写审计 `archive.batch_created`（完成/失败/回收/手工取消由 worker 与接口写 `archive.batch_completed` / `archive.batch_failed` / `archive.reclaimed` / `archive.batch_cancelled`）。
+        恢复/回滚仅做只读恢复演练（`scripts/db/0021_archive_restore_drill.sql`，库名双守卫仅允许 `b2b_drill*` 一次性演练库并需显式 `DRILL_CONFIRM=1`，不做自动删除）。
+        **R12 全店**（`customer_target` 仅做角色门禁）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archive_type]
+              properties:
+                archive_type: { type: string, enum: [orders, stock] }
+      responses:
+        '201':
+          description: 已创建（pending 批次）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatch'
+        '200':
+          description: 同键同参重放首次响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/archive-batches/{batch_no}:
+    get:
+      tags: [admin, archive]
+      summary: 归档批次详情（M5-05；archive.manage）
+      description: 不存在 404；未授权 403。`cost_total` 按 `cost.view` + `can_view_cost` 双条件返回（缺一为 `null`，带 `cost_visible`）。**R12 全店**（`customer_target` 仅做角色门禁）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 归档批次
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/archive-batches/{batch_no}/cancel:
+    post:
+      tags: [admin, archive]
+      summary: 手工取消/置失败归档批次（M5-05 P2-1；archive.manage）
+      description: |
+        `pending`/`running` 批次手工取消并置 `failed`（写非空 `error` + `finished_at`，释放活跃唯一槽位，审计 `archive.batch_cancelled`）；
+        已 `completed`/`failed` 返回 409 平铺 `current_status` + 空 `allowed_actions`；不存在 404；未授权 403 且不改状态。
+        `Idempotency-Key` 必填（`archive.batch.cancel`，同键同参重放 200 首次响应 / 同键异参 409）。
+        响应 `cost_total` 按 `cost.view` + `can_view_cost` 双条件（缺一为 `null`）。**R12 全店**（`customer_target` 仅做角色门禁）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已取消（failed 批次）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/archive-orders:
+    get:
+      tags: [admin, archive]
+      summary: 订单冷表查询（M5-05；archive.view）
+      description: |
+        只读查询 `archived_orders`（冷表只追加；热表 `orders` 保留查询）；**必须显式提供 `from`/`to`**
+        （YYYY-MM-DD 闭区间，按店铺时区业务日转 UTC 半开区间，最大 366 天；缺参 422 `details[].field=from|to`），
+        可选 `warehouse_id`。独立授权项 `archive.view`（**R12 全店**，`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: 订单冷表分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchivedOrderList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/archive-stock:
+    get:
+      tags: [admin, archive]
+      summary: 库存流水冷表查询（M5-05；archive.view）
+      description: |
+        只读查询 `archived_stock_movements`（冷表只追加；热表 `stock_movements` 保留查询）；**必须显式提供 `from`/`to`**
+        （YYYY-MM-DD 闭区间，按店铺时区业务日转 UTC 半开区间，最大 366 天；缺参 422 `details[].field=from|to`），
+        可选 `warehouse_id`/`sku_id`。成本字段 `unit_cost`/`amount_delta` 仅在 `cost.view` 且 `can_view_cost` 同时满足时返回字符串，
+        缺一为 `null`（响应带 `cost_visible`）。独立授权项 `archive.view`（**R12 全店**，`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: sku_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: 库存流水冷表分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchivedStockList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/dashboard:
+    get:
+      tags: [admin, dashboard]
+      summary: 工作台待办与今日经营指标（M5-05；登录员工）
+      description: |
+        只读聚合（不写业务表、不返回业务明细）：**按订单去重**（卡片数字 = 同范围下 `COUNT(DISTINCT order_id)`，C04）；
+        四维范围按会话权限组裁剪（仓库集合：受限且为空 fail-closed 全 0；客户归属 `customer_scope=own` 收敛本人；
+        近 N 月 `months_limit`）；仅返回有模块权限的卡片（`order.view` → pending_print/pending_outbound 与 `metrics`；
+        `delivery.manage` → pending_delivery；`after_sale.view|manage` → after_sale_pending_review；`refund.execute` → refund_pending）；
+        无 `order.view` 时 `metrics=null`。成本/毛利字段（`today_sale_cost`/`today_gross_profit`）按 `cost.view` + `can_view_cost`
+        双条件返回，缺一为 `null`（口径同 M4/M5-04：今日订单净收款 − 今日销售成本）。客户身份 403、匿名 401。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 工作台摘要
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /admin/coupon-batches:
     get:
       tags: [admin, marketing]
@@ -10169,6 +10425,160 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ExportJob' }
         page: { $ref: '#/components/schemas/ReportPageMeta' }
+
+    ArchiveBatch:
+      type: object
+      description: 归档批次（M5-05；pending → running → completed | failed；订单保留 24 月 / 库存流水保留 12 月；cost_total 按 cost.view + can_view_cost 双条件）
+      required: [batch_no, archive_type, retention_months, cutoff_at, status, row_count, amount_cent, qty_total, cost_total, cost_visible, created_at, updated_at]
+      properties:
+        batch_no: { type: string, description: 批次号（AR 前缀） }
+        archive_type: { type: string, enum: [orders, stock] }
+        retention_months: { type: integer, minimum: 1, description: orders 24 / stock 12 }
+        cutoff_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending, running, completed, failed] }
+        row_count: { type: integer, format: int64, minimum: 0 }
+        amount_cent: { type: integer, format: int64, description: orders 归档订单实付合计（分）；stock 为 0 }
+        qty_total: { type: integer, format: int64, description: stock 归档流水数量变动合计；orders 为 0 }
+        cost_total: { type: [string, 'null'], description: 'stock 归档流水金额合计（numeric(28,8) 元字符串；orders 为 0）；成本双条件（cost.view 且 can_view_cost）缺一为 null' }
+        cost_visible: { type: boolean, description: 当前会话是否满足成本双条件（cost.view 且 can_view_cost） }
+        error: { type: [string, 'null'], description: failed 时非空 }
+        created_by: { type: [integer, 'null'], format: int64 }
+        started_at: { type: [string, 'null'], format: date-time }
+        processing_at: { type: [string, 'null'], format: date-time, description: running 认领时刻（超时回收依据） }
+        finished_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ArchiveBatchList:
+      type: object
+      description: 归档批次分页（M5-05）
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ArchiveBatch' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+
+    ArchivedOrderRow:
+      type: object
+      description: 订单冷表行（M5-05；只追加自包含快照）
+      required: [order_id, order_no, customer_id, customer_name, warehouse_id, warehouse_code, warehouse_name, status, payment_method, goods_amount_cent, discount_cent, payable_cent, paid_cent, collected_cent, refunded_cent, placed_at, batch_id, archived_at]
+      properties:
+        order_id: { type: integer, format: int64 }
+        order_no: { type: string }
+        customer_id: { type: integer, format: int64 }
+        customer_name: { type: string }
+        salesperson_id: { type: [integer, 'null'], format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        warehouse_code: { type: string }
+        warehouse_name: { type: string }
+        status: { type: string }
+        payment_method: { type: string }
+        goods_amount_cent: { type: integer, format: int64 }
+        discount_cent: { type: integer, format: int64 }
+        payable_cent: { type: integer, format: int64 }
+        paid_cent: { type: integer, format: int64 }
+        collected_cent: { type: integer, format: int64 }
+        refunded_cent: { type: integer, format: int64 }
+        placed_at: { type: string, format: date-time }
+        closed_reason: { type: [string, 'null'] }
+        batch_id: { type: integer, format: int64 }
+        archived_at: { type: string, format: date-time }
+
+    ArchivedOrderList:
+      type: object
+      description: 订单冷表分页（M5-05）
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ArchivedOrderRow' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+
+    ArchivedStockRow:
+      type: object
+      description: 库存流水冷表行（M5-05；成本字段按 cost.view + can_view_cost 双条件返回，缺一为 null）
+      required: [movement_id, warehouse_id, warehouse_code, warehouse_name, sku_id, sku_code, product_name, kind, qty_delta, reserved_delta, unit_cost, amount_delta, created_at, batch_id, archived_at]
+      properties:
+        movement_id: { type: integer, format: int64 }
+        warehouse_id: { type: integer, format: int64 }
+        warehouse_code: { type: string }
+        warehouse_name: { type: string }
+        sku_id: { type: integer, format: int64 }
+        sku_code: { type: string }
+        product_name: { type: string }
+        kind: { type: string }
+        qty_delta: { type: integer, format: int64 }
+        reserved_delta: { type: integer, format: int64 }
+        unit_cost: { type: [string, 'null'], description: 'numeric(28,8) 字符串；成本双条件缺一为 null' }
+        amount_delta: { type: [string, 'null'], description: 'numeric(28,8) 字符串；成本双条件缺一为 null' }
+        ref_type: { type: [string, 'null'] }
+        ref_id: { type: [integer, 'null'], format: int64 }
+        ref_no: { type: [string, 'null'] }
+        reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        batch_id: { type: integer, format: int64 }
+        archived_at: { type: string, format: date-time }
+
+    ArchivedStockList:
+      type: object
+      description: 库存流水冷表分页（M5-05）
+      required: [items, page, cost_visible]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ArchivedStockRow' }
+        page: { $ref: '#/components/schemas/ReportPageMeta' }
+        cost_visible: { type: boolean }
+
+    DashboardScope:
+      type: object
+      description: 工作台会话数据范围快照（M5-05；warehouse_ids=null 表示全仓）
+      required: [warehouse_ids, owner_salesperson, months_limit]
+      properties:
+        warehouse_ids:
+          type: [array, 'null']
+          items: { type: integer, format: int64 }
+        owner_salesperson: { type: [integer, 'null'], format: int64 }
+        months_limit: { type: [integer, 'null'] }
+
+    DashboardCard:
+      type: object
+      description: 工作台待办卡片（M5-05；count 为同范围去重订单数）
+      required: [key, label, count]
+      properties:
+        key:
+          type: string
+          enum: [pending_print, pending_outbound, pending_delivery, after_sale_pending_review, refund_pending]
+        label: { type: string }
+        count: { type: integer, format: int64, minimum: 0 }
+
+    DashboardMetrics:
+      type: object
+      description: 工作台今日经营指标（M5-05；需 order.view；成本/毛利按成本双条件）
+      required: [today_order_count, today_net_received_cent, today_sale_cost, today_gross_profit]
+      properties:
+        today_order_count: { type: integer, format: int64 }
+        today_net_received_cent: { type: integer, format: int64 }
+        today_sale_cost: { type: [string, 'null'], description: 'numeric(28,8) 字符串；成本双条件缺一为 null' }
+        today_gross_profit: { type: [string, 'null'], description: 'numeric(28,8) 字符串；成本双条件缺一为 null' }
+
+    DashboardSummary:
+      type: object
+      description: 工作台摘要（M5-05；只读、按模块权限裁剪、按订单去重、四维范围；不返回业务明细）
+      required: [as_of, scope, cost_visible, cards, metrics]
+      properties:
+        as_of: { type: string, format: date }
+        scope: { $ref: '#/components/schemas/DashboardScope' }
+        cost_visible: { type: boolean }
+        cards:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardCard' }
+        metrics:
+          description: 无 order.view 时为 null
+          oneOf:
+            - $ref: '#/components/schemas/DashboardMetrics'
+            - type: 'null'
 
     DecorationSlot:
       type: object
