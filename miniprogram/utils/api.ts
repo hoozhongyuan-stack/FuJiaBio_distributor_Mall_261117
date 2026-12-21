@@ -895,3 +895,55 @@ export function downloadProofFile(fileId: number): Promise<string> {
 export function fetchRefund(refundNo: string): Promise<Refund> {
   return get<Refund>(`/refunds/${encodeURIComponent(refundNo)}`)
 }
+
+// ---------- 营销展示（M5-02） ----------
+
+export interface MarketingSlot {
+  id: number
+  title: string
+  image_file_id: number | null
+  link_type: string
+  link_ref: string
+  sort_no: number
+  status: string
+}
+
+export interface HomeLayout {
+  banners: MarketingSlot[]
+  nav_items: MarketingSlot[]
+  popup_ads: MarketingSlot[]
+  pages: Array<{ slug: string; title: string }>
+}
+
+export interface PublishedComponent {
+  component_type: string
+  sort_no: number
+  title: string
+  config: Record<string, unknown>
+  ref_ids: number[]
+}
+
+export interface PublishedPage {
+  page_id: number
+  slug: string
+  title: string
+  version_id: number
+  version_no: number
+  published_at: string | null
+  components: PublishedComponent[]
+}
+
+/** 小程序首页已发布配置（停用/未生效/草稿由服务端过滤）。 */
+export function fetchHomeLayout(): Promise<HomeLayout> {
+  return get<HomeLayout>('/home-layout')
+}
+
+/** 已发布微页面（仅 published 版本；下线/草稿 404 → 页面降级默认页）。 */
+export function fetchPublishedPage(slug: string): Promise<PublishedPage> {
+  return get<PublishedPage>(`/pages/${encodeURIComponent(slug)}`)
+}
+
+/** 公开营销素材（visibility=public）按已认证会话下载为本地临时路径。 */
+export function downloadPublicImage(fileId: number): Promise<string> {
+  return downloadStoredFile(`/files/${fileId}`)
+}

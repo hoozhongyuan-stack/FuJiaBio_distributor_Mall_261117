@@ -14,9 +14,9 @@ use sqlx::Row;
 use b2b_modules::marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
     CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
-    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MyCouponView, NewCouponBatch,
-    NewCouponConfig, OccupiedCoupon, PageComponentView, PageVersionView, PageView,
-    coupon_status_actions,
+    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialView, MyCouponView,
+    NewCouponBatch, NewCouponConfig, OccupiedCoupon, PageComponentView, PageVersionView, PageView,
+    PublishedPageSummary, PublishedPageView, coupon_status_actions,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -2086,6 +2086,270 @@ impl CouponRepository for PgCoupons {
             slot_view(&row)
         })
     }
+
+    fn create_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        file_id: i64,
+        name: &'a str,
+        kind: &'a str,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<MaterialView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let material_id: i64 = sqlx::query_scalar(
+                "INSERT INTO materials (file_id, name, kind, created_by, created_at)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            )
+            .bind(file_id)
+            .bind(name.trim())
+            .bind(kind)
+            .bind(created_by)
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let row = sqlx::query(&format!("{MATERIAL_SELECT} WHERE m.id = $1"))
+                .bind(material_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            material_view(&row)
+        })
+    }
+
+    fn list_materials<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<MaterialView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let offset = (page - 1).max(0) * page_size;
+            let (total, rows) = if let Some(kind) = kind {
+                let total: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM materials WHERE kind = $1")
+                        .bind(kind)
+                        .fetch_one(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                let rows = sqlx::query(&format!(
+                    "{MATERIAL_SELECT} WHERE m.kind = $1
+                     ORDER BY m.created_at DESC, m.id DESC LIMIT $2 OFFSET $3"
+                ))
+                .bind(kind)
+                .bind(page_size)
+                .bind(offset)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                (total, rows)
+            } else {
+                let total: i64 = sqlx::query_scalar("SELECT count(*) FROM materials")
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                let rows = sqlx::query(&format!(
+                    "{MATERIAL_SELECT} ORDER BY m.created_at DESC, m.id DESC LIMIT $1 OFFSET $2"
+                ))
+                .bind(page_size)
+                .bind(offset)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                (total, rows)
+            };
+            let items = rows
+                .iter()
+                .map(material_view)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!("{MATERIAL_SELECT} WHERE m.id = $1"))
+                .bind(material_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            row.as_ref().map(material_view).transpose()
+        })
+    }
+
+    fn update_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+        name: &'a str,
+        kind: &'a str,
+    ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let updated = sqlx::query("UPDATE materials SET name = $2, kind = $3 WHERE id = $1")
+                .bind(material_id)
+                .bind(name.trim())
+                .bind(kind)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Ok(None);
+            }
+            let row = sqlx::query(&format!("{MATERIAL_SELECT} WHERE m.id = $1"))
+                .bind(material_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(Some(material_view(&row)?))
+        })
+    }
+
+    fn delete_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(MaterialView, String)>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!(
+                "{MATERIAL_SELECT} WHERE m.id = $1 FOR UPDATE OF m"
+            ))
+            .bind(material_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let view = material_view(&row)?;
+            let storage_key: String = row.try_get("storage_key").map_err(map_sqlx_error)?;
+            let file_id_text = view.file_id.to_string();
+            let references: i64 = sqlx::query_scalar(
+                "SELECT ((SELECT count(*) FROM banners WHERE image_file_id = $1)
+                       + (SELECT count(*) FROM nav_items WHERE image_file_id = $1)
+                       + (SELECT count(*) FROM popup_ads WHERE image_file_id = $1)
+                       + (SELECT count(*) FROM page_components
+                           WHERE config->>'file_id' = $2 OR config->>'image_file_id' = $2
+                              OR (component_type = 'image' AND $1 = ANY(ref_ids))))::bigint",
+            )
+            .bind(view.file_id)
+            .bind(&file_id_text)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if references > 0 {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "material_id",
+                    "素材仍被运营位或页面组件引用，请先解除引用后再删除",
+                )]));
+            }
+            sqlx::query("DELETE FROM materials WHERE id = $1")
+                .bind(material_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(Some((view, storage_key)))
+        })
+    }
+
+    fn list_public_slots<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<DecorationSlotView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let table = kind.table();
+            let select = slot_select(table);
+            let rows = sqlx::query(&format!(
+                "{select}
+                 WHERE t.status = 'enabled'
+                   AND (t.start_at IS NULL OR t.start_at <= $1)
+                   AND (t.end_at IS NULL OR t.end_at > $1)
+                 ORDER BY t.sort_no ASC, t.id ASC"
+            ))
+            .bind(now)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(slot_view).collect()
+        })
+    }
+
+    fn list_published_pages<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<PublishedPageSummary>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                "SELECT p.slug, p.title
+                   FROM pages p
+                  WHERE p.status = 'published'
+                    AND EXISTS (SELECT 1 FROM page_versions v
+                                 WHERE v.page_id = p.id AND v.status = 'published')
+                  ORDER BY p.id ASC",
+            )
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(PublishedPageSummary {
+                        slug: row.try_get("slug").map_err(map_sqlx_error)?,
+                        title: row.try_get("title").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn find_published_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        slug: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PublishedPageView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                "SELECT p.id AS page_id, p.slug, p.title, v.id AS version_id,
+                        v.version_no, v.published_at
+                   FROM pages p
+                   JOIN page_versions v ON v.page_id = p.id AND v.status = 'published'
+                  WHERE p.slug = $1 AND p.status = 'published'
+                  LIMIT 1",
+            )
+            .bind(slug.trim())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let version_id: i64 = row.try_get("version_id").map_err(map_sqlx_error)?;
+            let components = load_public_page_components(tx, version_id).await?;
+            Ok(Some(PublishedPageView {
+                page_id: row.try_get("page_id").map_err(map_sqlx_error)?,
+                slug: row.try_get("slug").map_err(map_sqlx_error)?,
+                title: row.try_get("title").map_err(map_sqlx_error)?,
+                version_id,
+                version_no: row.try_get("version_no").map_err(map_sqlx_error)?,
+                published_at: row.try_get("published_at").map_err(map_sqlx_error)?,
+                components,
+            }))
+        })
+    }
 }
 
 /// 微页面组件读取（版本内按 `sort_no` 升序）。
@@ -2101,18 +2365,190 @@ async fn load_page_components(
     .fetch_all(&mut *conn)
     .await
     .map_err(map_sqlx_error)?;
-    rows.iter()
-        .map(|row| {
-            Ok(PageComponentView {
-                component_id: row.try_get("id").map_err(map_sqlx_error)?,
-                component_type: row.try_get("component_type").map_err(map_sqlx_error)?,
-                sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
-                title: row.try_get("title").map_err(map_sqlx_error)?,
-                config: row.try_get("config").map_err(map_sqlx_error)?,
-                ref_ids: row.try_get("ref_ids").map_err(map_sqlx_error)?,
-            })
-        })
-        .collect()
+    let mut components = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let component_type: String = row.try_get("component_type").map_err(map_sqlx_error)?;
+        let config: serde_json::Value = row.try_get("config").map_err(map_sqlx_error)?;
+        let ref_ids: Vec<i64> = row.try_get("ref_ids").map_err(map_sqlx_error)?;
+        // M5-02 遗留收口：读取侧过滤组件内非公开文件引用（文件转 private 后不再回显）。
+        let (config, ref_ids) =
+            filter_component_files(conn, &component_type, &config, &ref_ids).await?;
+        components.push(PageComponentView {
+            component_id: row.try_get("id").map_err(map_sqlx_error)?,
+            component_type,
+            sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+            title: row.try_get("title").map_err(map_sqlx_error)?,
+            config,
+            ref_ids,
+        });
+    }
+    Ok(components)
+}
+
+/// 小程序公共渲染读取：仅公开文件、按组件类型白名单清洗 config、文本去 HTML 标签。
+async fn load_public_page_components(
+    conn: &mut sqlx::PgConnection,
+    version_id: i64,
+) -> Result<Vec<PageComponentView>, AppError> {
+    let rows = sqlx::query(
+        "SELECT id, component_type, sort_no, title, config, ref_ids
+           FROM page_components WHERE version_id = $1 ORDER BY sort_no ASC, id ASC",
+    )
+    .bind(version_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_sqlx_error)?;
+    let mut components = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let component_type: String = row.try_get("component_type").map_err(map_sqlx_error)?;
+        let title: String = row.try_get("title").map_err(map_sqlx_error)?;
+        let config: serde_json::Value = row.try_get("config").map_err(map_sqlx_error)?;
+        let ref_ids: Vec<i64> = row.try_get("ref_ids").map_err(map_sqlx_error)?;
+        let (config, ref_ids) =
+            filter_component_files(conn, &component_type, &config, &ref_ids).await?;
+        let (config, ref_ids) = sanitize_public_component(&component_type, config, ref_ids);
+        components.push(PageComponentView {
+            component_id: row.try_get("id").map_err(map_sqlx_error)?,
+            component_type,
+            sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+            title: sanitize_plain_text(&title, 100),
+            config,
+            ref_ids,
+        });
+    }
+    Ok(components)
+}
+
+async fn public_file_ids(
+    conn: &mut sqlx::PgConnection,
+    ids: &[i64],
+) -> Result<BTreeSet<i64>, AppError> {
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let rows: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM files WHERE id = ANY($1) AND visibility = 'public'")
+            .bind(ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+    Ok(rows.into_iter().collect())
+}
+
+/// 过滤组件内非公开文件引用：`config.file_id`/`config.image_file_id` 非公开则移除；
+/// `image` 组件的 `ref_ids` 仅保留公开文件 id。
+async fn filter_component_files(
+    conn: &mut sqlx::PgConnection,
+    component_type: &str,
+    config: &serde_json::Value,
+    ref_ids: &[i64],
+) -> Result<(serde_json::Value, Vec<i64>), AppError> {
+    let mut map = config.as_object().cloned().unwrap_or_default();
+    let mut referenced: Vec<i64> = Vec::new();
+    for key in ["file_id", "image_file_id"] {
+        if let Some(id) = map.get(key).and_then(serde_json::Value::as_i64) {
+            referenced.push(id);
+        }
+    }
+    let filter_refs = component_type == "image";
+    if filter_refs {
+        referenced.extend(ref_ids.iter().copied());
+    }
+    let public = public_file_ids(conn, &referenced).await?;
+    for key in ["file_id", "image_file_id"] {
+        if let Some(id) = map.get(key).and_then(serde_json::Value::as_i64) {
+            if !public.contains(&id) {
+                map.remove(key);
+            }
+        }
+    }
+    let out_refs: Vec<i64> = if filter_refs {
+        ref_ids
+            .iter()
+            .copied()
+            .filter(|id| public.contains(id))
+            .collect()
+    } else {
+        ref_ids.to_vec()
+    };
+    Ok((serde_json::Value::Object(map), out_refs))
+}
+
+/// 公共渲染 sanitize 契约：按组件类型白名单输出 config；文本字段仅保留纯文本（去 HTML 标签）。
+fn sanitize_public_component(
+    component_type: &str,
+    config: serde_json::Value,
+    ref_ids: Vec<i64>,
+) -> (serde_json::Value, Vec<i64>) {
+    let map = config.as_object().cloned().unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    match component_type {
+        "banner" => {
+            for key in ["file_id", "image_file_id"] {
+                if let Some(value) = map.get(key) {
+                    out.insert(key.to_owned(), value.clone());
+                }
+            }
+            for key in ["link_type", "link_ref"] {
+                if let Some(text) = map.get(key).and_then(serde_json::Value::as_str) {
+                    out.insert(
+                        key.to_owned(),
+                        serde_json::Value::String(sanitize_plain_text(text, 500)),
+                    );
+                }
+            }
+        }
+        "notice" | "rich_text" => {
+            if let Some(text) = map.get("text").and_then(serde_json::Value::as_str) {
+                out.insert(
+                    "text".to_owned(),
+                    serde_json::Value::String(sanitize_plain_text(text, 2000)),
+                );
+            }
+        }
+        "image" => {
+            for key in ["file_id", "image_file_id"] {
+                if let Some(value) = map.get(key) {
+                    out.insert(key.to_owned(), value.clone());
+                }
+            }
+            if let Some(alt) = map.get("alt").and_then(serde_json::Value::as_str) {
+                out.insert(
+                    "alt".to_owned(),
+                    serde_json::Value::String(sanitize_plain_text(alt, 100)),
+                );
+            }
+        }
+        "product_grid" | "category_grid" | "coupon_grid" => {
+            if let Some(columns) = map.get("columns").and_then(serde_json::Value::as_i64) {
+                if (1..=6).contains(&columns) {
+                    out.insert("columns".to_owned(), serde_json::Value::from(columns));
+                }
+            }
+        }
+        _ => {}
+    }
+    (serde_json::Value::Object(out), ref_ids)
+}
+
+/// 纯文本清洗：移除 `<...>` 标签与控制字符（保留换行/制表），按字符截断。
+fn sanitize_plain_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    out.chars().take(max_chars).collect()
 }
 
 /// 微页面视图（含版本与组件；`published_version_id` 由状态派生）。
@@ -2214,6 +2650,19 @@ async fn validate_component_refs(
 ) -> Result<(), AppError> {
     let mut errors = Vec::new();
     for (index, component) in components.iter().enumerate() {
+        // 64 KiB 边界精确一致：与 0018 库层 CHECK 同一表达式（pg_column_size(config) <= 65536）。
+        let config_fits: bool = sqlx::query_scalar("SELECT pg_column_size($1::jsonb) <= 65536")
+            .bind(&component.config)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+        if !config_fits {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].config"),
+                "组件 config 超过 64 KiB（pg_column_size 上限 65536）",
+            ));
+        }
         let distinct: BTreeSet<i64> = component.ref_ids.iter().copied().collect();
         let ids: Vec<i64> = distinct.iter().copied().collect();
         match component.component_type.as_str() {
@@ -2386,6 +2835,27 @@ fn slot_view(row: &sqlx::postgres::PgRow) -> Result<DecorationSlotView, AppError
         end_at: row.try_get("end_at").map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
         updated_at: row.try_get("updated_at").map_err(map_sqlx_error)?,
+    })
+}
+
+/// 素材查询公共列（`materials` 关联 `files`；M5-02）。
+const MATERIAL_SELECT: &str = "SELECT m.id AS material_id, m.file_id, m.name, m.kind, \
+                               m.created_by, m.created_at, f.visibility, f.mime, \
+                               f.size_bytes, f.sha256, f.storage_key \
+                          FROM materials m JOIN files f ON f.id = m.file_id";
+
+fn material_view(row: &sqlx::postgres::PgRow) -> Result<MaterialView, AppError> {
+    Ok(MaterialView {
+        material_id: row.try_get("material_id").map_err(map_sqlx_error)?,
+        file_id: row.try_get("file_id").map_err(map_sqlx_error)?,
+        name: row.try_get("name").map_err(map_sqlx_error)?,
+        kind: row.try_get("kind").map_err(map_sqlx_error)?,
+        visibility: row.try_get("visibility").map_err(map_sqlx_error)?,
+        mime: row.try_get("mime").map_err(map_sqlx_error)?,
+        size_bytes: row.try_get("size_bytes").map_err(map_sqlx_error)?,
+        sha256: row.try_get("sha256").map_err(map_sqlx_error)?,
+        created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
     })
 }
 

@@ -1,5 +1,5 @@
 import { ApiError } from '@/api/http'
-import type { PageComponent, PageComponentInput } from '@/api/types'
+import type { PageComponent, PageComponentInput, PageRollbackResult } from '@/api/types'
 
 export type SlotResource = 'banners' | 'nav-items' | 'popup-ads'
 
@@ -171,4 +171,23 @@ export function describeApiError(caught: unknown): DecoratorErrorView {
 /** 上线/停用按钮应切换到的目标状态。 */
 export function nextSlotStatus(status: string): 'enabled' | 'disabled' {
   return status === 'enabled' ? 'disabled' : 'enabled'
+}
+
+
+/** 回滚成功提示：显式列出被归档的遗留草稿版本（M5-01 遗留收口）。 */
+export function rollbackSuccessMessage(saved: PageRollbackResult, versionNo: number): string {
+  const ids = new Set(saved.superseded_draft_version_ids ?? [])
+  const archived = saved.versions
+    .filter((version) => ids.has(version.version_id))
+    .sort((a, b) => a.version_no - b.version_no)
+    .map((version) => `v${version.version_no}`)
+  if (archived.length === 0) return `已回滚到 v${versionNo} 并生成新版本`
+  return `已回滚到 v${versionNo} 并生成新版本（已归档草稿版本：${archived.join('、')}）`
+}
+
+/** 素材大小展示（字节 → KB/MB，1 位小数）。 */
+export function materialSizeText(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
 }

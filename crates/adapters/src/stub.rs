@@ -2837,6 +2837,78 @@ impl b2b_modules::CouponRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<b2b_modules::DecorationSlotView, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("decoration::set_slot_status")) })
     }
+
+    fn create_material<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _file_id: i64,
+        _name: &'a str,
+        _kind: &'a str,
+        _created_by: Option<i64>,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::MaterialView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material::create")) })
+    }
+
+    fn list_materials<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: Option<&'a str>,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::MaterialView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_material<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::MaterialView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn update_material<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _material_id: i64,
+        _name: &'a str,
+        _kind: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::MaterialView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material::update")) })
+    }
+
+    fn delete_material<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(b2b_modules::MaterialView, String)>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material::delete")) })
+    }
+
+    fn list_public_slots<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::DecorationSlotView>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn list_published_pages<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::PublishedPageSummary>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn find_published_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _slug: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::PublishedPageView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 impl ImportRepository for StubRepositories {

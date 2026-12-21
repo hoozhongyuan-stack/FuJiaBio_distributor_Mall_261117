@@ -984,4 +984,52 @@ impl InvoiceRepository for PgInvoices {
             Ok(exists)
         })
     }
+
+    fn insert_public_file<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        storage_key: &'a str,
+        mime: &'a str,
+        size_bytes: i64,
+        sha256: &'a str,
+        created_by: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "INSERT INTO files
+                   (storage_key, visibility, mime, size_bytes, sha256, created_by)
+                 VALUES ($1, 'public', $2, $3, $4, $5)
+                 RETURNING id",
+            )
+            .bind(storage_key)
+            .bind(mime)
+            .bind(size_bytes)
+            .bind(sha256)
+            .bind(created_by)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
+    fn delete_public_file<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        file_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let deleted = sqlx::query(
+                "DELETE FROM files
+                  WHERE id = $1 AND visibility = 'public'
+                    AND owner_type IS NULL AND owner_id IS NULL",
+            )
+            .bind(file_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(deleted.rows_affected() == 1)
+        })
+    }
 }

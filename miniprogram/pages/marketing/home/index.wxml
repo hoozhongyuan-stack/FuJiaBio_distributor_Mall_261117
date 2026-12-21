@@ -1,0 +1,69 @@
+<view class="page-plain">
+  <view class="card" wx:if="{{loading}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <block wx:else>
+    <view class="card" wx:if="{{degraded}}">
+      <view class="muted">活动首页暂时不可用，已展示默认页</view>
+      <view class="muted" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    </view>
+
+    <view class="banner-list" wx:if="{{banners.length > 0}}">
+      <view
+        class="banner"
+        wx:for="{{banners}}"
+        wx:key="id"
+        data-scope="banners"
+        data-index="{{index}}"
+        bindtap="onSlotTap"
+      >
+        <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
+        <view class="banner-title">{{item.title}}</view>
+      </view>
+    </view>
+
+    <view class="entries" wx:if="{{navItems.length > 0}}">
+      <view
+        class="entry"
+        wx:for="{{navItems}}"
+        wx:key="id"
+        data-scope="nav"
+        data-index="{{index}}"
+        bindtap="onSlotTap"
+      >
+        <image wx:if="{{item.image_path}}" class="entry-img" src="{{item.image_path}}" />
+        <view class="entry-name">{{item.title}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">活动页面</view>
+      <view
+        class="page-link"
+        wx:for="{{pages}}"
+        wx:key="slug"
+        data-slug="{{item.slug}}"
+        bindtap="onPageTap"
+      >
+        {{item.title}}
+      </view>
+      <view class="muted" wx:if="{{pages.length === 0}}">暂无活动页面</view>
+    </view>
+
+    <view class="popup-list" wx:if="{{popupAds.length > 0}}">
+      <view
+        class="card popup"
+        wx:for="{{popupAds}}"
+        wx:key="id"
+        data-scope="popup"
+        data-index="{{index}}"
+        bindtap="onSlotTap"
+      >
+        <image wx:if="{{item.image_path}}" class="popup-image" src="{{item.image_path}}" mode="widthFix" />
+        <view class="card-title">{{item.title}}</view>
+      </view>
+    </view>
+  </block>
+</view>

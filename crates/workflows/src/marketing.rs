@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use b2b_core::auth::sha256_hex;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{
@@ -16,8 +17,9 @@ use b2b_core::{
 use b2b_modules::{
     AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
-    DecorationSlotView, IdempotencyOutcome, MyCouponView, NewCouponBatch, NewCouponConfig,
-    PageComponentView, PageVersionView, PageView, PlatformFacade, SessionView,
+    DecorationSlotView, IdempotencyOutcome, InvoiceFacade, MaterialView, MyCouponView,
+    NewCouponBatch, NewCouponConfig, PageComponentView, PageVersionView, PageView, PlatformFacade,
+    PublishedPageView, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -34,6 +36,8 @@ pub const COUPON_BATCH_PREFIX: &str = "FF";
 pub const PAGE_PUBLISH_SCOPE: &str = "page.publish";
 /// 微页面回滚幂等作用域。
 pub const PAGE_ROLLBACK_SCOPE: &str = "page.rollback";
+/// 素材登记幂等作用域（M5-02）。
+pub const MATERIAL_CREATE_SCOPE: &str = "material.create";
 
 /// 创建定向发放批次请求（路由层转换）。
 #[derive(Debug, Clone)]
@@ -57,6 +61,7 @@ pub struct MarketingWorkflow {
     uow: Arc<dyn UnitOfWork>,
     coupons: Arc<CouponFacade>,
     platform: Arc<PlatformFacade>,
+    invoices: Arc<InvoiceFacade>,
     clock: Arc<dyn Clock>,
     shop_tz: ShopTimeZone,
 }
@@ -67,6 +72,7 @@ impl MarketingWorkflow {
         uow: Arc<dyn UnitOfWork>,
         coupons: Arc<CouponFacade>,
         platform: Arc<PlatformFacade>,
+        invoices: Arc<InvoiceFacade>,
         clock: Arc<dyn Clock>,
         shop_tz: ShopTimeZone,
     ) -> Self {
@@ -74,6 +80,7 @@ impl MarketingWorkflow {
             uow,
             coupons,
             platform,
+            invoices,
             clock,
             shop_tz,
         }
@@ -750,7 +757,13 @@ impl MarketingWorkflow {
                 .coupons
                 .rollback_page(&mut *tx, page_id, version_id, now)
                 .await?;
-            let body = page_json(&page);
+            let mut body = page_json(&page);
+            if let Some(object) = body.as_object_mut() {
+                object.insert(
+                    "superseded_draft_version_ids".to_owned(),
+                    json!(superseded_drafts),
+                );
+            }
             self.append_audit(
                 &mut *tx,
                 session,
@@ -994,6 +1007,415 @@ impl MarketingWorkflow {
             }
         }
     }
+
+    /// 公共素材上传并登记（M5-02）：类型/魔数/大小/配额校验 + `visibility='public'` + 审计 + 幂等。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_material(
+        &self,
+        session: Option<&SessionView>,
+        name: &str,
+        kind: &str,
+        content_type: Option<&str>,
+        bytes: &[u8],
+        idempotency_key: &str,
+        request_id: Option<&str>,
+    ) -> Result<(Value, bool), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        if !session.group.has_permission("marketing.decorate") {
+            return Err(AppError::Forbidden);
+        }
+        let name = name.trim();
+        let mut errors = Vec::new();
+        if name.is_empty() || name.chars().count() > 100 {
+            errors.push(FieldError::new("name", "素材名称必填且不超过 100 字"));
+        }
+        if !matches!(kind, "image" | "file") {
+            errors.push(FieldError::new("kind", "素材类型只支持 image / file"));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        let mime = content_type
+            .and_then(|raw| raw.split(';').next())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| {
+                AppError::Validation(vec![FieldError::new("Content-Type", "必须声明文件类型")])
+            })?;
+        let Some((_, ext)) = crate::invoice::ALLOWED_UPLOAD_MIMES
+            .iter()
+            .find(|(allowed, _)| *allowed == mime.as_str())
+        else {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "Content-Type",
+                "只允许 image/png、image/jpeg（file 素材另允许 application/pdf）",
+            )]));
+        };
+        if kind == "image" && !mime.starts_with("image/") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "Content-Type",
+                "image 素材只允许 image/png、image/jpeg",
+            )]));
+        }
+        let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        if size == 0 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                "文件内容不能为空",
+            )]));
+        }
+        if size > crate::invoice::UPLOAD_MAX_BYTES {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                format!("文件大小超过上限 {} 字节", crate::invoice::UPLOAD_MAX_BYTES),
+            )]));
+        }
+        if !crate::invoice::magic_matches(&mime, bytes) {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "file",
+                "文件内容与声明类型不符",
+            )]));
+        }
+        let now = self.clock.now();
+        let subject = format!("upload:{}", session.session.identity_id.get());
+        let outcome = self
+            .platform
+            .hit_rate_limit(
+                &subject,
+                crate::invoice::UPLOAD_RATE_ACTION,
+                crate::invoice::UPLOAD_WINDOW_SECONDS,
+                crate::invoice::UPLOAD_RATE_LIMIT,
+            )
+            .await?;
+        if !outcome.allowed {
+            return Err(AppError::RateLimited {
+                retry_after_seconds: outcome.retry_after_seconds,
+            });
+        }
+        let sha256 = sha256_hex(bytes);
+        let unique = sha256_hex(
+            format!(
+                "{sha256}:{}:{}",
+                session.session.user_id.get(),
+                now.timestamp_nanos_opt().unwrap_or_default()
+            )
+            .as_bytes(),
+        );
+        let storage_key = format!(
+            "upload/public/{}/{}.{ext}",
+            now.format("%Y%m%d"),
+            &unique[..32]
+        );
+        let temp_key = format!("upload/tmp/{}.tmp", &unique[..32]);
+        crate::invoice::write_stored_file(&temp_key, bytes)?;
+        let request_hash = quote_version_hash(&json!({
+            "name": name,
+            "kind": kind,
+            "mime": mime,
+            "size_bytes": size,
+            "sha256": sha256,
+        }));
+        let root = crate::invoice::storage_root();
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    MATERIAL_CREATE_SCOPE,
+                    idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    crate::invoice::remove_stored_file(&temp_key);
+                    return Ok((response_body, true));
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let user_id = session.session.user_id.get();
+            self.invoices.lock_upload_quota(&mut *tx, user_id).await?;
+            let (count, used_bytes) = self
+                .invoices
+                .upload_usage(&mut *tx, user_id, now - chrono::Duration::hours(24))
+                .await?;
+            if count + 1 > crate::invoice::UPLOAD_DAILY_MAX_FILES
+                || used_bytes + size > crate::invoice::UPLOAD_DAILY_MAX_BYTES
+            {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "file",
+                    "上传配额已用尽，请稍后再试",
+                )]));
+            }
+            let file_id = self
+                .invoices
+                .insert_public_file(&mut *tx, &storage_key, &mime, size, &sha256, user_id)
+                .await?;
+            let view = self
+                .coupons
+                .create_material(&mut *tx, file_id, name, kind, Some(user_id), now)
+                .await?;
+            let body = material_json(&view);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material.created",
+                "material",
+                view.material_id,
+                json!({
+                    "file_id": file_id,
+                    "name": name,
+                    "kind": kind,
+                    "mime": mime,
+                    "size_bytes": size,
+                    "sha256": sha256,
+                    "visibility": "public",
+                }),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    MATERIAL_CREATE_SCOPE,
+                    idempotency_key,
+                    201,
+                    &body,
+                )
+                .await?;
+            crate::invoice::promote_stored_file(&temp_key, &storage_key)?;
+            let _ = request_id;
+            Ok((body, false))
+        }
+        .await;
+        match result {
+            Ok((body, replayed)) => {
+                let body = crate::invoice::finalize_upload(
+                    tx,
+                    root.as_deref(),
+                    &storage_key,
+                    &temp_key,
+                    Ok(body),
+                )
+                .await?;
+                Ok((body, replayed))
+            }
+            Err(error) => crate::invoice::finalize_upload(
+                tx,
+                root.as_deref(),
+                &storage_key,
+                &temp_key,
+                Err(error),
+            )
+            .await
+            .map(|body| (body, false)),
+        }
+    }
+
+    /// 素材列表。
+    pub async fn list_materials(
+        &self,
+        kind: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Value, AppError> {
+        if let Some(kind) = kind {
+            if !matches!(kind, "image" | "file") {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "kind",
+                    "素材类型只支持 image / file",
+                )]));
+            }
+        }
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 50);
+        let mut tx = self.uow.begin().await?;
+        let (items, total) = self
+            .coupons
+            .list_materials(&mut *tx, kind, page, page_size)
+            .await?;
+        commit(tx).await?;
+        Ok(json!({
+            "items": items.iter().map(material_json).collect::<Vec<_>>(),
+            "page": { "page": page, "page_size": page_size, "total": total },
+        }))
+    }
+
+    /// 素材详情。
+    pub async fn material_detail(&self, material_id: i64) -> Result<Value, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let material = self.coupons.find_material(&mut *tx, material_id).await?;
+        commit(tx).await?;
+        material
+            .as_ref()
+            .map(material_json)
+            .ok_or(AppError::NotFound)
+    }
+
+    /// 素材改名/改类型（image 类型必须是图片文件）。
+    pub async fn update_material(
+        &self,
+        session: Option<&SessionView>,
+        material_id: i64,
+        name: &str,
+        kind: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let name = name.trim();
+        let mut errors = Vec::new();
+        if name.is_empty() || name.chars().count() > 100 {
+            errors.push(FieldError::new("name", "素材名称必填且不超过 100 字"));
+        }
+        if !matches!(kind, "image" | "file") {
+            errors.push(FieldError::new("kind", "素材类型只支持 image / file"));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let current = self
+                .coupons
+                .find_material(&mut *tx, material_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if kind == "image" && !current.mime.starts_with("image/") {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "kind",
+                    "image 类型素材只能是图片文件",
+                )]));
+            }
+            let updated = self
+                .coupons
+                .update_material(&mut *tx, material_id, name, kind)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material.updated",
+                "material",
+                material_id,
+                json!({ "name": name, "kind": kind, "file_id": updated.file_id }),
+            )
+            .await?;
+            Ok(material_json(&updated))
+        }
+        .await;
+        match result {
+            Ok(body) => {
+                commit(tx).await?;
+                Ok(body)
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 删除素材（被引用 422；同步删除公开文件记录与磁盘文件）。
+    pub async fn delete_material(
+        &self,
+        session: Option<&SessionView>,
+        material_id: i64,
+    ) -> Result<(), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let Some((view, storage_key)) =
+                self.coupons.delete_material(&mut *tx, material_id).await?
+            else {
+                return Ok::<Option<String>, AppError>(None);
+            };
+            let deleted = self
+                .invoices
+                .delete_public_file(&mut *tx, view.file_id)
+                .await?;
+            if !deleted {
+                return Err(AppError::Internal(
+                    "素材公开文件删除未命中目标行".to_owned(),
+                ));
+            }
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material.deleted",
+                "material",
+                material_id,
+                json!({
+                    "file_id": view.file_id,
+                    "name": view.name,
+                    "kind": view.kind,
+                }),
+            )
+            .await?;
+            Ok(Some(storage_key))
+        }
+        .await;
+        match result {
+            Ok(storage_key) => {
+                commit(tx).await?;
+                if let Some(key) = storage_key {
+                    crate::invoice::remove_stored_file(&key);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 小程序首页：Banner/导航/弹窗（启用且在时间窗内、公开图片）+ 已发布微页面摘要（M5-02）。
+    pub async fn public_home_layout(&self) -> Result<Value, AppError> {
+        let now = self.clock.now();
+        let mut tx = self.uow.begin().await?;
+        let banners = self
+            .coupons
+            .list_public_slots(&mut *tx, DecorationSlotKind::Banner, now)
+            .await?;
+        let nav_items = self
+            .coupons
+            .list_public_slots(&mut *tx, DecorationSlotKind::NavItem, now)
+            .await?;
+        let popup_ads = self
+            .coupons
+            .list_public_slots(&mut *tx, DecorationSlotKind::PopupAd, now)
+            .await?;
+        let pages = self.coupons.list_published_pages(&mut *tx).await?;
+        commit(tx).await?;
+        Ok(json!({
+            "banners": banners.iter().map(slot_json).collect::<Vec<_>>(),
+            "nav_items": nav_items.iter().map(slot_json).collect::<Vec<_>>(),
+            "popup_ads": popup_ads.iter().map(slot_json).collect::<Vec<_>>(),
+            "pages": pages.iter().map(|page| json!({
+                "slug": page.slug,
+                "title": page.title,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// 小程序微页面：仅返回已发布版本与清洗后的组件（草稿/下线/归档 404）。
+    pub async fn public_page(&self, slug: &str) -> Result<Value, AppError> {
+        let slug = slug.trim();
+        if slug.is_empty() {
+            return Err(AppError::NotFound);
+        }
+        let mut tx = self.uow.begin().await?;
+        let page = self.coupons.find_published_page(&mut *tx, slug).await?;
+        commit(tx).await?;
+        page.as_ref()
+            .map(public_page_json)
+            .ok_or(AppError::NotFound)
+    }
 }
 
 async fn commit(tx: Box<dyn TransactionHandle>) -> Result<(), AppError> {
@@ -1081,6 +1503,41 @@ fn config_json(view: &CouponConfigView) -> Value {
         "level_ids": view.level_ids,
         "category_ids": view.category_ids,
         "sku_ids": view.sku_ids,
+    })
+}
+
+/// 素材响应（契约 `Material`）。
+fn material_json(view: &MaterialView) -> Value {
+    json!({
+        "material_id": view.material_id,
+        "file_id": view.file_id,
+        "name": view.name,
+        "kind": view.kind,
+        "visibility": view.visibility,
+        "mime": view.mime,
+        "size_bytes": view.size_bytes,
+        "sha256": view.sha256,
+        "created_by": view.created_by,
+        "created_at": as_utc(view.created_at),
+    })
+}
+
+/// 小程序微页面响应（契约 `PublishedPage`；仅 published 版本 + 清洗后的组件）。
+fn public_page_json(page: &PublishedPageView) -> Value {
+    json!({
+        "page_id": page.page_id,
+        "slug": page.slug,
+        "title": page.title,
+        "version_id": page.version_id,
+        "version_no": page.version_no,
+        "published_at": page.published_at.map(as_utc),
+        "components": page.components.iter().map(|component| json!({
+            "component_type": component.component_type,
+            "sort_no": component.sort_no,
+            "title": component.title,
+            "config": component.config,
+            "ref_ids": component.ref_ids,
+        })).collect::<Vec<_>>(),
     })
 }
 

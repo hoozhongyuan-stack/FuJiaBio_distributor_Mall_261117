@@ -1478,6 +1478,11 @@ async fn u197b_rollback_supersedes_draft_and_publish_stays_monotonic() {
     .await;
     assert_eq!(status, StatusCode::OK, "回滚失败：{rolled}");
     assert_eq!(rolled["latest_version_no"], 4);
+    assert_eq!(
+        rolled["superseded_draft_version_ids"],
+        json!([v3_id]),
+        "回滚响应显式返回被归档的遗留草稿版本"
+    );
     let v4_id = rolled["published_version_id"].as_i64().expect("v4");
     assert_ne!(v4_id, v1_id);
     assert_ne!(v4_id, v2_id);

@@ -316,6 +316,24 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/popup-ads/{slot_id}/status",
             post(marketing::admin_popup_ads_status),
         )
+        // 营销素材（M5-02）：公开文件上传（原始字节，6 MiB 上限）+ CRUD；R12 全店 marketing.decorate
+        .route(
+            "/admin/materials",
+            get(marketing::admin_materials_list)
+                .post(marketing::admin_materials_create)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    invoice::UPLOAD_BODY_LIMIT,
+                )),
+        )
+        .route(
+            "/admin/materials/{material_id}",
+            get(marketing::admin_materials_detail)
+                .put(marketing::admin_materials_update)
+                .delete(marketing::admin_materials_delete),
+        )
+        // 小程序营销展示（M5-02）：客户会话读取已发布配置
+        .route("/home-layout", get(marketing::public_home_layout))
+        .route("/pages/{slug}", get(marketing::public_page))
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

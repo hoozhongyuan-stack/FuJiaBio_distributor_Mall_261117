@@ -113,16 +113,16 @@ pub struct FileDownload {
 pub const UPLOAD_MAX_BYTES: i64 = 5 * 1024 * 1024;
 
 /// 上传限频（P2-R2）：按身份固定窗口 60s 内 10 次（沿用 M0 口径）。
-const UPLOAD_RATE_ACTION: &str = "file.upload";
-const UPLOAD_WINDOW_SECONDS: u64 = 60;
-const UPLOAD_RATE_LIMIT: i32 = 10;
+pub(crate) const UPLOAD_RATE_ACTION: &str = "file.upload";
+pub(crate) const UPLOAD_WINDOW_SECONDS: u64 = 60;
+pub(crate) const UPLOAD_RATE_LIMIT: i32 = 10;
 
 /// 上传配额（P2-R2）：按上传人 24h 内最多 200 个文件 / 200 MiB。
-const UPLOAD_DAILY_MAX_FILES: i64 = 200;
-const UPLOAD_DAILY_MAX_BYTES: i64 = 200 * 1024 * 1024;
+pub(crate) const UPLOAD_DAILY_MAX_FILES: i64 = 200;
+pub(crate) const UPLOAD_DAILY_MAX_BYTES: i64 = 200 * 1024 * 1024;
 
 /// 允许上传的类型（声明 mime → 存储扩展名）；内容魔数必须与声明一致。
-const ALLOWED_UPLOAD_MIMES: [(&str, &str); 3] = [
+pub(crate) const ALLOWED_UPLOAD_MIMES: [(&str, &str); 3] = [
     ("application/pdf", "pdf"),
     ("image/png", "png"),
     ("image/jpeg", "jpg"),
@@ -1513,6 +1513,9 @@ impl InvoiceWorkflow {
                         now,
                     )?;
                 }
+            } else if record.visibility == "public" {
+                // M5-02：公开营销素材（未绑定单据主体、visibility='public'）——
+                // 任意已认证主体可读（仍要求登录，不匿名）；私有文件未识别主体继续 fail-closed。
             } else {
                 // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
                 return Err(AppError::Forbidden);
@@ -1735,7 +1738,7 @@ fn read_stored_file(storage_key: &str) -> Result<Vec<u8>, AppError> {
     })
 }
 
-fn write_stored_file(storage_key: &str, bytes: &[u8]) -> Result<(), AppError> {
+pub(crate) fn write_stored_file(storage_key: &str, bytes: &[u8]) -> Result<(), AppError> {
     let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
         return Err(AppError::Internal("文件存储目录未配置".to_owned()));
     };
@@ -1753,7 +1756,7 @@ const UPLOAD_IDEMPOTENCY_SCOPE: &str = "file.upload";
 
 /// 上传收尾：提交成功才算成功；提交失败或业务失败都要清掉磁盘文件
 /// （临时文件 + 已提升的最终文件），保证「已提交库行必有文件、无库行不留孤儿」。
-async fn finalize_upload(
+pub(crate) async fn finalize_upload(
     tx: Box<dyn b2b_core::TransactionHandle>,
     root: Option<&std::path::Path>,
     storage_key: &str,
@@ -1781,7 +1784,7 @@ async fn finalize_upload(
 }
 
 /// P2-R1：把临时文件提升为最终存储键（提交前完成，保证已提交库行必有文件）。
-fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError> {
+pub(crate) fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError> {
     let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
         return Err(AppError::Internal("文件存储目录未配置".to_owned()));
     };
@@ -1796,7 +1799,7 @@ fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError
 }
 
 /// P2-R1：失败路径清理磁盘文件（不存在不算错）。
-fn remove_stored_file(storage_key: &str) {
+pub(crate) fn remove_stored_file(storage_key: &str) {
     remove_stored_file_at(storage_root().as_deref(), storage_key);
 }
 
@@ -1816,7 +1819,7 @@ fn remove_path(path: &std::path::Path) {
     }
 }
 
-fn storage_root() -> Option<std::path::PathBuf> {
+pub(crate) fn storage_root() -> Option<std::path::PathBuf> {
     std::env::var_os("FILE_STORAGE_DIR").map(std::path::PathBuf::from)
 }
 
@@ -1870,7 +1873,7 @@ fn ensure_claimable_file(file: &FileBasicRecord, subject: &str) -> Result<(), Ap
 }
 
 /// 声明类型与内容魔数必须一致（防内容嗅探伪造）。
-fn magic_matches(mime: &str, bytes: &[u8]) -> bool {
+pub(crate) fn magic_matches(mime: &str, bytes: &[u8]) -> bool {
     match mime {
         "application/pdf" => bytes.starts_with(b"%PDF-"),
         "image/png" => bytes.starts_with(&[0x89, b'P', b'N', b'G']),

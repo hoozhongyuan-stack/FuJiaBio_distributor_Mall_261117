@@ -2,7 +2,7 @@
  * 接口封装：只做路径与参数拼装，不在这里做业务判断。
  */
 
-import { request } from './http'
+import { request, requestRaw } from './http'
 import type {
   AdminCustomerQuery,
   AdminOrderQuery,
@@ -12,11 +12,13 @@ import type {
   CustomerLevel,
   CustomerSummary,
   DecorationSlot,
+  Material,
   MeResponse,
   OrderDetail,
   OrderSummary,
   PageComponentInput,
   PageItem,
+  PageRollbackResult,
   Paged,
   StaffLoginResponse,
 } from './types'
@@ -236,8 +238,8 @@ export function rollbackPage(
   pageId: number,
   versionId: number,
   idempotencyKey: string,
-): Promise<PageItem> {
-  return request<PageItem>('POST', `/admin/pages/${pageId}/rollback`, {
+): Promise<PageRollbackResult> {
+  return request<PageRollbackResult>('POST', `/admin/pages/${pageId}/rollback`, {
     body: { version_id: versionId },
     idempotencyKey,
   })
@@ -292,4 +294,45 @@ export function changeSlotStatus(
   return request<DecorationSlot>('POST', `/admin/${resource}/${slotId}/status`, {
     body: { status },
   })
+}
+
+
+/** 素材列表（`marketing.decorate`，R12 全店）。 */
+export function fetchMaterials(
+  query: { kind?: string; page?: number; page_size?: number } = {},
+): Promise<Paged<Material>> {
+  return request<Paged<Material>>('GET', '/admin/materials', { query: { ...query } })
+}
+
+/** 上传公开素材（原始字节 + Content-Type；首次 201 / 同键重放 200）。 */
+export function uploadMaterial(
+  file: Blob,
+  name: string,
+  kind: 'image' | 'file',
+  idempotencyKey: string,
+): Promise<Material> {
+  return requestRaw<Material>('POST', '/admin/materials', {
+    query: { name, kind },
+    body: file,
+    contentType: file.type || 'application/octet-stream',
+    idempotencyKey,
+  })
+}
+
+/** 素材详情。 */
+export function fetchMaterial(materialId: number): Promise<Material> {
+  return request<Material>('GET', `/admin/materials/${materialId}`)
+}
+
+/** 更新素材名称/类型。 */
+export function updateMaterial(
+  materialId: number,
+  body: { name: string; kind: 'image' | 'file' },
+): Promise<Material> {
+  return request<Material>('PUT', `/admin/materials/${materialId}`, { body })
+}
+
+/** 删除素材（被引用时 422）。 */
+export function deleteMaterial(materialId: number): Promise<void> {
+  return request<void>('DELETE', `/admin/materials/${materialId}`)
 }

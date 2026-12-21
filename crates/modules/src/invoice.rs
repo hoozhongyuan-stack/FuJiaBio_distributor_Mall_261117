@@ -404,6 +404,28 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("invoice::find_file_for_auth")) })
     }
 
+    /// 插入公开文件（M5-02 营销素材：`visibility='public'`，归属上传人，不绑定单据主体）。
+    fn insert_public_file<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _storage_key: &'a str,
+        _mime: &'a str,
+        _size_bytes: i64,
+        _sha256: &'a str,
+        _created_by: i64,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::insert_public_file")) })
+    }
+
+    /// 删除未归属单据的公开文件记录（M5-02 素材删除；返回是否命中一行）。
+    fn delete_public_file<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _file_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::delete_public_file")) })
+    }
+
     /// 按主体列附件 id（M4-10：售后举证文件回读；`files` 表归本模块写主权，跨模块经门面读）。
     fn list_files_by_owner<'a>(
         &'a self,
@@ -709,6 +731,28 @@ impl InvoiceFacade {
         self.repo
             .insert_file(tx, storage_key, mime, size_bytes, sha256, created_by)
             .await
+    }
+
+    pub async fn insert_public_file(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        storage_key: &str,
+        mime: &str,
+        size_bytes: i64,
+        sha256: &str,
+        created_by: i64,
+    ) -> Result<i64, AppError> {
+        self.repo
+            .insert_public_file(tx, storage_key, mime, size_bytes, sha256, created_by)
+            .await
+    }
+
+    pub async fn delete_public_file(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        file_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo.delete_public_file(tx, file_id).await
     }
 
     pub async fn find_file_for_auth(

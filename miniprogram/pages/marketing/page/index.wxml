@@ -1,0 +1,31 @@
+<view class="page-plain">
+  <view class="card" wx:if="{{loading}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <block wx:else>
+    <view class="card" wx:if="{{degraded}}">
+      <view class="muted">{{errorMessage || '页面已下线或不存在，已展示默认页'}}</view>
+    </view>
+
+    <block wx:else>
+      <view class="card">
+        <view class="card-title">{{title}}</view>
+      </view>
+      <view class="card" wx:for="{{blocks}}" wx:key="key">
+        <view class="block-title" wx:if="{{item.title}}">{{item.title}}</view>
+        <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
+        <image
+          wx:for="{{item.image_paths}}"
+          wx:for-item="path"
+          wx:key="*this"
+          class="block-image"
+          src="{{path}}"
+          mode="widthFix"
+        />
+        <view class="muted" wx:if="{{item.columns}}">每行 {{item.columns}} 列</view>
+      </view>
+    </block>
+  </block>
+</view>

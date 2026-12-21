@@ -637,3 +637,22 @@ export interface DecorationSlot {
   created_at: string
   updated_at: string
 }
+
+/** 公开营销素材（`Material`，M5-02）。 */
+export interface Material {
+  material_id: number
+  file_id: number
+  name: string
+  kind: 'image' | 'file'
+  visibility: 'public'
+  mime: 'image/png' | 'image/jpeg' | 'application/pdf'
+  size_bytes: number
+  sha256: string
+  created_by: number | null
+  created_at: string
+}
+
+/** 回滚结果（`PageRollbackResult` = Page + 被归档草稿版本 id 列表）。 */
+export interface PageRollbackResult extends PageItem {
+  superseded_draft_version_ids: number[]
+}
