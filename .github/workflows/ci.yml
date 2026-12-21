@@ -277,6 +277,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_supplier_settlements_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0014_stock_ops_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_cash_ledger_and_settlement_payments_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0018_marketing_decoration_assert.sql
 
       # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
       - name: secure_ops 安全审计与范围端到端（真库，干净库）
@@ -402,6 +403,13 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m5_00_coupon_batches -- --include-ignored --nocapture
+
+      # M5-01 营销装修（真库）：U197–U199（fail-closed：用例内缺 DB 直接 panic）。
+      - name: M5-01 营销装修（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m5_01_marketing_decoration -- --include-ignored --nocapture
 
       # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
       # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。
@@ -697,7 +705,7 @@ jobs:
            WHERE i.code = 'UP0017S' AND u.openid = 'o_0017_up_staff';
           SQL
           mkdir -p /tmp/migrations-0017
-          cp migrations/*.sql /tmp/migrations-0017/
+          cp migrations/000[1-9]_*.sql migrations/001[0-7]_*.sql /tmp/migrations-0017/
           out=$(MIGRATIONS_DIR=/tmp/migrations-0017 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[17\]'
@@ -706,8 +714,19 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17' ] || { echo "::error::版本表应为 1..17，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_upgrade_assert.sql
+          # 4k) 0017 → 0018：只执行 0018（营销装修 7 表），并跑 0018 升级断言
+          mkdir -p /tmp/migrations-0018
+          cp migrations/*.sql /tmp/migrations-0018/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0018 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[18\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18' ] || { echo "::error::版本表应为 1..18，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0018_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0017 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0018 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

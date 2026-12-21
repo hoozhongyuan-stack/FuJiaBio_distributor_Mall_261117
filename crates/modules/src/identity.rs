@@ -250,6 +250,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     // M2：优惠券配置（后台营销）独立授权项，避免与订单/客户权限混用。
     "marketing.view",
     "marketing.edit",
+    // M5-01：营销装修（微页面/Banner/导航/弹窗）编辑与发布，与发券/改券分离。
+    "marketing.decorate",
     // M3：履约四轴各自独立授权项（方案 §7.2 / D-M3-05）。
     // 「确认出库」不得并进 `order.edit`：扣库存与改单据必须职责分离。
     "outbound.confirm",   // 确认出库、退货入库验收（仓库维度）

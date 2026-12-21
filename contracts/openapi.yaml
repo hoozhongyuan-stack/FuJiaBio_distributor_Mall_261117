@@ -3983,6 +3983,792 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
+  /admin/pages:
+    get:
+      tags: [admin, marketing]
+      summary: 微页面列表（M5-01，marketing.decorate）
+      description: |
+        装修配置为 R12 全店，不受仓库维度约束；权限项 `marketing.decorate`，未授权 403。
+        列表按 `updated_at` 倒序，返回当页与总数；每项含版本与组件。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 微页面列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Page'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建微页面（草稿 v1，M5-01；U198）
+      description: |
+        slug 全店唯一（2–64 位小写字母/数字/连字符）；组件 1–50 个，`component_type` 闭集
+        （banner/notice/product_grid/category_grid/coupon_grid/rich_text/image），`sort_no` 版本内唯一且 > 0，
+        `config` 须为 JSON 对象；product_grid/category_grid/coupon_grid 的 `ref_ids` 非空且引用对象存在：
+        商品 `status='on'`、分类 `hidden=false`、券 `status='active'` 且未过期；错误 422 定位
+        `details[].field=components[i].xxx` 与 `details[].index=i`。新页面为 `draft`，草稿不对外。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, title, components]
+              properties:
+                slug: { type: string, example: 'member-day' }
+                title: { type: string, maxLength: 100 }
+                remark: { type: string, maxLength: 500 }
+                components:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/PageComponentInput'
+      responses:
+        '201':
+          description: 已创建（草稿 v1）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/pages/{page_id}:
+    get:
+      tags: [admin, marketing]
+      summary: 微页面详情（含版本与组件，M5-01）
+      security:
+        - pcSession: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 微页面详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 保存微页面草稿（M5-01；U197/U198）
+      description: |
+        有草稿版本时覆盖草稿内容；无草稿时新增版本 N+1（`draft`）；已发布/归档/下线版本内容不可改。
+        组件校验同新建（闭集/引用存在且启用/排序唯一；422 定位 `components[i].xxx`）。写审计 `page.draft_saved`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, components]
+              properties:
+                title: { type: string, maxLength: 100 }
+                remark: { type: string, maxLength: 500 }
+                components:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/PageComponentInput'
+      responses:
+        '200':
+          description: 更新后的微页面
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/pages/{page_id}/publish:
+    post:
+      tags: [admin, marketing]
+      summary: 发布微页面当前草稿（M5-01；U197）
+      description: |
+        锁序 `pages FOR UPDATE → page_versions`：旧 `published` 置 `archived`，当前 `draft` 置 `published`
+        并写 `published_at`，`pages.status='published'`；已发布版本内容只读。
+        无草稿时 409（顶层 `current_status` + `allowed_actions`）。请求级幂等 `page.publish`
+        （`Idempotency-Key` 必填，按 actor 隔离；同键同参重放首次 200，同键异参 409）。写审计 `page.published`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已发布（或幂等重放）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/pages/{page_id}/rollback:
+    post:
+      tags: [admin, marketing]
+      summary: 回滚微页面到历史版本（M5-01；U197）
+      description: |
+        目标版本须为 `archived` 或 `offline`；以目标版本内容复制生成新版本 N+1 并发布（历史版本不可变），
+        旧 `published` 置 `archived`；目标版本为 `draft`/`published` 或不属于本页时 409/404。
+        请求级幂等 `page.rollback`（`Idempotency-Key` 必填，按 actor 隔离）。写审计 `page.rolled_back`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version_id]
+              properties:
+                version_id: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 已回滚（或幂等重放）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/pages/{page_id}/offline:
+    post:
+      tags: [admin, marketing]
+      summary: 下线微页面（M5-01；U197）
+      description: |
+        当前 `published` 版本置 `offline`，`pages.status='offline'`；无已发布版本时 409（顶层
+        `current_status` + `allowed_actions`）。写审计 `page.offlined`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 已下线
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+
+  /admin/banners:
+    get:
+      tags: [admin, marketing]
+      summary: 首页 Banner 列表（M5-01，marketing.decorate）
+      description: 按 `sort_no` 升序、`id` 升序；`status` 可筛 `enabled` / `disabled`；列表只读不加锁。
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [enabled, disabled] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Banner 列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DecorationSlot'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建 Banner（M5-01；U199）
+      description: |
+        `link_type` 闭集 none/page/product/category/coupon/url；非 none 必填 `link_ref`（url 须 http:// 或 https://）；
+        `sort_no >= 0`；`end_at > start_at`；`enabled` 且 `end_at <= now` 422 `end_at`；`image_file_id` 须存在；
+        写审计 `banner.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url], default: none }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0, default: 0 }
+                status: { type: string, enum: [enabled, disabled], default: disabled }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/banners/{slot_id}:
+    get:
+      tags: [admin, marketing]
+      summary: Banner 详情（M5-01）
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Banner 详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 编辑 Banner 内容（M5-01）
+      description: |
+        只改内容字段，不改状态：请求 `status` 必须等于当前状态，夹带状态变更 409（顶层 `current_status`
+        + `allowed_actions=[set_status]`，上下线走 `/status`）。写审计 `banner.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url] }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0 }
+                status: { type: string, enum: [enabled, disabled] }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: 更新后的 Banner
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/banners/{slot_id}/status:
+    post:
+      tags: [admin, marketing]
+      summary: Banner 上下线（M5-01；U199）
+      description: |
+        状态机 `enabled ↔ disabled`：条件更新 `WHERE id=$1 AND status=$2`；同状态重复设置 409（顶层
+        `current_status` + `allowed_actions=[另一状态]`）；`enabled` 且 `end_at <= now` 422 `end_at`。
+        写审计 `banner.status_changed`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [enabled, disabled] }
+      responses:
+        '200':
+          description: 更新后的 Banner
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/nav-items:
+    get:
+      tags: [admin, marketing]
+      summary: 底部导航列表（M5-01，marketing.decorate）
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [enabled, disabled] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 导航列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DecorationSlot'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建导航项（M5-01；U199）
+      description: 字段与校验同 Banner；写审计 `nav_item.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url], default: none }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0, default: 0 }
+                status: { type: string, enum: [enabled, disabled], default: disabled }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/nav-items/{slot_id}:
+    get:
+      tags: [admin, marketing]
+      summary: 导航项详情（M5-01）
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 导航项详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 编辑导航项内容（M5-01）
+      description: 只改内容字段；夹带状态变更 409（走 `/status`）；写审计 `nav_item.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url] }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0 }
+                status: { type: string, enum: [enabled, disabled] }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: 更新后的导航项
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/nav-items/{slot_id}/status:
+    post:
+      tags: [admin, marketing]
+      summary: 导航项上下线（M5-01；U199）
+      description: 状态机与错误口径同 Banner；写审计 `nav_item.status_changed`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [enabled, disabled] }
+      responses:
+        '200':
+          description: 更新后的导航项
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/popup-ads:
+    get:
+      tags: [admin, marketing]
+      summary: 弹窗广告列表（M5-01，marketing.decorate）
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [enabled, disabled] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 弹窗广告列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DecorationSlot'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建弹窗广告（M5-01；U199）
+      description: 字段与校验同 Banner；写审计 `popup_ad.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url], default: none }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0, default: 0 }
+                status: { type: string, enum: [enabled, disabled], default: disabled }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/popup-ads/{slot_id}:
+    get:
+      tags: [admin, marketing]
+      summary: 弹窗广告详情（M5-01）
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 弹窗广告详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 编辑弹窗广告内容（M5-01）
+      description: 只改内容字段；夹带状态变更 409（走 `/status`）；写审计 `popup_ad.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url] }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0 }
+                status: { type: string, enum: [enabled, disabled] }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: 更新后的弹窗广告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/popup-ads/{slot_id}/status:
+    post:
+      tags: [admin, marketing]
+      summary: 弹窗广告上下线（M5-01；U199）
+      description: 状态机与错误口径同 Banner；写审计 `popup_ad.status_changed`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [enabled, disabled] }
+      responses:
+        '200':
+          description: 更新后的弹窗广告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /admin/coupon-batches:
     get:
       tags: [admin, marketing]
@@ -8073,6 +8859,91 @@ components:
         required_qty: { type: integer, description: 整批预扣所需名额（= target_count） }
         sufficient: { type: boolean, description: remaining_qty >= required_qty }
         shortage_qty: { type: integer, description: 余量缺口（足够时为 0） }
+
+    PageComponentInput:
+      type: object
+      description: 微页面组件入参（M5-01；U198）
+      required: [component_type, sort_no]
+      properties:
+        component_type:
+          type: string
+          enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
+        sort_no: { type: integer, minimum: 1, description: 版本内唯一 }
+        title: { type: string, maxLength: 100 }
+        config: { type: object, description: '组件配置 JSON 对象' }
+        ref_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: 'product_grid/category_grid/coupon_grid 必填；引用须存在且启用'
+
+    PageComponent:
+      type: object
+      description: 微页面组件（输出，M5-01）
+      required: [component_id, component_type, sort_no, title, config, ref_ids]
+      properties:
+        component_id: { type: integer, format: int64 }
+        component_type:
+          type: string
+          enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
+        sort_no: { type: integer }
+        title: { type: string }
+        config: { type: object }
+        ref_ids:
+          type: array
+          items: { type: integer, format: int64 }
+
+    PageVersion:
+      type: object
+      description: 微页面版本（已发布/归档/下线内容只读，M5-01）
+      required: [version_id, page_id, version_no, status, title, remark, components]
+      properties:
+        version_id: { type: integer, format: int64 }
+        page_id: { type: integer, format: int64 }
+        version_no: { type: integer, minimum: 1 }
+        status: { type: string, enum: [draft, published, archived, offline] }
+        title: { type: string }
+        remark: { type: string }
+        published_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/PageComponent'
+
+    Page:
+      type: object
+      description: 微页面（含版本与组件；同页最多一版 published，M5-01；U197）
+      required: [page_id, slug, title, status, latest_version_no, published_version_id, created_at, updated_at, versions]
+      properties:
+        page_id: { type: integer, format: int64 }
+        slug: { type: string, example: 'member-day' }
+        title: { type: string }
+        status: { type: string, enum: [draft, published, offline] }
+        latest_version_no: { type: integer }
+        published_version_id: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PageVersion'
+
+    DecorationSlot:
+      type: object
+      description: 首页 Banner / 导航项 / 弹窗广告（M5-01；U199）
+      required: [id, title, link_type, link_ref, sort_no, status, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        image_file_id: { type: [integer, 'null'], format: int64 }
+        link_type: { type: string, enum: [none, page, product, category, coupon, url] }
+        link_ref: { type: string }
+        sort_no: { type: integer, minimum: 0 }
+        status: { type: string, enum: [enabled, disabled] }
+        start_at: { type: [string, 'null'], format: date-time }
+        end_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
 
     Coupon:
       type: object

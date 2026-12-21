@@ -296,6 +296,98 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<CouponBatchPreview, AppError>>;
 
+    /// 装修：创建微页面（含草稿 v1 与组件）。
+    fn create_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a DecorationPageInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+    /// 装修：微页面列表。
+    fn list_pages<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<PageView>, i64), AppError>>;
+    /// 装修：微页面详情（含版本与组件）。
+    fn find_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PageView>, AppError>>;
+    /// 装修：保存草稿（无草稿则新增版本 N+1），已发布版本内容不可改。
+    fn save_page_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        title: &'a str,
+        remark: &'a str,
+        components: &'a [DecorationComponentInput],
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+    /// 装修：发布当前草稿（旧 published 置 archived）。
+    fn publish_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+    /// 装修：回滚 = 以历史版本为源生成新版本并发布（历史版本不可变）。
+    fn rollback_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        version_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+    /// 装修：下线当前 published 版本。
+    fn offline_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+
+    /// 装修：Banner/导航/弹窗列表。
+    fn list_slots<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<DecorationSlotView>, i64), AppError>>;
+    fn find_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+    ) -> BoxFuture<'a, Result<Option<DecorationSlotView>, AppError>>;
+    fn create_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        input: &'a DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
+    fn update_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        input: &'a DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
+    fn set_slot_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        status: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
+
     /// 创建批次并逐客户发放（锁序：取号在用例层 → `coupons` → 批次 → 实例）。
     fn issue_batch<'a>(
         &'a self,
@@ -369,6 +461,121 @@ pub struct CouponBatchPreview {
     pub required_qty: i32,
     pub sufficient: bool,
     pub shortage_qty: i32,
+}
+
+/// 装修组件入参（U197/U198）。
+#[derive(Debug, Clone)]
+pub struct DecorationComponentInput {
+    pub component_type: String,
+    pub sort_no: i32,
+    pub title: String,
+    pub config: serde_json::Value,
+    pub ref_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecorationPageInput {
+    pub slug: String,
+    pub title: String,
+    pub remark: String,
+    pub components: Vec<DecorationComponentInput>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecorationSlotInput {
+    pub title: String,
+    pub image_file_id: Option<i64>,
+    pub link_type: String,
+    pub link_ref: String,
+    pub sort_no: i32,
+    pub status: String,
+    pub start_at: Option<DateTime<Utc>>,
+    pub end_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageComponentView {
+    pub component_id: i64,
+    pub component_type: String,
+    pub sort_no: i32,
+    pub title: String,
+    pub config: serde_json::Value,
+    pub ref_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageVersionView {
+    pub version_id: i64,
+    pub page_id: i64,
+    pub version_no: i32,
+    pub status: String,
+    pub title: String,
+    pub remark: String,
+    pub published_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub components: Vec<PageComponentView>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageView {
+    pub page_id: i64,
+    pub slug: String,
+    pub title: String,
+    pub status: String,
+    pub latest_version_no: i32,
+    pub published_version_id: Option<i64>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub versions: Vec<PageVersionView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecorationSlotKind {
+    Banner,
+    NavItem,
+    PopupAd,
+}
+
+impl DecorationSlotKind {
+    #[must_use]
+    pub fn table(self) -> &'static str {
+        match self {
+            Self::Banner => "banners",
+            Self::NavItem => "nav_items",
+            Self::PopupAd => "popup_ads",
+        }
+    }
+    #[must_use]
+    pub fn audit_prefix(self) -> &'static str {
+        match self {
+            Self::Banner => "banner",
+            Self::NavItem => "nav_item",
+            Self::PopupAd => "popup_ad",
+        }
+    }
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Banner => "Banner",
+            Self::NavItem => "导航",
+            Self::PopupAd => "弹窗广告",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DecorationSlotView {
+    pub slot_id: i64,
+    pub title: String,
+    pub image_file_id: Option<i64>,
+    pub link_type: String,
+    pub link_ref: String,
+    pub sort_no: i32,
+    pub status: String,
+    pub start_at: Option<DateTime<Utc>>,
+    pub end_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// 后台券配置视图（与契约 `Coupon` 一一对应）。
@@ -933,6 +1140,285 @@ pub fn order_coupon_drafts(plan: &DiscountPlan) -> Vec<OrderCouponDraft> {
             sort_no: coupon.sort_no,
         })
         .collect()
+}
+
+impl CouponFacade {
+    pub async fn create_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &DecorationPageInput,
+        now: DateTime<Utc>,
+    ) -> Result<PageView, AppError> {
+        validate_decoration_page(input)?;
+        self.repo.create_page(tx, input, now).await
+    }
+    pub async fn list_pages(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<PageView>, i64), AppError> {
+        self.repo.list_pages(tx, page, page_size).await
+    }
+    pub async fn find_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page_id: i64,
+    ) -> Result<Option<PageView>, AppError> {
+        self.repo.find_page(tx, page_id).await
+    }
+    pub async fn save_page_draft(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page_id: i64,
+        title: &str,
+        remark: &str,
+        components: &[DecorationComponentInput],
+        now: DateTime<Utc>,
+    ) -> Result<PageView, AppError> {
+        validate_page_save(title, remark, components)?;
+        self.repo
+            .save_page_draft(tx, page_id, title, remark, components, now)
+            .await
+    }
+    pub async fn publish_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<PageView, AppError> {
+        self.repo.publish_page(tx, page_id, now).await
+    }
+    pub async fn rollback_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page_id: i64,
+        version_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<PageView, AppError> {
+        self.repo.rollback_page(tx, page_id, version_id, now).await
+    }
+    pub async fn offline_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<PageView, AppError> {
+        self.repo.offline_page(tx, page_id, now).await
+    }
+    pub async fn list_slots(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        status: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DecorationSlotView>, i64), AppError> {
+        if let Some(value) = status {
+            if !matches!(value, "enabled" | "disabled") {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "status",
+                    "状态只支持 enabled / disabled",
+                )]));
+            }
+        }
+        self.repo
+            .list_slots(tx, kind, status, page, page_size)
+            .await
+    }
+    pub async fn find_slot(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+    ) -> Result<Option<DecorationSlotView>, AppError> {
+        self.repo.find_slot(tx, kind, slot_id).await
+    }
+    pub async fn create_slot(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        input: &DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> Result<DecorationSlotView, AppError> {
+        validate_slot(input, now)?;
+        self.repo.create_slot(tx, kind, input, now).await
+    }
+    pub async fn update_slot(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        input: &DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> Result<DecorationSlotView, AppError> {
+        validate_slot(input, now)?;
+        self.repo.update_slot(tx, kind, slot_id, input, now).await
+    }
+    pub async fn set_slot_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        status: &str,
+        now: DateTime<Utc>,
+    ) -> Result<DecorationSlotView, AppError> {
+        if !matches!(status, "enabled" | "disabled") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "status",
+                "状态只支持 enabled / disabled",
+            )]));
+        }
+        self.repo
+            .set_slot_status(tx, kind, slot_id, status, now)
+            .await
+    }
+}
+
+fn validate_decoration_page(input: &DecorationPageInput) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    let slug = input.slug.trim();
+    if slug.len() < 2
+        || slug.len() > 64
+        || !slug
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+        || !slug.starts_with(|ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+    {
+        errors.push(FieldError::new(
+            "slug",
+            "slug 须为 2–64 位小写字母/数字/连字符，且以字母或数字开头",
+        ));
+    }
+    if let Err(AppError::Validation(mut more)) =
+        validate_page_save(&input.title, &input.remark, &input.components)
+    {
+        errors.append(&mut more);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+/// 组件结构与排序校验（引用存在性在仓库事务内校验）。
+pub fn validate_page_save(
+    title: &str,
+    remark: &str,
+    components: &[DecorationComponentInput],
+) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    let trimmed = title.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 100 {
+        errors.push(FieldError::new("title", "页面标题必填且不超过 100 字"));
+    }
+    if remark.chars().count() > 500 {
+        errors.push(FieldError::new("remark", "备注不超过 500 字"));
+    }
+    if components.is_empty() || components.len() > 50 {
+        errors.push(FieldError::new("components", "组件数量须在 1–50 之间"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, component) in components.iter().enumerate() {
+        if !matches!(
+            component.component_type.as_str(),
+            "banner"
+                | "notice"
+                | "product_grid"
+                | "category_grid"
+                | "coupon_grid"
+                | "rich_text"
+                | "image"
+        ) {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].component_type"),
+                "组件类型不在闭集内",
+            ));
+        }
+        if component.sort_no <= 0 || !seen.insert(component.sort_no) {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].sort_no"),
+                "组件排序须为正整数且版本内不重复",
+            ));
+        }
+        if component.title.chars().count() > 100 {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].title"),
+                "组件标题不超过 100 字",
+            ));
+        }
+        if !component.config.is_object() {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].config"),
+                "组件 config 必须为 JSON 对象",
+            ));
+        }
+        if matches!(
+            component.component_type.as_str(),
+            "product_grid" | "category_grid" | "coupon_grid"
+        ) && component.ref_ids.is_empty()
+        {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].ref_ids"),
+                "商品/分类/券组件至少引用一个对象",
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+fn validate_slot(input: &DecorationSlotInput, now: DateTime<Utc>) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    let title = input.title.trim();
+    if title.is_empty() || title.chars().count() > 100 {
+        errors.push(FieldError::new("title", "标题必填且不超过 100 字"));
+    }
+    if !matches!(
+        input.link_type.as_str(),
+        "none" | "page" | "product" | "category" | "coupon" | "url"
+    ) {
+        errors.push(FieldError::new("link_type", "链接类型不在闭集内"));
+    }
+    if input.link_type != "none" && input.link_ref.trim().is_empty() {
+        errors.push(FieldError::new("link_ref", "非 none 链接必须填写 link_ref"));
+    }
+    if input.link_type == "url"
+        && !(input.link_ref.starts_with("http://") || input.link_ref.starts_with("https://"))
+    {
+        errors.push(FieldError::new(
+            "link_ref",
+            "url 链接须以 http:// 或 https:// 开头",
+        ));
+    }
+    if input.sort_no < 0 {
+        errors.push(FieldError::new("sort_no", "排序不能为负"));
+    }
+    if !matches!(input.status.as_str(), "enabled" | "disabled") {
+        errors.push(FieldError::new("status", "状态只支持 enabled / disabled"));
+    }
+    if let (Some(start), Some(end)) = (input.start_at, input.end_at) {
+        if end <= start {
+            errors.push(FieldError::new("end_at", "结束时间必须晚于开始时间"));
+        }
+    }
+    if input.status == "enabled" && input.end_at.is_some_and(|end| end <= now) {
+        errors.push(FieldError::new("end_at", "结束时间已过，不能上线"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
 }
 
 /// 定向发放批次入参校验（目标类型与目标字段互斥）。

@@ -28,6 +28,7 @@ const allNav: NavItem[] = [
   { path: '/finance/paper-receipts', label: '纸质回单', permission: 'receipt.confirm' },
   { path: '/products/recovery', label: '回收商品', permission: 'catalog.edit' },
   { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
+  { path: '/marketing/decoration', label: '营销装修', permission: 'marketing.decorate' },
   { path: '/aftersales', label: '售后与退款', permission: 'after_sale.view' },
   { path: '/invoices', label: '发票管理', permission: 'invoice.manage' },
   { path: '/purchase', label: '采购与供应商', permission: 'purchase.view' },

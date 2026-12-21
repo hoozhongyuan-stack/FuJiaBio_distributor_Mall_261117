@@ -9,7 +9,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use b2b_core::{AppError, FieldError};
-use b2b_modules::NewCouponConfig;
+use b2b_modules::{
+    DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
+    NewCouponConfig,
+};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
@@ -311,4 +314,484 @@ pub async fn admin_batch_withdraw(
         .await
         .map_err(ApiError)?;
     Ok(Json(payload))
+}
+
+// ---------------------------------------------------------------------------
+// M5-01 营销装修：微页面 / Banner / 导航 / 弹窗（marketing.decorate，R12 全店）
+// ---------------------------------------------------------------------------
+
+/// 微页面列表查询（契约 `GET /admin/pages`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminPageQuery {
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 页面组件入参（契约 `DecorationComponentInput`）。
+#[derive(Debug, Deserialize)]
+pub struct DecorationComponentBody {
+    pub component_type: String,
+    pub sort_no: i32,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default = "default_object")]
+    pub config: Value,
+    #[serde(default)]
+    pub ref_ids: Vec<i64>,
+}
+
+/// 新建微页面请求（契约 `POST /admin/pages`）。
+#[derive(Debug, Deserialize)]
+pub struct CreatePageBody {
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub remark: Option<String>,
+    pub components: Vec<DecorationComponentBody>,
+}
+
+/// 保存草稿请求（契约 `PUT /admin/pages/{page_id}`）。
+#[derive(Debug, Deserialize)]
+pub struct SavePageDraftBody {
+    pub title: String,
+    #[serde(default)]
+    pub remark: Option<String>,
+    pub components: Vec<DecorationComponentBody>,
+}
+
+/// 回滚请求（契约 `POST /admin/pages/{page_id}/rollback`）。
+#[derive(Debug, Deserialize)]
+pub struct RollbackPageBody {
+    pub version_id: i64,
+}
+
+/// Banner / 导航 / 弹窗编辑请求（契约 `DecorationSlotInput`）。
+#[derive(Debug, Deserialize)]
+pub struct DecorationSlotBody {
+    pub title: String,
+    #[serde(default)]
+    pub image_file_id: Option<i64>,
+    #[serde(default = "default_link_type")]
+    pub link_type: String,
+    #[serde(default)]
+    pub link_ref: Option<String>,
+    #[serde(default)]
+    pub sort_no: i32,
+    #[serde(default = "default_disabled")]
+    pub status: String,
+    #[serde(default)]
+    pub start_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub end_at: Option<DateTime<Utc>>,
+}
+
+/// 上下线请求（契约 `POST /admin/{banners|nav-items|popup-ads}/{id}/status`）。
+#[derive(Debug, Deserialize)]
+pub struct SlotStatusBody {
+    pub status: String,
+}
+
+/// Banner / 导航 / 弹窗查询（契约列表查询参数）。
+#[derive(Debug, Deserialize)]
+pub struct AdminSlotQuery {
+    pub status: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+fn default_object() -> Value {
+    serde_json::json!({})
+}
+
+fn default_link_type() -> String {
+    "none".to_owned()
+}
+
+fn default_disabled() -> String {
+    "disabled".to_owned()
+}
+
+fn to_components(items: &[DecorationComponentBody]) -> Vec<DecorationComponentInput> {
+    items
+        .iter()
+        .map(|item| DecorationComponentInput {
+            component_type: item.component_type.clone(),
+            sort_no: item.sort_no,
+            title: item.title.clone().unwrap_or_default(),
+            config: item.config.clone(),
+            ref_ids: item.ref_ids.clone(),
+        })
+        .collect()
+}
+
+fn to_slot_input(body: &DecorationSlotBody) -> DecorationSlotInput {
+    DecorationSlotInput {
+        title: body.title.clone(),
+        image_file_id: body.image_file_id,
+        link_type: body.link_type.clone(),
+        link_ref: body.link_ref.clone().unwrap_or_default(),
+        sort_no: body.sort_no,
+        status: body.status.clone(),
+        start_at: body.start_at,
+        end_at: body.end_at,
+    }
+}
+
+/// `GET /api/v1/admin/pages`
+pub async fn admin_pages_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminPageQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .list_pages(query.page.unwrap_or(1), query.page_size.unwrap_or(20))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/pages`
+pub async fn admin_pages_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CreatePageBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let input = DecorationPageInput {
+        slug: body.slug,
+        title: body.title,
+        remark: body.remark.unwrap_or_default(),
+        components: to_components(&body.components),
+    };
+    let created = state
+        .marketing_workflow()
+        .create_page(Some(&view), &input)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// `GET /api/v1/admin/pages/{page_id}`
+pub async fn admin_pages_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(page_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .page_detail(page_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `PUT /api/v1/admin/pages/{page_id}`
+pub async fn admin_pages_save_draft(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(page_id): Path<i64>,
+    Json(body): Json<SavePageDraftBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let components = to_components(&body.components);
+    let updated = state
+        .marketing_workflow()
+        .save_page_draft(
+            Some(&view),
+            page_id,
+            &body.title,
+            body.remark.as_deref().unwrap_or_default(),
+            &components,
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `POST /api/v1/admin/pages/{page_id}/publish`
+pub async fn admin_pages_publish(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(page_id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "发布微页面必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let (payload, _replayed) = state
+        .marketing_workflow()
+        .publish_page(Some(&view), page_id, &idempotency_key)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(payload))
+}
+
+/// `POST /api/v1/admin/pages/{page_id}/rollback`
+pub async fn admin_pages_rollback(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(page_id): Path<i64>,
+    headers: HeaderMap,
+    Json(body): Json<RollbackPageBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "回滚微页面必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let (payload, _replayed) = state
+        .marketing_workflow()
+        .rollback_page(Some(&view), page_id, body.version_id, &idempotency_key)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(payload))
+}
+
+/// `POST /api/v1/admin/pages/{page_id}/offline`
+pub async fn admin_pages_offline(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(page_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let payload = state
+        .marketing_workflow()
+        .offline_page(Some(&view), page_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(payload))
+}
+
+async fn slot_list_inner(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    kind: DecorationSlotKind,
+    query: AdminSlotQuery,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(state, view, "marketing.decorate", &customer_target(view)).await?;
+    let body = state
+        .marketing_workflow()
+        .list_slots(
+            kind,
+            query.status.as_deref(),
+            query.page.unwrap_or(1),
+            query.page_size.unwrap_or(20),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+async fn slot_detail_inner(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    kind: DecorationSlotKind,
+    slot_id: i64,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(state, view, "marketing.decorate", &customer_target(view)).await?;
+    let body = state
+        .marketing_workflow()
+        .slot_detail(kind, slot_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+async fn slot_create_inner(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    kind: DecorationSlotKind,
+    body: DecorationSlotBody,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_permission(state, view, "marketing.decorate", &customer_target(view)).await?;
+    let input = to_slot_input(&body);
+    let created = state
+        .marketing_workflow()
+        .create_slot(Some(view), kind, &input)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn slot_update_inner(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    kind: DecorationSlotKind,
+    slot_id: i64,
+    body: DecorationSlotBody,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(state, view, "marketing.decorate", &customer_target(view)).await?;
+    let input = to_slot_input(&body);
+    let updated = state
+        .marketing_workflow()
+        .update_slot(Some(view), kind, slot_id, &input)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+async fn slot_status_inner(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    kind: DecorationSlotKind,
+    slot_id: i64,
+    body: SlotStatusBody,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(state, view, "marketing.decorate", &customer_target(view)).await?;
+    let updated = state
+        .marketing_workflow()
+        .change_slot_status(Some(view), kind, slot_id, &body.status)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `GET /api/v1/admin/banners`
+pub async fn admin_banners_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminSlotQuery>,
+) -> Result<Json<Value>, ApiError> {
+    slot_list_inner(&state, &view, DecorationSlotKind::Banner, query).await
+}
+
+/// `POST /api/v1/admin/banners`
+pub async fn admin_banners_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    slot_create_inner(&state, &view, DecorationSlotKind::Banner, body).await
+}
+
+/// `GET /api/v1/admin/banners/{slot_id}`
+pub async fn admin_banners_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    slot_detail_inner(&state, &view, DecorationSlotKind::Banner, slot_id).await
+}
+
+/// `PUT /api/v1/admin/banners/{slot_id}`
+pub async fn admin_banners_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_update_inner(&state, &view, DecorationSlotKind::Banner, slot_id, body).await
+}
+
+/// `POST /api/v1/admin/banners/{slot_id}/status`
+pub async fn admin_banners_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<SlotStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_status_inner(&state, &view, DecorationSlotKind::Banner, slot_id, body).await
+}
+
+/// `GET /api/v1/admin/nav-items`
+pub async fn admin_nav_items_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminSlotQuery>,
+) -> Result<Json<Value>, ApiError> {
+    slot_list_inner(&state, &view, DecorationSlotKind::NavItem, query).await
+}
+
+/// `POST /api/v1/admin/nav-items`
+pub async fn admin_nav_items_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    slot_create_inner(&state, &view, DecorationSlotKind::NavItem, body).await
+}
+
+/// `GET /api/v1/admin/nav-items/{slot_id}`
+pub async fn admin_nav_items_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    slot_detail_inner(&state, &view, DecorationSlotKind::NavItem, slot_id).await
+}
+
+/// `PUT /api/v1/admin/nav-items/{slot_id}`
+pub async fn admin_nav_items_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_update_inner(&state, &view, DecorationSlotKind::NavItem, slot_id, body).await
+}
+
+/// `POST /api/v1/admin/nav-items/{slot_id}/status`
+pub async fn admin_nav_items_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<SlotStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_status_inner(&state, &view, DecorationSlotKind::NavItem, slot_id, body).await
+}
+
+/// `GET /api/v1/admin/popup-ads`
+pub async fn admin_popup_ads_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminSlotQuery>,
+) -> Result<Json<Value>, ApiError> {
+    slot_list_inner(&state, &view, DecorationSlotKind::PopupAd, query).await
+}
+
+/// `POST /api/v1/admin/popup-ads`
+pub async fn admin_popup_ads_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    slot_create_inner(&state, &view, DecorationSlotKind::PopupAd, body).await
+}
+
+/// `GET /api/v1/admin/popup-ads/{slot_id}`
+pub async fn admin_popup_ads_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    slot_detail_inner(&state, &view, DecorationSlotKind::PopupAd, slot_id).await
+}
+
+/// `PUT /api/v1/admin/popup-ads/{slot_id}`
+pub async fn admin_popup_ads_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_update_inner(&state, &view, DecorationSlotKind::PopupAd, slot_id, body).await
+}
+
+/// `POST /api/v1/admin/popup-ads/{slot_id}/status`
+pub async fn admin_popup_ads_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<SlotStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_status_inner(&state, &view, DecorationSlotKind::PopupAd, slot_id, body).await
 }

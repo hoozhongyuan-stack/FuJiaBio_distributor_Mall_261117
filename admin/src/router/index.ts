@@ -128,6 +128,12 @@ const routes = [
           meta: { permission: 'marketing.view' },
         },
         {
+          path: 'marketing/decoration',
+          name: 'marketing-decoration',
+          component: () => import('@/views/marketing/DecorationView.vue'),
+          meta: { permission: 'marketing.decorate' },
+        },
+        {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('@/views/ForbiddenView.vue'),

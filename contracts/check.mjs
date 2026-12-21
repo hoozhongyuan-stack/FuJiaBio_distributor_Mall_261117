@@ -650,6 +650,83 @@ for (const path of M5_PATHS) {
   )
 }
 
+// ---------- 3f. M5-01 营销装修：微页面/Banner/导航/弹窗 ----------
+const M5_DECORATION_PATHS = [
+  '/admin/pages',
+  '/admin/pages/{page_id}',
+  '/admin/pages/{page_id}/publish',
+  '/admin/pages/{page_id}/rollback',
+  '/admin/pages/{page_id}/offline',
+  '/admin/banners',
+  '/admin/banners/{slot_id}',
+  '/admin/banners/{slot_id}/status',
+  '/admin/nav-items',
+  '/admin/nav-items/{slot_id}',
+  '/admin/nav-items/{slot_id}/status',
+  '/admin/popup-ads',
+  '/admin/popup-ads/{slot_id}',
+  '/admin/popup-ads/{slot_id}/status',
+]
+for (const path of M5_DECORATION_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M5-01 装修端点 ${path}（R10 契约先行）`)
+}
+{
+  const schemaFields = {
+    Page: [
+      'page_id',
+      'slug',
+      'title',
+      'status',
+      'latest_version_no',
+      'published_version_id',
+      'versions',
+    ],
+    PageVersion: ['version_id', 'page_id', 'version_no', 'status', 'title', 'remark', 'components'],
+    PageComponent: ['component_id', 'component_type', 'sort_no', 'title', 'config', 'ref_ids'],
+    PageComponentInput: ['component_type', 'sort_no', 'title', 'config', 'ref_ids'],
+    DecorationSlot: [
+      'id',
+      'title',
+      'image_file_id',
+      'link_type',
+      'link_ref',
+      'sort_no',
+      'status',
+      'start_at',
+      'end_at',
+    ],
+  }
+  for (const [name, fields] of Object.entries(schemaFields)) {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    check(start >= 0, `契约缺少 M5-01 schema ${name}`)
+    if (start < 0) continue
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of fields) {
+      check(new RegExp(`^ {8}${field}:`, 'm').test(block), `M5-01 ${name} 缺少字段 ${field}`)
+    }
+  }
+  for (const marker of [
+    'marketing.decorate',
+    'page.publish',
+    'page.rollback',
+    'components[i]',
+    '同页最多一版 published',
+    'R12 全店',
+  ]) {
+    check(raw.includes(marker), `M5-01 契约缺少口径标记 ${marker}`)
+  }
+  check(
+    raw.includes('status: { type: string, enum: [draft, published, archived, offline] }'),
+    'PageVersion.status 必须为 draft/published/archived/offline 闭集',
+  )
+  check(
+    raw.includes('status: { type: string, enum: [enabled, disabled] }'),
+    'DecorationSlot.status 必须为 enabled/disabled 闭集',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

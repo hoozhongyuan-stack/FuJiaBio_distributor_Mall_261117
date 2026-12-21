@@ -2719,6 +2719,124 @@ impl b2b_modules::CouponRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<b2b_modules::CouponBatchView, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("coupon::withdraw_batch")) })
     }
+
+    fn create_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::DecorationPageInput,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::create_page")) })
+    }
+
+    fn list_pages<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::PageView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::PageView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn save_page_draft<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page_id: i64,
+        _title: &'a str,
+        _remark: &'a str,
+        _components: &'a [b2b_modules::DecorationComponentInput],
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::save_page_draft")) })
+    }
+
+    fn publish_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::publish_page")) })
+    }
+
+    fn rollback_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page_id: i64,
+        _version_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::rollback_page")) })
+    }
+
+    fn offline_page<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page_id: i64,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::offline_page")) })
+    }
+
+    fn list_slots<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _status: Option<&'a str>,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::DecorationSlotView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_slot<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _slot_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::DecorationSlotView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn create_slot<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _input: &'a b2b_modules::DecorationSlotInput,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::DecorationSlotView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::create_slot")) })
+    }
+
+    fn update_slot<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _slot_id: i64,
+        _input: &'a b2b_modules::DecorationSlotInput,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::DecorationSlotView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::update_slot")) })
+    }
+
+    fn set_slot_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _kind: b2b_modules::DecorationSlotKind,
+        _slot_id: i64,
+        _status: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::DecorationSlotView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("decoration::set_slot_status")) })
+    }
 }
 
 impl ImportRepository for StubRepositories {

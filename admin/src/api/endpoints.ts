@@ -11,9 +11,12 @@ import type {
   CouponConfig,
   CustomerLevel,
   CustomerSummary,
+  DecorationSlot,
   MeResponse,
   OrderDetail,
   OrderSummary,
+  PageComponentInput,
+  PageItem,
   Paged,
   StaffLoginResponse,
 } from './types'
@@ -191,4 +194,102 @@ export function fetchLevels(): Promise<{ items: CustomerLevel[] }> {
 /** 后台客户列表（`customer.view`；按本人客户范围自动收窄）。 */
 export function fetchAdminCustomers(query: AdminCustomerQuery): Promise<Paged<CustomerSummary>> {
   return request<Paged<CustomerSummary>>('GET', '/admin/customers', { query: { ...query } })
+}
+
+/** 微页面列表（`marketing.decorate`）。 */
+export function fetchPages(page = 1, pageSize = 20): Promise<Paged<PageItem>> {
+  return request<Paged<PageItem>>('GET', '/admin/pages', {
+    query: { page, page_size: pageSize },
+  })
+}
+
+/** 新建微页面（草稿 v1）。 */
+export function createPage(body: {
+  slug: string
+  title: string
+  remark?: string
+  components: PageComponentInput[]
+}): Promise<PageItem> {
+  return request<PageItem>('POST', '/admin/pages', { body })
+}
+
+/** 微页面详情（含版本与组件）。 */
+export function fetchPage(pageId: number): Promise<PageItem> {
+  return request<PageItem>('GET', `/admin/pages/${pageId}`)
+}
+
+/** 保存微页面草稿。 */
+export function savePageDraft(
+  pageId: number,
+  body: { title: string; remark?: string; components: PageComponentInput[] },
+): Promise<PageItem> {
+  return request<PageItem>('PUT', `/admin/pages/${pageId}`, { body })
+}
+
+/** 发布当前草稿（必须带幂等键）。 */
+export function publishPage(pageId: number, idempotencyKey: string): Promise<PageItem> {
+  return request<PageItem>('POST', `/admin/pages/${pageId}/publish`, { idempotencyKey })
+}
+
+/** 回滚到历史版本（必须带幂等键）。 */
+export function rollbackPage(
+  pageId: number,
+  versionId: number,
+  idempotencyKey: string,
+): Promise<PageItem> {
+  return request<PageItem>('POST', `/admin/pages/${pageId}/rollback`, {
+    body: { version_id: versionId },
+    idempotencyKey,
+  })
+}
+
+/** 下线微页面。 */
+export function offlinePage(pageId: number): Promise<PageItem> {
+  return request<PageItem>('POST', `/admin/pages/${pageId}/offline`)
+}
+
+export type SlotResource = 'banners' | 'nav-items' | 'popup-ads'
+
+export interface SlotPayload {
+  title: string
+  image_file_id?: number | null
+  link_type: string
+  link_ref?: string
+  sort_no: number
+  status: string
+  start_at?: string | null
+  end_at?: string | null
+}
+
+/** Banner / 导航 / 弹窗列表。 */
+export function fetchSlots(
+  resource: SlotResource,
+  query: { status?: string; page?: number; page_size?: number } = {},
+): Promise<Paged<DecorationSlot>> {
+  return request<Paged<DecorationSlot>>('GET', `/admin/${resource}`, { query: { ...query } })
+}
+
+/** 新建 Banner / 导航 / 弹窗。 */
+export function createSlot(resource: SlotResource, body: SlotPayload): Promise<DecorationSlot> {
+  return request<DecorationSlot>('POST', `/admin/${resource}`, { body })
+}
+
+/** 编辑 Banner / 导航 / 弹窗内容（不改状态）。 */
+export function updateSlot(
+  resource: SlotResource,
+  slotId: number,
+  body: SlotPayload,
+): Promise<DecorationSlot> {
+  return request<DecorationSlot>('PUT', `/admin/${resource}/${slotId}`, { body })
+}
+
+/** Banner / 导航 / 弹窗上下线。 */
+export function changeSlotStatus(
+  resource: SlotResource,
+  slotId: number,
+  status: string,
+): Promise<DecorationSlot> {
+  return request<DecorationSlot>('POST', `/admin/${resource}/${slotId}/status`, {
+    body: { status },
+  })
 }

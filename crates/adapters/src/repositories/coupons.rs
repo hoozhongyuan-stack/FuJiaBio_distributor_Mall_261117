@@ -13,8 +13,10 @@ use sqlx::Row;
 
 use b2b_modules::marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
-    CouponRefundFact, CouponRepository, MyCouponView, NewCouponBatch, NewCouponConfig,
-    OccupiedCoupon, coupon_status_actions,
+    CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
+    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MyCouponView, NewCouponBatch,
+    NewCouponConfig, OccupiedCoupon, PageComponentView, PageVersionView, PageView,
+    coupon_status_actions,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -1411,6 +1413,855 @@ impl CouponRepository for PgCoupons {
             batch_view(&row)
         })
     }
+
+    fn create_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a DecorationPageInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let slug = input.slug.trim();
+            let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM pages WHERE slug = $1")
+                .bind(slug)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            if exists.is_some() {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "slug",
+                    "页面 slug 已存在",
+                )]));
+            }
+            validate_component_refs(tx, &input.components, now).await?;
+            let page_id: i64 = sqlx::query_scalar(
+                "INSERT INTO pages (slug, title, status, created_at, updated_at)
+                 VALUES ($1, $2, 'draft', $3, $3) RETURNING id",
+            )
+            .bind(slug)
+            .bind(input.title.trim())
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let version_id: i64 = sqlx::query_scalar(
+                "INSERT INTO page_versions (page_id, version_no, status, title, remark, created_at, updated_at)
+                 VALUES ($1, 1, 'draft', $2, $3, $4, $4) RETURNING id",
+            )
+            .bind(page_id)
+            .bind(input.title.trim())
+            .bind(input.remark.trim())
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            insert_page_components(tx, version_id, &input.components).await?;
+            load_page(tx, page_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("创建微页面后未读到页面".to_owned()))
+        })
+    }
+
+    fn list_pages<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<PageView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let total: i64 = sqlx::query_scalar("SELECT count(*) FROM pages")
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM pages ORDER BY updated_at DESC, id DESC LIMIT $1 OFFSET $2",
+            )
+            .bind(page_size)
+            .bind((page - 1).max(0) * page_size)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut items = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(view) = load_page(tx, id).await? {
+                    items.push(view);
+                }
+            }
+            Ok((items, total))
+        })
+    }
+
+    fn find_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PageView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            load_page(tx, page_id).await
+        })
+    }
+
+    fn save_page_draft<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        title: &'a str,
+        remark: &'a str,
+        components: &'a [DecorationComponentInput],
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM pages WHERE id = $1 FOR UPDATE")
+                    .bind(page_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if exists.is_none() {
+                return Err(AppError::NotFound);
+            }
+            validate_component_refs(tx, components, now).await?;
+            let draft_id: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM page_versions
+                  WHERE page_id = $1 AND status = 'draft'
+                  ORDER BY version_no DESC LIMIT 1",
+            )
+            .bind(page_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let version_id = if let Some(version_id) = draft_id {
+                sqlx::query(
+                    "UPDATE page_versions SET title = $2, remark = $3, updated_at = $4
+                      WHERE id = $1 AND status = 'draft'",
+                )
+                .bind(version_id)
+                .bind(title.trim())
+                .bind(remark.trim())
+                .bind(now)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                sqlx::query("DELETE FROM page_components WHERE version_id = $1")
+                    .bind(version_id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                version_id
+            } else {
+                let next_no: i32 = sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(version_no), 0) + 1 FROM page_versions WHERE page_id = $1",
+                )
+                .bind(page_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                sqlx::query_scalar(
+                    "INSERT INTO page_versions (page_id, version_no, status, title, remark, created_at, updated_at)
+                     VALUES ($1, $2, 'draft', $3, $4, $5, $5) RETURNING id",
+                )
+                .bind(page_id)
+                .bind(next_no)
+                .bind(title.trim())
+                .bind(remark.trim())
+                .bind(now)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+            };
+            insert_page_components(tx, version_id, components).await?;
+            sqlx::query("UPDATE pages SET title = $2, updated_at = $3 WHERE id = $1")
+                .bind(page_id)
+                .bind(title.trim())
+                .bind(now)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            load_page(tx, page_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("保存草稿后未读到页面".to_owned()))
+        })
+    }
+
+    fn publish_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let page_status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM pages WHERE id = $1 FOR UPDATE")
+                    .bind(page_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            let Some(page_status) = page_status else {
+                return Err(AppError::NotFound);
+            };
+            let draft: Option<(i64, String)> = sqlx::query_as(
+                "SELECT id, title FROM page_versions
+                  WHERE page_id = $1 AND status = 'draft'
+                  ORDER BY version_no DESC LIMIT 1",
+            )
+            .bind(page_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some((draft_id, draft_title)) = draft else {
+                return Err(AppError::StateConflict {
+                    current_status: page_status,
+                    allowed_actions: Vec::new(),
+                });
+            };
+            sqlx::query(
+                "UPDATE page_versions SET status = 'archived', updated_at = $2
+                  WHERE page_id = $1 AND status = 'published'",
+            )
+            .bind(page_id)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let updated = sqlx::query(
+                "UPDATE page_versions
+                    SET status = 'published', published_at = $2, updated_at = $2
+                  WHERE id = $1 AND status = 'draft'",
+            )
+            .bind(draft_id)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::Internal(
+                    "发布微页面条件更新未命中目标版本".to_owned(),
+                ));
+            }
+            sqlx::query(
+                "UPDATE pages SET status = 'published', title = $2, updated_at = $3 WHERE id = $1",
+            )
+            .bind(page_id)
+            .bind(draft_title.trim())
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            load_page(tx, page_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("发布后未读到页面".to_owned()))
+        })
+    }
+
+    fn rollback_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        version_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM pages WHERE id = $1 FOR UPDATE")
+                    .bind(page_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if exists.is_none() {
+                return Err(AppError::NotFound);
+            }
+            let target: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT title, remark, status FROM page_versions WHERE id = $1 AND page_id = $2",
+            )
+            .bind(version_id)
+            .bind(page_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some((target_title, target_remark, target_status)) = target else {
+                return Err(AppError::NotFound);
+            };
+            if !matches!(target_status.as_str(), "archived" | "offline") {
+                return Err(AppError::StateConflict {
+                    current_status: target_status,
+                    allowed_actions: Vec::new(),
+                });
+            }
+            let next_no: i32 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(version_no), 0) + 1 FROM page_versions WHERE page_id = $1",
+            )
+            .bind(page_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            // 锁序：pages → page_versions；先把旧 published 置 archived，再插入新 published，
+            // 避免与「同页最多一版 published」部分唯一索引冲突。
+            sqlx::query(
+                "UPDATE page_versions SET status = 'archived', updated_at = $2
+                  WHERE page_id = $1 AND status = 'published'",
+            )
+            .bind(page_id)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let new_version_id: i64 = sqlx::query_scalar(
+                "INSERT INTO page_versions
+                   (page_id, version_no, status, title, remark, published_at, created_at, updated_at)
+                 VALUES ($1, $2, 'published', $3, $4, $5, $5, $5) RETURNING id",
+            )
+            .bind(page_id)
+            .bind(next_no)
+            .bind(target_title.trim())
+            .bind(target_remark.trim())
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query(
+                "INSERT INTO page_components (version_id, component_type, sort_no, title, config, ref_ids)
+                 SELECT $1, component_type, sort_no, title, config, ref_ids
+                   FROM page_components WHERE version_id = $2 ORDER BY sort_no, id",
+            )
+            .bind(new_version_id)
+            .bind(version_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query(
+                "UPDATE pages SET status = 'published', title = $2, updated_at = $3 WHERE id = $1",
+            )
+            .bind(page_id)
+            .bind(target_title.trim())
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            load_page(tx, page_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("回滚后未读到页面".to_owned()))
+        })
+    }
+
+    fn offline_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page_id: i64,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let page_status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM pages WHERE id = $1 FOR UPDATE")
+                    .bind(page_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            let Some(page_status) = page_status else {
+                return Err(AppError::NotFound);
+            };
+            let published: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM page_versions WHERE page_id = $1 AND status = 'published'",
+            )
+            .bind(page_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(published_id) = published else {
+                return Err(AppError::StateConflict {
+                    current_status: page_status,
+                    allowed_actions: Vec::new(),
+                });
+            };
+            let updated = sqlx::query(
+                "UPDATE page_versions SET status = 'offline', updated_at = $2
+                  WHERE id = $1 AND status = 'published'",
+            )
+            .bind(published_id)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::Internal(
+                    "下线微页面条件更新未命中目标版本".to_owned(),
+                ));
+            }
+            sqlx::query("UPDATE pages SET status = 'offline', updated_at = $2 WHERE id = $1")
+                .bind(page_id)
+                .bind(now)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            load_page(tx, page_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("下线后未读到页面".to_owned()))
+        })
+    }
+
+    fn list_slots<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<DecorationSlotView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let table = kind.table();
+            let (total, rows) = if let Some(status) = status {
+                let total: i64 =
+                    sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE status = $1"))
+                        .bind(status)
+                        .fetch_one(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                let rows = sqlx::query(&format!(
+                    "{SLOT_SELECT} FROM {table} WHERE status = $1
+                     ORDER BY sort_no ASC, id ASC LIMIT $2 OFFSET $3"
+                ))
+                .bind(status)
+                .bind(page_size)
+                .bind((page - 1).max(0) * page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                (total, rows)
+            } else {
+                let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                let rows = sqlx::query(&format!(
+                    "{SLOT_SELECT} FROM {table} ORDER BY sort_no ASC, id ASC LIMIT $1 OFFSET $2"
+                ))
+                .bind(page_size)
+                .bind((page - 1).max(0) * page_size)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                (total, rows)
+            };
+            let items = rows
+                .iter()
+                .map(slot_view)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+    ) -> BoxFuture<'a, Result<Option<DecorationSlotView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let table = kind.table();
+            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+                .bind(slot_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            row.as_ref().map(slot_view).transpose()
+        })
+    }
+
+    fn create_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        input: &'a DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            validate_slot_file(tx, input).await?;
+            let table = kind.table();
+            let slot_id: i64 = sqlx::query_scalar(&format!(
+                "INSERT INTO {table}
+                   (title, image_file_id, link_type, link_ref, sort_no, status, start_at, end_at,
+                    created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id"
+            ))
+            .bind(input.title.trim())
+            .bind(input.image_file_id)
+            .bind(&input.link_type)
+            .bind(input.link_ref.trim())
+            .bind(input.sort_no)
+            .bind(&input.status)
+            .bind(input.start_at)
+            .bind(input.end_at)
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+                .bind(slot_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            slot_view(&row)
+        })
+    }
+
+    fn update_slot<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        input: &'a DecorationSlotInput,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let table = kind.table();
+            let current: Option<String> = sqlx::query_scalar(&format!(
+                "SELECT status FROM {table} WHERE id = $1 FOR UPDATE"
+            ))
+            .bind(slot_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(current) = current else {
+                return Err(AppError::NotFound);
+            };
+            if current != input.status {
+                // 上下线只走 /status，编辑不得夹带状态变更。
+                return Err(AppError::StateConflict {
+                    current_status: current,
+                    allowed_actions: vec!["set_status".to_owned()],
+                });
+            }
+            validate_slot_file(tx, input).await?;
+            let updated = sqlx::query(&format!(
+                "UPDATE {table}
+                    SET title = $2, image_file_id = $3, link_type = $4, link_ref = $5,
+                        sort_no = $6, start_at = $7, end_at = $8, updated_at = $9
+                  WHERE id = $1 AND status = $10"
+            ))
+            .bind(slot_id)
+            .bind(input.title.trim())
+            .bind(input.image_file_id)
+            .bind(&input.link_type)
+            .bind(input.link_ref.trim())
+            .bind(input.sort_no)
+            .bind(input.start_at)
+            .bind(input.end_at)
+            .bind(now)
+            .bind(&current)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::StateConflict {
+                    current_status: current,
+                    allowed_actions: vec!["set_status".to_owned()],
+                });
+            }
+            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+                .bind(slot_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            slot_view(&row)
+        })
+    }
+
+    fn set_slot_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        slot_id: i64,
+        status: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let table = kind.table();
+            let current: Option<(String, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
+                "SELECT status, end_at FROM {table} WHERE id = $1 FOR UPDATE"
+            ))
+            .bind(slot_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some((current, end_at)) = current else {
+                return Err(AppError::NotFound);
+            };
+            if current == status {
+                let other = if status == "enabled" {
+                    "disabled"
+                } else {
+                    "enabled"
+                };
+                return Err(AppError::StateConflict {
+                    current_status: current,
+                    allowed_actions: vec![other.to_owned()],
+                });
+            }
+            if status == "enabled" && end_at.is_some_and(|end| end <= now) {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "end_at",
+                    "结束时间已过，不能上线",
+                )]));
+            }
+            let updated = sqlx::query(&format!(
+                "UPDATE {table} SET status = $3, updated_at = $4 WHERE id = $1 AND status = $2"
+            ))
+            .bind(slot_id)
+            .bind(&current)
+            .bind(status)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::StateConflict {
+                    current_status: current,
+                    allowed_actions: vec![status.to_owned()],
+                });
+            }
+            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+                .bind(slot_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            slot_view(&row)
+        })
+    }
+}
+
+/// 微页面组件读取（版本内按 `sort_no` 升序）。
+async fn load_page_components(
+    conn: &mut sqlx::PgConnection,
+    version_id: i64,
+) -> Result<Vec<PageComponentView>, AppError> {
+    let rows = sqlx::query(
+        "SELECT id, component_type, sort_no, title, config, ref_ids
+           FROM page_components WHERE version_id = $1 ORDER BY sort_no ASC, id ASC",
+    )
+    .bind(version_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_sqlx_error)?;
+    rows.iter()
+        .map(|row| {
+            Ok(PageComponentView {
+                component_id: row.try_get("id").map_err(map_sqlx_error)?,
+                component_type: row.try_get("component_type").map_err(map_sqlx_error)?,
+                sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+                title: row.try_get("title").map_err(map_sqlx_error)?,
+                config: row.try_get("config").map_err(map_sqlx_error)?,
+                ref_ids: row.try_get("ref_ids").map_err(map_sqlx_error)?,
+            })
+        })
+        .collect()
+}
+
+/// 微页面视图（含版本与组件；`published_version_id` 由状态派生）。
+async fn load_page(
+    conn: &mut sqlx::PgConnection,
+    page_id: i64,
+) -> Result<Option<PageView>, AppError> {
+    let row = sqlx::query(
+        "SELECT id, slug, title, status, created_at, updated_at FROM pages WHERE id = $1",
+    )
+    .bind(page_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_sqlx_error)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let version_rows = sqlx::query(
+        "SELECT id, page_id, version_no, status, title, remark, published_at, created_at
+           FROM page_versions WHERE page_id = $1 ORDER BY version_no DESC",
+    )
+    .bind(page_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_sqlx_error)?;
+    let mut versions = Vec::with_capacity(version_rows.len());
+    let mut published_version_id = None;
+    let mut latest_version_no = 0;
+    for version_row in &version_rows {
+        let version_id: i64 = version_row.try_get("id").map_err(map_sqlx_error)?;
+        let version_no: i32 = version_row.try_get("version_no").map_err(map_sqlx_error)?;
+        let status: String = version_row.try_get("status").map_err(map_sqlx_error)?;
+        if status == "published" {
+            published_version_id = Some(version_id);
+        }
+        if latest_version_no == 0 {
+            latest_version_no = version_no;
+        }
+        let components = load_page_components(&mut *conn, version_id).await?;
+        versions.push(PageVersionView {
+            version_id,
+            page_id: version_row.try_get("page_id").map_err(map_sqlx_error)?,
+            version_no,
+            status,
+            title: version_row.try_get("title").map_err(map_sqlx_error)?,
+            remark: version_row.try_get("remark").map_err(map_sqlx_error)?,
+            published_at: version_row
+                .try_get("published_at")
+                .map_err(map_sqlx_error)?,
+            created_at: version_row.try_get("created_at").map_err(map_sqlx_error)?,
+            components,
+        });
+    }
+    Ok(Some(PageView {
+        page_id: row.try_get("id").map_err(map_sqlx_error)?,
+        slug: row.try_get("slug").map_err(map_sqlx_error)?,
+        title: row.try_get("title").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        latest_version_no,
+        published_version_id,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+        updated_at: row.try_get("updated_at").map_err(map_sqlx_error)?,
+        versions,
+    }))
+}
+
+async fn insert_page_components(
+    conn: &mut sqlx::PgConnection,
+    version_id: i64,
+    components: &[DecorationComponentInput],
+) -> Result<(), AppError> {
+    for component in components {
+        sqlx::query(
+            "INSERT INTO page_components (version_id, component_type, sort_no, title, config, ref_ids)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(version_id)
+        .bind(&component.component_type)
+        .bind(component.sort_no)
+        .bind(component.title.trim())
+        .bind(&component.config)
+        .bind(&component.ref_ids)
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+    }
+    Ok(())
+}
+
+/// 组件引用存在性（422 定位 `components[i].ref_ids`）：商品在架、分类未隐藏、券启用且未过期。
+async fn validate_component_refs(
+    conn: &mut sqlx::PgConnection,
+    components: &[DecorationComponentInput],
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    for (index, component) in components.iter().enumerate() {
+        let distinct: BTreeSet<i64> = component.ref_ids.iter().copied().collect();
+        let ids: Vec<i64> = distinct.iter().copied().collect();
+        match component.component_type.as_str() {
+            "product_grid" => {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM products WHERE id = ANY($1) AND status = 'on'",
+                )
+                .bind(&ids)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx_error)?;
+                if count != ids.len() as i64 {
+                    errors.push(FieldError::at(
+                        index,
+                        format!("components[{index}].ref_ids"),
+                        "引用的商品不存在或未上架",
+                    ));
+                }
+            }
+            "category_grid" => {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM categories WHERE id = ANY($1) AND hidden = false",
+                )
+                .bind(&ids)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx_error)?;
+                if count != ids.len() as i64 {
+                    errors.push(FieldError::at(
+                        index,
+                        format!("components[{index}].ref_ids"),
+                        "引用的分类不存在或已隐藏",
+                    ));
+                }
+            }
+            "coupon_grid" => {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM coupons
+                      WHERE id = ANY($1) AND status = 'active' AND valid_to > $2",
+                )
+                .bind(&ids)
+                .bind(now)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(map_sqlx_error)?;
+                if count != ids.len() as i64 {
+                    errors.push(FieldError::at(
+                        index,
+                        format!("components[{index}].ref_ids"),
+                        "引用的券不存在、未启用或已过期",
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+async fn validate_slot_file(
+    conn: &mut sqlx::PgConnection,
+    input: &DecorationSlotInput,
+) -> Result<(), AppError> {
+    if let Some(file_id) = input.image_file_id {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM files WHERE id = $1")
+            .bind(file_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+        if exists.is_none() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "image_file_id",
+                "图片文件不存在",
+            )]));
+        }
+    }
+    Ok(())
+}
+
+const SLOT_SELECT: &str = "SELECT id, title, image_file_id, link_type, link_ref, sort_no, status, \
+                           start_at, end_at, created_at, updated_at";
+
+fn slot_view(row: &sqlx::postgres::PgRow) -> Result<DecorationSlotView, AppError> {
+    Ok(DecorationSlotView {
+        slot_id: row.try_get("id").map_err(map_sqlx_error)?,
+        title: row.try_get("title").map_err(map_sqlx_error)?,
+        image_file_id: row.try_get("image_file_id").map_err(map_sqlx_error)?,
+        link_type: row.try_get("link_type").map_err(map_sqlx_error)?,
+        link_ref: row.try_get("link_ref").map_err(map_sqlx_error)?,
+        sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+        status: row.try_get("status").map_err(map_sqlx_error)?,
+        start_at: row.try_get("start_at").map_err(map_sqlx_error)?,
+        end_at: row.try_get("end_at").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+        updated_at: row.try_get("updated_at").map_err(map_sqlx_error)?,
+    })
 }
 
 /// 券配置查询的公共列（列表与单条复用；`c` 为 `coupons` 别名）。

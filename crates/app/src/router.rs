@@ -259,6 +259,63 @@ pub fn build_router(state: AppState) -> Router {
             "/coupon-batches/{batch_no}/withdraw",
             post(marketing::admin_batch_withdraw),
         )
+        // 营销装修（M5-01）：微页面与版本 / Banner / 导航 / 弹窗
+        .route(
+            "/admin/pages",
+            get(marketing::admin_pages_list).post(marketing::admin_pages_create),
+        )
+        .route(
+            "/admin/pages/{page_id}",
+            get(marketing::admin_pages_detail).put(marketing::admin_pages_save_draft),
+        )
+        .route(
+            "/admin/pages/{page_id}/publish",
+            post(marketing::admin_pages_publish),
+        )
+        .route(
+            "/admin/pages/{page_id}/rollback",
+            post(marketing::admin_pages_rollback),
+        )
+        .route(
+            "/admin/pages/{page_id}/offline",
+            post(marketing::admin_pages_offline),
+        )
+        .route(
+            "/admin/banners",
+            get(marketing::admin_banners_list).post(marketing::admin_banners_create),
+        )
+        .route(
+            "/admin/banners/{slot_id}",
+            get(marketing::admin_banners_detail).put(marketing::admin_banners_update),
+        )
+        .route(
+            "/admin/banners/{slot_id}/status",
+            post(marketing::admin_banners_status),
+        )
+        .route(
+            "/admin/nav-items",
+            get(marketing::admin_nav_items_list).post(marketing::admin_nav_items_create),
+        )
+        .route(
+            "/admin/nav-items/{slot_id}",
+            get(marketing::admin_nav_items_detail).put(marketing::admin_nav_items_update),
+        )
+        .route(
+            "/admin/nav-items/{slot_id}/status",
+            post(marketing::admin_nav_items_status),
+        )
+        .route(
+            "/admin/popup-ads",
+            get(marketing::admin_popup_ads_list).post(marketing::admin_popup_ads_create),
+        )
+        .route(
+            "/admin/popup-ads/{slot_id}",
+            get(marketing::admin_popup_ads_detail).put(marketing::admin_popup_ads_update),
+        )
+        .route(
+            "/admin/popup-ads/{slot_id}/status",
+            post(marketing::admin_popup_ads_status),
+        )
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",
