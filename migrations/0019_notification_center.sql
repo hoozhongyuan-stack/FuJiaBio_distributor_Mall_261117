@@ -92,7 +92,7 @@ CREATE TABLE notification_send_attempts (
   order_id        bigint REFERENCES orders(id) ON DELETE SET NULL,
   channel         text NOT NULL DEFAULT 'subscribe' CHECK (channel IN ('inapp', 'subscribe')),
   gateway         text NOT NULL DEFAULT 'local' CHECK (char_length(btrim(gateway)) > 0),
-  status          text NOT NULL CHECK (status IN ('sent', 'failed', 'untouched')),
+  status          text NOT NULL CHECK (status IN ('pending', 'sent', 'failed', 'untouched')),
   reason          text NOT NULL DEFAULT '',
   dedupe_key      text NOT NULL UNIQUE,
   created_at      timestamptz NOT NULL DEFAULT now()

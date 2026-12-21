@@ -347,29 +347,52 @@ impl NotificationRepository for PgNotifications {
         })
     }
 
-    fn record_send_attempt<'a>(
+    fn reserve_send_attempt<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         attempt: &'a NewSendAttempt<'a>,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let id: i64 = sqlx::query_scalar(
+            let affected = sqlx::query(
                 "INSERT INTO notification_send_attempts
                    (notification_id, customer_id, node, order_id, channel, gateway,
                     status, reason, dedupe_key, created_at)
-                 VALUES ($1, $2, $3, $4, 'subscribe', $5, $6, $7, $8, now())
-                 ON CONFLICT (dedupe_key) DO UPDATE SET dedupe_key = EXCLUDED.dedupe_key
-                 RETURNING id",
+                 VALUES ($1, $2, $3, $4, 'subscribe', $5, 'pending', '', $6, now())
+                 ON CONFLICT (dedupe_key) DO NOTHING",
             )
             .bind(attempt.notification_id)
             .bind(attempt.customer_id.get())
             .bind(attempt.node)
             .bind(attempt.order_id.map(OrderId::get))
             .bind(attempt.gateway)
-            .bind(attempt.status)
-            .bind(attempt.reason)
             .bind(attempt.dedupe_key)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn finish_send_attempt<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        dedupe_key: &'a str,
+        status: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let id: i64 = sqlx::query_scalar(
+                "UPDATE notification_send_attempts
+                    SET status = $2, reason = $3
+                  WHERE dedupe_key = $1
+                 RETURNING id",
+            )
+            .bind(dedupe_key)
+            .bind(status)
+            .bind(reason)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

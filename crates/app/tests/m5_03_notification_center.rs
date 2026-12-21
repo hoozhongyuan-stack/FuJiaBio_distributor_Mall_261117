@@ -741,6 +741,45 @@ async fn u202_u203_nodes_templates_settings_and_subscription_paths() {
     .expect("读站内通知");
     assert_eq!(inapp_outbound, 1, "关闭订阅开关不影响站内通知");
 
+    // 3f) P2-1：关闭站内通知 + 重复消费同一事件，发送尝试先占位去重，只调用一次网关。
+    fx.set_settings(false, true, "success", &format!("set-inapp-off-{tag}"))
+        .await;
+    fx.set_preference(
+        &fx.customer_b_token,
+        "order_signed",
+        true,
+        &format!("pref-s-{tag}"),
+    )
+    .await;
+    let (payload, aggregate_type, id) = fx
+        .event_payload("order.signed", 9306, fx.customer_b_id)
+        .await;
+    fx.handle_event("order.signed", aggregate_type, id, payload.clone())
+        .await;
+    fx.handle_event("order.signed", aggregate_type, id, payload)
+        .await;
+    let no_inapp: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications WHERE customer_id = $1 AND node = 'order_signed'",
+    )
+    .bind(fx.customer_b_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读站内通知");
+    assert_eq!(no_inapp, 0, "inapp_enabled=false 不写站内通知");
+    let duplicate_attempts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT status, reason FROM notification_send_attempts
+          WHERE customer_id = $1 AND node = 'order_signed' ORDER BY id",
+    )
+    .bind(fx.customer_b_id)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("读发送尝试");
+    assert_eq!(
+        duplicate_attempts,
+        vec![("sent".to_owned(), String::new())],
+        "关闭站内通知时重复消费也只能占位一次、只发送一次"
+    );
+
     // 恢复默认设置（避免影响其他用例）。
     fx.set_settings(true, true, "success", &format!("set-restore-{tag}"))
         .await;

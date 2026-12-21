@@ -219,6 +219,24 @@ impl NotificationWorkflow {
         }
 
         let attempt_key = format!("{dedupe_key}:subscribe");
+        // P2-1：无论站内通知开关是否开启，发送尝试都先按 dedupe_key 占位；重复消费直接跳过网关。
+        let reserved = self
+            .notify
+            .reserve_send_attempt(
+                tx,
+                &b2b_modules::NewSendAttempt {
+                    notification_id,
+                    customer_id,
+                    node,
+                    order_id,
+                    gateway: "local",
+                    dedupe_key: &attempt_key,
+                },
+            )
+            .await?;
+        if !reserved {
+            return Ok(());
+        }
         let (status, reason) = if !settings.subscribe_enabled {
             ("untouched", SUBSCRIBE_DISABLED_REASON.to_owned())
         } else {
@@ -257,19 +275,7 @@ impl NotificationWorkflow {
                 .await?;
         }
         self.notify
-            .record_send_attempt(
-                tx,
-                &b2b_modules::NewSendAttempt {
-                    notification_id,
-                    customer_id,
-                    node,
-                    order_id,
-                    gateway: "local",
-                    status,
-                    reason: &reason,
-                    dedupe_key: &attempt_key,
-                },
-            )
+            .finish_send_attempt(tx, &attempt_key, status, &reason)
             .await?;
         Ok(())
     }
@@ -1113,6 +1119,30 @@ impl NotificationWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             let settings = self.notify.settings(&mut *tx).await?;
+            let attempt_key = format!(
+                "resend:{}:{}:{}",
+                notification_id,
+                actor.get(),
+                idempotency_key
+            );
+            // 人工重发使用独立 resend:{id}:{actor}:{key} 占位去重，不影响原事件发送记录。
+            let reserved = self
+                .notify
+                .reserve_send_attempt(
+                    &mut *tx,
+                    &b2b_modules::NewSendAttempt {
+                        notification_id: Some(notification_id),
+                        customer_id: record.customer_id,
+                        node: &record.node,
+                        order_id: record.order_id,
+                        gateway: "local",
+                        dedupe_key: &attempt_key,
+                    },
+                )
+                .await?;
+            if !reserved {
+                return Err(AppError::IdempotencyKeyReused);
+            }
             let (status, reason) = if !settings.subscribe_enabled {
                 ("untouched", SUBSCRIBE_DISABLED_REASON.to_owned())
             } else {
@@ -1163,27 +1193,9 @@ impl NotificationWorkflow {
                     )
                     .await?;
             }
-            let attempt_key = format!(
-                "resend:{}:{}:{}",
-                notification_id,
-                actor.get(),
-                idempotency_key
-            );
             let attempt_id = self
                 .notify
-                .record_send_attempt(
-                    &mut *tx,
-                    &b2b_modules::NewSendAttempt {
-                        notification_id: Some(notification_id),
-                        customer_id: record.customer_id,
-                        node: &record.node,
-                        order_id: record.order_id,
-                        gateway: "local",
-                        status,
-                        reason: &reason,
-                        dedupe_key: &attempt_key,
-                    },
-                )
+                .finish_send_attempt(&mut *tx, &attempt_key, status, &reason)
                 .await?;
             let body = json!({
                 "notification_id": notification_id,

@@ -153,7 +153,7 @@ pub struct SubscriptionPreferenceView {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-/// 订阅发送尝试（写入用）。
+/// 订阅发送尝试占位（写入用）：先以 `pending` 占位，再调用网关并回填 sent/failed/untouched。
 #[derive(Debug, Clone)]
 pub struct NewSendAttempt<'a> {
     pub notification_id: Option<i64>,
@@ -161,8 +161,6 @@ pub struct NewSendAttempt<'a> {
     pub node: &'a str,
     pub order_id: Option<OrderId>,
     pub gateway: &'a str,
-    pub status: &'a str,
-    pub reason: &'a str,
     pub dedupe_key: &'a str,
 }
 
@@ -301,13 +299,24 @@ pub trait NotificationRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("notify::upsert_preference")) })
     }
 
-    /// 记录一次订阅发送尝试（dedupe_key 唯一；重复事件不新增）。
-    fn record_send_attempt<'a>(
+    /// 按 `dedupe_key` 占位一次订阅发送尝试（插入 `pending`；已存在返回 false，重复消费直接跳过网关）。
+    fn reserve_send_attempt<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _attempt: &'a NewSendAttempt<'a>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("notify::reserve_send_attempt")) })
+    }
+
+    /// 回填占位尝试的最终状态/原因，返回尝试 id。
+    fn finish_send_attempt<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _dedupe_key: &'a str,
+        _status: &'a str,
+        _reason: &'a str,
     ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("notify::record_send_attempt")) })
+        Box::pin(async { Err(AppError::NotImplemented("notify::finish_send_attempt")) })
     }
 
     /// 按 id 读通知完整记录。
@@ -567,18 +576,35 @@ impl NotificationFacade {
             .await
     }
 
-    pub async fn record_send_attempt(
+    /// 占位发送尝试（`dedupe_key` 唯一）：返回 true 表示本次是首次消费，可继续调用网关；
+    /// false 表示重复消费，应直接跳过（无论站内通知开关是否开启）。
+    pub async fn reserve_send_attempt(
         &self,
         tx: &mut dyn TransactionHandle,
         attempt: &NewSendAttempt<'_>,
-    ) -> Result<i64, AppError> {
+    ) -> Result<bool, AppError> {
         if !is_valid_node(attempt.node) {
             return Err(AppError::Internal(format!(
                 "未知的通知节点：{}",
                 attempt.node
             )));
         }
-        self.repo.record_send_attempt(tx, attempt).await
+        self.repo.reserve_send_attempt(tx, attempt).await
+    }
+
+    pub async fn finish_send_attempt(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        dedupe_key: &str,
+        status: &str,
+        reason: &str,
+    ) -> Result<i64, AppError> {
+        if !matches!(status, "sent" | "failed" | "untouched") {
+            return Err(AppError::Internal(format!("非法的发送尝试状态：{status}")));
+        }
+        self.repo
+            .finish_send_attempt(tx, dedupe_key, status, reason)
+            .await
     }
 
     pub async fn find_notification(

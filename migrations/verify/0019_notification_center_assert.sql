@@ -102,7 +102,8 @@ SELECT pg_temp.expect_sqlstate(
 INSERT INTO users (openid) VALUES ('0019-user') ;
 -- 直接通过模板表的 CHECK 已验证闭集，发送记录状态/节点闭集用约束定义断言
 SELECT pg_temp.expect_true(
-  (SELECT pg_get_constraintdef(oid) LIKE '%sent%'
+  (SELECT pg_get_constraintdef(oid) LIKE '%pending%'
+      AND pg_get_constraintdef(oid) LIKE '%sent%'
       AND pg_get_constraintdef(oid) LIKE '%failed%'
       AND pg_get_constraintdef(oid) LIKE '%untouched%'
      FROM pg_constraint
