@@ -337,6 +337,46 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     expect(mockedCreateCouponBatch).not.toHaveBeenCalled()
   })
 
+  it('表单变更后旧预览立即失效，确认发放重新禁用', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '新建发放').trigger('click')
+    const vm = wrapper.vm as unknown as {
+      batchForm: { couponId: number | null; targetType: string; customerIdsText: string }
+    }
+    vm.batchForm.couponId = 7
+    vm.batchForm.targetType = 'customers'
+    vm.batchForm.customerIdsText = '1,2,3'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="batch-preview"]').exists()).toBe(true)
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeUndefined()
+
+    vm.batchForm.customerIdsText = '1,2,3,4'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="batch-preview"]').exists()).toBe(false)
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeDefined()
+    expect(mockedCreateCouponBatch).not.toHaveBeenCalled()
+  })
+
+  it('预览 403：提示无权限且保持未预览（不可确认发放）', async () => {
+    mockedPreviewCouponBatch.mockRejectedValueOnce(apiError(403, 'FORBIDDEN', '无权限', {}))
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '新建发放').trigger('click')
+    const vm = wrapper.vm as unknown as {
+      batchForm: { couponId: number | null; targetType: string; customerIdsText: string }
+    }
+    vm.batchForm.couponId = 7
+    vm.batchForm.targetType = 'customers'
+    vm.batchForm.customerIdsText = '1'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+    expect(mockedMessage.error).toHaveBeenCalledWith('无权限（FORBIDDEN）')
+    expect(wrapper.find('[data-testid="batch-preview"]').exists()).toBe(false)
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeDefined()
+  })
+
   it('预览 422：按 details 字段提示且不产生预览；预览 409：读顶层状态提示并刷新', async () => {
     mockedPreviewCouponBatch.mockRejectedValueOnce(
       apiError(422, 'VALIDATION_FAILED', '参数校验失败', {

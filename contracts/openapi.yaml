@@ -2351,6 +2351,7 @@ paths:
         Q08 ①：发放时已按 `target_count` 整批预扣，撤回只回补发放失败名额：`restored_qty = fail_count`，
         `coupons.remaining_qty += restored_qty`（`issued_qty` 不变）。
         判定顺序固定：锁 coupons → 锁批次 → 校验未撤回 → 作废 available → 统计 occupied/used/expired → 回补失败名额 → 置 withdrawn。
+        权限 `marketing.edit`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
         全流程同一事务，失败不得部分生效；请求级幂等作用域 `coupon_batch.withdraw`（按 actor 隔离，同键同参重放首次结果 200、异参 409）；
         换键重复撤回 → 409（顶层 `current_status="withdrawn"`，`allowed_actions=[]`，不得二次回补）。
       security:
@@ -4037,6 +4038,7 @@ paths:
         恒等式 `success_count + fail_count = target_count`；Q08 ① 整批预扣：`deducted_qty = target_count`，
         `remaining_qty -= target_count`、`issued_qty += success_count`（只计成功发放；失败名额在撤回时按 `fail_count` 回补）。
         定向发放不受 `claim_start_at/claim_end_at` 领取窗口约束（仅客户自领受其约束）。
+        权限 `marketing.edit`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
         请求级幂等 `coupon_batch.issue`（按 actor 隔离）：同键同参重放首次（200），同键异参 409。
       security:
         - pcSession: []
@@ -4096,7 +4098,7 @@ paths:
       summary: 只读预览定向发放命中人数/跳过分类/预计券量与余量是否足够（M5-00b，marketing.edit；U211）
       description: |
         入参与发放一致（`coupon_id` / `target_type` / `target_ref` / `customer_ids`），不要求 Idempotency-Key。
-        权限同发放：`marketing.edit` + `customer_target` 四维范围 fail-closed（无权限/空范围 403）；
+        权限同发放：`marketing.edit`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁；无权限 403）；
         券不存在 404；券未启用 409（顶层 `current_status` + `allowed_actions`）；
         券已过期或未配置适用等级 422（`details[field=coupon_id]`）；目标为空/不存在等 422（与发放同定位）。
         目标解析与失败分类与发放完全一致：`customers` 去重后逐个校验；`level`/`group` 只命中 `approved`。
@@ -4104,7 +4106,7 @@ paths:
         （不含已作废 `void`）已达每人限领；其余计入预计发券量。
         整批预扣口径（Q08 ①）：`required_qty = target_count`，`sufficient = remaining_qty >= required_qty`，
         `shortage_qty = max(0, required_qty - remaining_qty)`。
-        **只读**：不加锁、不取号、不写库、不占名额、不写审计；不改变券余量/实例/批次。
+        **只读**：不加锁、不取号、不写库、不占名额、不写业务审计（403 安全审计保留）；不改变券余量/实例/批次。
       security:
         - pcSession: []
       parameters:

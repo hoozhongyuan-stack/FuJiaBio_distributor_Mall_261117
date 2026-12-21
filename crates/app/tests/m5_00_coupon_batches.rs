@@ -2001,15 +2001,59 @@ async fn u211_preview_is_read_only_and_reports_hits_skips_and_quota() {
     .await
     .expect("读预览前审计数");
 
+    // 快照：预览不得消耗取号序列（FF）与幂等键；临时共享锁屏蔽并发发放对序列的扰动。
+    let mut seq_tx = fx.pool.begin().await.expect("开启取号快照事务");
+    sqlx::query("LOCK TABLE document_sequence IN SHARE MODE")
+        .execute(&mut *seq_tx)
+        .await
+        .expect("锁取号表");
+    let seq_before: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(last_serial), 0)::bigint FROM document_sequence WHERE prefix = 'FF'",
+    )
+    .fetch_one(&mut *seq_tx)
+    .await
+    .expect("读预览前 FF 取号序列");
+    let idem_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys WHERE scope LIKE 'coupon_batch.%'",
+    )
+    .fetch_one(&mut *seq_tx)
+    .await
+    .expect("读预览前幂等键数");
+    let preview_key = format!("u211-preview-idem-{tag}");
     let (status, preview) = post(
         &fx.router,
         "/api/v1/admin/coupon-batches/preview",
         &fx.editor,
-        None,
+        Some(&preview_key),
         Some(body.clone()),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "预览失败：{preview}");
+    let seq_after: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(last_serial), 0)::bigint FROM document_sequence WHERE prefix = 'FF'",
+    )
+    .fetch_one(&mut *seq_tx)
+    .await
+    .expect("读预览后 FF 取号序列");
+    assert_eq!(seq_after, seq_before, "预览不得消耗取号序列（FF）");
+    let idem_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys WHERE scope LIKE 'coupon_batch.%'",
+    )
+    .fetch_one(&mut *seq_tx)
+    .await
+    .expect("读预览后幂等键数");
+    assert_eq!(idem_after, idem_before, "预览不得写入幂等键");
+    seq_tx.rollback().await.expect("释放取号快照锁");
+    let preview_key_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+            .bind(&preview_key)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预览幂等键记录");
+    assert_eq!(
+        preview_key_rows, 0,
+        "预览即使携带 Idempotency-Key 也不得落幂等记录"
+    );
     assert_eq!(preview["coupon_id"], coupon_id);
     assert_eq!(preview["target_type"], "customers");
     assert_eq!(preview["target_count"], 4, "去重后 4 人（命中人数）");
@@ -2048,7 +2092,10 @@ async fn u211_preview_is_read_only_and_reports_hits_skips_and_quota() {
     .fetch_one(&fx.pool)
     .await
     .expect("读预览后审计数");
-    assert_eq!(audit_after, audit_before, "预览不得写审计");
+    assert_eq!(
+        audit_after, audit_before,
+        "预览不得写业务审计（403 安全审计另计）"
+    );
 
     // 实际发放后再预览：A 也达每人限领 → 预计 0、跳过 4。
     let (status, issued) = post(
