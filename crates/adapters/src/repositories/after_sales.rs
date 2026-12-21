@@ -171,6 +171,9 @@ impl AfterSaleRepository for PgAfterSales {
             if let Some(status) = &filter.status {
                 count.push(" AND a.status = ").push_bind(status.clone());
             }
+            if let Some(order_no) = &filter.order_no {
+                count.push(" AND o.order_no = ").push_bind(order_no.clone());
+            }
             let total: i64 = count
                 .build_query_scalar()
                 .fetch_one(&mut **tx)
@@ -182,6 +185,9 @@ impl AfterSaleRepository for PgAfterSales {
             query.push_bind(filter.customer_id.get());
             if let Some(status) = &filter.status {
                 query.push(" AND a.status = ").push_bind(status.clone());
+            }
+            if let Some(order_no) = &filter.order_no {
+                query.push(" AND o.order_no = ").push_bind(order_no.clone());
             }
             query
                 .push(" ORDER BY a.created_at DESC, a.id DESC LIMIT ")

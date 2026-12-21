@@ -1,0 +1,141 @@
+<view class="page">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{loading && rows.length === 0}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <block wx:if="{{!loadError && rows.length > 0}}">
+    <view class="card">
+      <view class="card-title">申请售后</view>
+      <view class="row-line">
+        <view class="muted">订单号</view>
+        <view bindtap="goOrder">{{orderNo}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">订单状态</view>
+        <view>{{orderStatusText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">售后截止</view>
+        <view>{{deadlineText}}</view>
+      </view>
+      <view class="hint warn" wx:if="{{entryHint}}">{{entryHint}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">售后类型</view>
+      <view class="row-gap">
+        <view
+          class="btn btn-small {{item.value === kind ? 'btn-primary' : 'btn-plain'}}"
+          wx:for="{{kinds}}"
+          wx:key="value"
+          data-kind="{{item.value}}"
+          bindtap="onKindTap"
+        >{{item.label}}</view>
+      </view>
+      <view class="hint">
+        {{kind === 'return_refund' ? '退货退款：审核通过后需寄回商品，仓库登记实收后进入退款。' : '仅退款：不寄回商品，审核通过后进入退款；仍需填写涉及数量。'}}
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">商品与退款金额</view>
+      <view class="muted">可申请数量 / 可退金额已扣除已退与处理中的售后。</view>
+      <view class="line" wx:for="{{rows}}" wx:key="order_item_id">
+        <view class="line-name">{{item.product_name}}</view>
+        <view class="muted">{{item.spec_text}} · {{item.unit_name}} · 订购 {{item.qty}} · 已退 {{item.returned_qty}}</view>
+        <view class="muted">实付 ¥{{item.net_text}} · 可申请 {{item.available_qty}} · 可退 ¥{{item.available_amount_text}}</view>
+        <view class="field">
+          <view class="field-label">申请数量（{{item.unit_name}}）</view>
+          <input
+            class="input"
+            type="number"
+            value="{{item.qty_input}}"
+            placeholder="0"
+            data-index="{{index}}"
+            bindinput="onQtyInput"
+          />
+          <view class="field-error" wx:if="{{item.qty_error}}">{{item.qty_error}}</view>
+        </view>
+        <view class="field">
+          <view class="field-label">退款金额（元）</view>
+          <input
+            class="input"
+            type="digit"
+            value="{{item.refund_input}}"
+            placeholder="0.00"
+            data-index="{{index}}"
+            bindinput="onRefundInput"
+          />
+          <view class="field-error" wx:if="{{item.refund_error}}">{{item.refund_error}}</view>
+        </view>
+        <view class="field-error" wx:if="{{item.row_error}}">{{item.row_error}}</view>
+      </view>
+      <view class="field-error" wx:if="{{itemsError}}">{{itemsError}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">原因与说明</view>
+      <view class="field">
+        <view class="field-label">售后原因（必填，200 字内）</view>
+        <input
+          class="input"
+          value="{{reason}}"
+          placeholder="例如：破损 / 少货 / 质量问题"
+          bindinput="onReasonInput"
+        />
+        <view class="field-error" wx:if="{{reasonError}}">{{reasonError}}</view>
+      </view>
+      <view class="field">
+        <view class="field-label">补充说明（选填，1000 字内）</view>
+        <textarea
+          class="textarea"
+          value="{{description}}"
+          placeholder="补充现场情况、批次等信息"
+          bindinput="onDescriptionInput"
+        ></textarea>
+        <view class="field-error" wx:if="{{descriptionError}}">{{descriptionError}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">举证图片（选填，最多 {{maxProofs}} 张）</view>
+      <view class="proofs">
+        <view class="proof" wx:for="{{proofs}}" wx:key="file_id">
+          <image class="proof-image" src="{{item.path}}" mode="aspectFill"></image>
+          <view class="proof-remove" data-index="{{index}}" bindtap="onRemoveProof">删除</view>
+        </view>
+      </view>
+      <view
+        class="btn btn-plain btn-small {{uploading || proofs.length >= maxProofs ? 'btn-disabled' : ''}}"
+        bindtap="onChooseProof"
+      >{{uploading ? '上传中…' : '选择图片并上传'}}</view>
+      <view class="hint">仅支持 JPG / PNG，单张不超过 5MB。</view>
+      <view class="field-error" wx:if="{{proofError}}">{{proofError}}</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{!loadError && rows.length > 0}}">
+    <view class="bar-total">
+      <view class="muted">申请退款</view>
+      <view class="price total">¥{{refundTotalText}}</view>
+    </view>
+    <view
+      class="btn btn-primary btn-small {{submitting || uploading || !canApply ? 'btn-disabled' : ''}}"
+      bindtap="onSubmit"
+    >{{submitting ? '提交中…' : '提交售后'}}</view>
+  </view>
+</view>

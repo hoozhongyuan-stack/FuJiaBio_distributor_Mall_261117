@@ -100,7 +100,7 @@
         <view class="muted">配送员</view>
         <view>{{courierName}} {{courierPhone}}</view>
       </view>
-      <block wx:if="{{canApplyAfterSale}}">
+      <block wx:if="{{order.delivery && order.delivery.signed_at}}">
         <view class="row-line">
           <view class="muted">签收时间</view>
           <view>{{signedAtText}}</view>
@@ -109,9 +109,12 @@
           <view class="muted">售后截止日</view>
           <view>{{afterSaleDeadlineText}}</view>
         </view>
-        <view class="btn btn-plain btn-small btn-disabled after-sale-btn" bindtap="onApplyAfterSale">
-          申请售后（即将开放）
-        </view>
+        <view
+          class="btn btn-plain btn-small after-sale-btn"
+          wx:if="{{canApplyAfterSale}}"
+          bindtap="onApplyAfterSale"
+        >申请售后</view>
+        <view class="muted action-hint" wx:elif="{{afterSaleHint}}">{{afterSaleHint}}</view>
       </block>
     </view>
 

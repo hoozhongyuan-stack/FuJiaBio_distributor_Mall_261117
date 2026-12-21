@@ -1,14 +1,62 @@
-.page {
-  padding: 48rpx 32rpx;
+.list-page {
+  padding-bottom: 48rpx;
 }
 
-.title {
-  font-size: 36rpx;
+.tabs {
+  display: block;
+  white-space: nowrap;
+  background: #ffffff;
+  border-radius: 16rpx;
+  margin-bottom: 20rpx;
+}
+
+.tab {
+  display: inline-block;
+  padding: 22rpx 28rpx;
+  font-size: 27rpx;
+  color: #5c6472;
+}
+
+.tab-active {
+  color: #1677ff;
   font-weight: 600;
-  margin-bottom: 16rpx;
+  box-shadow: inset 0 -4rpx 0 #1677ff;
 }
 
-.hint {
-  color: #8a919f;
+.after-sale-cell {
+  position: relative;
+}
+
+.after-sale-no {
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.after-sale-status {
   font-size: 26rpx;
+  color: #1677ff;
+}
+
+.after-sale-meta {
+  margin-top: 8rpx;
+}
+
+.after-sale-items {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  line-height: 1.5;
+}
+
+.after-sale-foot {
+  margin-top: 12rpx;
+}
+
+.after-sale-apply {
+  margin-top: 16rpx;
+  align-self: flex-end;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 20rpx 0;
 }

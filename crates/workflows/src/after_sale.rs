@@ -19,7 +19,7 @@ use b2b_modules::{
     AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
     CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
     IdentityKind, InventoryFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade, PlatformFacade,
-    SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
+    RefundExecutionFacade, SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
 use rust_decimal::Decimal;
@@ -136,6 +136,8 @@ pub struct AfterSaleWorkflow {
     after_sales: Arc<AfterSaleFacade>,
     inventory: Arc<InventoryFacade>,
     outbounds: Arc<OutboundFacade>,
+    /// M4-10：售后详情附带最近一笔退款摘要（跨模块只走门面，R2）。
+    refunds: Arc<RefundExecutionFacade>,
 }
 
 impl AfterSaleWorkflow {
@@ -153,6 +155,7 @@ impl AfterSaleWorkflow {
         after_sales: Arc<AfterSaleFacade>,
         inventory: Arc<InventoryFacade>,
         outbounds: Arc<OutboundFacade>,
+        refunds: Arc<RefundExecutionFacade>,
     ) -> Self {
         Self {
             uow,
@@ -166,6 +169,7 @@ impl AfterSaleWorkflow {
             after_sales,
             inventory,
             outbounds,
+            refunds,
         }
     }
 
@@ -463,6 +467,7 @@ impl AfterSaleWorkflow {
             let filter = AfterSaleCustomerFilter {
                 customer_id: profile.customer_id,
                 status: request.status.clone(),
+                order_no: request.order_no.clone(),
                 page,
                 page_size,
             };
@@ -507,7 +512,25 @@ impl AfterSaleWorkflow {
                     now,
                 )?;
             }
-            Ok(after_sale_json(&record, response_cost_visible(session)))
+            let mut body = after_sale_json(&record, response_cost_visible(session));
+            // M4-10：进度需要退款环节——附最近一笔退款摘要（无退款单时为 null）。
+            body["refund"] = match self
+                .refunds
+                .latest_for_after_sale(&mut *tx, record.after_sale_id)
+                .await?
+            {
+                Some(refund) => json!({
+                    "refund_no": refund.refund_no,
+                    "status": refund.status,
+                    "amount_cent": refund.amount_cent,
+                    "channel": refund.channel,
+                    "attempt_no": refund.attempt_no,
+                    "finished_at": refund.finished_at,
+                    "fail_reason": refund.fail_reason,
+                }),
+                None => Value::Null,
+            };
+            Ok(body)
         }
         .await;
         finish(tx, result).await

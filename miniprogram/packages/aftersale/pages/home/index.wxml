@@ -1,4 +1,58 @@
-<view class="page">
-  <view class="title">售后</view>
-  <view class="hint">{{placeholder}}</view>
+<view class="page-plain list-page">
+  <scroll-view class="tabs" scroll-x="true">
+    <view
+      class="tab {{index === activeIndex ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-index="{{index}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </scroll-view>
+
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="cell" wx:if="{{loading && items.length === 0}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !errorMessage && items.length === 0}}">
+    <view class="empty-icon">售</view>
+    <view>{{emptyText}}</view>
+    <view class="empty-action">
+      <view class="btn btn-plain btn-small" bindtap="goOrders">去我的订单申请</view>
+    </view>
+  </view>
+
+  <view
+    class="cell after-sale-cell"
+    wx:for="{{items}}"
+    wx:key="after_sale_no"
+    data-no="{{item.after_sale_no}}"
+    bindtap="goDetail"
+  >
+    <view class="row">
+      <view class="after-sale-no">{{item.after_sale_no}}</view>
+      <view class="after-sale-status">{{item.status_text}}</view>
+    </view>
+    <view class="muted after-sale-meta">订单 {{item.order_no}} · {{item.kind_text}}</view>
+    <view class="after-sale-items">{{item.items_text}}</view>
+    <view class="row after-sale-foot">
+      <view class="muted">{{item.created_text}}</view>
+      <view class="price">¥{{item.refund_total_text}}</view>
+    </view>
+    <view
+      class="btn btn-plain btn-small after-sale-apply"
+      data-order="{{item.order_no}}"
+      catchtap="goCreate"
+    >申请售后</view>
+  </view>
+
+  <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
 </view>

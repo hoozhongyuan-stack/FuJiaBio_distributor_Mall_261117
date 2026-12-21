@@ -5,7 +5,7 @@
  * 金额字段一律是整数分（`*_cent`），需要展示时走 `utils/money`。
  */
 
-import { del, get, PageMeta, patch, post } from './request'
+import { del, get, PageMeta, patch, post, upload } from './request'
 
 // ---------- 会话 ----------
 
@@ -206,6 +206,8 @@ export interface OrderItem {
   net_amount_cent: number
   delivery_fee_cent: number
   returned_qty: number
+  /** 该行已退金额（分）；可退额 = 净额 − 已退 − 处理中占用。 */
+  refunded_cent: number
   /** 签收实收数量；未签收为 null（M3-14 客户侧差异标记）。 */
   qty_received: number | null
 }
@@ -687,4 +689,193 @@ export function rejectTransfer(requestId: number, idempotencyKey: string): Promi
 
 export function fetchDeliveryFees(month: string): Promise<DeliveryFees> {
   return get<DeliveryFees>('/couriers/me/delivery-fees', { month })
+}
+
+// ---------- 售后（M4-10） ----------
+
+export type AfterSaleKind = 'refund_only' | 'return_refund'
+
+export type AfterSaleStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'awaiting_goods'
+  | 'refund_pending'
+  | 'refunding'
+  | 'refunded'
+  | 'cancelled'
+  | 'closed'
+
+export interface AfterSaleItem {
+  order_item_id: number
+  product_name: string
+  spec_text: string
+  unit_name: string
+  factor_to_base: number
+  qty: number
+  refund_cent: number
+  received_qty: number
+  restock_qty: number
+  damage_qty: number
+  commission_reversal_cent: number
+  /** 成本快照：客户身份恒为 null（R12/U186）。 */
+  restock_unit_cost: string | null
+  restock_value: string | null
+}
+
+/** 售后详情附带的最近一笔退款摘要（后端 M4-10 新增；无退款单时为 null）。 */
+export interface AfterSaleRefund {
+  refund_no: string
+  status: string
+  amount_cent: number
+  channel: string
+  attempt_no: number
+  finished_at: string | null
+  fail_reason: string | null
+}
+
+export interface AfterSale {
+  after_sale_no: string
+  order_no: string
+  customer_id: number
+  company_name: string
+  kind: AfterSaleKind
+  status: AfterSaleStatus
+  initiated_by: string
+  initiator_id: number | null
+  initiated_channel: string
+  is_complaint: boolean
+  description: string
+  reason: string
+  reject_reason: string | null
+  reviewed_by: number | null
+  reviewed_at: string | null
+  warehouse_id: number | null
+  received_by: number | null
+  received_at: string | null
+  received_mismatch: boolean
+  received_remark: string
+  invoice_check_required: boolean
+  refund: AfterSaleRefund | null
+  items: AfterSaleItem[]
+  created_at: string
+  cancelled_at: string | null
+  closed_at: string | null
+}
+
+export interface AfterSaleLineInput {
+  order_item_id: number
+  qty: number
+  refund_cent: number
+}
+
+export interface CreateAfterSaleInput {
+  kind: AfterSaleKind
+  reason: string
+  description?: string
+  proof_file_ids?: number[]
+  items: AfterSaleLineInput[]
+}
+
+export interface AfterSaleListQuery {
+  status?: string
+  page?: number
+  page_size?: number
+}
+
+export interface FileUpload {
+  id: number
+  mime: string
+  size_bytes: number
+  sha256: string
+  visibility: string
+  created_by: number
+}
+
+export type RefundStatus = 'pending' | 'processing' | 'succeeded' | 'failed' | 'unknown'
+
+export interface Refund {
+  refund_no: string
+  order_no: string
+  after_sale_id: number | null
+  amount_cent: number
+  channel: string
+  status: RefundStatus
+  out_refund_no: string
+  refund_id: string | null
+  fail_reason: string | null
+  attempt_no: number
+  previous_refund_id: number | null
+  refund_person: string | null
+  payee: string | null
+  voucher_file_id: number | null
+  offline_paid_date: string | null
+  remark: string
+  confirmed_by: number | null
+  confirmed_at: string | null
+  finished_at: string | null
+}
+
+/**
+ * 提交售后：`Idempotency-Key` 必填，重复点击与网络重试必须复用同一把键
+ * （后端按 `(scope,key,actor)` 隔离，同键同参重放首次结果）。
+ */
+export function createAfterSale(
+  orderNo: string,
+  input: CreateAfterSaleInput,
+  idempotencyKey: string,
+): Promise<AfterSale> {
+  const payload: Record<string, unknown> = {
+    kind: input.kind,
+    reason: input.reason,
+    items: input.items,
+  }
+  if (input.description !== undefined && input.description !== '') {
+    payload.description = input.description
+  }
+  if (input.proof_file_ids !== undefined && input.proof_file_ids.length > 0) {
+    payload.proof_file_ids = input.proof_file_ids
+  }
+  return post<AfterSale>(`/orders/${encodeURIComponent(orderNo)}/after-sales`, payload, {
+    idempotencyKey,
+  })
+}
+
+/** 我的售后列表（仅客户本人；`status` 必须是后端闭集里的值）。 */
+export function fetchMyAfterSales(query: AfterSaleListQuery): Promise<PageMeta<AfterSale>> {
+  const data: Record<string, unknown> = {}
+  if (query.status !== undefined && query.status !== '') data.status = query.status
+  if (query.page !== undefined) data.page = query.page
+  if (query.page_size !== undefined) data.page_size = query.page_size
+  return get<PageMeta<AfterSale>>('/customers/me/after-sales', data)
+}
+
+export function fetchAfterSale(afterSaleNo: string): Promise<AfterSale> {
+  return get<AfterSale>(`/after-sales/${encodeURIComponent(afterSaleNo)}`)
+}
+
+/** 撤回售后（仅 `pending_review`）；`Idempotency-Key` 必填。 */
+export function withdrawAfterSale(afterSaleNo: string, idempotencyKey: string): Promise<AfterSale> {
+  return post<AfterSale>(
+    `/after-sales/${encodeURIComponent(afterSaleNo)}/withdraw`,
+    undefined,
+    { idempotencyKey },
+  )
+}
+
+/**
+ * 上传举证文件（`POST /files`，原始字节 + 声明 MIME）。
+ * 客户自助上传不受 `file.upload` 授权限制；限频 60s 10 次（429）、24h 配额 200 个（422）。
+ */
+export function uploadProofFile(
+  body: ArrayBuffer,
+  mime: string,
+  idempotencyKey?: string,
+): Promise<FileUpload> {
+  return upload<FileUpload>('/files', body, mime, { idempotencyKey })
+}
+
+/** 退款详情：客户本人可查本人订单的退款（后端按 `customer_id` 判定），后台需 `refund.execute`。 */
+export function fetchRefund(refundNo: string): Promise<Refund> {
+  return get<Refund>(`/refunds/${encodeURIComponent(refundNo)}`)
 }

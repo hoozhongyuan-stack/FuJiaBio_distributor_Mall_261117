@@ -142,6 +142,8 @@ pub struct AfterSaleReceiveUpdate {
 pub struct AfterSaleCustomerFilter {
     pub customer_id: CustomerId,
     pub status: Option<String>,
+    /// 按订单号过滤（M4-10：小程序按订单计算处理中占用）。
+    pub order_no: Option<String>,
     pub page: i64,
     pub page_size: i64,
 }

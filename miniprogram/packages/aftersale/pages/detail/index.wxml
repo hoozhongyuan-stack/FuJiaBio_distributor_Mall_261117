@@ -1,0 +1,149 @@
+<view class="page">
+  <view class="error-box" wx:if="{{loadError}}">
+    <view>{{loadError}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{loading && !detail}}">
+    <view class="skeleton-line"></view>
+    <view class="skeleton-line short"></view>
+  </view>
+
+  <block wx:if="{{detail}}">
+    <view class="card">
+      <view class="row">
+        <view class="status">{{detail.status_text}}</view>
+        <view class="muted">{{detail.kind_text}} · {{detail.initiator_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">售后单号</view>
+        <view>{{detail.after_sale_no}}</view>
+      </view>
+      <view class="row-line" bindtap="goOrder">
+        <view class="muted">订单号</view>
+        <view class="link">{{detail.order_no}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">提交时间</view>
+        <view>{{detail.created_text}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">处理进度</view>
+      <view class="step step-{{item.state}}" wx:for="{{steps}}" wx:key="key">
+        <view class="step-dot"></view>
+        <view class="col step-main">
+          <view class="step-label">{{item.label}}</view>
+          <view class="muted" wx:if="{{item.at_text !== '—'}}">{{item.at_text}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">售后原因</view>
+      <view class="text">{{detail.reason}}</view>
+      <view class="muted text" wx:if="{{detail.description}}">{{detail.description}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">审核结论</view>
+      <view class="row-line">
+        <view class="muted">审核时间</view>
+        <view>{{detail.reviewed_text}}</view>
+      </view>
+      <view class="row-line" wx:if="{{detail.reject_reason}}">
+        <view class="muted">驳回理由</view>
+        <view class="reject">{{detail.reject_reason}}</view>
+      </view>
+      <view class="row-line" wx:if="{{detail.cancelled_text !== '—'}}">
+        <view class="muted">撤回时间</view>
+        <view>{{detail.cancelled_text}}</view>
+      </view>
+      <view class="row-line" wx:if="{{detail.closed_text !== '—'}}">
+        <view class="muted">关闭时间</view>
+        <view>{{detail.closed_text}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">售后明细</view>
+      <view class="item" wx:for="{{items}}" wx:key="order_item_id">
+        <view class="item-name">{{item.product_name}}</view>
+        <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+        <view class="row-line">
+          <view class="muted">申请退款</view>
+          <view class="price">¥{{item.refund_text}}</view>
+        </view>
+        <view class="row-line" wx:if="{{item.received_visible}}">
+          <view class="muted">实收 / 回库 / 破损</view>
+          <view>{{item.received_qty}} / {{item.restock_qty}} / {{item.damage_qty}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card" wx:if="{{detail.received_text !== '—'}}">
+      <view class="card-title">实收与回库</view>
+      <view class="row-line">
+        <view class="muted">收货时间</view>
+        <view>{{detail.received_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">实收差异</view>
+        <view>{{detail.received_mismatch ? '有差异，转人工核对' : '无差异'}}</view>
+      </view>
+      <view class="muted text" wx:if="{{detail.received_remark}}">{{detail.received_remark}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">退款进度</view>
+      <view class="row-line">
+        <view class="muted">申请退款合计</view>
+        <view class="price">¥{{detail.refund_total_text}}</view>
+      </view>
+      <block wx:if="{{refund}}">
+        <view class="row-line">
+          <view class="muted">退款单号</view>
+          <view>{{refund.refund_no}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">退款状态</view>
+          <view>{{refund.status_text}}（第 {{refund.attempt_no}} 次）</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">退款金额</view>
+          <view>¥{{refund.amount_text}}</view>
+        </view>
+        <view class="row-line" wx:if="{{refund.finished_text !== '—'}}">
+          <view class="muted">完成时间</view>
+          <view>{{refund.finished_text}}</view>
+        </view>
+        <view class="row-line" wx:if="{{refund.fail_reason}}">
+          <view class="muted">失败原因</view>
+          <view class="reject">{{refund.fail_reason}}</view>
+        </view>
+      </block>
+      <view class="hint" wx:else>退款单由后台发起后生成；当前售后状态：{{detail.status_text}}</view>
+      <view class="muted" wx:if="{{detail.invoice_check_required}}">该售后涉及发票，需人工核对。</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{detail && canWithdraw}}">
+    <view class="bar-total">
+      <view class="muted">待审核</view>
+      <view class="muted">撤回后可重新提交</view>
+    </view>
+    <view
+      class="btn btn-danger btn-small {{withdrawing ? 'btn-disabled' : ''}}"
+      bindtap="onWithdraw"
+    >{{withdrawing ? '撤回中…' : '撤回售后'}}</view>
+  </view>
+</view>

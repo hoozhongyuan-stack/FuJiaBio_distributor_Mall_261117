@@ -6,6 +6,7 @@
  */
 
 import { cancelOrder, createPayment, fetchOrder, Order } from '../../../utils/api'
+import { afterSaleEntryHint, canApplyAfterSale } from '../../../utils/aftersale'
 import {
   channelText,
   customerStatusText,
@@ -77,6 +78,7 @@ type DetailData = {
   signedAtText: string
   afterSaleDeadlineText: string
   canApplyAfterSale: boolean
+  afterSaleHint: string
   timeline: TimelineView[]
   canPay: boolean
   canCancel: boolean
@@ -117,6 +119,7 @@ Page({
     signedAtText: '—',
     afterSaleDeadlineText: '—',
     canApplyAfterSale: false,
+    afterSaleHint: '',
     timeline: [],
     canPay: false,
     canCancel: false,
@@ -210,7 +213,9 @@ Page({
       signedAtText:
         delivery === null ? '—' : formatDateTime(delivery.signed_at),
       afterSaleDeadlineText: formatDateTime(order.after_sale_deadline_at),
-      canApplyAfterSale: completed && order.after_sale_deadline_at !== null,
+      // 入口条件与后端客户自助分支同口径：已签收完成且未过售后时限。
+      canApplyAfterSale: canApplyAfterSale(order, new Date()),
+      afterSaleHint: afterSaleEntryHint(order, new Date()),
       timeline,
       canPay: order.payment_method === 'online' && (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
       canCancel: actions.indexOf('cancel') >= 0 || order.status === 'pending_payment',
@@ -233,8 +238,13 @@ Page({
   },
 
   onApplyAfterSale() {
-    if (!this.data.canApplyAfterSale) return
-    wx.showToast({ title: '申请售后即将开放', icon: 'none' })
+    if (!this.data.canApplyAfterSale) {
+      wx.showToast({ title: this.data.afterSaleHint === '' ? '当前订单不能申请售后' : this.data.afterSaleHint, icon: 'none' })
+      return
+    }
+    wx.navigateTo({
+      url: `/packages/aftersale/pages/create/index?order_no=${encodeURIComponent(this.data.orderNo)}`,
+    })
   },
 
   /** 取消订单：弹窗收集原因；同一次取消重试复用同一把幂等键。 */
