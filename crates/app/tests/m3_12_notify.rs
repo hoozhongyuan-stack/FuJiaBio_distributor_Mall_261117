@@ -692,8 +692,8 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
     let notifications = fx.notifications(order_id).await;
     assert_eq!(
         notifications.len(),
-        2,
-        "U78 后应有 2 条通知：{notifications:?}"
+        3,
+        "U78 后应有 3 条通知（含 delivery_assigned）：{notifications:?}"
     );
     let started = notifications
         .iter()
@@ -709,10 +709,14 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
         "节点 5 含配送员电话：{}",
         started.2
     );
-    assert_eq!(fx.untouched_count(order_id).await, 2);
+    assert_eq!(fx.untouched_count(order_id).await, 3);
     assert_eq!(
         fx.untouched_nodes(order_id).await,
-        vec!["delivery_started".to_owned(), "outbound_created".to_owned()]
+        vec![
+            "delivery_assigned".to_owned(),
+            "delivery_started".to_owned(),
+            "outbound_created".to_owned()
+        ]
     );
 
     // ---------- U79：签收 → order.signed / delivery.signed → 节点 6 ----------
@@ -753,8 +757,8 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
     let notifications = fx.notifications(order_id).await;
     assert_eq!(
         notifications.len(),
-        3,
-        "U79 后应有 3 条通知：{notifications:?}"
+        4,
+        "U79 后应有 4 条通知：{notifications:?}"
     );
     let signed_at: chrono::DateTime<Utc> =
         sqlx::query_scalar("SELECT signed_at FROM delivery_tasks WHERE id = $1")
@@ -789,10 +793,11 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
         "节点 6 含售后截止日 {deadline}：{}",
         signed.2
     );
-    assert_eq!(fx.untouched_count(order_id).await, 3);
+    assert_eq!(fx.untouched_count(order_id).await, 4);
     assert_eq!(
         fx.untouched_nodes(order_id).await,
         vec![
+            "delivery_assigned".to_owned(),
             "delivery_started".to_owned(),
             "order_signed".to_owned(),
             "outbound_created".to_owned()
@@ -826,7 +831,7 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
     );
     assert_eq!(
         fx.untouched_count(order_id).await,
-        3,
+        4,
         "重复事件不得重复留痕"
     );
     assert_eq!(
@@ -870,7 +875,7 @@ async fn fulfillment_notifications_nodes_4_5_6_and_idempotency() {
     assert_eq!(order_status_after, "completed", "通知失败不得回滚业务");
     assert_eq!(
         fx.notifications(order_id).await.len(),
-        3,
+        4,
         "失败事件不得写通知"
     );
 

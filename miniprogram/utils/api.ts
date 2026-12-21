@@ -947,3 +947,67 @@ export function fetchPublishedPage(slug: string): Promise<PublishedPage> {
 export function downloadPublicImage(fileId: number): Promise<string> {
   return downloadStoredFile(`/files/${fileId}`)
 }
+
+// ---------- 通知中心与订阅（M5-03） ----------
+
+export interface NotificationCenterItem {
+  notification_id: number
+  node: string
+  title: string
+  body: string
+  status: string
+  order_id: number | null
+  is_read: boolean
+  read_at: string | null
+  created_at: string
+}
+
+export interface NotificationCenterPage {
+  items: NotificationCenterItem[]
+  page: { page: number; page_size: number; total: number; unread: number }
+}
+
+export interface NotificationPreference {
+  node: string
+  subscribed: boolean
+  authorized_at: string | null
+  updated_at: string | null
+}
+
+/** 客户通知中心（仅本人站内通知，分页）。 */
+export function fetchNotifications(page = 1, pageSize = 20): Promise<NotificationCenterPage> {
+  return get<NotificationCenterPage>('/customers/me/notifications', {
+    page,
+    page_size: pageSize,
+  })
+}
+
+/** 标记通知已读（幂等键必填）。 */
+export function markNotificationRead(
+  notificationId: number,
+  idempotencyKey: string,
+): Promise<NotificationCenterItem> {
+  return post<NotificationCenterItem>(
+    `/customers/me/notifications/${notificationId}/read`,
+    {},
+    { idempotencyKey },
+  )
+}
+
+/** 9 节点订阅意向列表。 */
+export function fetchSubscriptionPreferences(): Promise<{ items: NotificationPreference[] }> {
+  return get<{ items: NotificationPreference[] }>('/customers/me/subscription-preferences')
+}
+
+/** 更新订阅意向（幂等键必填；订阅即授权留痕）。 */
+export function updateSubscriptionPreference(
+  node: string,
+  subscribed: boolean,
+  idempotencyKey: string,
+): Promise<NotificationPreference> {
+  return post<NotificationPreference>(
+    '/customers/me/subscription-preferences',
+    { node, subscribed },
+    { idempotencyKey },
+  )
+}

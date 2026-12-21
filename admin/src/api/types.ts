@@ -656,3 +656,30 @@ export interface Material {
 export interface PageRollbackResult extends PageItem {
   superseded_draft_version_ids: number[]
 }
+
+/** 通知模板（M5-03）。 */
+export interface NotificationTemplate {
+  node: string
+  title: string
+  body_template: string
+  updated_by: number | null
+  updated_at: string | null
+  custom: boolean
+}
+
+/** 通知开关与本地订阅网关模式（M5-03）。 */
+export interface NotificationSettings {
+  inapp_enabled: boolean
+  subscribe_enabled: boolean
+  gateway_mode: 'success' | 'failure' | 'disabled'
+  updated_by: number | null
+  updated_at: string
+}
+
+/** 人工重发结果（M5-03）。 */
+export interface NotificationResendResult {
+  notification_id: number
+  status: 'sent' | 'failed' | 'untouched'
+  reason: string
+  attempt_id: number
+}

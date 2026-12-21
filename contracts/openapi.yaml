@@ -5031,6 +5031,338 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /customers/me/notifications:
+    get:
+      tags: [customer, notification]
+      summary: 客户通知中心（M5-03；仅本人站内通知，分页/未读）
+      description: 仅返回当前客户本人站内通知（user_id IS NULL），按创建时间倒序；含 is_read/read_at 与未读数。
+      security:
+        - miniSession: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 通知中心列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationItem'
+                  page:
+                    type: object
+                    required: [page, page_size, total, unread]
+                    properties:
+                      page: { type: integer }
+                      page_size: { type: integer }
+                      total: { type: integer }
+                      unread: { type: integer }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /customers/me/notifications/{notification_id}/read:
+    post:
+      tags: [customer, notification]
+      summary: 客户标记通知已读（M5-03；本人隔离，跨客户 403）
+      description: |
+        仅本人站内通知可标记已读；他人通知（含业务员提醒 user_id 非空）返回 403；`read_at=COALESCE(read_at,now)`。
+        `Idempotency-Key` 必填（`notification.read`，按 actor 隔离；同键同参重放返回首次已读时间）。
+      security:
+        - miniSession: []
+      parameters:
+        - name: notification_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已读后的通知条目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /customers/me/subscription-preferences:
+    get:
+      tags: [customer, notification]
+      summary: 客户订阅意向列表（M5-03；9 节点全量，未设置节点为未订阅）
+      security:
+        - miniSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 9 节点订阅意向
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationPreference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [customer, notification]
+      summary: 客户更新订阅意向（M5-03；授权留痕 + 审计）
+      description: |
+        节点闭集（9 个）：order_submitted / payment_succeeded / outbound_created / delivery_assigned /
+        delivery_started / order_signed / after_sale_updated / refund_result / coupon_arrived；
+        订阅（subscribed=true）写 `authorized_at=now`（授权留痕）；`Idempotency-Key` 必填
+        （`subscription.preference.update`）；写审计 `subscription.preference_updated`。
+      security:
+        - miniSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node, subscribed]
+              properties:
+                node:
+                  type: string
+                  enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+                subscribed: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的订阅意向
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreference'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notification-templates:
+    get:
+      tags: [admin, notification]
+      summary: 通知模板列表（M5-03；9 节点，未配置回退内置默认）
+      description: 权限 `notification.manage`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁；未授权 403）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 9 节点模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationTemplate'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin, notification]
+      summary: 新增/更新通知模板（M5-03；notification.manage）
+      description: |
+        按节点 upsert；`title` 1–100 字、`body_template` 1–500 字（`{{payload字段}}` 占位符）；
+        `Idempotency-Key` 必填（`notification.template.upsert`）；写审计 `notification.template_updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node, title, body_template]
+              properties:
+                node:
+                  type: string
+                  enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+                title: { type: string, maxLength: 100 }
+                body_template: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: 更新后的模板
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationTemplate'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notification-templates/{node}:
+    put:
+      tags: [admin, notification]
+      summary: 按节点更新通知模板（M5-03）
+      description: 语义同 `POST /admin/notification-templates`（节点取自路径）；权限 `notification.manage`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: node
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body_template]
+              properties:
+                title: { type: string, maxLength: 100 }
+                body_template: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: 更新后的模板
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationTemplate'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notification-settings:
+    get:
+      tags: [admin, notification]
+      summary: 通知开关与本地订阅网关模式（M5-03；notification.manage）
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 当前通知设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [admin, notification]
+      summary: 更新通知开关/本地订阅网关模式（M5-03）
+      description: |
+        `gateway_mode` 闭集 `success`/`failure`/`disabled`（本地适配器不访问外网；真实微信网关归 V4，未启用时返回
+        untouched `gateway_disabled`）；`Idempotency-Key` 必填（`notification.settings.update`）；写审计
+        `notification.settings_updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inapp_enabled, subscribe_enabled, gateway_mode]
+              properties:
+                inapp_enabled: { type: boolean }
+                subscribe_enabled: { type: boolean }
+                gateway_mode: { type: string, enum: [success, failure, disabled] }
+      responses:
+        '200':
+          description: 更新后的通知设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notifications/{notification_id}/resend:
+    post:
+      tags: [admin, notification]
+      summary: 人工重发通知（M5-03；notification.manage）
+      description: |
+        按原通知的客户/节点重走订阅通道（校验开关、客户订阅意向与本地网关模式）；写 `notification_send_attempts`
+        与未触达留痕（非 sent 时）并写审计 `notification.resent`；`Idempotency-Key` 必填（`notification.resend`，
+        同键同参重放返回同一 attempt_id，同键异参 409）。未触达原因闭集：`not_authorized`（无订阅记录）/
+        `no_subscription`（显式未订阅）/`subscribe_disabled`（开关关闭）/`gateway_disabled`（网关未启用）/
+        `send_failed`（本地适配器模拟失败）；全节点 9 节点闭集。
+      security:
+        - pcSession: []
+      parameters:
+        - name: notification_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 重发结果（sent / failed / untouched + reason + attempt_id）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResendResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /admin/coupon-batches:
     get:
       tags: [admin, marketing]
@@ -9274,6 +9606,70 @@ components:
         components:
           type: array
           items: { $ref: '#/components/schemas/PublishedComponent' }
+
+    NotificationItem:
+      type: object
+      description: 客户通知中心条目（M5-03）
+      required: [notification_id, node, title, body, status, is_read, created_at]
+      properties:
+        notification_id: { type: integer, format: int64 }
+        node:
+          type: string
+          enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+        title: { type: string }
+        body: { type: string }
+        status: { type: string, enum: [pending, sent, failed] }
+        order_id: { type: [integer, 'null'], format: int64 }
+        is_read: { type: boolean }
+        read_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    NotificationPreference:
+      type: object
+      description: 客户订阅意向（M5-03）
+      required: [node, subscribed]
+      properties:
+        node:
+          type: string
+          enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+        subscribed: { type: boolean }
+        authorized_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    NotificationTemplate:
+      type: object
+      description: 通知模板（M5-03；custom=false 表示内置默认模板）
+      required: [node, title, body_template, custom]
+      properties:
+        node:
+          type: string
+          enum: [order_submitted, payment_succeeded, outbound_created, delivery_assigned, delivery_started, order_signed, after_sale_updated, refund_result, coupon_arrived]
+        title: { type: string }
+        body_template: { type: string }
+        updated_by: { type: [integer, 'null'], format: int64 }
+        updated_at: { type: [string, 'null'], format: date-time }
+        custom: { type: boolean }
+
+    NotificationSettings:
+      type: object
+      description: 通知开关与本地订阅网关模式（M5-03；gateway_mode 闭集 success/failure/disabled）
+      required: [inapp_enabled, subscribe_enabled, gateway_mode, updated_at]
+      properties:
+        inapp_enabled: { type: boolean }
+        subscribe_enabled: { type: boolean }
+        gateway_mode: { type: string, enum: [success, failure, disabled] }
+        updated_by: { type: [integer, 'null'], format: int64 }
+        updated_at: { type: string, format: date-time }
+
+    NotificationResendResult:
+      type: object
+      description: 人工重发结果（M5-03）
+      required: [notification_id, status, reason, attempt_id]
+      properties:
+        notification_id: { type: integer, format: int64 }
+        status: { type: string, enum: [sent, failed, untouched] }
+        reason: { type: string }
+        attempt_id: { type: integer, format: int64 }
 
     DecorationSlot:
       type: object

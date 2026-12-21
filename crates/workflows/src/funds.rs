@@ -908,6 +908,29 @@ async fn settle_refund_success_in_tx(
     audit.request_id = request_id.map(str::to_owned);
     deps.platform.append_audit(tx.handle(), &audit).await?;
 
+    // M5-03：退款成功同事务入队 `refund.succeeded`（通知节点 `refund_result`）。
+    let refund_event_key = format!("refund.succeeded:{}", refund.refund_no);
+    deps.platform
+        .enqueue_event(
+            tx.handle(),
+            NewOutboxEvent {
+                event_type: "refund.succeeded",
+                aggregate_type: "refund",
+                aggregate_id: refund.refund_id,
+                payload: json!({
+                    "refund_no": refund.refund_no,
+                    "refund_id": refund.refund_id,
+                    "order_id": order.order_id.get(),
+                    "order_no": refund.order_no,
+                    "customer_id": order.customer_id.get(),
+                    "amount_cent": refund.amount_cent,
+                    "after_sale_no": refund.after_sale_no,
+                }),
+                dedupe_key: Some(&refund_event_key),
+            },
+        )
+        .await?;
+
     let fresh = deps
         .refunds
         .find_by_no(tx.handle(), &refund.refund_no)

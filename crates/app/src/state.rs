@@ -927,6 +927,8 @@ impl AppState {
             Arc::clone(&self.notifications),
             Arc::clone(&self.identity),
             Arc::clone(&self.customer),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.clock),
             self.shop_tz,
         )
     }

@@ -19,8 +19,8 @@ use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
-    delivery, documents, finance, fulfillment, health, invoice, marketing, orders, payments,
-    platform, purchase, quotes, refunds, sales, settlement, stock_ops,
+    delivery, documents, finance, fulfillment, health, invoice, marketing, notifications, orders,
+    payments, platform, purchase, quotes, refunds, sales, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -334,6 +334,36 @@ pub fn build_router(state: AppState) -> Router {
         // 小程序营销展示（M5-02）：客户会话读取已发布配置
         .route("/home-layout", get(marketing::public_home_layout))
         .route("/pages/{slug}", get(marketing::public_page))
+        // M5-03：通知中心与订阅（客户本人）+ 后台模板/开关/重发（notification.manage，R12 全店）
+        .route(
+            "/customers/me/notifications",
+            get(notifications::customer_notifications),
+        )
+        .route(
+            "/customers/me/notifications/{notification_id}/read",
+            post(notifications::customer_notification_read),
+        )
+        .route(
+            "/customers/me/subscription-preferences",
+            get(notifications::customer_preferences)
+                .post(notifications::customer_preference_update),
+        )
+        .route(
+            "/admin/notification-templates",
+            get(notifications::admin_templates_list).post(notifications::admin_templates_upsert),
+        )
+        .route(
+            "/admin/notification-templates/{node}",
+            put(notifications::admin_template_update),
+        )
+        .route(
+            "/admin/notification-settings",
+            get(notifications::admin_settings_get).put(notifications::admin_settings_update),
+        )
+        .route(
+            "/admin/notifications/{notification_id}/resend",
+            post(notifications::admin_notification_resend),
+        )
         .route("/customers/me", get(customer::me))
         .route(
             "/customers/me/payment-methods",

@@ -14,6 +14,9 @@ import type {
   DecorationSlot,
   Material,
   MeResponse,
+  NotificationResendResult,
+  NotificationSettings,
+  NotificationTemplate,
   OrderDetail,
   OrderSummary,
   PageComponentInput,
@@ -345,4 +348,49 @@ export async function fetchMaterialPreview(fileId: number): Promise<string> {
     return URL.createObjectURL(downloaded.blob)
   }
   return ''
+}
+
+/** 通知模板列表（9 节点；notification.manage）。 */
+export function fetchNotificationTemplates(): Promise<{ items: NotificationTemplate[] }> {
+  return request<{ items: NotificationTemplate[] }>('GET', '/admin/notification-templates')
+}
+
+/** 按节点更新通知模板（幂等键必填）。 */
+export function updateNotificationTemplate(
+  node: string,
+  body: { title: string; body_template: string },
+  idempotencyKey: string,
+): Promise<NotificationTemplate> {
+  return request<NotificationTemplate>('PUT', `/admin/notification-templates/${node}`, {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 通知开关与本地订阅网关模式。 */
+export function fetchNotificationSettings(): Promise<NotificationSettings> {
+  return request<NotificationSettings>('GET', '/admin/notification-settings')
+}
+
+/** 更新通知开关/本地网关模式（幂等键必填）。 */
+export function updateNotificationSettings(
+  body: { inapp_enabled: boolean; subscribe_enabled: boolean; gateway_mode: string },
+  idempotencyKey: string,
+): Promise<NotificationSettings> {
+  return request<NotificationSettings>('PUT', '/admin/notification-settings', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 人工重发通知（幂等键必填）。 */
+export function resendNotification(
+  notificationId: number,
+  idempotencyKey: string,
+): Promise<NotificationResendResult> {
+  return request<NotificationResendResult>(
+    'POST',
+    `/admin/notifications/${notificationId}/resend`,
+    { idempotencyKey },
+  )
 }

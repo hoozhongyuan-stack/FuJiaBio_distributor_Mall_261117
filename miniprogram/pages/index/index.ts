@@ -150,6 +150,10 @@ Page({
     wx.navigateTo({ url: '/pages/marketing/home/index' })
   },
 
+  goNotifications() {
+    wx.navigateTo({ url: '/pages/notifications/index' })
+  },
+
   goAfterSales() {
     wx.navigateTo({ url: '/packages/aftersale/pages/home/index' })
   },

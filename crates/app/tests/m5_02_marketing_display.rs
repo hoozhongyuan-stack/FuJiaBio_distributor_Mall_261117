@@ -1592,94 +1592,217 @@ async fn p2_1_concurrent_bind_vs_delete_and_reference_coverage() {
         "嵌套非公开文件应递归过滤，保留无关键"
     );
 
-    // 4) 并发「保存草稿绑定 vs 删除素材」：恰一成功、一 422，无 500、无悬挂 JSON 引用。
-    for round in 0..3 {
-        let race_material = fx
-            .upload_png(&format!("race-{round}"), &format!("race-{round}-{tag}"))
-            .await;
-        let race_material_id = race_material["material_id"].as_i64().expect("race mat");
-        let race_file = race_material["file_id"].as_i64().expect("race file");
-        let race_slug = format!("race-page-{round}-{tag}");
-        let (status, race_page) = post(
-            &fx.router,
-            "/api/v1/admin/pages",
-            &fx.decorator,
-            None,
-            Some(json!({
-                "slug": race_slug,
-                "title": "并发页",
-                "components": [notice_component()],
-            })),
-        )
+    // 3b) config.image_file_id 专项：删除拦截（与 file_id 分开）+ 嵌套私有路径定位。
+    let image_key_material = fx
+        .upload_png("image-key-ref", &format!("imgkey-{tag}"))
         .await;
-        assert_eq!(status, StatusCode::CREATED, "{race_page}");
-        let race_page_id = race_page["page_id"].as_i64().expect("race page id");
-        let save_uri = format!("/api/v1/admin/pages/{race_page_id}");
-        let delete_uri = format!("/api/v1/admin/materials/{race_material_id}");
-        let save_body = json!({
-            "title": "并发绑定",
+    let image_key_file = image_key_material["file_id"].as_i64().expect("imgkey file");
+    let image_key_material_id = image_key_material["material_id"]
+        .as_i64()
+        .expect("imgkey material");
+    let (status, imgkey_page) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": format!("imgkey-page-{tag}"),
+            "title": "image_file_id 引用",
             "components": [{
                 "component_type": "image",
                 "sort_no": 1,
-                "title": "并发",
-                "config": {"card": {"file_id": race_file}},
-                "ref_ids": [race_file],
+                "title": "image_file_id",
+                "config": {"image_file_id": image_key_file},
+                "ref_ids": [],
             }],
-        });
-        let (save_res, delete_res) = tokio::join!(
-            put(&fx.router, &save_uri, &fx.decorator, Some(save_body)),
-            delete(&fx.router, &delete_uri, &fx.decorator),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{imgkey_page}");
+    let (status, body) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{image_key_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "config.image_file_id 引用应拦截删除：{body}"
+    );
+    assert_eq!(body["details"][0]["field"], "material_id");
+
+    let (status, body) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": format!("nested-priv-img-{tag}"),
+            "title": "嵌套私有 image_file_id",
+            "components": [{
+                "component_type": "image",
+                "sort_no": 1,
+                "title": "嵌套",
+                "config": {"card": {"image_file_id": private_file}},
+                "ref_ids": [],
+            }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["details"][0]["field"],
+        "components[0].config.card.image_file_id"
+    );
+
+    // 4) 并发「保存草稿绑定 vs 删除素材」：可控延迟分别命中两分支——
+    //    保存胜出（文件仍在、删除 422）与删除胜出（保存 422、无悬挂 JSON 引用）。
+    //    4a) 保存胜出：测试事务先占住 materials 行，删除请求阻塞在 materials 锁；
+    //        保存草稿不触碰 materials，可先完成；释放后删除统计到引用返回 422。
+    // 4a) 保存胜出
+    let (router, token, material_id, file_id, page_id) =
+        prepare_race_page(&fx, &tag, "save-wins").await;
+    let save_uri = format!("/api/v1/admin/pages/{page_id}");
+    let delete_uri = format!("/api/v1/admin/materials/{material_id}");
+    let save_body = json!({
+        "title": "保存胜出",
+        "components": [{
+            "component_type": "image",
+            "sort_no": 1,
+            "title": "并发",
+            "config": {"card": {"file_id": file_id}},
+            "ref_ids": [file_id],
+        }],
+    });
+    let mut material_blocker = fx.pool.begin().await.expect("占位 materials 锁");
+    sqlx::query_scalar::<_, i64>("SELECT id FROM materials WHERE id = $1 FOR UPDATE")
+        .bind(material_id)
+        .fetch_one(&mut *material_blocker)
+        .await
+        .expect("锁 materials");
+    let delete_router = router.clone();
+    let delete_token = token.clone();
+    let delete_handle =
+        tokio::spawn(async move { delete(&delete_router, &delete_uri, &delete_token).await });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (save_status, save_payload) =
+        put(&router, &save_uri, &token, Some(save_body.clone())).await;
+    assert_eq!(
+        save_status,
+        StatusCode::OK,
+        "保存胜出分支：保存草稿应先完成：{save_payload}"
+    );
+    material_blocker.commit().await.expect("释放 materials 锁");
+    let (delete_status, delete_payload) = delete_handle.await.expect("等待删除响应");
+    assert_eq!(
+        delete_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "保存胜出后删除应 422：{delete_payload}"
+    );
+    assert_eq!(delete_payload["details"][0]["field"], "material_id");
+    let file_exists: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE id = $1")
+        .bind(file_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("查文件");
+    assert_eq!(file_exists, 1, "保存胜出时文件必须仍在");
+
+    // 4b) 删除胜出：测试事务先占住 pages 行，保存草稿阻塞在 pages 锁；
+    //        删除素材不触碰 pages，可先提交；释放后保存校验公开文件失败 422，不落悬挂 JSON。
+    let (router, token, material_id, file_id, page_id) =
+        prepare_race_page(&fx, &tag, "delete-wins").await;
+    let save_uri = format!("/api/v1/admin/pages/{page_id}");
+    let delete_uri = format!("/api/v1/admin/materials/{material_id}");
+    let save_body = json!({
+        "title": "删除胜出",
+        "components": [{
+            "component_type": "image",
+            "sort_no": 1,
+            "title": "并发",
+            "config": {"card": {"file_id": file_id}},
+            "ref_ids": [file_id],
+        }],
+    });
+    let mut page_blocker = fx.pool.begin().await.expect("占位 pages 锁");
+    sqlx::query_scalar::<_, i64>("SELECT id FROM pages WHERE id = $1 FOR UPDATE")
+        .bind(page_id)
+        .fetch_one(&mut *page_blocker)
+        .await
+        .expect("锁 pages");
+    let save_router = router.clone();
+    let save_token = token.clone();
+    let save_handle =
+        tokio::spawn(
+            async move { put(&save_router, &save_uri, &save_token, Some(save_body)).await },
         );
-        assert!(
-            save_res.0 == StatusCode::OK || save_res.0 == StatusCode::UNPROCESSABLE_ENTITY,
-            "保存草稿不应 500：{} {}",
-            save_res.0,
-            save_res.1
-        );
-        assert!(
-            delete_res.0 == StatusCode::NO_CONTENT
-                || delete_res.0 == StatusCode::UNPROCESSABLE_ENTITY,
-            "删除素材不应 500：{} {}",
-            delete_res.0,
-            delete_res.1
-        );
-        let save_ok = save_res.0 == StatusCode::OK;
-        let delete_ok = delete_res.0 == StatusCode::NO_CONTENT;
-        assert!(
-            save_ok ^ delete_ok,
-            "并发绑定 vs 删除应恰一成功：save={} {} delete={} {}",
-            save_res.0,
-            save_res.1,
-            delete_res.0,
-            delete_res.1
-        );
-        if save_ok {
-            assert_eq!(delete_res.0, StatusCode::UNPROCESSABLE_ENTITY);
-            assert_eq!(delete_res.1["details"][0]["field"], "material_id");
-            let file_exists: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE id = $1")
-                .bind(race_file)
-                .fetch_one(&fx.pool)
-                .await
-                .expect("查文件");
-            assert_eq!(file_exists, 1, "绑定成功时文件必须仍在");
-        } else {
-            assert_eq!(delete_res.0, StatusCode::NO_CONTENT);
-            assert_eq!(save_res.0, StatusCode::UNPROCESSABLE_ENTITY);
-            let dangling: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM page_components pc
-                   JOIN page_versions v ON v.id = pc.version_id
-                  WHERE v.page_id = $1 AND (
-                    EXISTS (SELECT 1 FROM jsonb_path_query(pc.config, '$.**.file_id') val
-                             WHERE CASE WHEN jsonb_typeof(val) = 'number'
-                                        THEN (val #>> '{}')::numeric = $2 ELSE false END)
-                    OR ($2 = ANY(pc.ref_ids)))",
-            )
-            .bind(race_page_id)
-            .bind(race_file)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("查悬挂引用");
-            assert_eq!(dangling, 0, "删除成功不得留下悬挂 JSON 引用");
-        }
-    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (delete_status, delete_payload) = delete(&router, &delete_uri, &token).await;
+    assert_eq!(
+        delete_status,
+        StatusCode::NO_CONTENT,
+        "删除胜出分支：删除素材应先完成：{delete_payload}"
+    );
+    page_blocker.commit().await.expect("释放 pages 锁");
+    let (save_status, save_payload) = save_handle.await.expect("等待保存响应");
+    assert_eq!(
+        save_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "删除胜出后保存草稿应 422：{save_payload}"
+    );
+    let file_exists: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE id = $1")
+        .bind(file_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("查文件");
+    assert_eq!(file_exists, 0, "删除胜出时文件记录应已删除");
+    let dangling: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM page_components pc
+           JOIN page_versions v ON v.id = pc.version_id
+          WHERE v.page_id = $1 AND (
+            EXISTS (SELECT 1 FROM jsonb_path_query(pc.config, '$.**.file_id') val
+                     WHERE CASE WHEN jsonb_typeof(val) = 'number'
+                                THEN (val #>> '{}')::numeric = $2 ELSE false END)
+            OR ($2 = ANY(pc.ref_ids)))",
+    )
+    .bind(page_id)
+    .bind(file_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查悬挂引用");
+    assert_eq!(dangling, 0, "删除胜出不得留下悬挂 JSON 引用");
+}
+
+async fn prepare_race_page(
+    fx: &Fixture,
+    tag: &str,
+    suffix: &str,
+) -> (Router, String, i64, i64, i64) {
+    let material = fx
+        .upload_png(&format!("race-{suffix}"), &format!("race-{suffix}-{tag}"))
+        .await;
+    let material_id = material["material_id"].as_i64().expect("race mat");
+    let file_id = material["file_id"].as_i64().expect("race file");
+    let slug = format!("race-{suffix}-{tag}");
+    let (status, page) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": slug,
+            "title": "并发页",
+            "components": [notice_component()],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    let page_id = page["page_id"].as_i64().expect("page id");
+    (
+        fx.router.clone(),
+        fx.decorator.clone(),
+        material_id,
+        file_id,
+        page_id,
+    )
 }

@@ -760,6 +760,10 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="组件 JSON">
           <el-input v-model="pageForm.componentsJson" type="textarea" :rows="10" />
+          <div class="hint">
+            提示：config 中的 file_id / image_file_id / ref_ids 为保留键（公开文件引用，按素材库校验/过滤）；历史配置里的业务
+            ref_ids 会被按公开文件校验或读侧过滤，请改用其他字段名。
+          </div>
         </el-form-item>
       </el-form>
 

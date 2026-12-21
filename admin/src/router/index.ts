@@ -134,6 +134,12 @@ const routes = [
           meta: { permission: 'marketing.decorate' },
         },
         {
+          path: 'notifications/config',
+          name: 'notification-settings',
+          component: () => import('@/views/notifications/NotificationSettingsView.vue'),
+          meta: { permission: 'notification.manage' },
+        },
+        {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('@/views/ForbiddenView.vue'),

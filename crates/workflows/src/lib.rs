@@ -120,7 +120,9 @@ pub use marketing::{
     MarketingWorkflow, WITHDRAW_COUPON_BATCH_SCOPE, WithdrawCouponBatchRequest,
 };
 pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
-pub use notify::{NotificationWorkflow, UNTOUCHED_REASON};
+pub use notify::{
+    DisabledSubscribeGateway, LocalSubscribeGateway, NotificationWorkflow, UNTOUCHED_REASON,
+};
 pub use opening_import::{ImportOutcome, ImportRowFailure, ImportWorkflow, parse_yuan_cent};
 pub use order::{
     AdminOrderListRequest, CANCEL_ORDER_SCOPE, CancelOrderRequest, CancelOrderResult,

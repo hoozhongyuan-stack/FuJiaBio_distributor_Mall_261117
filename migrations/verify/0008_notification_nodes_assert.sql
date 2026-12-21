@@ -95,7 +95,7 @@ $sql$, 'T1e_order_signed_allowed');
 
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   INSERT INTO notifications (customer_id, node, channel, title, dedupe_key)
-  SELECT id, 'delivery_assigned', 'inapp', '未知节点', '0008:unknown_node'
+  SELECT id, 'delivery_unknown_node', 'inapp', '未知节点', '0008:unknown_node'
   FROM customers WHERE company_name = '0008断言公司'
 $sql$, 'T1f_unknown_node_rejected');
 
