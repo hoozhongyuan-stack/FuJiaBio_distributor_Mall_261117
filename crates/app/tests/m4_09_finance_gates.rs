@@ -405,6 +405,38 @@ async fn g1_historical_period_reconciliation_is_stable_and_states_coverage() {
         "覆盖起点必须可见：{}",
         first["ledger"]
     );
+    // 复评 P2：显式布尔——历史期间早于覆盖起点，period_covered=false（覆盖起点外明确标识）。
+    assert_eq!(first["ledger"]["period_covered"], false);
+    // 期间起点取覆盖起点所在业务日的次日（起点晚于覆盖起点）→ period_covered=true。
+    let covered_from = chrono::DateTime::parse_from_rfc3339(
+        first["ledger"]["covered_from"].as_str().expect("覆盖起点"),
+    )
+    .expect("解析覆盖起点")
+    .with_timezone(&chrono::Utc);
+    let next_day = (covered_from.date_naive() + chrono::Duration::days(2))
+        .format("%Y-%m-%d")
+        .to_string();
+    let (status, covered) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/reconciliations/customers?subject_id={}&period_start={next_day}&period_end={next_day}",
+            fx.customer_id
+        ),
+        &fx.finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "覆盖起点之后的期间对账失败：{covered}"
+    );
+    assert_eq!(
+        covered["ledger"]["period_covered"], true,
+        "期间起点不早于覆盖起点时必须为 true"
+    );
 
     let (status, courier_first) = call(
         &fx.router,
@@ -652,6 +684,22 @@ async fn g2_settlement_payments_partial_idempotent_and_duplicate_hint() {
     .await
     .expect("种付款凭证");
 
+    // 复评 P2：0 元付款必须 422（接口 + 库层 CHECK amount_cent > 0）。
+    let (status, zero) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
+        &fx.finance,
+        Some(&format!("pay-g2-zero-{tag}")),
+        Some(json!({"amount_cent": 0, "method": "bank"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "0 元付款必须 422：{zero}"
+    );
+
     // 1) 第一次部分付款（方式/账户/凭证入账）。
     let pay_uri = format!("/api/v1/admin/commission/settlements/{settlement_no}/pay");
     let body = json!({
@@ -891,4 +939,139 @@ async fn upload_413_idempotency_and_rename_failure() {
         .unwrap_or_default();
     assert!(leftovers.is_empty(), "失败后不得留临时文件：{leftovers:?}");
     let _ = std::fs::remove_file(&date_dir);
+}
+
+/// 复评 P2：`outstanding` 纳入 `opening` / `adjustment`（待上交 = 代收 − 已交 − 退款抵扣 + 期初 + 调整）。
+#[tokio::test]
+async fn p2_outstanding_includes_opening_and_adjustment() {
+    let tag = format!("m409fout{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order_id, task_id, task_no) = seed_order_with_task(&fx, "out").await;
+    sqlx::query(
+        "INSERT INTO cash_ledger_entries
+           (subject_type, courier_id, customer_id, order_id, task_id, warehouse_id,
+            business_date, occurred_at, kind, direction, amount_cent,
+            source_type, source_no, event_key, note)
+         VALUES
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'collected', 'in', 52000,
+            'cash_collection', $6, $7, 'outstanding 夹具：代收'),
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'remitted', 'out', -30000,
+            'cash_collection', $6, $8, 'outstanding 夹具：已交'),
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'refund_offset', 'out', -2000,
+            'refund', $6, $9, 'outstanding 夹具：退款抵扣'),
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'opening', 'in', 1000,
+            'manual', $6, $10, 'outstanding 夹具：期初'),
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'adjustment', 'out', -500,
+            'manual', $6, $11, 'outstanding 夹具：调整'),
+           ('courier', $1, $2, $3, $4, $5, CURRENT_DATE, now(), 'settlement_paid', 'out', -9000,
+            'delivery_fee_settlement', $6, $12, 'outstanding 夹具：结算付款（不抵减）')",
+    )
+    .bind(fx.courier_id)
+    .bind(fx.customer_id)
+    .bind(order_id)
+    .bind(task_id)
+    .bind(fx.warehouse_id)
+    .bind(&task_no)
+    .bind(format!("out:collected:{tag}"))
+    .bind(format!("out:remitted:{tag}"))
+    .bind(format!("out:refund:{tag}"))
+    .bind(format!("out:opening:{tag}"))
+    .bind(format!("out:adjust:{tag}"))
+    .bind(format!("out:settled:{tag}"))
+    .execute(&fx.pool)
+    .await
+    .expect("种台账行");
+
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/reconciliations/couriers?subject_id={}",
+            fx.courier_id
+        ),
+        &fx.finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "配送员对账失败：{body}");
+    let row = &body["items"][0];
+    assert_eq!(row["collected_cent"], 52_000);
+    assert_eq!(row["remitted_cent"], 30_000);
+    assert_eq!(row["refund_offset_cent"], 2_000);
+    assert_eq!(
+        row["settlement_paid_cent"], 9_000,
+        "结算付款单列，不抵减待上交"
+    );
+    // 52000 − 30000 − 2000 + 1000 − 500 = 20500
+    assert_eq!(row["outstanding_cent"], 20_500, "待上交必须含期初与调整");
+}
+
+/// 复评 P2：配额咨询锁——并发上传不得超配额（199 个已用 → 并发两笔只成功一笔）。
+#[tokio::test]
+async fn p2_upload_quota_lock_prevents_concurrent_overflow() {
+    let Ok(storage_dir) = std::env::var("FILE_STORAGE_DIR") else {
+        eprintln!("跳过：未设置 FILE_STORAGE_DIR");
+        return;
+    };
+    let _guard = UPLOAD_LOCK.lock().await;
+    std::fs::create_dir_all(std::path::Path::new(&storage_dir).join("upload")).expect("建存储目录");
+    let tag = format!("m409fquota{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+
+    // 预置 199 个 24h 内的文件（配额上限 200）。
+    sqlx::query(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by, created_at)
+         SELECT 'upload/seed/' || $1 || '-' || g, 'private', 'application/pdf', 1024,
+                md5($1 || g), $2, now()
+           FROM generate_series(1, 199) AS g",
+    )
+    .bind(&tag)
+    .bind(fx.finance_user_id)
+    .execute(&fx.pool)
+    .await
+    .expect("预置配额文件");
+
+    let upload = |suffix: &str| {
+        let router = fx.router.clone();
+        let token = fx.finance.clone();
+        let mut bytes = b"%PDF-1.4\nquota".to_vec();
+        bytes.extend_from_slice(suffix.as_bytes());
+        async move {
+            let request = Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/files")
+                .header("content-type", "application/pdf")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(bytes))
+                .expect("构造上传请求");
+            send(&router, request).await
+        }
+    };
+
+    let first = tokio::spawn(upload("a"));
+    let second = tokio::spawn(upload("b"));
+    let (s1, b1) = first.await.expect("并发上传 A");
+    let (s2, b2) = second.await.expect("并发上传 B");
+    let mut statuses = vec![s1, s2];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        vec![StatusCode::CREATED, StatusCode::UNPROCESSABLE_ENTITY],
+        "并发上传必须恰好一笔成功、一笔配额拒绝：{b1} / {b2}"
+    );
+
+    let used: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM files
+          WHERE created_by = $1 AND created_at >= now() - interval '24 hours'",
+    )
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读配额占用");
+    assert_eq!(used, 200, "24h 内文件数不得超过配额 200");
 }

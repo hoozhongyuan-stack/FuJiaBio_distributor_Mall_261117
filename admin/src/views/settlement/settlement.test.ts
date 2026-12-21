@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest'
 
 import { ApiError } from '@/api/http'
 import {
+  PAY_AMOUNT_MIN_CENT,
+  PAY_CLOSING_NOT_ALLOWED_TEXT,
   SETTLEMENT_PERMISSIONS,
   closingText,
   describeReconciliationError,
   describeSettlementError,
   exportEnabled,
+  ledgerCoverageText,
   ledgerNoteText,
+  payAmountError,
   payMethodLabel,
+  payValidationText,
   settlementActionEnabled,
   settlementEmptyText,
   settlementForbiddenText,
@@ -114,5 +119,55 @@ describe('结算与对账视图逻辑', () => {
       }),
     ).toBe('台账覆盖起点 2026-12-01T00:00:00Z（含历史回填）：0017 之前按汇总回填')
     expect(ledgerNoteText(null)).toBe('')
+  })
+
+  it('台账期间覆盖布尔文案（note 仍由 ledgerNoteText 展示）', () => {
+    expect(ledgerCoverageText({ period_covered: true })).toBe('期间已被台账逐事件覆盖')
+    expect(ledgerCoverageText({ period_covered: false })).toBe('含回填行/未覆盖')
+    expect(ledgerCoverageText({})).toBe('含回填行/未覆盖')
+    expect(ledgerCoverageText(null)).toBe('')
+  })
+
+  it('付款金额校验：0 / 负数 / 非法格式拦住，留空按待付全额结清', () => {
+    expect(PAY_AMOUNT_MIN_CENT).toBe(1)
+    expect(payAmountError('')).toBeNull()
+    expect(payAmountError('0')).toContain('大于 0')
+    expect(payAmountError('0.00')).toContain('大于 0')
+    expect(payAmountError('-5')).toContain('大于 0')
+    expect(payAmountError('12.345')).toContain('元.角分')
+    expect(payAmountError('abc')).toContain('元.角分')
+    expect(payAmountError('0.01')).toBeNull()
+    expect(payAmountError('1000.00')).toBeNull()
+  })
+
+  it('结算付款 422 取 amount_cent 字段原因作为可见提示', () => {
+    expect(PAY_CLOSING_NOT_ALLOWED_TEXT).toContain('人工结转')
+    const text = payValidationText(
+      new ApiError({
+        status: 422,
+        code: 'VALIDATION_FAILED',
+        message: '参数校验失败',
+        requestId: 'req-422',
+        details: [
+          { field: 'voucher_file_id', reason: '付款凭证文件 9 不存在' },
+          {
+            field: 'amount_cent',
+            reason: '待付为 0 分（负向或已结清），不支持付款结清，请人工结转',
+          },
+        ],
+      }),
+    )
+    expect(text).toContain('不支持付款结清，请人工结转')
+    expect(
+      payValidationText(
+        new ApiError({
+          status: 422,
+          code: 'VALIDATION_FAILED',
+          message: '参数校验失败',
+          requestId: 'req-422',
+        }),
+      ),
+    ).toBe('参数校验失败（VALIDATION_FAILED）')
+    expect(payValidationText(new Error('boom'))).toBe('请求失败，请稍后重试')
   })
 })

@@ -277,7 +277,11 @@ CREATE TABLE settlement_payments (
   object_type     text NOT NULL CHECK (object_type IN ('commission_settlement','delivery_fee_settlement')),
   settlement_id   bigint NOT NULL,
   settlement_no   text NOT NULL,
-  amount_cent     bigint NOT NULL CHECK (amount_cent >= 0),
+  -- 复评 P2：付款金额必须 > 0（接口 422 同步）；负向/零待付不支持付款结清。
+  amount_cent     bigint NOT NULL CHECK (amount_cent > 0),
+  -- 复评 P2：结算单外键（ON DELETE RESTRICT），与 object_type 互斥绑定。
+  commission_settlement_id   bigint REFERENCES commission_settlements(id) ON DELETE RESTRICT,
+  delivery_fee_settlement_id bigint REFERENCES delivery_fee_settlements(id) ON DELETE RESTRICT,
   method          text NOT NULL CHECK (method IN ('bank','cash','wechat','alipay','other','legacy')),
   account         text NOT NULL DEFAULT '',
   voucher_file_id bigint REFERENCES files(id) ON DELETE SET NULL,
@@ -285,7 +289,17 @@ CREATE TABLE settlement_payments (
   paid_by         bigint REFERENCES users(id) ON DELETE SET NULL,
   idempotency_key text,
   note            text NOT NULL DEFAULT '',
-  created_at      timestamptz NOT NULL DEFAULT now()
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_sp_object CHECK (
+    (object_type = 'commission_settlement'
+       AND commission_settlement_id IS NOT NULL
+       AND delivery_fee_settlement_id IS NULL
+       AND settlement_id = commission_settlement_id)
+    OR
+    (object_type = 'delivery_fee_settlement'
+       AND delivery_fee_settlement_id IS NOT NULL
+       AND commission_settlement_id IS NULL
+       AND settlement_id = delivery_fee_settlement_id))
 );
 CREATE INDEX ix_sp_settlement ON settlement_payments (object_type, settlement_id, paid_at);
 CREATE UNIQUE INDEX ux_sp_idempotency
@@ -299,20 +313,20 @@ COMMENT ON TABLE settlement_payments IS
 -- 4.1 历史已付结算回填一条 legacy 汇总行（多次部分付款不可精确还原）。
 INSERT INTO settlement_payments
   (payment_no, object_type, settlement_id, settlement_no, amount_cent, method,
-   paid_at, note)
+   paid_at, note, commission_settlement_id)
 SELECT 'LEGACY-' || s.settlement_no, 'commission_settlement', s.id, s.settlement_no,
        s.paid_cent, 'legacy', COALESCE(s.paid_at, s.created_at),
-       '0017 回填：历史已付结算汇总行（逐次付款方式/凭证不可还原）'
+       '0017 回填：历史已付结算汇总行（逐次付款方式/凭证不可还原）', s.id
   FROM commission_settlements s
  WHERE s.paid_cent > 0
 ON CONFLICT (payment_no) DO NOTHING;
 
 INSERT INTO settlement_payments
   (payment_no, object_type, settlement_id, settlement_no, amount_cent, method,
-   paid_at, note)
+   paid_at, note, delivery_fee_settlement_id)
 SELECT 'LEGACY-' || s.settlement_no, 'delivery_fee_settlement', s.id, s.settlement_no,
        s.paid_cent, 'legacy', COALESCE(s.paid_at, s.created_at),
-       '0017 回填：历史已付结算汇总行（逐次付款方式/凭证不可还原）'
+       '0017 回填：历史已付结算汇总行（逐次付款方式/凭证不可还原）', s.id
   FROM delivery_fee_settlements s
  WHERE s.paid_cent > 0
 ON CONFLICT (payment_no) DO NOTHING;
@@ -326,7 +340,7 @@ SELECT c.id AS courier_id,
        c.name,
        c.status,
        COALESCE(SUM(e.amount_cent) FILTER (
-         WHERE e.kind IN ('collected','remitted','refund_offset')), 0)::bigint AS outstanding_cent,
+         WHERE e.kind IN ('collected','remitted','refund_offset','opening','adjustment')), 0)::bigint AS outstanding_cent,
        COALESCE(SUM(e.amount_cent) FILTER (WHERE e.kind = 'collected'), 0)::bigint AS collected_cent,
        COALESCE(SUM(e.amount_cent) FILTER (WHERE e.kind = 'remitted'), 0)::bigint AS remitted_cent,
        COALESCE(SUM(e.amount_cent) FILTER (WHERE e.kind = 'refund_offset'), 0)::bigint AS refund_offset_cent,

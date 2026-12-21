@@ -828,7 +828,7 @@ impl OrderRepository for PgOrders {
                        version = version + 1
                  WHERE id = $1
                    AND status = $2
-                   AND status IN ('pending_print', 'pending_outbound')
+                   AND status IN ('pending_payment', 'pending_print', 'pending_outbound')
                 "#,
             )
             .bind(order_id.get())

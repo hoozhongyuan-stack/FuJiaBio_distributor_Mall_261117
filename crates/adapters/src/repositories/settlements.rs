@@ -1061,8 +1061,11 @@ impl SettlementRepository for PgSettlements {
             sqlx::query_scalar(
                 "INSERT INTO settlement_payments
                    (payment_no, object_type, settlement_id, settlement_no, amount_cent,
-                    method, account, voucher_file_id, paid_at, paid_by, idempotency_key, note)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    method, account, voucher_file_id, paid_at, paid_by, idempotency_key, note,
+                    commission_settlement_id, delivery_fee_settlement_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                         CASE WHEN $2 = 'commission_settlement' THEN $3 END,
+                         CASE WHEN $2 = 'delivery_fee_settlement' THEN $3 END)
                  RETURNING id",
             )
             .bind(input.payment_no)
@@ -1255,7 +1258,7 @@ impl SettlementRepository for PgSettlements {
             let tx = downcast_tx(tx)?;
             // G1/G3（M4-09）：配送员对账改读资金台账——按 `occurred_at` 期间汇总，
             // 历史期间重跑结果稳定；`refund_offset` 有了真实数据源（退款成功同事务追加）。
-            // 待上交 = 代收 − 已交 − 退款抵扣；结算付款方向相反，单列不抵减待上交。
+            // 待上交 = 代收 − 已交 − 退款抵扣 + 期初/调整；结算付款方向相反，单列不抵减待上交。
             // total 与行同源：只有范围内有台账行的配送员才可见，跨仓不泄漏姓名。
             const WHERE_CLAUSE: &str = r#"
                 WHERE ($1::bigint IS NULL OR c.id = $1)
@@ -1285,7 +1288,7 @@ impl SettlementRepository for PgSettlements {
                         (-COALESCE(SUM(e.amount_cent) FILTER (WHERE e.kind = 'refund_offset'), 0))::bigint AS refund_offset_cent,
                         (-COALESCE(SUM(e.amount_cent) FILTER (WHERE e.kind = 'settlement_paid'), 0))::bigint AS settlement_paid_cent,
                         COALESCE(SUM(e.amount_cent) FILTER (
-                          WHERE e.kind IN ('collected','remitted','refund_offset')), 0)::bigint AS outstanding_cent
+                          WHERE e.kind IN ('collected','remitted','refund_offset','opening','adjustment')), 0)::bigint AS outstanding_cent
                  {FROM_CLAUSE} {WHERE_CLAUSE}
                  GROUP BY c.id, c.name
                  ORDER BY c.id

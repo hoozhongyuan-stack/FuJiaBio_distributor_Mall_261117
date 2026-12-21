@@ -327,4 +327,114 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.text()).toContain('无提成结算权限')
     expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(1)
   })
+
+  it('付款金额必须 ≥ 1 分：0 / 负数禁用提交并给出提示', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement({ status: 'confirmed' })]))
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="pay-settlement"]').trigger('click')
+    await flushPromises()
+    const submit = () => wrapper.find('[data-test="submit-pay"]')
+    expect((submit().element as HTMLButtonElement).disabled).toBe(false)
+
+    await wrapper.find('[data-test="pay-amount"]').setValue('0')
+    await flushPromises()
+    expect((submit().element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-test="pay-amount-error"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('付款金额必须不小于 1 分')
+    await submit().trigger('click')
+    await flushPromises()
+    expect(api.paySettlement).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-test="pay-amount"]').setValue('-5')
+    await flushPromises()
+    expect((submit().element as HTMLButtonElement).disabled).toBe(true)
+    await submit().trigger('click')
+    await flushPromises()
+    expect(api.paySettlement).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-test="pay-amount"]').setValue('1000.00')
+    await flushPromises()
+    expect((submit().element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('待付 ≤ 0：弹窗先给提示，后端 422 原因在弹窗内可见', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([
+        settlement({
+          status: 'confirmed',
+          accrual_cent: 100_000,
+          paid_cent: 100_000,
+          closing_unpaid_cent: 0,
+        }),
+      ]),
+    )
+    api.paySettlement.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        code: 'VALIDATION_FAILED',
+        message: '参数校验失败',
+        requestId: 'req-422',
+        details: [
+          {
+            field: 'amount_cent',
+            reason: '待付为 0 分（负向或已结清），不支持付款结清，请人工结转',
+          },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="pay-settlement"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="pay-closing-hint"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('待付 ≤ 0 不支持付款结清，请人工结转')
+
+    await wrapper.find('[data-test="submit-pay"]').trigger('click')
+    await flushPromises()
+
+    expect(api.paySettlement).toHaveBeenCalledTimes(1)
+    // 422 不关弹窗、不刷新，原因必须可见。
+    expect(wrapper.find('[data-test="pay-error"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('不支持付款结清，请人工结转')
+    expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(1)
+  })
+
+  it('对账区块展示台账期间覆盖布尔并保留 note', async () => {
+    api.fetchCustomerReconciliation.mockResolvedValue({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+      ledger: {
+        covered_from: '2026-12-01T00:00:00Z',
+        backfilled_at: '2026-12-21T00:00:00Z',
+        backfilled: true,
+        period_covered: true,
+        note: '0017 之前按汇总回填',
+      },
+    })
+    const covered = await mountView()
+    await switchTab(covered, '客户净付款对账')
+
+    expect(covered.find('[data-test="ledger-coverage"]').exists()).toBe(true)
+    expect(covered.text()).toContain('期间已被台账逐事件覆盖')
+    expect(covered.text()).toContain('0017 之前按汇总回填')
+
+    api.fetchCustomerReconciliation.mockResolvedValue({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+      ledger: {
+        covered_from: '2026-12-01T00:00:00Z',
+        backfilled_at: '2026-12-21T00:00:00Z',
+        backfilled: true,
+        period_covered: false,
+        note: '0017 之前按汇总回填',
+      },
+    })
+    const uncovered = await mountView()
+    await switchTab(uncovered, '客户净付款对账')
+
+    expect(uncovered.find('[data-test="ledger-coverage"]').exists()).toBe(true)
+    expect(uncovered.text()).toContain('含回填行/未覆盖')
+    expect(uncovered.text()).toContain('0017 之前按汇总回填')
+  })
 })

@@ -56,6 +56,13 @@ export interface AfterSale {
   received_remark?: string | null
   cancelled_at?: string | null
   closed_at?: string | null
+  /**
+   * 行内动作集（后端给出时以行为准）。
+   *
+   * 当前售后响应只在 409 顶层平铺 `current_status` / `allowed_actions`；订单维度的收口动作
+   * `refund-and-close` 见 [`REFUND_AND_CLOSE_ACTION`]。
+   */
+  allowed_actions?: string[]
 }
 
 export interface RefundNotification {
@@ -132,6 +139,25 @@ export interface InitiateRefundBody {
   offline_paid_date?: string
   remark?: string
 }
+
+/**
+ * 订单维度动作闭集（409 顶层 `allowed_actions` 由后端给出，页面只渲染、不本地推断）。
+ *
+ * M4-09 复评 P1-1（动作闭环）：未出库订单发生任何退款后 `POST /orders/{order_no}/outbound`
+ * 返回 409，顶层 `allowed_actions=['refund-and-close']`（不再是 `['cancel']`）；已收款订单调
+ * `POST /orders/{order_no}/cancel` 同样返回 409 `CANCELLATION_NOT_ALLOWED` 且指向本动作。
+ * 409 一律读 `http.ts` 的 `ApiError`（顶层 `current_status` / `allowed_actions`），不自己解响应体。
+ */
+export type OrderAllowedAction =
+  | 'pay'
+  | 'cancel'
+  | 'confirm_print'
+  | 'outbound'
+  | 'create_cancellation'
+  | 'refund-and-close'
+
+/** 「退款并关单」动作名（订单 409 顶层 `allowed_actions` 的收口动作）。 */
+export const REFUND_AND_CLOSE_ACTION: OrderAllowedAction = 'refund-and-close'
 
 /** `POST /orders/{order_no}/refund-and-close` 请求体（三要素必填）。 */
 export interface RefundAndCloseBody {
@@ -226,7 +252,11 @@ export function retryRefund(refundNo: string, idempotencyKey: string): Promise<R
   })
 }
 
-/** 退款并关单（M4-09 R3）：未出库订单补退剩余金额并整单关闭。 */
+/**
+ * 退款并关单（M4-09 R3）：未出库订单补退剩余金额并整单关闭。
+ *
+ * 出库 / 取消被拒（409）时顶层 `allowed_actions` 指向本动作，页面据此给入口。
+ */
 export function refundAndCloseOrder(
   orderNo: string,
   body: RefundAndCloseBody,
@@ -1232,6 +1262,10 @@ export type SettlementKind = 'commission' | 'delivery-fee'
 export type SettlementPayMethod = 'bank' | 'cash' | 'wechat' | 'alipay' | 'other'
 
 export interface PaySettlementBody {
+  /**
+   * 付款金额（整数分）。缺省按待付全额结清；传值必须 ≥ 1（后端 422 + 库层 CHECK `amount_cent > 0`），
+   * 待付 ≤ 0 时不支持付款结清（后端 422：待付 ≤ 0 不支持付款结清，请人工结转）。
+   */
   amount_cent: number | null
   method: SettlementPayMethod
   account: string
@@ -1304,6 +1338,8 @@ export interface LedgerCoverage {
   covered_from: string | null
   backfilled_at: string | null
   backfilled: boolean
+  /** 请求期间起点是否落在 `covered_from` 之后（true = 逐事件可复现；false = 含回填行或未指定期间）。 */
+  period_covered: boolean
   note: string
 }
 
@@ -1376,7 +1412,8 @@ export function confirmSettlement(
 /**
  * 登记结算付款（部分付款可传 `amount_cent`，缺省按待付全额结清）。
  *
- * 契约要求 `method` 必填（闭集 bank/cash/wechat/alipay/other），因此请求体整体传入。
+ * 契约要求 `method` 必填（闭集 bank/cash/wechat/alipay/other），因此请求体整体传入；
+ * `amount_cent` 传值必须 ≥ 1（≤ 0 或超过待付返回 422），待付 ≤ 0 不支持付款结清。
  */
 export function paySettlement(
   kind: SettlementKind,

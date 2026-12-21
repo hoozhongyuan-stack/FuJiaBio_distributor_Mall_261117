@@ -113,6 +113,21 @@ BEGIN
     RAISE EXCEPTION '0017 升级断言失败：缺少历史已付结算的 legacy 回填行';
   END IF;
 
+  -- 复评 P2：付款记录必须外键到结算单（ON DELETE RESTRICT）且金额 > 0。
+  IF (SELECT count(*) FROM pg_constraint
+        WHERE conrelid = 'settlement_payments'::regclass
+          AND contype = 'f'
+          AND confrelid IN ('commission_settlements'::regclass, 'delivery_fee_settlements'::regclass)) <> 2 THEN
+    RAISE EXCEPTION '0017 升级断言失败：settlement_payments 缺少结算单外键';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'settlement_payments'::regclass AND conname = 'ck_sp_object'
+  ) THEN
+    RAISE EXCEPTION '0017 升级断言失败：缺少 ck_sp_object 互斥绑定约束';
+  END IF;
+
   -- 只追加权限。
   IF has_table_privilege('b2b_app', 'cash_ledger_entries', 'UPDATE')
      OR has_table_privilege('b2b_app', 'cash_ledger_entries', 'DELETE')

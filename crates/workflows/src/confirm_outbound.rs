@@ -154,12 +154,13 @@ impl ConfirmOutboundWorkflow {
             }
             // R3（M4-09 定稿口径）：未出库订单发生**任何退款**（含全额）即禁止出库——
             // 已退数量不得随单发出，且本系统**不拆单**。命中返回 409 顶层
-            // `current_status` + `allowed_actions=['cancel']`，由「退款并关单」动作
+            // `current_status` + `allowed_actions=['refund-and-close']`（复评 P1-1：动作闭环，
+            // 不再给无法收口的 `cancel`），由「退款并关单」动作
             // （`POST /orders/{order_no}/refund-and-close`）补退剩余金额并整单关闭。
             if order.refunded_cent > 0 || order_is_fully_refunded(&order) {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
-                    allowed_actions: vec!["cancel".to_owned()],
+                    allowed_actions: vec!["refund-and-close".to_owned()],
                 });
             }
 

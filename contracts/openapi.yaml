@@ -717,6 +717,9 @@ paths:
         已出库订单禁止调用本接口，必须走 `POST /orders/{order_no}/cancellations`
         生成取消单与退货入库单（Q01 决策 2026-12-16）。
         取消成功后同事务释放锁库与券占用。
+        已收款（含已有成功支付单）的未出库订单调用本接口返回 409 `CANCELLATION_NOT_ALLOWED`，
+        顶层 `allowed_actions=['refund-and-close']`（M4-09 复评 P1-1：动作闭环，
+        由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭，避免绕圈）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1061,6 +1064,9 @@ paths:
       description: |
         扣减 `on_hand` 并解除对应锁定，生成唯一销售出库单，记录出库成本
         （按该仓当前移动加权平均成本，PRD §6.4）。重复确认不得再次影响库存。
+        R3（M4-09 定稿）：未出库订单发生**任何退款**即禁止出库，409 顶层
+        `current_status` + `allowed_actions=['refund-and-close']`（本系统不拆单，
+        由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4306,7 +4312,8 @@ paths:
       summary: 退款并关单（M4-09 R3；refund.execute；未出库订单补退剩余金额并整单关闭）
       description: |
         未出库订单发生任何退款后不得出库（`POST /orders/{order_no}/outbound` 返回 409，
-        顶层 `allowed_actions=['cancel']`）。本动作把剩余可退金额一次性**线下补退**并
+        顶层 `allowed_actions=['refund-and-close']`；已收款订单调 `/cancel` 同样指向本动作）。
+        本动作把剩余可退金额一次性**线下补退**并
         **整单关闭**（释放预留、作废纸单/打印任务、取消配送任务），保证订单不悬空；
         本系统**不拆单**，部分退款后剩余货物不单独发出。
         线下退款三要素必填：退款人、收款方、凭证文件（本人上传）。
@@ -4981,7 +4988,11 @@ paths:
               type: object
               required: [method]
               properties:
-                amount_cent: { type: integer, format: int64 }
+                amount_cent:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: 付款金额必须 > 0（≤ 0 或超过待付返回 422；待付 ≤ 0 不支持付款结清）
                 method: { type: string, enum: [bank, cash, wechat, alipay, other] }
                 account: { type: string, maxLength: 64 }
                 voucher_file_id: { type: integer, format: int64 }
@@ -5195,7 +5206,11 @@ paths:
               type: object
               required: [method]
               properties:
-                amount_cent: { type: integer, format: int64 }
+                amount_cent:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: 付款金额必须 > 0（≤ 0 或超过待付返回 422；待付 ≤ 0 不支持付款结清）
                 method: { type: string, enum: [bank, cash, wechat, alipay, other] }
                 account: { type: string, maxLength: 64 }
                 voucher_file_id: { type: integer, format: int64 }
@@ -8958,6 +8973,9 @@ components:
         covered_from: { type: [string, 'null'], format: date-time }
         backfilled_at: { type: [string, 'null'], format: date-time }
         backfilled: { type: boolean }
+        period_covered:
+          type: boolean
+          description: 请求期间起点是否落在 covered_from 之后（true = 逐事件可复现；false = 含回填行或未指定期间）
         note: { type: string }
 
     Supplier:

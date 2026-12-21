@@ -4,13 +4,18 @@
  *
  * 动作按「授权项 + 状态动作闭集」双判定（见 `afterSales.ts`），后端仍是唯一判定：
  * 403 只提示无权限，409 读顶层 `current_status` / `allowed_actions` 后刷新。
+ *
+ * M4-09 复评 P1-1：上下文 `allowed_actions` 含 `refund-and-close` 时必须给「退款并关单」入口
+ * （订单页跳转带入，或任一动作 409 顶层给出）；上下文显式不含该动作时不渲染。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, inject, onMounted, reactive, ref } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
+  REFUND_AND_CLOSE_ACTION,
   confirmOfflineRefund,
   fetchAdminAfterSales,
   fetchAdminRefunds,
@@ -27,6 +32,7 @@ import type { AfterSale, InitiateRefundBody, ReceiveAfterSaleBody, Refund } from
 import { hasPermission, useSession } from '@/stores/session'
 import { yuanToFen } from '@/utils/money'
 import { money } from '@/views/m4/common'
+import type { ActionFailure } from '@/views/m4/common'
 import {
   afterSaleActionEnabled,
   afterSaleEmptyText,
@@ -37,6 +43,9 @@ import {
   describeAfterSaleError,
   describeRefundError,
   refundActionEnabled,
+  refundAndCloseContext,
+  refundAndCloseEntryEnabled,
+  refundAndCloseHintText,
   refundChannelLabel,
   refundEmptyText,
   refundStatusLabel,
@@ -44,6 +53,8 @@ import {
 
 const PAGE_SIZE = 20
 const { state } = useSession()
+/** 路由查询（订单页带 `action=refund-and-close` 跳入时用；无路由环境为 null）。 */
+const route = inject(routeLocationKey, null)
 
 const activeTab = ref<'after-sales' | 'refunds'>('after-sales')
 const filters = reactive({ status: '', orderNo: '' })
@@ -112,6 +123,40 @@ const canReceive = () => hasPermission('after_sale.receive')
 const canExecuteRefund = () => hasPermission('refund.execute')
 const costVisible = () => state.me?.can_view_cost === true && hasPermission('cost.view')
 
+/**
+ * 订单维度动作上下文：`null` = 尚无上下文（按授权项给入口），数组 = 以后端顶层动作为准。
+ */
+const orderActions = ref<string[] | null>(null)
+const refundAndCloseHint = ref('')
+
+function noteFailure(failure: ActionFailure, orderDimension = false): void {
+  if (failure.kind !== 'conflict') return
+  const context = refundAndCloseContext(failure.allowedActions, orderDimension)
+  if (!context) return
+  orderActions.value = context
+  refundAndCloseHint.value = context.includes(REFUND_AND_CLOSE_ACTION)
+    ? refundAndCloseHintText()
+    : ''
+}
+
+/** 列表里有行的 `allowed_actions` 含 `refund-and-close` 时，页面级入口同样必须给出。 */
+const rowActionsHit = computed<string[] | undefined>(() =>
+  items.value.some((row) => (row.allowed_actions ?? []).includes(REFUND_AND_CLOSE_ACTION))
+    ? [REFUND_AND_CLOSE_ACTION]
+    : undefined,
+)
+
+/**
+ * 「退款并关单」入口是否渲染：授权项 + 上下文。
+ *
+ * 行 / 详情动作集含该动作时必须给入口；订单维度上下文（409 顶层 / 跳转带入）显式不含时不渲染。
+ */
+function refundAndCloseVisible(rowActions?: string[]): boolean {
+  if (!canExecuteRefund()) return false
+  if ((rowActions ?? []).includes(REFUND_AND_CLOSE_ACTION)) return true
+  return refundAndCloseEntryEnabled(orderActions.value, true)
+}
+
 let lineKey = 0
 
 function formatTime(value: string | null): string {
@@ -172,6 +217,7 @@ async function load(): Promise<void> {
     total.value = data.page.total
   } catch (caught) {
     const failure = describeAfterSaleError(caught)
+    noteFailure(failure)
     items.value = []
     total.value = 0
     if (failure.kind === 'forbidden') {
@@ -201,6 +247,7 @@ async function loadRefunds(): Promise<void> {
     refundTotal.value = data.page.total
   } catch (caught) {
     const failure = describeRefundError(caught)
+    noteFailure(failure)
     refunds.value = []
     refundTotal.value = 0
     if (failure.kind === 'forbidden') {
@@ -246,7 +293,9 @@ async function openDetail(row: AfterSale): Promise<void> {
   try {
     detail.value = await fetchAfterSaleDetail(row.after_sale_no)
   } catch (caught) {
-    ElMessage.warning(describeAfterSaleError(caught).message)
+    const failure = describeAfterSaleError(caught)
+    noteFailure(failure)
+    ElMessage.warning(failure.message)
     detailVisible.value = false
   } finally {
     detailLoading.value = false
@@ -271,6 +320,7 @@ async function review(row: AfterSale, decision: 'approve' | 'reject'): Promise<v
     await load()
   } catch (caught) {
     const failure = describeAfterSaleError(caught)
+    noteFailure(failure)
     ElMessage.warning(failure.message)
     if (failure.refresh) {
       await load()
@@ -301,7 +351,9 @@ async function openReceive(row: AfterSale): Promise<void> {
       }
     })
   } catch (caught) {
-    ElMessage.warning(describeAfterSaleError(caught).message)
+    const failure = describeAfterSaleError(caught)
+    noteFailure(failure)
+    ElMessage.warning(failure.message)
     receiveVisible.value = false
   }
 }
@@ -332,6 +384,7 @@ async function submitReceive(): Promise<void> {
     await load()
   } catch (caught) {
     const failure = describeAfterSaleError(caught)
+    noteFailure(failure)
     ElMessage.warning(failure.message)
     if (failure.refresh) {
       receiveVisible.value = false
@@ -382,6 +435,7 @@ async function submitRefund(): Promise<void> {
     await Promise.all([load(), loadRefunds()])
   } catch (caught) {
     const failure = describeRefundError(caught)
+    noteFailure(failure)
     ElMessage.warning(failure.message)
     if (failure.refresh) {
       refundVisible.value = false
@@ -427,9 +481,13 @@ async function submitRefundAndClose(): Promise<void> {
     const result = await refundAndCloseOrder(orderNo, body, newIdempotencyKey('refund-close'))
     ElMessage.success(`订单已关闭（退款 ${money(result.refunded_cent)}）`)
     closeVisible.value = false
+    // 订单已整单关闭：上下文不再含本动作，入口随之隐藏。
+    orderActions.value = []
+    refundAndCloseHint.value = ''
     await Promise.all([load(), loadRefunds()])
   } catch (caught) {
     const failure = describeRefundError(caught)
+    noteFailure(failure, true)
     ElMessage.warning(failure.message)
     if (failure.refresh) {
       closeVisible.value = false
@@ -458,6 +516,7 @@ async function runRefundAction(
     await loadRefunds()
   } catch (caught) {
     const failure = describeRefundError(caught)
+    noteFailure(failure)
     ElMessage.warning(failure.message)
     if (failure.refresh) await loadRefunds()
   }
@@ -470,14 +529,27 @@ async function openRefundDetail(row: Refund): Promise<void> {
   try {
     refundDetail.value = await fetchRefundDetail(row.refund_no)
   } catch (caught) {
-    ElMessage.warning(describeRefundError(caught).message)
+    const failure = describeRefundError(caught)
+    noteFailure(failure)
+    ElMessage.warning(failure.message)
     refundDetailVisible.value = false
   } finally {
     refundDetailLoading.value = false
   }
 }
 
-onMounted(search)
+onMounted(async () => {
+  // 订单页带 `action=refund-and-close` 跳入：上下文已含该动作，直接给入口并预填订单号。
+  const query = route?.query ?? {}
+  const orderNo = typeof query.order_no === 'string' ? query.order_no : ''
+  const action = typeof query.action === 'string' ? query.action : ''
+  if (orderNo && action === REFUND_AND_CLOSE_ACTION) {
+    orderActions.value = [REFUND_AND_CLOSE_ACTION]
+    refundAndCloseHint.value = refundAndCloseHintText()
+    openRefundAndClose(orderNo)
+  }
+  await search()
+})
 </script>
 
 <template>
@@ -494,7 +566,7 @@ onMounted(search)
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">清空筛选</el-button>
           <el-button
-            v-if="canExecuteRefund()"
+            v-if="refundAndCloseVisible(rowActionsHit)"
             type="warning"
             data-test="open-refund-and-close"
             @click="openRefundAndClose()"
@@ -503,6 +575,14 @@ onMounted(search)
           </el-button>
         </el-form-item>
       </el-form>
+      <el-alert
+        v-if="refundAndCloseHint"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="refundAndCloseHint"
+        data-test="refund-and-close-hint"
+      />
     </el-card>
 
     <el-card shadow="never">
@@ -745,7 +825,7 @@ onMounted(search)
             发起退款
           </el-button>
           <el-button
-            v-if="canExecuteRefund()"
+            v-if="refundAndCloseVisible(detail.allowed_actions)"
             type="danger"
             data-test="drawer-refund-and-close"
             @click="openRefundAndClose(detail.order_no)"

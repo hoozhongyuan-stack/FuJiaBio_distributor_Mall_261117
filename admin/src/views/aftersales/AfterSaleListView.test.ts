@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { routeLocationKey } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
@@ -100,6 +101,19 @@ function refund(overrides: Partial<Refund> = {}): Refund {
 async function mountView() {
   const wrapper = mount(AfterSaleListView, {
     global: { plugins: [ElementPlus], stubs: { teleport: true } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+/** 订单页带上下文跳入：路由查询里带 `order_no` + `action`。 */
+async function mountViewWithQuery(query: Record<string, string>) {
+  const wrapper = mount(AfterSaleListView, {
+    global: {
+      plugins: [ElementPlus],
+      stubs: { teleport: true },
+      provide: { [routeLocationKey as symbol]: { query } },
+    },
   })
   await flushPromises()
   return wrapper
@@ -353,5 +367,82 @@ describe('售后与退款页（组件）', () => {
 
     expect(wrapper.text()).toContain('无售后查看权限')
     expect(api.fetchAdminAfterSales).toHaveBeenCalledTimes(1)
+  })
+
+  it('409 顶层 allowed_actions 含 refund-and-close 时必须给入口并刷新', async () => {
+    api.fetchAdminAfterSales.mockResolvedValue(paged([afterSale()]))
+    api.reviewAfterSale.mockRejectedValue(
+      new ApiError({
+        status: 409,
+        code: 'STATE_CONFLICT',
+        message: '已被并发审核',
+        requestId: 'req-409',
+        currentStatus: 'pending_outbound',
+        allowedActions: ['refund-and-close'],
+      }),
+    )
+    const wrapper = await mountView()
+    expect(api.fetchAdminAfterSales).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('[data-test="open-detail"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="drawer-approve"]').trigger('click')
+    await flushPromises()
+
+    expect(api.reviewAfterSale).toHaveBeenCalledTimes(1)
+    // 409 读顶层 current_status + allowed_actions 后刷新列表。
+    expect(api.fetchAdminAfterSales).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="open-refund-and-close"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="refund-and-close-hint"]').exists()).toBe(true)
+  })
+
+  it('订单维度 409 顶层不含 refund-and-close 时不渲染入口', async () => {
+    api.fetchAdminAfterSales.mockResolvedValue(paged([afterSale()]))
+    api.refundAndCloseOrder.mockRejectedValue(
+      new ApiError({
+        status: 409,
+        code: 'STATE_CONFLICT',
+        message: '订单已出库',
+        requestId: 'req-409',
+        currentStatus: 'delivering',
+        allowedActions: ['sign', 'create_cancellation'],
+      }),
+    )
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="open-refund-and-close"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="close-order-no"]').setValue('XS202612210001')
+    await wrapper.find('[data-test="close-refund-person"]').setValue('张三')
+    await wrapper.find('[data-test="close-payee"]').setValue('测试客户')
+    await wrapper.find('[data-test="attachment-id"]').setValue('42')
+    await wrapper.find('[data-test="submit-refund-and-close"]').trigger('click')
+    await flushPromises()
+
+    expect(api.refundAndCloseOrder).toHaveBeenCalledTimes(1)
+    expect(api.fetchAdminAfterSales).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="open-refund-and-close"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="refund-and-close-hint"]').exists()).toBe(false)
+  })
+
+  it('行带 allowed_actions 含 refund-and-close 时必须给入口', async () => {
+    api.fetchAdminAfterSales.mockResolvedValue(
+      paged([afterSale({ allowed_actions: ['refund-and-close'] })]),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="open-refund-and-close"]').exists()).toBe(true)
+  })
+
+  it('订单页带 refund-and-close 上下文跳入：直接开弹窗并预填订单号', async () => {
+    const wrapper = await mountViewWithQuery({
+      order_no: 'XS202612210009',
+      action: 'refund-and-close',
+    })
+
+    expect(wrapper.find('[data-test="refund-and-close-hint"]').exists()).toBe(true)
+    const orderNo = wrapper.find('[data-test="close-order-no"]')
+    expect(orderNo.exists()).toBe(true)
+    expect((orderNo.element as HTMLInputElement).value).toBe('XS202612210009')
   })
 })

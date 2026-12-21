@@ -3,6 +3,8 @@
  * 结算三态与明细类型文案、空态/无权限文案、动作可见性（D-M4-17 两项授权严格分离）。
  */
 
+import { ApiError } from '@/api/http'
+import { yuanToFen } from '@/utils/money'
 import { actionEnabled, describeActionError, labelOf, money } from '@/views/m4/common'
 
 export const SETTLEMENT_STATUS_LABELS: Record<string, string> = {
@@ -138,4 +140,56 @@ export function ledgerNoteText(
   const from = ledger.covered_from ? `台账覆盖起点 ${ledger.covered_from}` : '台账无覆盖起点'
   const backfill = ledger.backfilled ? '（含历史回填）' : ''
   return `${from}${backfill}：${ledger.note}`
+}
+
+/**
+ * 台账期间覆盖布尔文案（后端显式 `period_covered`；`ledger.note` 仍由 [`ledgerNoteText`] 展示）。
+ *
+ * true = 请求期间起点落在 `covered_from` 之后（逐事件可复现）；
+ * false = 含回填行或未指定期间。
+ */
+export function ledgerCoverageText(
+  ledger: { period_covered?: boolean } | null | undefined,
+): string {
+  if (!ledger) return ''
+  return ledger.period_covered === true ? '期间已被台账逐事件覆盖' : '含回填行/未覆盖'
+}
+
+/** 付款金额下限（整数分）：后端 422 + 库层 CHECK `amount_cent > 0`。 */
+export const PAY_AMOUNT_MIN_CENT = 1
+
+/** 待付 ≤ 0 的提示（与后端 422 `details[field=amount_cent]` 同口径）。 */
+export const PAY_CLOSING_NOT_ALLOWED_TEXT = '待付 ≤ 0 不支持付款结清，请人工结转'
+
+const PAY_AMOUNT_FORMAT_TEXT = '付款金额格式须为 元.角分（最多两位小数）'
+
+/**
+ * 付款金额（元）校验文案；`null` 表示可提交。
+ *
+ * 留空表示按待付全额结清（后端判定）；填了值必须 ≥ 1 分，0 / 负数一律拦住并禁用提交。
+ */
+export function payAmountError(raw: string): string | null {
+  const text = raw.trim()
+  if (text === '') return null
+  if (text.startsWith('-')) return `付款金额必须不小于 ${PAY_AMOUNT_MIN_CENT} 分（后端要求大于 0）`
+  let cent: number
+  try {
+    cent = yuanToFen(text)
+  } catch {
+    return PAY_AMOUNT_FORMAT_TEXT
+  }
+  return cent >= PAY_AMOUNT_MIN_CENT
+    ? null
+    : `付款金额必须不小于 ${PAY_AMOUNT_MIN_CENT} 分（后端要求大于 0）`
+}
+
+/** 结算付款 422 的可见提示：优先取 `details[field=amount_cent]` 的原因，其次取 `message`。 */
+export function payValidationText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const reason =
+      error.details.find((item) => item.field === 'amount_cent')?.reason ??
+      error.details[0]?.reason
+    return reason ?? `${error.message}（${error.code}）`
+  }
+  return '请求失败，请稍后重试'
 }

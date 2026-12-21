@@ -136,18 +136,22 @@ impl CashLedgerFacade {
 
 /// 对账响应里的台账说明（覆盖起点 + 回填口径）。
 #[must_use]
-pub fn ledger_coverage_json(coverage: Option<&LedgerCoverage>) -> Value {
+pub fn ledger_coverage_json(coverage: Option<&LedgerCoverage>, period_covered: bool) -> Value {
     match coverage {
         Some(value) => json!({
             "covered_from": value.covered_from,
             "backfilled_at": value.backfilled_at,
             "backfilled": true,
+            // 复评 P2：显式布尔——请求期间起点是否落在覆盖起点之后（逐事件可复现）。
+            // 未指定期间或期间早于覆盖起点时为 false，调用方据此提示「含回填行」。
+            "period_covered": period_covered,
             "note": value.note,
         }),
         None => json!({
             "covered_from": Value::Null,
             "backfilled_at": Value::Null,
             "backfilled": false,
+            "period_covered": false,
             "note": "台账未接入（缺少 0017 迁移）",
         }),
     }
@@ -164,9 +168,12 @@ mod tests {
             backfilled_at: Utc::now(),
             note: "回填口径".to_owned(),
         };
-        let json = ledger_coverage_json(Some(&coverage));
+        let json = ledger_coverage_json(Some(&coverage), true);
         assert_eq!(json["backfilled"], true);
+        assert_eq!(json["period_covered"], true);
         assert_eq!(json["note"], "回填口径");
-        assert!(ledger_coverage_json(None)["covered_from"].is_null());
+        let uncovered = ledger_coverage_json(Some(&coverage), false);
+        assert_eq!(uncovered["period_covered"], false);
+        assert!(ledger_coverage_json(None, false)["covered_from"].is_null());
     }
 }

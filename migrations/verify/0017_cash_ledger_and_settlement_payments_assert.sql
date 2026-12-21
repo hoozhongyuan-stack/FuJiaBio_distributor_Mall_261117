@@ -70,6 +70,12 @@ SELECT 'PS0017A', o.id, o.warehouse_id, 'completed', c.id, now(), 3000, 52000
   FROM orders o CROSS JOIN couriers c
  WHERE o.order_no = 'XS0017A' AND c.name = '0017断言配送员';
 
+-- 结算单夹具（付款记录外键指向它）。
+INSERT INTO commission_settlements
+  (settlement_no, salesperson_id, period_start, period_end, status, accrual_cent, closing_unpaid_cent)
+SELECT 'JS0017A', i.id, DATE '2026-11-01', DATE '2026-11-30', 'draft', 5000, 5000
+  FROM identities i WHERE i.code = 'KH0017S';
+
 -- 0) 结构：扩列、具名约束、唯一索引、覆盖起点单行。
 SELECT pg_temp.expect_true(
   (SELECT count(*) = 4 FROM pg_constraint
@@ -146,27 +152,52 @@ $sql$, '0017_ledger_subject_required');
 SELECT pg_temp.expect_sqlstate('00000', $sql$
   INSERT INTO settlement_payments
     (payment_no, object_type, settlement_id, settlement_no, amount_cent, method,
-     account, paid_at, idempotency_key)
-  VALUES ('JF0017A', 'commission_settlement', 1, 'JS0017A', 1000, 'bank', '6222***0001', now(), 'idem-1')
+     account, paid_at, idempotency_key, commission_settlement_id)
+  VALUES ('JF0017A', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', 1000, 'bank', '6222***0001', now(), 'idem-1', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'))
 $sql$, '0017_payment_valid');
 
 SELECT pg_temp.expect_sqlstate('23505', $sql$
   INSERT INTO settlement_payments
-    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at, idempotency_key)
-  VALUES ('JF0017B', 'commission_settlement', 1, 'JS0017A', 1000, 'bank', now(), 'idem-1')
+    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at,
+     idempotency_key, commission_settlement_id)
+  VALUES ('JF0017B', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', 1000, 'bank', now(), 'idem-1', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'))
 $sql$, '0017_payment_idempotency_unique');
 
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   INSERT INTO settlement_payments
-    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at)
-  VALUES ('JF0017C', 'commission_settlement', 1, 'JS0017A', 1000, 'crypto', now())
+    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at,
+     commission_settlement_id)
+  VALUES ('JF0017C', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', 1000, 'crypto', now(), (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'))
 $sql$, '0017_payment_method_enum');
+
+-- 复评 P2：付款金额必须 > 0（0 元与负数都被库层拒绝）。
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO settlement_payments
+    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at,
+     commission_settlement_id)
+  VALUES ('JF0017D', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', 0, 'bank', now(), (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'))
+$sql$, '0017_payment_amount_zero_rejected');
+
+SELECT pg_temp.expect_sqlstate('23514', $sql$
+  INSERT INTO settlement_payments
+    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at,
+     commission_settlement_id)
+  VALUES ('JF0017E', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', -1, 'bank', now(), (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'))
+$sql$, '0017_payment_amount_negative_rejected');
+
+-- 复评 P2：结算单外键（ON DELETE RESTRICT）+ object_type 互斥绑定。
+SELECT pg_temp.expect_sqlstate('23503', $sql$
+  INSERT INTO settlement_payments
+    (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at,
+     commission_settlement_id)
+  VALUES ('JF0017F', 'commission_settlement', 999999, 'JS0017X', 100, 'bank', now(), 999999)
+$sql$, '0017_payment_settlement_fk');
 
 SELECT pg_temp.expect_sqlstate('23514', $sql$
   INSERT INTO settlement_payments
     (payment_no, object_type, settlement_id, settlement_no, amount_cent, method, paid_at)
-  VALUES ('JF0017D', 'commission_settlement', 1, 'JS0017A', -1, 'bank', now())
-$sql$, '0017_payment_amount_non_negative');
+  VALUES ('JF0017G', 'commission_settlement', (SELECT id FROM commission_settlements WHERE settlement_no = 'JS0017A'), 'JS0017A', 100, 'bank', now())
+$sql$, '0017_payment_object_binding');
 
 -- 8) 只追加：应用角色不得 UPDATE / DELETE 台账与付款记录。
 SELECT pg_temp.expect_true(

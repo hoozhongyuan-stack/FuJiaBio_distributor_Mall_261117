@@ -12,6 +12,9 @@ import {
   describeAfterSaleError,
   refundActionEnabled,
   refundAmountText,
+  refundAndCloseContext,
+  refundAndCloseEntryEnabled,
+  refundAndCloseHintText,
   refundChannelLabel,
   refundStatusLabel,
 } from './afterSales'
@@ -142,5 +145,26 @@ describe('售后与退款视图逻辑', () => {
     ).toBe(false)
     expect(refundChannelLabel('offline')).toBe('线下')
     expect(refundChannelLabel('mystery')).toBe('mystery')
+  })
+
+  it('退款并关单入口：授权项 + 上下文动作集（含 refund-and-close 才渲染）', () => {
+    expect(refundAndCloseEntryEnabled(['refund-and-close'], true)).toBe(true)
+    expect(refundAndCloseEntryEnabled(['cancel'], true)).toBe(false)
+    expect(refundAndCloseEntryEnabled([], true)).toBe(false)
+    // 尚无上下文：按授权项渲染，最终判定仍在后端。
+    expect(refundAndCloseEntryEnabled(null, true)).toBe(true)
+    expect(refundAndCloseEntryEnabled(undefined, true)).toBe(true)
+    expect(refundAndCloseEntryEnabled(['refund-and-close'], false)).toBe(false)
+  })
+
+  it('409 顶层动作集 → 退款并关单上下文', () => {
+    // 任一动作的 409 顶层含该动作：必须给入口。
+    expect(refundAndCloseContext(['refund-and-close'], false)).toEqual(['refund-and-close'])
+    // 售后动作集不含订单动作：不误判。
+    expect(refundAndCloseContext(['initiate_refund'], false)).toBeNull()
+    // 订单维度动作的 409：以顶层动作为准（不含则不渲染入口）。
+    expect(refundAndCloseContext(['outbound', 'cancel'], true)).toEqual(['outbound', 'cancel'])
+    expect(refundAndCloseContext([], true)).toEqual([])
+    expect(refundAndCloseHintText()).toContain('退款并关单')
   })
 })

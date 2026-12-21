@@ -33,13 +33,17 @@ import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import {
+  PAY_CLOSING_NOT_ALLOWED_TEXT,
   SETTLEMENT_PERMISSIONS,
   closingText,
   describeReconciliationError,
   describeSettlementError,
   exportEnabled,
+  ledgerCoverageText,
   ledgerNoteText,
+  payAmountError,
   payMethodLabel,
+  payValidationText,
   settlementEmptyText,
   settlementItemKindLabel,
   settlementRowActionEnabled,
@@ -73,6 +77,8 @@ const loading = ref(false)
 const forbiddenText = ref('')
 const errorText = ref('')
 const ledgerNote = ref('')
+const ledgerCoverage = ref('')
+const ledgerCovered = ref(false)
 const exporting = ref(false)
 
 const createVisible = ref(false)
@@ -80,6 +86,7 @@ const createForm = reactive({ subjectId: '', periodStart: '', periodEnd: '' })
 
 const payVisible = ref(false)
 const payTarget = ref<Row | null>(null)
+const payErrorText = ref('')
 const payForm = reactive({
   amountYuan: '',
   method: 'bank',
@@ -106,6 +113,14 @@ const kind = computed<'commission' | 'delivery-fee'>(() =>
 const canSettle = () => hasPermission(SETTLEMENT_PERMISSIONS[kind.value])
 const canReconcile = () => hasPermission('finance.reconcile')
 const canExport = () => hasPermission('export.execute')
+
+/** 付款金额校验文案（非空即禁用提交）：后端要求 `amount_cent >= 1`。 */
+const payAmountErrorText = computed(() => payAmountError(payForm.amountYuan))
+/** 待付 ≤ 0：不支持付款结清（后端 422，这里先给同口径提示）。 */
+const payClosingNotAllowed = computed(() => {
+  const closing = payTarget.value ? rowCent(payTarget.value, 'closing_unpaid_cent') : null
+  return typeof closing === 'number' && closing <= 0
+})
 
 function positiveInt(raw: string): number | undefined {
   const value = Number(raw)
@@ -149,6 +164,8 @@ async function load(): Promise<void> {
   forbiddenText.value = ''
   errorText.value = ''
   ledgerNote.value = ''
+  ledgerCoverage.value = ''
+  ledgerCovered.value = false
   const paged = { page: page.value, page_size: PAGE_SIZE }
   try {
     let data: { items: Row[]; page: { total: number } }
@@ -188,6 +205,8 @@ async function load(): Promise<void> {
       })
       data = response as unknown as { items: Row[]; page: { total: number } }
       ledgerNote.value = ledgerNoteText(response.ledger)
+      ledgerCoverage.value = ledgerCoverageText(response.ledger)
+      ledgerCovered.value = response.ledger?.period_covered === true
     } else {
       const response = await fetchCourierReconciliation({
         period_start: filters.periodStart || undefined,
@@ -196,6 +215,8 @@ async function load(): Promise<void> {
       })
       data = response as unknown as { items: Row[]; page: { total: number } }
       ledgerNote.value = ledgerNoteText(response.ledger)
+      ledgerCoverage.value = ledgerCoverageText(response.ledger)
+      ledgerCovered.value = response.ledger?.period_covered === true
     }
     items.value = data.items
     total.value = data.page.total
@@ -291,18 +312,25 @@ async function submitCreate(): Promise<void> {
 function openPay(row: Row): void {
   payTarget.value = row
   const closing = row.closing_unpaid_cent
+  // 待付 ≤ 0 不支持付款结清：金额留空，由后端 422 给出「请人工结转」的可见提示。
   payForm.amountYuan =
-    typeof closing === 'number' && closing > 0 ? (closing / 100).toFixed(2) : '0.00'
+    typeof closing === 'number' && closing > 0 ? (closing / 100).toFixed(2) : ''
   payForm.method = 'bank'
   payForm.account = ''
   payForm.voucherFileId = ''
   payForm.note = ''
+  payErrorText.value = ''
   payVisible.value = true
 }
 
 async function submitPay(): Promise<void> {
   const target = payTarget.value
   if (!target) return
+  const amountError = payAmountError(payForm.amountYuan)
+  if (amountError) {
+    ElMessage.warning(amountError)
+    return
+  }
   let body: PaySettlementBody
   try {
     const voucher = payForm.voucherFileId.trim()
@@ -336,8 +364,15 @@ async function submitPay(): Promise<void> {
       ElMessage.warning('同结算单同方式同金额同业务日已有付款记录，请人工复核')
     }
     payVisible.value = false
+    payErrorText.value = ''
     await load()
   } catch (caught) {
+    if (caught instanceof ApiError && caught.status === 422) {
+      // 422（含「待付 ≤ 0 不支持付款结清，请人工结转」）必须在弹窗里可见，弹窗不关。
+      payErrorText.value = payValidationText(caught)
+      ElMessage.warning(payErrorText.value)
+      return
+    }
     const failure = describe(caught)
     ElMessage.warning(failure.message)
     if (failure.refresh) {
@@ -479,6 +514,14 @@ onMounted(load)
         show-icon
         :title="ledgerNote"
         data-test="ledger-note"
+      />
+      <el-alert
+        v-if="ledgerCoverage"
+        :type="ledgerCovered ? 'success' : 'warning'"
+        :closable="false"
+        show-icon
+        :title="ledgerCoverage"
+        data-test="ledger-coverage"
       />
 
       <el-skeleton v-if="loading" :rows="6" animated />
@@ -788,6 +831,30 @@ onMounted(load)
 
     <!-- 登记付款 -->
     <el-dialog v-model="payVisible" title="登记结算付款" width="520px">
+      <el-alert
+        v-if="payClosingNotAllowed"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="PAY_CLOSING_NOT_ALLOWED_TEXT"
+        data-test="pay-closing-hint"
+      />
+      <el-alert
+        v-if="payErrorText"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="payErrorText"
+        data-test="pay-error"
+      />
+      <el-alert
+        v-if="payAmountErrorText"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="payAmountErrorText"
+        data-test="pay-amount-error"
+      />
       <el-form :model="payForm" label-width="120px">
         <el-form-item label="付款金额（元）">
           <el-input v-model="payForm.amountYuan" placeholder="留空按待付全额结清" data-test="pay-amount" />
@@ -813,7 +880,14 @@ onMounted(load)
       </el-form>
       <template #footer>
         <el-button @click="payVisible = false">取消</el-button>
-        <el-button type="success" data-test="submit-pay" @click="submitPay">登记付款</el-button>
+        <el-button
+          type="success"
+          :disabled="payAmountErrorText !== null"
+          data-test="submit-pay"
+          @click="submitPay"
+        >
+          登记付款
+        </el-button>
       </template>
     </el-dialog>
   </div>

@@ -1566,21 +1566,20 @@ pub(crate) async fn pay_settlement(
                 allowed_actions,
             });
         }
-        // 负向/零待付（冲减多于计提）只允许以 0 元结清，避免永久挂死；
-        // 结转下期抵扣由人工处理，审计留痕（评审 P2-1）。
+        // 复评 P2：付款金额必须 > 0（接口 422 + 库层 CHECK `amount_cent > 0` 同步）；
+        // 负向/零待付不支持付款结清（结转下期抵扣由人工处理，审计留痕）。
         let amount = match amount_cent {
             Some(value) => value,
             None if closing > 0 => closing,
             None => 0,
         };
         if closing <= 0 {
-            if amount != 0 {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "amount_cent",
-                    format!("待付为 {closing} 分（负向或已结清），只允许以 0 元结清"),
-                )]));
-            }
-        } else if amount <= 0 || amount > closing {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "amount_cent",
+                format!("待付为 {closing} 分（负向或已结清），不支持付款结清，请人工结转"),
+            )]));
+        }
+        if amount <= 0 || amount > closing {
             return Err(AppError::Validation(vec![FieldError::new(
                 "amount_cent",
                 format!("付款金额必须大于 0 且不超过待付 {closing} 分"),
@@ -1662,7 +1661,7 @@ pub(crate) async fn pay_settlement(
             .await?;
 
         // G3：结算付款同事务追加台账（`settlement_paid`，负金额；主体=结算对象）。
-        if amount > 0 {
+        {
             let event_key = format!("settlement_payment:{payment_no}");
             let (subject_type, courier_id, salesperson_id) = match kind {
                 crate::settlement::Kind::Commission => {
@@ -1888,8 +1887,11 @@ pub(crate) async fn refund_and_close_order(
             Some(order.placed_at),
             now,
         )?;
-        // 只允许未出库（待打印 / 待出库）；其余状态返回真实可执行动作。
-        if !matches!(order.status.as_str(), "pending_print" | "pending_outbound") {
+        // 只允许未出库（待付款已收款 / 待打印 / 待出库）；其余状态返回真实可执行动作。
+        if !matches!(
+            order.status.as_str(),
+            "pending_payment" | "pending_print" | "pending_outbound"
+        ) {
             return Err(AppError::StateConflict {
                 current_status: order.status.clone(),
                 allowed_actions: b2b_modules::trade::allowed_actions_for(&order.status),

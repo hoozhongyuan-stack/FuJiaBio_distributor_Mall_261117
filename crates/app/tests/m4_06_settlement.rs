@@ -1153,7 +1153,7 @@ async fn b1_unsettled_recalc_drops_amount_and_repeated_callback_is_idempotent() 
     assert_eq!(created["items"][0]["kind"], "accrual");
 }
 
-/// B1（已结算）+ 负向结清：已结算行追加负向明细，原单不变；负向 closing 可 0 元结清。
+/// B1（已结算）+ 负向结清：已结算行追加负向明细，原单不变；负向 closing 不支持付款结清（复评 P2）。
 #[tokio::test]
 async fn b1_settled_appends_negative_item_and_negative_closing_can_settle() {
     let tag = format!("m406d{}", run_suffix());
@@ -1220,7 +1220,8 @@ async fn b1_settled_appends_negative_item_and_negative_closing_can_settle() {
         "原单已付记录不得被覆盖"
     );
 
-    // 负向 closing：正数付款 422，0 元结清后转 paid（不得永久挂死）。
+    // 负向 closing：正数付款 422；复评 P2 起 0 元付款同样 422（库层 amount_cent > 0），
+    // 负向单不做付款结清，由人工结转。
     let (status, _) = confirm_settlement(&fx, "commission", &second_no, "cs-b1-neg-confirm").await;
     assert_eq!(status, StatusCode::OK);
     let (status, rejected) = pay_settlement(
@@ -1236,10 +1237,13 @@ async fn b1_settled_appends_negative_item_and_negative_closing_can_settle() {
         StatusCode::UNPROCESSABLE_ENTITY,
         "负向单不得正数付款：{rejected}"
     );
-    let (status, settled) =
+    let (status, rejected_zero) =
         pay_settlement(&fx, "commission", &second_no, "cs-b1-neg-pay-zero", Some(0)).await;
-    assert_eq!(status, StatusCode::OK, "负向单应可 0 元结清：{settled}");
-    assert_eq!(settled["status"], "paid");
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "0 元付款必须 422：{rejected_zero}"
+    );
     let (status, paid_cent, closing): (String, i64, i64) = sqlx::query_as(
         "SELECT status, paid_cent, closing_unpaid_cent
            FROM commission_settlements WHERE settlement_no = $1",
@@ -1248,7 +1252,11 @@ async fn b1_settled_appends_negative_item_and_negative_closing_can_settle() {
     .fetch_one(&fx.pool)
     .await
     .expect("读负向结算单");
-    assert_eq!((status.as_str(), paid_cent, closing), ("paid", 0, -400));
+    assert_eq!(
+        (status.as_str(), paid_cent, closing),
+        ("confirmed", 0, -400),
+        "负向单不得被 0 元付款结清"
+    );
 }
 
 /// B2：列表与两个结算导出套四维范围（空仓库 fail-closed、仅本人、跨仓、近 N 月）。

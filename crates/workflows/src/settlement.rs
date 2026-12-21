@@ -19,11 +19,12 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{
     AuditEntry, AuditResult, CashLedgerFacade, FinanceLiteFacade, IdempotencyOutcome,
-    NewSettlement, NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual,
-    PendingCommissionReversal, PlatformFacade, ReconciliationFilter, SessionView, SettlementFacade,
-    SettlementItemFilter, SettlementListFilter, commission_item_json, commission_settlement_json,
-    courier_reconciliation_json, customer_reconciliation_json, delivery_fee_item_json,
-    delivery_fee_settlement_json, ledger_coverage_json, settlement_allowed_actions,
+    LedgerCoverage, NewSettlement, NewSettlementItem, PendingAmountTriple,
+    PendingCommissionAccrual, PendingCommissionReversal, PlatformFacade, ReconciliationFilter,
+    SessionView, SettlementFacade, SettlementItemFilter, SettlementListFilter,
+    commission_item_json, commission_settlement_json, courier_reconciliation_json,
+    customer_reconciliation_json, delivery_fee_item_json, delivery_fee_settlement_json,
+    ledger_coverage_json, settlement_allowed_actions,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -1194,7 +1195,7 @@ impl SettlementWorkflow {
             let coverage = self.ledger.coverage(&mut *tx).await?;
             if scope.empty_warehouses {
                 let mut body = page_response(Vec::new(), page, page_size, 0);
-                body["ledger"] = ledger_coverage_json(coverage.as_ref());
+                body["ledger"] = Self::ledger_json(coverage.as_ref(), from);
                 return Ok(body);
             }
             let filter = ReconciliationFilter {
@@ -1217,7 +1218,7 @@ impl SettlementWorkflow {
                 page_size,
                 total,
             );
-            body["ledger"] = ledger_coverage_json(coverage.as_ref());
+            body["ledger"] = Self::ledger_json(coverage.as_ref(), from);
             Ok(body)
         }
         .await;
@@ -1244,7 +1245,7 @@ impl SettlementWorkflow {
             let coverage = self.ledger.coverage(&mut *tx).await?;
             if scope.empty_warehouses {
                 let mut body = page_response(Vec::new(), page, page_size, 0);
-                body["ledger"] = ledger_coverage_json(coverage.as_ref());
+                body["ledger"] = Self::ledger_json(coverage.as_ref(), from);
                 return Ok(body);
             }
             let filter = ReconciliationFilter {
@@ -1267,7 +1268,7 @@ impl SettlementWorkflow {
                 page_size,
                 total,
             );
-            body["ledger"] = ledger_coverage_json(coverage.as_ref());
+            body["ledger"] = Self::ledger_json(coverage.as_ref(), from);
             Ok(body)
         }
         .await;
@@ -1477,6 +1478,15 @@ impl SettlementWorkflow {
     }
 
     // ---------------------------------------------------------------- 内部
+
+    /// 对账响应的台账说明：显式给出「请求期间是否落在覆盖起点之后」。
+    fn ledger_json(coverage: Option<&LedgerCoverage>, from: Option<DateTime<Utc>>) -> Value {
+        let period_covered = match (coverage, from) {
+            (Some(value), Some(start)) => start >= value.covered_from,
+            _ => false,
+        };
+        ledger_coverage_json(coverage, period_covered)
+    }
 
     /// 业务日 → UTC 半开区间（店铺时区，不依赖 DB 会话时区）。
     fn period_range(

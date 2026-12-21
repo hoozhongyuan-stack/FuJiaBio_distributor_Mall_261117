@@ -3,6 +3,7 @@
  * 状态文案、空态/无权限文案、409 顶层状态解析与动作可见性。
  */
 
+import { REFUND_AND_CLOSE_ACTION } from '@/api/m4'
 import type { AfterSale, Refund } from '@/api/m4'
 import { actionEnabled, describeActionError, labelOf, money } from '@/views/m4/common'
 
@@ -131,4 +132,43 @@ export const REFUND_CHANNEL_LABELS: Record<string, string> = {
 
 export function refundChannelLabel(channel: string | null | undefined): string {
   return labelOf(REFUND_CHANNEL_LABELS, channel)
+}
+
+/**
+ * 「退款并关单」入口是否渲染。
+ *
+ * M4-09 复评 P1-1：未出库订单发生任何退款后，出库与取消都被拒（409），顶层
+ * `allowed_actions=['refund-and-close']`，此时必须给出本入口；
+ * 上下文显式给出却不含该动作时不渲染，避免把用户引到无效动作；
+ * 尚无上下文（`null`）时按授权项渲染，最终判定仍在后端。
+ */
+export function refundAndCloseEntryEnabled(
+  contextActions: string[] | null | undefined,
+  hasPermission: boolean,
+): boolean {
+  if (!hasPermission) return false
+  if (!contextActions) return true
+  return contextActions.includes(REFUND_AND_CLOSE_ACTION)
+}
+
+/**
+ * 409 顶层动作集 → 「退款并关单」上下文。
+ *
+ * 订单维度动作（`refund-and-close` 本身）的 409 一律以顶层动作为准；
+ * 其余动作的 409 只在顶层含 `refund-and-close` 时更新上下文（返回非 `null`），
+ * 避免拿售后动作集误判订单动作；无上下文返回 `null`。
+ */
+export function refundAndCloseContext(
+  allowedActions: string[],
+  orderDimension: boolean,
+): string[] | null {
+  if (orderDimension || allowedActions.includes(REFUND_AND_CLOSE_ACTION)) {
+    return [...allowedActions]
+  }
+  return null
+}
+
+/** 上下文指向「退款并关单」时的提示文案。 */
+export function refundAndCloseHintText(): string {
+  return '该订单未出库且已发生退款：出库与取消都会被拒绝，请用「退款并关单」补退剩余金额并整单关闭。'
 }

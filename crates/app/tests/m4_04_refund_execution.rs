@@ -2734,8 +2734,8 @@ async fn r3_partial_refund_blocks_outbound_confirm() {
     );
     assert_eq!(outbound["code"], "STATE_CONFLICT");
     assert_eq!(outbound["current_status"], "pending_outbound");
-    // R3 定稿口径：未出库发生任何退款即禁止出库，409 顶层带 allowed_actions=['cancel']。
-    assert_eq!(outbound["allowed_actions"], json!(["cancel"]));
+    // R3 定稿口径（复评 P1-1）：未出库发生任何退款即禁止出库，409 顶层带 allowed_actions=['refund-and-close']。
+    assert_eq!(outbound["allowed_actions"], json!(["refund-and-close"]));
 
     let outbound_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM outbounds WHERE order_id = $1")
@@ -2984,7 +2984,7 @@ async fn r3_refund_and_close_reaches_terminal_state() {
         StatusCode::CONFLICT,
         "部分退款后不得出库：{outbound}"
     );
-    assert_eq!(outbound["allowed_actions"], json!(["cancel"]));
+    assert_eq!(outbound["allowed_actions"], json!(["refund-and-close"]));
 
     // 3) 退款并关单：补退剩余 38 400 并整单关闭。
     let file_id: i64 = sqlx::query_scalar(
@@ -3063,4 +3063,255 @@ async fn r3_refund_and_close_reaches_terminal_state() {
     assert_eq!(status, StatusCode::OK, "同键重放必须 200：{replay}");
     assert_eq!(replay["refund_no"], refund_no.as_str());
     assert_eq!(fx.refund_count(order.order_id).await, 2, "不得重复退款");
+}
+
+/// 复评 P1-1：已支付订单调 `/cancel` 必须拒绝并指向 `refund-and-close`，
+/// 随后「退款并关单」一次收口（避免「取消被拒 → 只能退款 → 订单悬空」绕圈）。
+#[tokio::test]
+async fn p1_paid_order_cancel_points_to_refund_and_close() {
+    let tag = format!("m404p1c{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("p1c", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    // 1) 客户取消 → 409，allowed_actions 指向 refund-and-close。
+    let (status, cancelled) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/cancel", order.order_no),
+        &fx.customer_token,
+        &format!("cancel-p1c-{tag}"),
+        json!({"reason": "P1-1 已支付单取消"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "已支付单不得直接取消：{cancelled}"
+    );
+    assert_eq!(cancelled["code"], "CANCELLATION_NOT_ALLOWED");
+    assert_eq!(cancelled["allowed_actions"], json!(["refund-and-close"]));
+
+    let (order_status, _, _) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "pending_outbound", "取消被拒后订单不得变动");
+
+    // 2) 退款并关单一次收口。
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 1024, $2, $3) RETURNING id",
+    )
+    .bind(format!("upload/test/p1c-{tag}.pdf"))
+    .bind(format!("p1csha{tag}"))
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种退款凭证文件");
+
+    let (status, closed) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-p1c-{tag}"),
+        json!({
+            "refund_person": "财务 D",
+            "payee": "客户甲",
+            "voucher_file_id": file_id,
+            "remark": "P1-1 取消被拒后关单",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退款并关单失败：{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["refunded_cent"], 48_000);
+
+    let (order_status, refunded, paid) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "closed");
+    assert_eq!(refunded, paid);
+}
+
+/// 复评 P2：退款并关单必须直接断言券回退、纸单/版本/打印任务作废、配送任务取消。
+#[tokio::test]
+async fn p2_refund_and_close_restores_coupon_and_voids_documents_and_task() {
+    let tag = format!("m404p2d{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    // 带券订单：商品 48 000 − 券 4 800 = 实付 43 200。
+    let (order, coupon_instance) = fx
+        .seed_order("p2d", "online", 48_000, 4_800, 43_200, 0, true)
+        .await;
+    let coupon_instance = coupon_instance.expect("应种券实例");
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    // 送货单 + 有效版本 + 待打任务 + 待分配配送任务。
+    let note_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_notes (note_no, order_id, status) VALUES ($1, $2, 'active') RETURNING id",
+    )
+    .bind(format!("SH2026{tag}"))
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种送货单");
+    let version_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_note_versions (note_id, version_no, status)
+         VALUES ($1, 1, 'active') RETURNING id",
+    )
+    .bind(note_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种送货单版本");
+    let print_job_id: i64 = sqlx::query_scalar(
+        "INSERT INTO print_jobs (note_version_id, status, pages) VALUES ($1, 'pending', 2) RETURNING id",
+    )
+    .bind(version_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种打印任务");
+    let task_no = format!("PS2026{tag}p2d");
+    let task_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no)
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种配送任务");
+
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 1024, $2, $3) RETURNING id",
+    )
+    .bind(format!("upload/test/p2d-{tag}.pdf"))
+    .bind(format!("p2dsha{tag}"))
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种退款凭证文件");
+
+    let (status, closed) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-p2d-{tag}"),
+        json!({
+            "refund_person": "财务 D",
+            "payee": "客户甲",
+            "voucher_file_id": file_id,
+            "remark": "P2 退款并关单资产收口",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退款并关单失败：{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["refunded_cent"], 43_200);
+
+    // 券回退：实例不再 used、used_order_id 清空；订单券 restored_cent 累加。
+    let (coupon_status, used_order): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, used_order_id FROM coupon_instances WHERE id = $1")
+            .bind(coupon_instance)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读券实例");
+    assert_ne!(coupon_status, "used", "券必须回退");
+    assert!(used_order.is_none(), "used_order_id 必须清空");
+    let restored: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(restored_cent, 0) FROM order_coupons WHERE order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读订单券回退额");
+    assert_eq!(restored, 4_800, "券回退额必须等于抵扣额");
+
+    // 纸单 / 版本 / 打印任务作废。
+    let note_status: String = sqlx::query_scalar("SELECT status FROM delivery_notes WHERE id = $1")
+        .bind(note_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读送货单");
+    assert_eq!(note_status, "void", "送货单必须作废");
+    let version_status: String =
+        sqlx::query_scalar("SELECT status FROM delivery_note_versions WHERE id = $1")
+            .bind(version_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读版本");
+    assert_eq!(version_status, "void", "版本必须作废");
+    let print_status: String = sqlx::query_scalar("SELECT status FROM print_jobs WHERE id = $1")
+        .bind(print_job_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读打印任务");
+    assert_eq!(print_status, "void", "打印任务必须作废");
+
+    // 配送任务取消。
+    let task_status: String = sqlx::query_scalar("SELECT status FROM delivery_tasks WHERE id = $1")
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读配送任务");
+    assert_eq!(task_status, "cancelled", "配送任务必须取消");
+
+    // 台账：退款成功同事务追加 refund_offset。
+    let ledger_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM cash_ledger_entries
+          WHERE source_type = 'refund' AND kind = 'refund_offset' AND amount_cent = -43200
+            AND order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读台账行");
+    assert_eq!(ledger_rows, 1);
 }
