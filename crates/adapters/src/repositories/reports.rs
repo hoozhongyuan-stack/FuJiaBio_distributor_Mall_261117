@@ -291,6 +291,13 @@ impl ReportRepository for PgReports {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // R3：按报表类型串行化「重叠检查 + 快照确认/区间重建」（事务级咨询锁，到提交释放；
+            // 防止不同但重叠期间并发确认绕过唯一索引造成已确认期间被叠加）。
+            sqlx::query("SELECT pg_advisory_xact_lock(1295331380, hashtext($1))")
+                .bind(report_type)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                    SELECT 1 FROM report_snapshots

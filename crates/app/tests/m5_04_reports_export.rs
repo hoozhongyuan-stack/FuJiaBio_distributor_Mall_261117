@@ -1129,6 +1129,81 @@ async fn u206_snapshots_unique_immutable_and_cost_filtered() {
 
 #[tokio::test]
 #[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
+async fn concurrent_overlapping_snapshots_exactly_one_wins() {
+    let tag = format!("m504d{}", run_suffix());
+    let fx = fixture(&tag, 9).await;
+    let day1 = fx.order_date;
+    let day2 = fx.order_date + ChronoDuration::days(1);
+    let day3 = fx.order_date + ChronoDuration::days(2);
+    let key1 = format!("snap-conc-a-{tag}");
+    let key2 = format!("snap-conc-b-{tag}");
+    let body1 = json!({
+        "report_type": "daily_orders",
+        "period_start": day1.to_string(),
+        "period_end": day2.to_string(),
+    });
+    let body2 = json!({
+        "report_type": "daily_orders",
+        "period_start": day2.to_string(),
+        "period_end": day3.to_string(),
+    });
+
+    // 两个不同但重叠期间并发确认：按 report_type 事务级咨询锁串行化 + 重叠检查，
+    // 恰一 200、一 409（confirmed），不得靠唯一索引漏网叠加两份重叠快照。
+    let (resp1, resp2) = tokio::join!(
+        post(
+            &fx.router,
+            "/api/v1/admin/reports/snapshots",
+            &fx.manager,
+            Some(&key1),
+            Some(body1),
+        ),
+        post(
+            &fx.router,
+            "/api/v1/admin/reports/snapshots",
+            &fx.manager,
+            Some(&key2),
+            Some(body2),
+        ),
+    );
+    let statuses = [resp1.0, resp2.0];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1,
+        "并发重叠快照应恰一成功：{resp1:?} / {resp2:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1,
+        "并发重叠快照应恰一 409：{resp1:?} / {resp2:?}"
+    );
+    let conflict = if resp1.0 == StatusCode::CONFLICT {
+        &resp1.1
+    } else {
+        &resp2.1
+    };
+    assert_eq!(conflict["current_status"], "confirmed");
+    assert_eq!(conflict["allowed_actions"], json!([]));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM report_snapshots
+          WHERE report_type = 'daily_orders' AND period_start <= $2::date AND period_end >= $1::date",
+    )
+    .bind(day1)
+    .bind(day3)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计重叠快照");
+    assert_eq!(count, 1, "重叠期间只能落一份快照");
+}
+
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn u207_async_export_jobs_csv_auth_and_retry() {
     let tag = format!("m504c{}", run_suffix());
     let fx = fixture(&tag, 6).await;
