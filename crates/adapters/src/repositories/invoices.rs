@@ -1,7 +1,9 @@
 //! 发票仓库（PostgreSQL）：抬头、申请、发票登记、红冲与附件鉴权事实。
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, IdentityId, OrderId, TransactionHandle, WarehouseId};
+use b2b_core::{
+    AppError, CustomerId, FieldError, IdentityId, OrderId, TransactionHandle, WarehouseId,
+};
 use b2b_modules::{
     FileAuthRecord, FileBasicRecord, InvoiceApplicationRecord, InvoiceListFilter,
     InvoiceQuotaRecord, InvoiceRecord, InvoiceRedFlushRecord, InvoiceRepository,
@@ -1028,7 +1030,20 @@ impl InvoiceRepository for PgInvoices {
             .bind(file_id)
             .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(|err| {
+                if err
+                    .as_database_error()
+                    .and_then(|db| db.code())
+                    .is_some_and(|code| code == "23503")
+                {
+                    AppError::Validation(vec![FieldError::new(
+                        "material_id",
+                        "素材仍被业务单据引用，不能删除",
+                    )])
+                } else {
+                    map_sqlx_error(err)
+                }
+            })?;
             Ok(deleted.rows_affected() == 1)
         })
     }

@@ -2,7 +2,7 @@
  * 接口封装：只做路径与参数拼装，不在这里做业务判断。
  */
 
-import { request, requestRaw } from './http'
+import { request, requestDownload, requestRaw } from './http'
 import type {
   AdminCustomerQuery,
   AdminOrderQuery,
@@ -335,4 +335,14 @@ export function updateMaterial(
 /** 删除素材（被引用时 422）。 */
 export function deleteMaterial(materialId: number): Promise<void> {
   return request<void>('DELETE', `/admin/materials/${materialId}`)
+}
+
+
+/** 公开素材缩略预览（走带会话头的二进制下载，转对象 URL）。 */
+export async function fetchMaterialPreview(fileId: number): Promise<string> {
+  const downloaded = await requestDownload(`/files/${fileId}`)
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    return URL.createObjectURL(downloaded.blob)
+  }
+  return ''
 }

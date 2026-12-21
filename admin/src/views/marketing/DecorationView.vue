@@ -7,6 +7,7 @@ import {
   createPage,
   createSlot,
   deleteMaterial,
+  fetchMaterialPreview,
   fetchMaterials,
   fetchPages,
   fetchSlots,
@@ -32,6 +33,7 @@ import {
   describeApiError as describeError,
   editableVersion,
   nextSlotStatus,
+  appendImageComponent,
   materialSizeText,
   pageStatusLabel,
   parseComponentsJson,
@@ -396,6 +398,67 @@ const slotForm = reactive({
   start_at: '',
   end_at: '',
 })
+const slotPreviewUrl = ref('')
+
+// 素材选择器（按类型筛选 image + 缩略预览 + 选中回填）
+const pickerVisible = ref(false)
+const pickerTarget = ref<'slot' | 'pageImage' | null>(null)
+const pickerLoading = ref(false)
+const pickerError = ref('')
+const pickerMaterials = ref<Array<Material & { preview_url: string }>>([])
+
+async function openMaterialPicker(target: 'slot' | 'pageImage'): Promise<void> {
+  pickerTarget.value = target
+  pickerVisible.value = true
+  pickerLoading.value = true
+  pickerError.value = ''
+  try {
+    const res = await fetchMaterials({ kind: 'image', page: 1, page_size: 50 })
+    pickerMaterials.value = await Promise.all(
+      res.items.map(async (item) => {
+        let previewUrl = ''
+        try {
+          previewUrl = await fetchMaterialPreview(item.file_id)
+        } catch {
+          previewUrl = ''
+        }
+        return { ...item, preview_url: previewUrl }
+      }),
+    )
+  } catch (caught) {
+    const view = describeError(caught)
+    pickerError.value = view.message
+    ElMessage.error(view.message)
+    pickerMaterials.value = []
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+function chooseMaterial(item: Material & { preview_url: string }): void {
+  if (pickerTarget.value === 'slot') {
+    slotForm.image_file_id = String(item.file_id)
+    slotPreviewUrl.value = item.preview_url
+  } else if (pickerTarget.value === 'pageImage') {
+    try {
+      pageForm.componentsJson = appendImageComponent(pageForm.componentsJson, {
+        file_id: item.file_id,
+        name: item.name,
+      })
+      pageDialogError.value = ''
+      ElMessage.success(`已插入图片组件：${item.name}`)
+    } catch (caught) {
+      pageDialogError.value =
+        caught instanceof Error ? caught.message : '组件 JSON 无法解析，无法插入图片组件'
+    }
+  }
+  pickerVisible.value = false
+}
+
+function clearSlotImage(): void {
+  slotForm.image_file_id = ''
+  slotPreviewUrl.value = ''
+}
 
 function openCreateSlot(): void {
   slotEditing.value = null
@@ -408,6 +471,7 @@ function openCreateSlot(): void {
   slotForm.status = 'disabled'
   slotForm.start_at = ''
   slotForm.end_at = ''
+  slotPreviewUrl.value = ''
   slotDialogVisible.value = true
 }
 
@@ -422,6 +486,15 @@ function openEditSlot(slot: DecorationSlot): void {
   slotForm.status = slot.status
   slotForm.start_at = slot.start_at ?? ''
   slotForm.end_at = slot.end_at ?? ''
+  slotPreviewUrl.value = ''
+  if (slot.image_file_id !== null) {
+    const fileId = slot.image_file_id
+    void fetchMaterialPreview(fileId)
+      .then((url) => {
+        if (slotEditing.value?.image_file_id === fileId) slotPreviewUrl.value = url
+      })
+      .catch(() => {})
+  }
   slotDialogVisible.value = true
 }
 
@@ -681,6 +754,10 @@ onMounted(() => {
         <el-form-item label="备注">
           <el-input v-model="pageForm.remark" maxlength="500" placeholder="备注（可选）" />
         </el-form-item>
+        <el-form-item label="图片组件">
+          <el-button size="small" @click="openMaterialPicker('pageImage')">从素材库插入图片组件</el-button>
+          <span class="hint">选择图片素材后自动追加到下方组件 JSON，无需手抄 file_id</span>
+        </el-form-item>
         <el-form-item label="组件 JSON">
           <el-input v-model="pageForm.componentsJson" type="textarea" :rows="10" />
         </el-form-item>
@@ -732,7 +809,17 @@ onMounted(() => {
           <el-input v-model="slotForm.title" maxlength="100" show-word-limit placeholder="运营位标题" />
         </el-form-item>
         <el-form-item label="图片文件 ID">
-          <el-input v-model="slotForm.image_file_id" placeholder="可留空；文件须先经上传接口获得" />
+          <div class="image-field">
+            <el-input
+              v-model="slotForm.image_file_id"
+              placeholder="可留空；从素材库选择或手填公开文件 id"
+            />
+            <el-button size="small" @click="openMaterialPicker('slot')">从素材库选择</el-button>
+            <el-button v-if="slotForm.image_file_id" size="small" @click="clearSlotImage">
+              清空
+            </el-button>
+          </div>
+          <img v-if="slotPreviewUrl" :src="slotPreviewUrl" class="slot-preview" alt="图片预览" />
         </el-form-item>
         <el-form-item label="链接类型">
           <el-select v-model="slotForm.link_type" style="width: 100%">
@@ -782,6 +869,32 @@ onMounted(() => {
         <el-button type="primary" @click="saveMaterialEdit">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="pickerVisible" title="选择图片素材" width="660px">
+      <el-alert v-if="pickerError" type="error" :closable="false" :title="pickerError" />
+      <el-skeleton v-if="pickerLoading" :rows="3" animated />
+      <el-empty
+        v-else-if="pickerMaterials.length === 0"
+        description="素材库暂无图片素材，请先在「素材库」页签上传"
+      />
+      <div v-else class="picker-grid">
+        <div v-for="item in pickerMaterials" :key="item.material_id" class="picker-item">
+          <img
+            v-if="item.preview_url"
+            :src="item.preview_url"
+            class="picker-thumb"
+            alt="素材缩略图"
+          />
+          <div v-else class="picker-thumb placeholder">无预览</div>
+          <div class="picker-name">{{ item.name }}</div>
+          <div class="muted">#{{ item.file_id }} · {{ materialSizeText(item.size_bytes) }}</div>
+          <el-button type="primary" size="small" @click="chooseMaterial(item)">选用</el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="pickerVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -815,5 +928,63 @@ onMounted(() => {
   align-items: center;
   margin-bottom: 12px;
   flex-wrap: wrap;
+}
+
+.image-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.slot-preview {
+  display: block;
+  max-width: 220px;
+  max-height: 120px;
+  margin-top: 8px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+}
+
+.hint {
+  margin-left: 8px;
+  color: #8a919f;
+  font-size: 12px;
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.picker-thumb {
+  width: 100%;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f5f6f8;
+}
+
+.picker-thumb.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.picker-name {
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

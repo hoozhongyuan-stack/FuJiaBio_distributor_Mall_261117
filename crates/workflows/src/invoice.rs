@@ -1253,9 +1253,10 @@ impl InvoiceWorkflow {
         );
         let storage_key = format!("upload/{}/{}.{ext}", now.format("%Y%m%d"), &unique[..32]);
         let temp_key = format!("upload/tmp/{}.tmp", &unique[..32]);
-        write_stored_file(&temp_key, bytes)?;
 
         let mut tx = self.uow.begin().await?;
+        // P3：begin 成功后再落临时文件，begin 失败不会遗留 upload/tmp/*.tmp。
+        write_stored_file(&temp_key, bytes)?;
         let result = async {
             // M4-09：上传幂等键——同键同参重放首次结果（不重复落库/落盘），同键异参 409。
             if let Some(key) = idempotency_key {

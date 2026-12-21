@@ -28,6 +28,7 @@ vi.mock('@/api/endpoints', () => ({
   updateSlot: vi.fn(),
   changeSlotStatus: vi.fn(),
   fetchMaterials: vi.fn(),
+  fetchMaterialPreview: vi.fn(),
   uploadMaterial: vi.fn(),
   fetchMaterial: vi.fn(),
   updateMaterial: vi.fn(),
@@ -37,7 +38,9 @@ vi.mock('@/api/endpoints', () => ({
 import {
   changeSlotStatus,
   createPage,
+  createSlot,
   deleteMaterial,
+  fetchMaterialPreview,
   fetchMaterials,
   fetchPages,
   fetchSlots,
@@ -57,6 +60,8 @@ const mockedOfflinePage = vi.mocked(offlinePage)
 const mockedFetchSlots = vi.mocked(fetchSlots)
 const mockedChangeSlotStatus = vi.mocked(changeSlotStatus)
 const mockedFetchMaterials = vi.mocked(fetchMaterials)
+const mockedFetchMaterialPreview = vi.mocked(fetchMaterialPreview)
+const mockedCreateSlot = vi.mocked(createSlot)
 const mockedUploadMaterial = vi.mocked(uploadMaterial)
 const mockedDeleteMaterial = vi.mocked(deleteMaterial)
 const mockedMessage = vi.mocked(ElMessage, true)
@@ -172,6 +177,7 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     mockedFetchPages.mockResolvedValue(paged([page()]))
     mockedFetchSlots.mockResolvedValue(paged([slot()]))
     mockedFetchMaterials.mockResolvedValue(paged([material()]))
+    mockedFetchMaterialPreview.mockResolvedValue('blob:preview-77')
   })
 
   it('加载并渲染微页面列表', async () => {
@@ -532,6 +538,71 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(mockedDeleteMaterial).toHaveBeenCalledWith(3)
     expect(wrapper.text()).toContain('material_id：素材仍被运营位或页面组件引用')
     expect(mockedMessage.error).toHaveBeenCalled()
+  })
+
+  it('素材选择器：Banner 图片字段按类型筛选素材、缩略预览、选中回填并提交', async () => {
+    mockedCreateSlot.mockResolvedValueOnce(slot({ id: 9, title: '新Banner', image_file_id: 77 }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, 'Banner').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '新建Banner').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '从素材库选择').trigger('click')
+    await flushPromises()
+
+    expect(mockedFetchMaterials).toHaveBeenCalledWith({ kind: 'image', page: 1, page_size: 50 })
+    expect(mockedFetchMaterialPreview).toHaveBeenCalledWith(77)
+    expect(wrapper.text()).toContain('首页Banner')
+    const thumb = wrapper.find('img[alt="素材缩略图"]')
+    expect(thumb.exists()).toBe(true)
+    expect(thumb.attributes('src')).toBe('blob:preview-77')
+
+    await buttonByText(wrapper, '选用').trigger('click')
+    await flushPromises()
+    const imageInput = wrapper.find('input[placeholder="可留空；从素材库选择或手填公开文件 id"]')
+    expect((imageInput.element as HTMLInputElement).value).toBe('77')
+    expect(wrapper.find('img[alt="图片预览"]').attributes('src')).toBe('blob:preview-77')
+
+    await wrapper.find('input[placeholder="运营位标题"]').setValue('新Banner')
+    await buttonByText(wrapper, '保存').trigger('click')
+    await flushPromises()
+    expect(mockedCreateSlot).toHaveBeenCalledTimes(1)
+    expect(mockedCreateSlot.mock.calls[0]?.[0]).toBe('banners')
+    expect(mockedCreateSlot.mock.calls[0]?.[1].image_file_id).toBe(77)
+  })
+
+  it('素材选择器：微页面从素材库插入图片组件（无需手抄 file_id）并随保存草稿提交', async () => {
+    mockedSavePageDraft.mockResolvedValueOnce(page())
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '编辑/版本').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '从素材库插入图片组件').trigger('click')
+    await flushPromises()
+    expect(mockedFetchMaterials).toHaveBeenCalledWith({ kind: 'image', page: 1, page_size: 50 })
+    await buttonByText(wrapper, '选用').trigger('click')
+    await flushPromises()
+
+    const textarea = wrapper.find('textarea')
+    const components = JSON.parse((textarea.element as HTMLTextAreaElement).value) as Array<{
+      component_type: string
+      sort_no: number
+      config: { file_id?: number }
+      ref_ids: number[]
+    }>
+    const image = components.find((item) => item.component_type === 'image')
+    expect(image).toBeTruthy()
+    expect(image?.config.file_id).toBe(77)
+    expect(image?.ref_ids).toEqual([77])
+
+    await buttonByText(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+    expect(mockedSavePageDraft).toHaveBeenCalledTimes(1)
+    const savedComponents = mockedSavePageDraft.mock.calls[0]?.[1].components ?? []
+    expect(savedComponents.some((item) => item.component_type === 'image' && item.config?.file_id === 77)).toBe(true)
   })
 
   it('运营位上下线 409：提示当前状态并刷新列表', async () => {

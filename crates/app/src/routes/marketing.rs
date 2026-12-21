@@ -801,6 +801,9 @@ pub async fn admin_popup_ads_status(
 // M5-02：营销素材（公开文件上传 / CRUD）与小程序公开展示
 // ---------------------------------------------------------------------------
 
+/// 素材上传请求体上限：恰好允许 5 MiB（>5 MiB 由路由层直接 413）。
+pub const MATERIAL_UPLOAD_BODY_LIMIT: usize = 5 * 1024 * 1024;
+
 /// 素材列表查询（契约 `GET /admin/materials`）。
 #[derive(Debug, Deserialize)]
 pub struct AdminMaterialQuery {

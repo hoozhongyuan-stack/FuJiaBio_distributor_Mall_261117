@@ -493,8 +493,30 @@ async fn u200_material_upload_crud_public_file_and_e2e_bind_publish_visible() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["details"][0]["field"], "file");
 
+    // 5 MiB 整边界：恰好 5 MiB（PNG 魔数 + 填充）可入。
+    let mut exact_5mib = vec![0_u8; 5 * 1024 * 1024];
+    exact_5mib[..PNG_BYTES.len()].copy_from_slice(PNG_BYTES);
+    let (status, exact_body) = upload_material(
+        &fx.router,
+        Some(&fx.decorator),
+        "exact-5mib",
+        "image",
+        "image/png",
+        &exact_5mib,
+        Some(&format!("exact-5mib-{tag}")),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "5 MiB 整边界应可入：{exact_body}"
+    );
+    assert_eq!(exact_body["size_bytes"], 5 * 1024 * 1024);
+    assert_eq!(exact_body["visibility"], "public");
+
+    // >5 MiB：路由层 DefaultBodyLimit 直接 413。
     let oversized = vec![0x89_u8; 5 * 1024 * 1024 + 1];
-    let (status, body) = upload_material(
+    let (status, _) = upload_material(
         &fx.router,
         Some(&fx.decorator),
         "too-big",
@@ -504,8 +526,7 @@ async fn u200_material_upload_crud_public_file_and_e2e_bind_publish_visible() {
         Some(&format!("too-big-{tag}")),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["details"][0]["field"], "file");
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, ">5 MiB 应 413");
 
     // 上传成功：visibility=public、归属上传人、审计 material.created。
     let upload_key = format!("mat-1-{tag}");
@@ -925,7 +946,7 @@ async fn u201_home_layout_and_public_page_sanitize_and_draft_isolation() {
         None,
         Some(json!({
             "slug": slug,
-            "title": "公开渲染页",
+            "title": "<b>公开渲染页</b>",
             "components": [
                 {
                     "component_type": "notice",
@@ -1038,7 +1059,14 @@ async fn u201_home_layout_and_public_page_sanitize_and_draft_isolation() {
             .any(|item| item["id"] == popup_id)
     );
     let pages = layout["pages"].as_array().expect("pages");
-    assert!(pages.iter().any(|item| item["slug"] == slug));
+    let published_summary = pages
+        .iter()
+        .find(|item| item["slug"] == slug)
+        .expect("首页摘要应含已发布页");
+    assert_eq!(
+        published_summary["title"], "公开渲染页",
+        "页面标题按纯文本清洗"
+    );
     assert!(
         !pages.iter().any(|item| item["slug"] == draft_slug),
         "草稿不进首页摘要"
@@ -1057,6 +1085,7 @@ async fn u201_home_layout_and_public_page_sanitize_and_draft_isolation() {
     let (status, published) = get(&fx.router, &format!("/api/v1/pages/{slug}"), &fx.customer).await;
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["slug"], slug);
+    assert_eq!(published["title"], "公开渲染页", "页面标题按纯文本清洗");
     assert_eq!(published["version_no"], 1);
     let components = published["components"].as_array().expect("components");
     assert_eq!(components.len(), 4);
@@ -1319,5 +1348,338 @@ impl Fixture {
             .find(|version| version["status"] == status)
             .and_then(|version| version["version_id"].as_i64())
             .unwrap_or_else(|| panic!("找不到状态 {status} 的版本：{page}"))
+    }
+}
+
+/// M5-02 复评：删除 vs 绑定并发（P2-1）+ 嵌套 config 扫描（引用校验/删除扫描/读过滤）+ 三类字段与全版本引用覆盖。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn p2_1_concurrent_bind_vs_delete_and_reference_coverage() {
+    let tag = run_suffix();
+    let fx = fixture(&tag).await;
+
+    // 私有文件：嵌套 config 引用必须 422（字段定位到嵌套路径）。
+    let private_file: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
+         VALUES ($1, 'private', 'image/png', 10, repeat('a', 64)) RETURNING id",
+    )
+    .bind(format!("m5-02/private/{tag}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种私有文件");
+    let (status, body) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": format!("nested-priv-{tag}"),
+            "title": "嵌套私有",
+            "components": [{
+                "component_type": "image",
+                "sort_no": 1,
+                "title": "嵌套",
+                "config": {"card": {"file_id": private_file}, "ref_ids": [private_file]},
+                "ref_ids": [],
+            }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let fields: Vec<String> = body["details"]
+        .as_array()
+        .expect("details")
+        .iter()
+        .map(|detail| detail["field"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(
+        fields
+            .iter()
+            .any(|field| field == "components[0].config.card.file_id"),
+        "应定位嵌套 config.file_id：{fields:?}"
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|field| field == "components[0].config.ref_ids[0]"),
+        "应定位嵌套 config.ref_ids 元素：{fields:?}"
+    );
+
+    // 1) 组件引用覆盖 draft/published/archived + 嵌套 config 删除扫描。
+    let nested_material = fx.upload_png("nested-ref", &format!("nested-{tag}")).await;
+    let nested_file = nested_material["file_id"].as_i64().expect("nested file");
+    let slug = format!("nested-page-{tag}");
+    let (status, page) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": slug,
+            "title": "归档引用页",
+            "components": [{
+                "component_type": "image",
+                "sort_no": 1,
+                "title": "嵌套",
+                "config": {"card": {"file_id": nested_file}},
+                "ref_ids": [],
+            }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    let page_id = page["page_id"].as_i64().expect("page id");
+    let nested_material_id = nested_material["material_id"]
+        .as_i64()
+        .expect("material id");
+    let (status, body) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{nested_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "draft 嵌套引用应 422：{body}"
+    );
+    assert_eq!(body["details"][0]["field"], "material_id");
+    fx.publish(page_id, &format!("nested-pub1-{tag}")).await;
+    let (status, _) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{nested_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "published 引用应 422"
+    );
+    let (status, saved_v2) = put(
+        &fx.router,
+        &format!("/api/v1/admin/pages/{page_id}"),
+        &fx.decorator,
+        Some(json!({"title": "第二版", "components": [notice_component()]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved_v2}");
+    fx.publish(page_id, &format!("nested-pub2-{tag}")).await;
+    let (status, body) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{nested_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "archived 版本引用应 422：{body}"
+    );
+
+    // 2) Banner / 导航 / 弹窗 image_file_id 引用分别拦截删除。
+    let banner_material = fx.upload_png("banner-ref", &format!("ban-{tag}")).await;
+    let banner_material_id = banner_material["material_id"].as_i64().expect("ban mat");
+    let banner_file = banner_material["file_id"].as_i64().expect("ban file");
+    let (status, banner) = post(
+        &fx.router,
+        "/api/v1/admin/banners",
+        &fx.decorator,
+        None,
+        Some(json!({"title": format!("引用Banner{tag}"), "image_file_id": banner_file})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{banner}");
+    let (status, _) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{banner_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Banner 引用应拦截删除"
+    );
+
+    let nav_material = fx.upload_png("nav-ref", &format!("nav-{tag}")).await;
+    let nav_material_id = nav_material["material_id"].as_i64().expect("nav mat");
+    let nav_file = nav_material["file_id"].as_i64().expect("nav file");
+    let (status, nav) = post(
+        &fx.router,
+        "/api/v1/admin/nav-items",
+        &fx.decorator,
+        None,
+        Some(json!({"title": format!("引用导航{tag}"), "image_file_id": nav_file})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{nav}");
+    let (status, _) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{nav_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "导航引用应拦截删除"
+    );
+
+    let popup_material = fx.upload_png("popup-ref", &format!("popup-{tag}")).await;
+    let popup_material_id = popup_material["material_id"].as_i64().expect("popup mat");
+    let popup_file = popup_material["file_id"].as_i64().expect("popup file");
+    let (status, popup) = post(
+        &fx.router,
+        "/api/v1/admin/popup-ads",
+        &fx.decorator,
+        None,
+        Some(json!({"title": format!("引用弹窗{tag}"), "image_file_id": popup_file})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{popup}");
+    let (status, _) = delete(
+        &fx.router,
+        &format!("/api/v1/admin/materials/{popup_material_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "弹窗引用应拦截删除"
+    );
+
+    // 3) 嵌套 config 非公开文件读取过滤：公开绑定 → 转私有后后台详情递归移除。
+    let read_material = fx.upload_png("nested-read", &format!("nread-{tag}")).await;
+    let read_file = read_material["file_id"].as_i64().expect("read file");
+    let (status, nested_page) = post(
+        &fx.router,
+        "/api/v1/admin/pages",
+        &fx.decorator,
+        None,
+        Some(json!({
+            "slug": format!("nested-read-{tag}"),
+            "title": "嵌套读取",
+            "components": [{
+                "component_type": "image",
+                "sort_no": 1,
+                "title": "嵌套",
+                "config": {"card": {"file_id": read_file, "ref_ids": [read_file]}, "note": "keep"},
+                "ref_ids": [],
+            }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{nested_page}");
+    let nested_page_id = nested_page["page_id"].as_i64().expect("nested page id");
+    sqlx::query("UPDATE files SET visibility = 'private' WHERE id = $1")
+        .bind(read_file)
+        .execute(&fx.pool)
+        .await
+        .expect("转私有");
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/pages/{nested_page_id}"),
+        &fx.decorator,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let config = &detail["versions"][0]["components"][0]["config"];
+    assert_eq!(
+        config,
+        &json!({"card": {"ref_ids": []}, "note": "keep"}),
+        "嵌套非公开文件应递归过滤，保留无关键"
+    );
+
+    // 4) 并发「保存草稿绑定 vs 删除素材」：恰一成功、一 422，无 500、无悬挂 JSON 引用。
+    for round in 0..3 {
+        let race_material = fx
+            .upload_png(&format!("race-{round}"), &format!("race-{round}-{tag}"))
+            .await;
+        let race_material_id = race_material["material_id"].as_i64().expect("race mat");
+        let race_file = race_material["file_id"].as_i64().expect("race file");
+        let race_slug = format!("race-page-{round}-{tag}");
+        let (status, race_page) = post(
+            &fx.router,
+            "/api/v1/admin/pages",
+            &fx.decorator,
+            None,
+            Some(json!({
+                "slug": race_slug,
+                "title": "并发页",
+                "components": [notice_component()],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{race_page}");
+        let race_page_id = race_page["page_id"].as_i64().expect("race page id");
+        let save_uri = format!("/api/v1/admin/pages/{race_page_id}");
+        let delete_uri = format!("/api/v1/admin/materials/{race_material_id}");
+        let save_body = json!({
+            "title": "并发绑定",
+            "components": [{
+                "component_type": "image",
+                "sort_no": 1,
+                "title": "并发",
+                "config": {"card": {"file_id": race_file}},
+                "ref_ids": [race_file],
+            }],
+        });
+        let (save_res, delete_res) = tokio::join!(
+            put(&fx.router, &save_uri, &fx.decorator, Some(save_body)),
+            delete(&fx.router, &delete_uri, &fx.decorator),
+        );
+        assert!(
+            save_res.0 == StatusCode::OK || save_res.0 == StatusCode::UNPROCESSABLE_ENTITY,
+            "保存草稿不应 500：{} {}",
+            save_res.0,
+            save_res.1
+        );
+        assert!(
+            delete_res.0 == StatusCode::NO_CONTENT
+                || delete_res.0 == StatusCode::UNPROCESSABLE_ENTITY,
+            "删除素材不应 500：{} {}",
+            delete_res.0,
+            delete_res.1
+        );
+        let save_ok = save_res.0 == StatusCode::OK;
+        let delete_ok = delete_res.0 == StatusCode::NO_CONTENT;
+        assert!(
+            save_ok ^ delete_ok,
+            "并发绑定 vs 删除应恰一成功：save={} {} delete={} {}",
+            save_res.0,
+            save_res.1,
+            delete_res.0,
+            delete_res.1
+        );
+        if save_ok {
+            assert_eq!(delete_res.0, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(delete_res.1["details"][0]["field"], "material_id");
+            let file_exists: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE id = $1")
+                .bind(race_file)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("查文件");
+            assert_eq!(file_exists, 1, "绑定成功时文件必须仍在");
+        } else {
+            assert_eq!(delete_res.0, StatusCode::NO_CONTENT);
+            assert_eq!(save_res.0, StatusCode::UNPROCESSABLE_ENTITY);
+            let dangling: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM page_components pc
+                   JOIN page_versions v ON v.id = pc.version_id
+                  WHERE v.page_id = $1 AND (
+                    EXISTS (SELECT 1 FROM jsonb_path_query(pc.config, '$.**.file_id') val
+                             WHERE CASE WHEN jsonb_typeof(val) = 'number'
+                                        THEN (val #>> '{}')::numeric = $2 ELSE false END)
+                    OR ($2 = ANY(pc.ref_ids)))",
+            )
+            .bind(race_page_id)
+            .bind(race_file)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查悬挂引用");
+            assert_eq!(dangling, 0, "删除成功不得留下悬挂 JSON 引用");
+        }
     }
 }

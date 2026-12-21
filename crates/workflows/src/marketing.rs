@@ -1108,7 +1108,6 @@ impl MarketingWorkflow {
             &unique[..32]
         );
         let temp_key = format!("upload/tmp/{}.tmp", &unique[..32]);
-        crate::invoice::write_stored_file(&temp_key, bytes)?;
         let request_hash = quote_version_hash(&json!({
             "name": name,
             "kind": kind,
@@ -1119,6 +1118,8 @@ impl MarketingWorkflow {
         let root = crate::invoice::storage_root();
 
         let mut tx = self.uow.begin().await?;
+        // P3：begin 成功后再落临时文件，begin 失败不会遗留 upload/tmp/*.tmp。
+        crate::invoice::write_stored_file(&temp_key, bytes)?;
         let result = async {
             let actor = session.session.identity_id;
             match self

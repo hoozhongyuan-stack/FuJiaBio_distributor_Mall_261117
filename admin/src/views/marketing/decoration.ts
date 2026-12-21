@@ -191,3 +191,24 @@ export function materialSizeText(bytes: number): string {
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${bytes} B`
 }
+
+
+/** 追加一个图片组件到页面组件 JSON（素材库选择器使用，避免手抄 file_id）。 */
+export function appendImageComponent(
+  componentsJson: string,
+  material: { file_id: number; name: string },
+): string {
+  const list = parseComponentsJson(componentsJson)
+  const maxSort = list.reduce(
+    (max, item) => (typeof item.sort_no === 'number' && item.sort_no > max ? item.sort_no : max),
+    0,
+  )
+  list.push({
+    component_type: 'image',
+    sort_no: maxSort + 1,
+    title: material.name,
+    config: { file_id: material.file_id },
+    ref_ids: [material.file_id],
+  })
+  return JSON.stringify(list, null, 2)
+}

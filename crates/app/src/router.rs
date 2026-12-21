@@ -322,7 +322,7 @@ pub fn build_router(state: AppState) -> Router {
             get(marketing::admin_materials_list)
                 .post(marketing::admin_materials_create)
                 .layer(axum::extract::DefaultBodyLimit::max(
-                    invoice::UPLOAD_BODY_LIMIT,
+                    marketing::MATERIAL_UPLOAD_BODY_LIMIT,
                 )),
         )
         .route(

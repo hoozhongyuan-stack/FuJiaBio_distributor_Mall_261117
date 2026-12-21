@@ -4828,7 +4828,8 @@ paths:
       description: |
         请求体为文件原始字节（非 multipart），`Content-Type` 声明类型并做魔数与大小校验：
         `image` 素材仅允许 `image/png`、`image/jpeg`；`file` 素材额外允许 `application/pdf`；
-        单文件上限 5 MiB（路由体上限 6 MiB）；沿用 `file.upload` 限频（60s 10 次）与 24h 配额（200 个 / 200 MiB）。
+        单文件上限 **5 MiB**（恰好 5 MiB 可入；**请求体 > 5 MiB 由路由层直接返回 413**；用例层另保留 422 兜底）；
+        沿用 `file.upload` 限频（60s 10 次）与 24h 配额（200 个 / 200 MiB）。
         服务端写入 `files.visibility='public'` 与 `materials` 登记（`file_id` 唯一、归属上传人），返回 `Material`；
         产物可被 M5-01 运营位/组件引用。`Idempotency-Key` 必填（`material.create`，按 actor 隔离；同键同参重放首次 200，
         同键异参 409；成功首次 201）。写审计 `material.created`（含 file_id/name/kind/mime/size/sha256/visibility=public）。
@@ -4877,6 +4878,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: 请求体超过 5 MiB 上限（路由层 DefaultBodyLimit 直接拒绝）
         '429':
           description: 上传限频（file.upload 60s 10 次）
           content:
@@ -5004,7 +5007,8 @@ paths:
         `banner` 仅保留公开文件引用（`file_id`/`image_file_id`）与 `link_type`/`link_ref`；
         `image` 仅保留公开文件引用与 `alt`，`ref_ids` 过滤为非公开文件后仅剩公开文件 id；
         `product_grid`/`category_grid`/`coupon_grid` 仅保留 `columns`（1–6）；未知键不返回。
-        组件内任何 `file_id`/`image_file_id` 若已转为 private 或不存在则从输出移除。
+        组件内任何 `file_id`/`image_file_id` 若已转为 private 或不存在则从输出移除（嵌套 config 同样递归过滤）；
+        页面 `title`/组件 `title` 与 `/home-layout` 的页面摘要标题按纯文本清洗（移除 HTML 标签与控制字符）。
       security:
         - miniSession: []
       parameters:
@@ -9132,7 +9136,7 @@ components:
           enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
         sort_no: { type: integer, minimum: 1, description: 版本内唯一 }
         title: { type: string, maxLength: 100 }
-        config: { type: object, description: '组件配置 JSON 对象；64 KiB 上限按库层同表达式 pg_column_size(config) <= 65536 校验（适配器在事务内同表达式 422；边界 65536 可入、65537 拒绝）' }
+        config: { type: object, description: '组件配置 JSON 对象；64 KiB 上限按库层同表达式 pg_column_size(config) <= 65536 校验（适配器在事务内同表达式 422；边界 65536 可入、65537 拒绝）；任意层级 file_id/image_file_id/ref_ids 视为公开文件引用，写入按 FOR KEY SHARE 校验公开文件（422 定位嵌套路径），读取/删除扫描递归处理' }
         ref_ids:
           type: array
           maxItems: 100

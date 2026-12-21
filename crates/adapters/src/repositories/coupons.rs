@@ -1941,7 +1941,7 @@ impl CouponRepository for PgCoupons {
             .bind(now)
             .fetch_one(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(map_slot_file_write_error)?;
             let select = slot_select(table);
             let row = sqlx::query(&format!("{select} WHERE t.id = $1"))
                 .bind(slot_id)
@@ -1999,7 +1999,7 @@ impl CouponRepository for PgCoupons {
             .bind(&current)
             .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(map_slot_file_write_error)?;
             if updated.rows_affected() != 1 {
                 return Err(AppError::StateConflict {
                     current_status: current,
@@ -2233,17 +2233,41 @@ impl CouponRepository for PgCoupons {
             };
             let view = material_view(&row)?;
             let storage_key: String = row.try_get("storage_key").map_err(map_sqlx_error)?;
-            let file_id_text = view.file_id.to_string();
+            // P2-1：先锁 files 行（绑定侧 ensure_public_file 用 FOR KEY SHARE），再统计引用；
+            // 保证「绑定 vs 删除」串行，不会出现删除后组件 JSON 仍悬挂引用。
+            let locked: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM files WHERE id = $1 FOR UPDATE")
+                    .bind(view.file_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if locked.is_none() {
+                return Err(AppError::Internal(
+                    "素材关联文件不存在，数据不一致".to_owned(),
+                ));
+            }
             let references: i64 = sqlx::query_scalar(
                 "SELECT ((SELECT count(*) FROM banners WHERE image_file_id = $1)
                        + (SELECT count(*) FROM nav_items WHERE image_file_id = $1)
                        + (SELECT count(*) FROM popup_ads WHERE image_file_id = $1)
-                       + (SELECT count(*) FROM page_components
-                           WHERE config->>'file_id' = $2 OR config->>'image_file_id' = $2
-                              OR (component_type = 'image' AND $1 = ANY(ref_ids))))::bigint",
+                       + (SELECT count(*) FROM page_components pc
+                           WHERE (pc.component_type = 'image' AND $1 = ANY(pc.ref_ids))
+                              OR EXISTS (
+                                   SELECT 1 FROM jsonb_path_query(pc.config, '$.**.file_id') v
+                                    WHERE CASE WHEN jsonb_typeof(v) = 'number'
+                                               THEN (v #>> '{}')::numeric = $1 ELSE false END)
+                              OR EXISTS (
+                                   SELECT 1 FROM jsonb_path_query(pc.config, '$.**.image_file_id') v
+                                    WHERE CASE WHEN jsonb_typeof(v) = 'number'
+                                               THEN (v #>> '{}')::numeric = $1 ELSE false END)
+                              OR EXISTS (
+                                   SELECT 1 FROM jsonb_path_query(pc.config, '$.**.ref_ids') v,
+                                        LATERAL jsonb_array_elements_text(
+                                          CASE WHEN jsonb_typeof(v) = 'array' THEN v ELSE '[]'::jsonb END) elem
+                                    WHERE CASE WHEN elem ~ '^[0-9]+$'
+                                               THEN elem::bigint = $1 ELSE false END)))::bigint",
             )
             .bind(view.file_id)
-            .bind(&file_id_text)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -2308,7 +2332,10 @@ impl CouponRepository for PgCoupons {
                 .map(|row| {
                     Ok(PublishedPageSummary {
                         slug: row.try_get("slug").map_err(map_sqlx_error)?,
-                        title: row.try_get("title").map_err(map_sqlx_error)?,
+                        title: sanitize_plain_text(
+                            &row.try_get::<String, _>("title").map_err(map_sqlx_error)?,
+                            100,
+                        ),
                     })
                 })
                 .collect()
@@ -2339,10 +2366,11 @@ impl CouponRepository for PgCoupons {
             };
             let version_id: i64 = row.try_get("version_id").map_err(map_sqlx_error)?;
             let components = load_public_page_components(tx, version_id).await?;
+            let raw_title: String = row.try_get("title").map_err(map_sqlx_error)?;
             Ok(Some(PublishedPageView {
                 page_id: row.try_get("page_id").map_err(map_sqlx_error)?,
                 slug: row.try_get("slug").map_err(map_sqlx_error)?,
-                title: row.try_get("title").map_err(map_sqlx_error)?,
+                title: sanitize_plain_text(&raw_title, 100),
                 version_id,
                 version_no: row.try_get("version_no").map_err(map_sqlx_error)?,
                 published_at: row.try_get("published_at").map_err(map_sqlx_error)?,
@@ -2443,25 +2471,14 @@ async fn filter_component_files(
     config: &serde_json::Value,
     ref_ids: &[i64],
 ) -> Result<(serde_json::Value, Vec<i64>), AppError> {
-    let mut map = config.as_object().cloned().unwrap_or_default();
     let mut referenced: Vec<i64> = Vec::new();
-    for key in ["file_id", "image_file_id"] {
-        if let Some(id) = map.get(key).and_then(serde_json::Value::as_i64) {
-            referenced.push(id);
-        }
-    }
+    collect_json_file_ids(config, &mut referenced);
     let filter_refs = component_type == "image";
     if filter_refs {
         referenced.extend(ref_ids.iter().copied());
     }
     let public = public_file_ids(conn, &referenced).await?;
-    for key in ["file_id", "image_file_id"] {
-        if let Some(id) = map.get(key).and_then(serde_json::Value::as_i64) {
-            if !public.contains(&id) {
-                map.remove(key);
-            }
-        }
-    }
+    let filtered_config = filter_json_file_refs(config, &public);
     let out_refs: Vec<i64> = if filter_refs {
         ref_ids
             .iter()
@@ -2471,7 +2488,163 @@ async fn filter_component_files(
     } else {
         ref_ids.to_vec()
     };
-    Ok((serde_json::Value::Object(map), out_refs))
+    Ok((filtered_config, out_refs))
+}
+
+/// 递归收集 config 任意层级的 file_id / image_file_id / ref_ids 整数引用（写入校验用）。
+fn collect_config_file_refs(
+    value: &serde_json::Value,
+    path: &str,
+    index: usize,
+    out: &mut Vec<(i64, String)>,
+    errors: &mut Vec<FieldError>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                match key.as_str() {
+                    "file_id" | "image_file_id" => {
+                        let field = format!("components[{index}].config.{child_path}");
+                        if let Some(id) = child.as_i64() {
+                            out.push((id, field));
+                        } else if !child.is_null() {
+                            errors.push(FieldError::at(index, field, "文件 id 必须为整数"));
+                        }
+                    }
+                    "ref_ids" => {
+                        let field = format!("components[{index}].config.{child_path}");
+                        if let Some(items) = child.as_array() {
+                            for (pos, item) in items.iter().enumerate() {
+                                let item_field = format!("{field}[{pos}]");
+                                if let Some(id) = item.as_i64() {
+                                    out.push((id, item_field));
+                                } else if !item.is_null() {
+                                    errors.push(FieldError::at(
+                                        index,
+                                        item_field,
+                                        "ref_ids 元素必须为整数",
+                                    ));
+                                }
+                            }
+                        } else if !child.is_null() {
+                            errors.push(FieldError::at(index, field, "ref_ids 必须为整数数组"));
+                        }
+                    }
+                    _ => collect_config_file_refs(child, &child_path, index, out, errors),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (pos, item) in items.iter().enumerate() {
+                let child_path = format!("{path}[{pos}]");
+                collect_config_file_refs(item, &child_path, index, out, errors);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 递归收集 config 任意层级的文件 id（读侧过滤用，不报错）。
+fn collect_json_file_ids(value: &serde_json::Value, out: &mut Vec<i64>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                match key.as_str() {
+                    "file_id" | "image_file_id" => {
+                        if let Some(id) = child.as_i64() {
+                            out.push(id);
+                        }
+                    }
+                    "ref_ids" => {
+                        if let Some(items) = child.as_array() {
+                            for item in items {
+                                if let Some(id) = item.as_i64() {
+                                    out.push(id);
+                                }
+                            }
+                        }
+                    }
+                    _ => collect_json_file_ids(child, out),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_file_ids(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 递归过滤 config 内非公开文件引用（任意层级 file_id/image_file_id/ref_ids）。
+fn filter_json_file_refs(value: &serde_json::Value, public: &BTreeSet<i64>) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, child) in map {
+                match key.as_str() {
+                    "file_id" | "image_file_id" => {
+                        if let Some(id) = child.as_i64() {
+                            if public.contains(&id) {
+                                out.insert(key.clone(), child.clone());
+                            }
+                        } else {
+                            out.insert(key.clone(), child.clone());
+                        }
+                    }
+                    "ref_ids" => {
+                        if let Some(items) = child.as_array() {
+                            let filtered: Vec<serde_json::Value> = items
+                                .iter()
+                                .filter(|item| match item.as_i64() {
+                                    Some(id) => public.contains(&id),
+                                    None => true,
+                                })
+                                .cloned()
+                                .collect();
+                            out.insert(key.clone(), serde_json::Value::Array(filtered));
+                        } else {
+                            out.insert(key.clone(), child.clone());
+                        }
+                    }
+                    _ => {
+                        out.insert(key.clone(), filter_json_file_refs(child, public));
+                    }
+                }
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| filter_json_file_refs(item, public))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// 运营位写入撞 files 外键（23503，并发删除窗口）映射 422，不落 500。
+fn map_slot_file_write_error(err: sqlx::Error) -> AppError {
+    if is_foreign_key_violation(&err) {
+        return AppError::Validation(vec![FieldError::new(
+            "image_file_id",
+            "图片文件不存在或已删除（仅支持 visibility=public 的公开素材）",
+        )]);
+    }
+    map_sqlx_error(err)
+}
+
+fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| code == "23503")
 }
 
 /// 公共渲染 sanitize 契约：按组件类型白名单输出 config；文本字段仅保留纯文本（去 HTML 标签）。
@@ -2718,23 +2891,10 @@ async fn validate_component_refs(
             }
             _ => {}
         }
-        // P2-3：组件内文件引用（config.file_id / config.image_file_id；image 组件 ref_ids）同样只允许公开文件。
+        // P2-3/复评：组件内文件引用（递归扫描 config 任意层级 file_id/image_file_id/ref_ids；
+        // image 组件顶层 ref_ids）仅允许公开文件；查询加 FOR KEY SHARE 与删除侧 FOR UPDATE 互斥。
         let mut file_refs: Vec<(i64, String)> = Vec::new();
-        if let Some(config) = component.config.as_object() {
-            for key in ["file_id", "image_file_id"] {
-                if let Some(value) = config.get(key) {
-                    if let Some(file_id) = value.as_i64() {
-                        file_refs.push((file_id, format!("components[{index}].config.{key}")));
-                    } else {
-                        errors.push(FieldError::at(
-                            index,
-                            format!("components[{index}].config.{key}"),
-                            "文件 id 必须为整数",
-                        ));
-                    }
-                }
-            }
-        }
+        collect_config_file_refs(&component.config, "", index, &mut file_refs, &mut errors);
         if component.component_type == "image" {
             for file_id in &component.ref_ids {
                 file_refs.push((*file_id, format!("components[{index}].ref_ids")));
@@ -2748,7 +2908,8 @@ async fn validate_component_refs(
                 .into_iter()
                 .collect();
             let public_ids: Vec<i64> = sqlx::query_scalar(
-                "SELECT id FROM files WHERE id = ANY($1) AND visibility = 'public'",
+                "SELECT id FROM files WHERE id = ANY($1) AND visibility = 'public'
+                  ORDER BY id FOR KEY SHARE",
             )
             .bind(&file_ids)
             .fetch_all(&mut *conn)
@@ -2775,8 +2936,9 @@ async fn validate_component_refs(
 }
 
 async fn ensure_public_file(conn: &mut sqlx::PgConnection, file_id: i64) -> Result<(), AppError> {
+    // P2-1：绑定侧对 files 行加 FOR KEY SHARE 锁，与删除侧 FOR UPDATE 互斥。
     let visibility: Option<String> =
-        sqlx::query_scalar("SELECT visibility FROM files WHERE id = $1")
+        sqlx::query_scalar("SELECT visibility FROM files WHERE id = $1 FOR KEY SHARE")
             .bind(file_id)
             .fetch_optional(&mut *conn)
             .await
