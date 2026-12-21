@@ -112,6 +112,23 @@ pub async fn get_batch(
     Ok(Json(payload))
 }
 
+/// `POST /api/v1/admin/archive-batches/{batch_no}/cancel`
+pub async fn cancel_batch(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(batch_no): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "archive.manage", &customer_target(&view)).await?;
+    let key = require_key(&headers, "取消归档批次")?;
+    let (payload, _replayed) = state
+        .archive_center_workflow()
+        .cancel_batch(Some(&view), &batch_no, &key)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(payload))
+}
+
 /// `GET /api/v1/admin/archive-orders`
 pub async fn archived_orders(
     State(state): State<AppState>,

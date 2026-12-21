@@ -54,6 +54,10 @@ impl UnitOfWork for NoopUnitOfWork {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }
 
+    fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
+    }
+
     fn begin_funds(&self) -> BoxFuture<'_, Result<FundsTx, AppError>> {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }

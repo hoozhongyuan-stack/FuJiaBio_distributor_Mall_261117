@@ -20,8 +20,12 @@ use crate::pg::{downcast_tx, map_sqlx_error};
 pub struct PgArchive;
 
 const BATCH_SELECT: &str = "SELECT id, batch_no, archive_type, retention_months, cutoff_at, status, \
-    row_count, amount_cent, qty_total, cost_total, error, created_by, started_at, finished_at, \
-    created_at, updated_at FROM archive_batches";
+    row_count, amount_cent, qty_total, cost_total, error, created_by, started_at, processing_at, \
+    finished_at, created_at, updated_at FROM archive_batches";
+
+const BATCH_RETURNING: &str = "id, batch_no, archive_type, retention_months, cutoff_at, status, \
+    row_count, amount_cent, qty_total, cost_total, error, created_by, started_at, processing_at, \
+    finished_at, created_at, updated_at";
 
 impl ArchiveRepository for PgArchive {
     fn insert_archive_batch<'a>(
@@ -31,14 +35,12 @@ impl ArchiveRepository for PgArchive {
     ) -> BoxFuture<'a, Result<ArchiveBatchRecord, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "INSERT INTO archive_batches
                    (batch_no, archive_type, retention_months, cutoff_at, created_by, created_at, updated_at)
                  VALUES ($1, $2, $3, $4, $5, $6, $6)
-                 RETURNING id, batch_no, archive_type, retention_months, cutoff_at, status,
-                           row_count, amount_cent, qty_total, cost_total, error, created_by,
-                           started_at, finished_at, created_at, updated_at",
-            )
+                 RETURNING {BATCH_RETURNING}"
+            ))
             .bind(&batch.batch_no)
             .bind(&batch.archive_type)
             .bind(batch.retention_months)
@@ -147,9 +149,9 @@ impl ArchiveRepository for PgArchive {
     ) -> BoxFuture<'a, Result<Option<ArchiveBatchRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE archive_batches
-                    SET status = 'running', started_at = $1, updated_at = $1
+                    SET status = 'running', started_at = $1, processing_at = $1, updated_at = $1
                   WHERE id = (
                     SELECT id FROM archive_batches
                      WHERE status = 'pending'
@@ -157,10 +159,8 @@ impl ArchiveRepository for PgArchive {
                      LIMIT 1
                      FOR UPDATE SKIP LOCKED
                   )
-                 RETURNING id, batch_no, archive_type, retention_months, cutoff_at, status,
-                           row_count, amount_cent, qty_total, cost_total, error, created_by,
-                           started_at, finished_at, created_at, updated_at",
-            )
+                 RETURNING {BATCH_RETURNING}"
+            ))
             .bind(now)
             .fetch_optional(&mut **tx)
             .await
@@ -210,28 +210,33 @@ impl ArchiveRepository for PgArchive {
     fn verify_archived_orders<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        cutoff_at: DateTime<Utc>,
+        batch_id: i64,
     ) -> BoxFuture<'a, Result<ArchiveOrdersSummary, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // P2-2：只校验本批 `batch_id` 的冷行与对应热行（按主键关联），不按 cutoff 全量；
+            // 冷表不可变、热表后续可变，批次校验只针对本批快照。
             let row = sqlx::query(
                 r#"
-                WITH src AS (
+                WITH cold AS (
+                  SELECT * FROM archived_orders WHERE batch_id = $1
+                ), src AS (
                   SELECT o.id, o.order_no, o.customer_id, COALESCE(c.company_name, '') AS customer_name,
                          o.salesperson_id, o.warehouse_id, COALESCE(w.code, '') AS warehouse_code,
                          COALESCE(w.name, '') AS warehouse_name, o.status, o.payment_method,
                          o.goods_amount_cent, o.discount_cent, o.payable_cent, o.paid_cent,
                          o.collected_cent, o.refunded_cent, o.placed_at, o.closed_reason
                     FROM orders o
+                    JOIN cold a ON a.order_id = o.id
                     LEFT JOIN customers c ON c.id = o.customer_id
                     LEFT JOIN warehouses w ON w.id = o.warehouse_id
-                   WHERE o.placed_at < $1
                 )
                 SELECT
                   (SELECT count(*) FROM src)::bigint AS source_count,
                   (SELECT count(*)
                      FROM archived_orders a JOIN src s ON s.id = a.order_id
-                    WHERE a.order_no = s.order_no
+                    WHERE a.batch_id = $1
+                      AND a.order_no = s.order_no
                       AND a.customer_id = s.customer_id
                       AND a.customer_name = s.customer_name
                       AND a.salesperson_id IS NOT DISTINCT FROM s.salesperson_id
@@ -248,13 +253,12 @@ impl ArchiveRepository for PgArchive {
                       AND a.refunded_cent = s.refunded_cent
                       AND a.placed_at = s.placed_at
                       AND a.closed_reason IS NOT DISTINCT FROM s.closed_reason)::bigint AS matched_count,
-                  (SELECT count(*) FROM archived_orders a JOIN src s ON s.id = a.order_id)::bigint AS cold_count,
+                  (SELECT count(*) FROM cold)::bigint AS cold_count,
                   (SELECT COALESCE(SUM(s.paid_cent), 0)::bigint FROM src s) AS source_paid_cent,
-                  (SELECT COALESCE(SUM(a.paid_cent), 0)::bigint
-                     FROM archived_orders a JOIN src s ON s.id = a.order_id) AS cold_paid_cent
+                  (SELECT COALESCE(SUM(a.paid_cent), 0)::bigint FROM cold a) AS cold_paid_cent
                 "#,
             )
-            .bind(cutoff_at)
+            .bind(batch_id)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -272,23 +276,23 @@ impl ArchiveRepository for PgArchive {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         batch_id: i64,
+        processing_at: DateTime<Utc>,
         row_count: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<ArchiveBatchRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE archive_batches
-                    SET status = 'completed', row_count = $2, amount_cent = $3,
+                    SET status = 'completed', row_count = $3, amount_cent = $4,
                         qty_total = 0, cost_total = 0, error = NULL,
-                        finished_at = $4, updated_at = $4
-                  WHERE id = $1 AND status = 'running'
-                 RETURNING id, batch_no, archive_type, retention_months, cutoff_at, status,
-                           row_count, amount_cent, qty_total, cost_total, error, created_by,
-                           started_at, finished_at, created_at, updated_at",
-            )
+                        finished_at = $5, updated_at = $5
+                  WHERE id = $1 AND status = 'running' AND processing_at = $2
+                 RETURNING {BATCH_RETURNING}"
+            ))
             .bind(batch_id)
+            .bind(processing_at)
             .bind(row_count)
             .bind(amount_cent)
             .bind(now)
@@ -338,29 +342,33 @@ impl ArchiveRepository for PgArchive {
     fn verify_archived_stock<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        cutoff_at: DateTime<Utc>,
+        batch_id: i64,
     ) -> BoxFuture<'a, Result<ArchiveStockSummary, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // P2-2：只校验本批 `batch_id` 的冷行与对应热行（按主键关联），不按 cutoff 全量。
             let row = sqlx::query(
                 r#"
-                WITH src AS (
+                WITH cold AS (
+                  SELECT * FROM archived_stock_movements WHERE batch_id = $1
+                ), src AS (
                   SELECT m.id, m.warehouse_id, COALESCE(w.code, '') AS warehouse_code,
                          COALESCE(w.name, '') AS warehouse_name, m.sku_id,
                          COALESCE(s.code, '') AS sku_code, COALESCE(p.name, '') AS product_name,
                          m.kind, m.qty_delta, m.reserved_delta, m.unit_cost, m.amount_delta,
                          m.ref_type, m.ref_id, m.ref_no, m.reason, m.created_at
                     FROM stock_movements m
+                    JOIN cold a ON a.movement_id = m.id
                     LEFT JOIN warehouses w ON w.id = m.warehouse_id
                     LEFT JOIN skus s ON s.id = m.sku_id
                     LEFT JOIN products p ON p.id = s.product_id
-                   WHERE m.created_at < $1
                 )
                 SELECT
                   (SELECT count(*) FROM src)::bigint AS source_count,
                   (SELECT count(*)
                      FROM archived_stock_movements a JOIN src s ON s.id = a.movement_id
-                    WHERE a.warehouse_id = s.warehouse_id
+                    WHERE a.batch_id = $1
+                      AND a.warehouse_id = s.warehouse_id
                       AND a.warehouse_code = s.warehouse_code
                       AND a.warehouse_name = s.warehouse_name
                       AND a.sku_id = s.sku_id
@@ -376,16 +384,14 @@ impl ArchiveRepository for PgArchive {
                       AND a.ref_no IS NOT DISTINCT FROM s.ref_no
                       AND a.reason IS NOT DISTINCT FROM s.reason
                       AND a.created_at = s.created_at)::bigint AS matched_count,
-                  (SELECT count(*) FROM archived_stock_movements a JOIN src s ON s.id = a.movement_id)::bigint AS cold_count,
+                  (SELECT count(*) FROM cold)::bigint AS cold_count,
                   (SELECT COALESCE(SUM(s.qty_delta), 0)::bigint FROM src s) AS source_qty,
-                  (SELECT COALESCE(SUM(a.qty_delta), 0)::bigint
-                     FROM archived_stock_movements a JOIN src s ON s.id = a.movement_id) AS cold_qty,
+                  (SELECT COALESCE(SUM(a.qty_delta), 0)::bigint FROM cold a) AS cold_qty,
                   (SELECT COALESCE(SUM(s.amount_delta), 0)::numeric(28,8) FROM src s) AS source_amount,
-                  (SELECT COALESCE(SUM(a.amount_delta), 0)::numeric(28,8)
-                     FROM archived_stock_movements a JOIN src s ON s.id = a.movement_id) AS cold_amount
+                  (SELECT COALESCE(SUM(a.amount_delta), 0)::numeric(28,8) FROM cold a) AS cold_amount
                 "#,
             )
-            .bind(cutoff_at)
+            .bind(batch_id)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -405,10 +411,12 @@ impl ArchiveRepository for PgArchive {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn complete_archive_stock_batch<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         batch_id: i64,
+        processing_at: DateTime<Utc>,
         row_count: i64,
         qty_total: i64,
         cost_total: Decimal,
@@ -416,17 +424,16 @@ impl ArchiveRepository for PgArchive {
     ) -> BoxFuture<'a, Result<Option<ArchiveBatchRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE archive_batches
-                    SET status = 'completed', row_count = $2, amount_cent = 0,
-                        qty_total = $3, cost_total = $4, error = NULL,
-                        finished_at = $5, updated_at = $5
-                  WHERE id = $1 AND status = 'running'
-                 RETURNING id, batch_no, archive_type, retention_months, cutoff_at, status,
-                           row_count, amount_cent, qty_total, cost_total, error, created_by,
-                           started_at, finished_at, created_at, updated_at",
-            )
+                    SET status = 'completed', row_count = $3, amount_cent = 0,
+                        qty_total = $4, cost_total = $5, error = NULL,
+                        finished_at = $6, updated_at = $6
+                  WHERE id = $1 AND status = 'running' AND processing_at = $2
+                 RETURNING {BATCH_RETURNING}"
+            ))
             .bind(batch_id)
+            .bind(processing_at)
             .bind(row_count)
             .bind(qty_total)
             .bind(cost_total)
@@ -447,14 +454,13 @@ impl ArchiveRepository for PgArchive {
     ) -> BoxFuture<'a, Result<Option<ArchiveBatchRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE archive_batches
-                    SET status = 'failed', error = $2, finished_at = $3, updated_at = $3
+                    SET status = 'failed', error = $2, processing_at = NULL,
+                        finished_at = $3, updated_at = $3
                   WHERE id = $1 AND status IN ('pending', 'running')
-                 RETURNING id, batch_no, archive_type, retention_months, cutoff_at, status,
-                           row_count, amount_cent, qty_total, cost_total, error, created_by,
-                           started_at, finished_at, created_at, updated_at",
-            )
+                 RETURNING {BATCH_RETURNING}"
+            ))
             .bind(batch_id)
             .bind(error)
             .bind(now)
@@ -462,6 +468,32 @@ impl ArchiveRepository for PgArchive {
             .await
             .map_err(map_sqlx_error)?;
             row.as_ref().map(batch_record).transpose()
+        })
+    }
+
+    fn reclaim_stale_running_archive_batches<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        stale_before: DateTime<Utc>,
+        error: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<ArchiveBatchRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!(
+                "UPDATE archive_batches
+                    SET status = 'failed', error = $2, processing_at = NULL,
+                        finished_at = $3, updated_at = $3
+                  WHERE status = 'running' AND processing_at < $1
+                 RETURNING {BATCH_RETURNING}"
+            ))
+            .bind(stale_before)
+            .bind(error)
+            .bind(now)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(batch_record).collect()
         })
     }
 
@@ -578,6 +610,7 @@ fn batch_record(row: &sqlx::postgres::PgRow) -> Result<ArchiveBatchRecord, AppEr
         error: row.try_get("error").map_err(map_sqlx_error)?,
         created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
         started_at: row.try_get("started_at").map_err(map_sqlx_error)?,
+        processing_at: row.try_get("processing_at").map_err(map_sqlx_error)?,
         finished_at: row.try_get("finished_at").map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
         updated_at: row.try_get("updated_at").map_err(map_sqlx_error)?,

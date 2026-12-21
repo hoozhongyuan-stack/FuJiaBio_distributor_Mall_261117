@@ -45,6 +45,15 @@ SELECT pg_temp.expect_true(
   '活跃归档批次唯一索引存在'
 );
 SELECT pg_temp.expect_true(
+  EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'archive_batches' AND indexname = 'ix_archive_batches_running'),
+  'running 归档批次超时回收索引存在'
+);
+SELECT pg_temp.expect_true(
+  EXISTS (SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'archive_batches' AND column_name = 'processing_at'),
+  'archive_batches.processing_at 存在'
+);
+SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'archive_batches', 'SELECT')
   AND has_table_privilege('b2b_app', 'archive_batches', 'INSERT')
   AND has_table_privilege('b2b_app', 'archive_batches', 'UPDATE')
@@ -99,6 +108,16 @@ SELECT pg_temp.expect_sqlstate(
     VALUES ('AR209901010007', 'stock', 12, now() - interval '12 months')$$,
   '同类型活跃批次唯一'
 );
+-- running 必须带 processing_at
+SELECT pg_temp.expect_sqlstate(
+  '23514',
+  $$INSERT INTO archive_batches (batch_no, archive_type, retention_months, cutoff_at, status, started_at)
+    VALUES ('AR209901010008', 'orders', 24, now(), 'running', now())$$,
+  'running 必须带 processing_at'
+);
+-- failed 不占活跃唯一槽位（同类型 pending 存在时仍可落入 failed 历史批次）
+INSERT INTO archive_batches (batch_no, archive_type, retention_months, cutoff_at, status, error, finished_at)
+VALUES ('AR209901010009', 'stock', 12, now() - interval '12 months', 'failed', '探针失败', now());
 
 -- 冷表：自包含行可写，主键唯一；订单冷表负金额被拒
 INSERT INTO archived_orders

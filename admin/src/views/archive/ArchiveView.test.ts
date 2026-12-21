@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   fetchArchiveBatches: vi.fn(),
   createArchiveBatch: vi.fn(),
   fetchArchiveBatch: vi.fn(),
+  cancelArchiveBatch: vi.fn(),
   fetchArchivedOrders: vi.fn(),
   fetchArchivedStock: vi.fn(),
 }))
@@ -55,9 +56,11 @@ function batch(overrides: Partial<ArchiveBatch> = {}): ArchiveBatch {
     amount_cent: 3000,
     qty_total: 0,
     cost_total: '0.00000000',
+    cost_visible: true,
     error: null,
     created_by: 1,
     started_at: '2026-12-21T00:00:01Z',
+    processing_at: null,
     finished_at: '2026-12-21T00:00:02Z',
     created_at: '2026-12-21T00:00:00Z',
     updated_at: '2026-12-21T00:00:02Z',
@@ -196,6 +199,27 @@ describe('ArchiveView 归档中心（M5-05）', () => {
     api.fetchArchiveBatches.mockRejectedValue(apiError(403, 'FORBIDDEN'))
     const wrapper = await mountView()
     expect(wrapper.find('[data-test="batch-forbidden"]').text()).toContain('archive.manage')
+  })
+
+  it('待执行批次可手工取消（带幂等键）并刷新；成本隐藏时不展示成本值', async () => {
+    api.fetchArchiveBatches.mockResolvedValue(
+      batchList([
+        batch({ batch_no: 'AR202612210003', archive_type: 'stock', status: 'pending', cost_total: null, cost_visible: false }),
+      ]),
+    )
+    api.cancelArchiveBatch.mockResolvedValue(
+      batch({ batch_no: 'AR202612210003', archive_type: 'stock', status: 'failed', cost_total: null, cost_visible: false, error: '手工取消归档批次' }),
+    )
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('成本已隐藏')
+    await wrapper.find('[data-test="batch-cancel"]').trigger('click')
+    await flushPromises()
+    expect(api.cancelArchiveBatch).toHaveBeenCalledTimes(1)
+    const [batchNo, key] = api.cancelArchiveBatch.mock.calls[0] ?? []
+    expect(batchNo).toBe('AR202612210003')
+    expect((key ?? '').length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-test="batch-notice"]').text()).toContain('AR202612210003')
+    expect(api.fetchArchiveBatches.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
   it('订单冷表：缺日期本地拦截不发请求；填区间与仓库后查询并展示', async () => {

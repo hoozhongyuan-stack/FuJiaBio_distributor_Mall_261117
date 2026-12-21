@@ -805,10 +805,13 @@ export interface ArchiveBatch {
   row_count: number
   amount_cent: number
   qty_total: number
-  cost_total: string
+  /** 成本双条件（cost.view + can_view_cost）不满足时为 null（B1）。 */
+  cost_total: string | null
+  cost_visible: boolean
   error: string | null
   created_by: number | null
   started_at: string | null
+  processing_at: string | null
   finished_at: string | null
   created_at: string
   updated_at: string

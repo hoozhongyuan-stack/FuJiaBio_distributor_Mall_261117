@@ -282,6 +282,20 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_report_daily_and_export_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_archive_and_dashboard_assert.sql
 
+      # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
+      - name: 恢复演练脚本守卫校验（非破坏性）
+        run: |
+          sh -n scripts/db/0006_rollback_drill.sh
+          sh -n scripts/db/0009_rollback_drill.sh
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在未显式确认的 CI 库上不应通过" >&2
+            exit 1
+          fi
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v DRILL_CONFIRM=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在非 b2b_drill* 库上不应通过" >&2
+            exit 1
+          fi
+
       # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
       - name: secure_ops 安全审计与范围端到端（真库，干净库）
         env:

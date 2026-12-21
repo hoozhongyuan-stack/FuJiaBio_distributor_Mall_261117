@@ -64,16 +64,17 @@ export function describeArchiveError(caught: unknown): string {
   return caught instanceof Error ? caught.message : '请求失败'
 }
 
-/** 归档批次卡片摘要（作业/库存分别展示金额与数量成本）。 */
+/** 归档批次卡片摘要（作业/库存分别展示金额与数量成本；成本不可见时隐藏）。 */
 export function batchSummaryText(batch: {
   archive_type: string
   row_count: number
   amount_cent: number
   qty_total: number
-  cost_total: string
+  cost_total: string | null
 }): string {
   if (batch.archive_type === 'orders') {
     return `${batch.row_count} 单 / 实付合计 ${batch.amount_cent} 分`
   }
-  return `${batch.row_count} 条流水 / 数量 ${batch.qty_total} / 金额 ${batch.cost_total}`
+  const cost = batch.cost_total === null ? '成本已隐藏' : batch.cost_total
+  return `${batch.row_count} 条流水 / 数量 ${batch.qty_total} / 金额 ${cost}`
 }

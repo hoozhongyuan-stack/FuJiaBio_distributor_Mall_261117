@@ -5741,11 +5741,17 @@ paths:
       summary: 创建归档批次（M5-05；archive.manage）
       description: |
         归档任务保留期：**订单 24 个月、库存流水 12 个月**（D-M5-15）；批次初始 `pending`，由后台 worker 认领执行
-        （`pending → running → completed | failed`）：复制冷表（`archived_orders` / `archived_stock_movements`，只追加、
-        不删除热表数据）并校验行数/金额与热表一致后才置 `completed`；失败整体回滚冷表写入并置 `failed`（不半写）。
-        同一 `archive_type` 同时仅允许一个活跃批次（pending/running），冲突返回 409 平铺 `current_status` + 空 `allowed_actions`。
+        （`pending → running → completed | failed`，认领写 `processing_at` 供 `ARCHIVE_JOB_STALE_SECONDS` 超时回收）：
+        在 `REPEATABLE READ` 快照事务内复制冷表（`archived_orders` / `archived_stock_movements`，只追加、不删除热表数据）
+        并按**本批 `batch_id`** 校验冷行与对应热行（逐字段 + 行数 + 金额/数量，不按 cutoff 全量）一致后才置 `completed`；
+        失败整体回滚本批冷表写入并置 `failed`（不半写）；超时 `running` 回收为 `failed` + 审计 `archive.reclaimed`；
+        支持手工取消/置失败（`POST /admin/archive-batches/{batch_no}/cancel`，审计 `archive.batch_cancelled`）。
+        `failed` 不占活跃唯一槽位；同一 `archive_type` 同时仅允许一个活跃批次（pending/running），冲突返回 409 平铺
+        `current_status` + 空 `allowed_actions`。**`cost_total` 按 `cost.view` + `can_view_cost` 双条件返回，缺一为 `null`
+        且 `cost_visible=false`（无 `cost.view` 的 `archive.manage` 员工/客户不得见成本）**。
         未授权 403 且不创建批次；`Idempotency-Key` 必填（`archive.batch.create`，首次 201 / 同键同参重放 200 / 同键异参 409）；
-        写审计 `archive.batch_created`（完成/失败由 worker 写 `archive.batch_completed` / `archive.batch_failed`）。
+        写审计 `archive.batch_created`（完成/失败/回收/手工取消由 worker 与接口写 `archive.batch_completed` / `archive.batch_failed` / `archive.reclaimed` / `archive.batch_cancelled`）。
+        恢复/回滚仅做只读恢复演练（`scripts/db/0021_archive_restore_drill.sql`，库名双守卫仅允许 `b2b_drill*` 一次性演练库并需显式 `DRILL_CONFIRM=1`，不做自动删除）。
         **R12 全店**（`customer_target` 仅做角色门禁）。
       security:
         - pcSession: []
@@ -5785,7 +5791,7 @@ paths:
     get:
       tags: [admin, archive]
       summary: 归档批次详情（M5-05；archive.manage）
-      description: 不存在 404；未授权 403。**R12 全店**（`customer_target` 仅做角色门禁）。
+      description: 不存在 404；未授权 403。`cost_total` 按 `cost.view` + `can_view_cost` 双条件返回（缺一为 `null`，带 `cost_visible`）。**R12 全店**（`customer_target` 仅做角色门禁）。
       security:
         - pcSession: []
       parameters:
@@ -5805,6 +5811,40 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /admin/archive-batches/{batch_no}/cancel:
+    post:
+      tags: [admin, archive]
+      summary: 手工取消/置失败归档批次（M5-05 P2-1；archive.manage）
+      description: |
+        `pending`/`running` 批次手工取消并置 `failed`（写非空 `error` + `finished_at`，释放活跃唯一槽位，审计 `archive.batch_cancelled`）；
+        已 `completed`/`failed` 返回 409 平铺 `current_status` + 空 `allowed_actions`；不存在 404；未授权 403 且不改状态。
+        `Idempotency-Key` 必填（`archive.batch.cancel`，同键同参重放 200 首次响应 / 同键异参 409）。
+        响应 `cost_total` 按 `cost.view` + `can_view_cost` 双条件（缺一为 `null`）。**R12 全店**（`customer_target` 仅做角色门禁）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已取消（failed 批次）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /admin/archive-orders:
     get:
@@ -10388,8 +10428,8 @@ components:
 
     ArchiveBatch:
       type: object
-      description: 归档批次（M5-05；pending → running → completed | failed；订单保留 24 月 / 库存流水保留 12 月）
-      required: [batch_no, archive_type, retention_months, cutoff_at, status, row_count, amount_cent, qty_total, cost_total, created_at, updated_at]
+      description: 归档批次（M5-05；pending → running → completed | failed；订单保留 24 月 / 库存流水保留 12 月；cost_total 按 cost.view + can_view_cost 双条件）
+      required: [batch_no, archive_type, retention_months, cutoff_at, status, row_count, amount_cent, qty_total, cost_total, cost_visible, created_at, updated_at]
       properties:
         batch_no: { type: string, description: 批次号（AR 前缀） }
         archive_type: { type: string, enum: [orders, stock] }
@@ -10399,10 +10439,12 @@ components:
         row_count: { type: integer, format: int64, minimum: 0 }
         amount_cent: { type: integer, format: int64, description: orders 归档订单实付合计（分）；stock 为 0 }
         qty_total: { type: integer, format: int64, description: stock 归档流水数量变动合计；orders 为 0 }
-        cost_total: { type: string, description: 'stock 归档流水金额合计（numeric(28,8) 元字符串）；orders 为 0' }
+        cost_total: { type: [string, 'null'], description: 'stock 归档流水金额合计（numeric(28,8) 元字符串；orders 为 0）；成本双条件（cost.view 且 can_view_cost）缺一为 null' }
+        cost_visible: { type: boolean, description: 当前会话是否满足成本双条件（cost.view 且 can_view_cost） }
         error: { type: [string, 'null'], description: failed 时非空 }
         created_by: { type: [integer, 'null'], format: int64 }
         started_at: { type: [string, 'null'], format: date-time }
+        processing_at: { type: [string, 'null'], format: date-time, description: running 认领时刻（超时回收依据） }
         finished_at: { type: [string, 'null'], format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

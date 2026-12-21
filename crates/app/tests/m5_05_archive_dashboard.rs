@@ -8,6 +8,7 @@
 //! ```
 //! fail-closed：未设置 `B2B_TEST_DATABASE_URL` 时显式失败（不得静默跳过）。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ use axum::http::{Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::{hash_password, session_token_hash};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -39,6 +40,8 @@ struct Fixture {
     customer_b_user_id: i64,
     customer_token: String,
     manager: String,
+    manager_cost: String,
+    manager_flag: String,
     viewer_cost: String,
     viewer_nocost: String,
     viewer_flag: String,
@@ -353,6 +356,32 @@ async fn fixture(tag: &str) -> Fixture {
         "all",
     )
     .await;
+    // B1：archive.manage 与成本双条件两两组合——全具备（manager_cost）、缺 can_view_cost（manager_flag）、
+    // 全缺（manager）。
+    let (manager_cost_login, _, _) = add_staff(
+        &pool,
+        tag,
+        "mc",
+        vec!["archive.manage", "cost.view"],
+        true,
+        true,
+        vec![],
+        None,
+        "all",
+    )
+    .await;
+    let (manager_flag_login, _, _) = add_staff(
+        &pool,
+        tag,
+        "mf",
+        vec!["archive.manage", "cost.view"],
+        false,
+        true,
+        vec![],
+        None,
+        "all",
+    )
+    .await;
     let (viewer_cost_login, _, _) = add_staff(
         &pool,
         tag,
@@ -558,6 +587,8 @@ async fn fixture(tag: &str) -> Fixture {
     let router = b2b_app::build_router(state.clone());
 
     let manager = staff_login(&router, &manager_login).await;
+    let manager_cost = staff_login(&router, &manager_cost_login).await;
+    let manager_flag = staff_login(&router, &manager_flag_login).await;
     let viewer_cost = staff_login(&router, &viewer_cost_login).await;
     let viewer_nocost = staff_login(&router, &viewer_nocost_login).await;
     let viewer_flag = staff_login(&router, &viewer_flag_login).await;
@@ -586,6 +617,8 @@ async fn fixture(tag: &str) -> Fixture {
         customer_b_user_id,
         customer_token,
         manager,
+        manager_cost,
+        manager_flag,
         viewer_cost,
         viewer_nocost,
         viewer_flag,
@@ -785,6 +818,22 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     let (status, _) = post(
         &fx.router,
         "/api/v1/admin/archive-batches",
+        &fx.customer_token,
+        Some(&format!("ar-cust-{tag}")),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "客户不可创建归档批次");
+    let (status, _) = get(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "客户不可查看归档批次列表");
+    let (status, _) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
         &fx.manager,
         None,
         Some(json!({"archive_type": "orders"})),
@@ -833,6 +882,20 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     assert_eq!(created["retention_months"], 24);
     assert_eq!(created["status"], "pending");
     assert_eq!(created["row_count"], 0);
+    // B1：manager 缺 cost.view 且 can_view_cost=false，创建响应不得返回成本值。
+    assert_eq!(created["cost_visible"], false);
+    assert!(
+        created["cost_total"].is_null(),
+        "无成本权限不得返回 cost_total"
+    );
+    assert!(created["processing_at"].is_null(), "pending 批次未认领");
+    let (status, _) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{orders_batch}"),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "客户不可查看归档批次详情");
     assert_eq!(
         audit_count(&fx, "archive.batch_created", "batch_no", &orders_batch).await,
         1
@@ -880,12 +943,9 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     .await;
     assert_eq!(status, StatusCode::OK, "批次详情失败：{pending_detail}");
     assert_eq!(pending_detail["status"], "pending");
-    let cutoff_orders: DateTime<Utc> =
-        DateTime::parse_from_rfc3339(pending_detail["cutoff_at"].as_str().expect("cutoff_at"))
-            .expect("解析 cutoff_at")
-            .with_timezone(&Utc);
+    assert!(pending_detail["cutoff_at"].is_string());
 
-    // worker 执行：复制冷表 + 校验一致 → completed。
+    // worker 执行：复制冷表 + 按本批 batch_id 校验一致 → completed。
     let processed = fx
         .state
         .archive_center_workflow()
@@ -902,21 +962,72 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     assert_eq!(status, StatusCode::OK, "完成后详情失败：{done}");
     assert_eq!(done["status"], "completed");
     assert!(done["started_at"].is_string());
+    assert!(done["processing_at"].is_string(), "认领时间应保留");
     assert!(done["finished_at"].is_string());
     assert!(done["error"].is_null());
-    let (src_orders_count, src_orders_paid): (i64, i64) = sqlx::query_as(
-        "SELECT count(*)::bigint, COALESCE(SUM(paid_cent),0)::bigint
-           FROM orders WHERE placed_at < $1",
+    let orders_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&orders_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查订单批次 id");
+    // P2-2：台账只统计本批 batch_id 新写入的冷行（不按 cutoff 全量累计）。
+    let (batch_cold_count, batch_cold_paid): (i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint, COALESCE(SUM(paid_cent), 0)::bigint
+           FROM archived_orders WHERE batch_id = $1",
     )
-    .bind(cutoff_orders)
+    .bind(orders_batch_id)
     .fetch_one(&fx.pool)
     .await
-    .expect("统计源订单");
-    assert_eq!(done["row_count"], src_orders_count);
-    assert_eq!(done["amount_cent"], src_orders_paid);
+    .expect("统计本批冷表订单");
+    assert_eq!(done["row_count"], batch_cold_count);
+    assert_eq!(done["amount_cent"], batch_cold_paid);
     assert!(
-        src_orders_count >= 2,
-        "至少应包含本次 2 张旧订单：{src_orders_count}"
+        batch_cold_count >= 2,
+        "本批至少应写入本次 2 张旧订单：{batch_cold_count}"
+    );
+    let captured_old: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM archived_orders
+          WHERE batch_id = $1 AND order_no IN ($2, $3)",
+    )
+    .bind(orders_batch_id)
+    .bind(&old1_no)
+    .bind(&old2_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查本批捕获的旧订单");
+    assert_eq!(captured_old, 2, "本批应捕获 2 张旧订单");
+    // B1：manager（archive.manage-only，无 cost.view 且 can_view_cost=false）成本隐藏。
+    assert_eq!(done["cost_visible"], false);
+    assert!(
+        done["cost_total"].is_null(),
+        "无成本权限不得返回 cost_total"
+    );
+    // B1 正负例：双条件全满足可见；有 cost.view 但 can_view_cost=false 仍隐藏。
+    let (status, done_cost) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{orders_batch}"),
+        &fx.manager_cost,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "成本可见账号详情失败：{done_cost}");
+    assert_eq!(done_cost["cost_visible"], true);
+    assert_eq!(norm_decimal(&done_cost["cost_total"]), "0");
+    let (status, done_flag) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{orders_batch}"),
+        &fx.manager_flag,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "can_view_cost=false 详情失败：{done_flag}"
+    );
+    assert_eq!(done_flag["cost_visible"], false);
+    assert!(
+        done_flag["cost_total"].is_null(),
+        "can_view_cost=false 不得返回 cost_total"
     );
     assert_eq!(
         audit_count(&fx, "archive.batch_completed", "batch_no", &orders_batch).await,
@@ -951,24 +1062,26 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
             .await
             .expect("查热表订单");
     assert_eq!(hot_orders, 3, "归档不得删除热表数据");
-    // 冷表自包含快照与热表逐字段一致（恢复演练断言：冷→热可还原，且不做自动删除）。
+    // 本批冷表自包含快照与归档时热表逐字段一致（P2-2：只比对本批 batch_id，不按全表）。
     let mismatch: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM archived_orders a
            JOIN orders o ON o.id = a.order_id
            LEFT JOIN customers c ON c.id = o.customer_id
            LEFT JOIN warehouses w ON w.id = o.warehouse_id
-          WHERE a.order_no <> o.order_no
+          WHERE a.batch_id = $1
+            AND (a.order_no <> o.order_no
              OR a.customer_name <> COALESCE(c.company_name, '')
              OR a.paid_cent <> o.paid_cent
              OR a.payable_cent <> o.payable_cent
              OR a.refunded_cent <> o.refunded_cent
              OR a.placed_at <> o.placed_at
-             OR a.warehouse_code <> COALESCE(w.code, '')",
+             OR a.warehouse_code <> COALESCE(w.code, ''))",
     )
+    .bind(orders_batch_id)
     .fetch_one(&fx.pool)
     .await
-    .expect("恢复演练逐字段比对");
-    assert_eq!(mismatch, 0, "冷表快照应与热表逐字段一致（恢复演练通过）");
+    .expect("本批冷表逐字段比对");
+    assert_eq!(mismatch, 0, "本批冷表快照应与归档时热表逐字段一致");
 
     // 冷表查询（archive.view）：缺 from/to 422；显式区间 + 仓库过滤返回本次 2 张旧订单；
     // archive.manage-only 不可查冷表；无权限 403。
@@ -1031,12 +1144,13 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     assert!(order_nos.contains(&old2_no));
     assert!(!order_nos.contains(&recent_no));
 
-    // 库存流水归档批次：12 个月保留期；worker 后 completed，冷表与热表行数/数量/金额一致。
+    // 库存流水归档批次：12 个月保留期；worker 后 completed，本批冷行与源表行数/数量/金额一致。
+    // B1 正例：创建者具备 archive.manage + cost.view + can_view_cost=true，创建响应返回成本（pending 为 0）。
     let stock_key = format!("ar-stock-{tag}");
     let (status, stock_created) = post(
         &fx.router,
         "/api/v1/admin/archive-batches",
-        &fx.manager,
+        &fx.manager_cost,
         Some(&stock_key),
         Some(json!({"archive_type": "stock"})),
     )
@@ -1052,10 +1166,9 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
         .to_owned();
     assert_eq!(stock_created["retention_months"], 12);
     assert_eq!(stock_created["status"], "pending");
-    let stock_cutoff: DateTime<Utc> =
-        DateTime::parse_from_rfc3339(stock_created["cutoff_at"].as_str().expect("cutoff_at"))
-            .expect("解析 cutoff_at")
-            .with_timezone(&Utc);
+    assert_eq!(stock_created["cost_visible"], true, "成本双条件满足应可见");
+    assert_eq!(norm_decimal(&stock_created["cost_total"]), "0");
+    assert!(stock_created["processing_at"].is_null());
     fx.state
         .archive_center_workflow()
         .run_pending_archive_batches_once(10)
@@ -1069,22 +1182,98 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     .await;
     assert_eq!(status, StatusCode::OK, "库存批次详情失败：{stock_done}");
     assert_eq!(stock_done["status"], "completed");
-    let (src_mv_count, src_mv_qty, src_mv_amount): (i64, i64, String) = sqlx::query_as(
-        "SELECT count(*)::bigint, COALESCE(SUM(qty_delta),0)::bigint,
-                COALESCE(SUM(amount_delta),0)::text
-           FROM stock_movements WHERE created_at < $1",
+    // B1 负例：manager（无 cost.view 且 can_view_cost=false）看不到库存成本合计。
+    assert_eq!(stock_done["cost_visible"], false);
+    assert!(
+        stock_done["cost_total"].is_null(),
+        "仅 archive.manage 的账号不得返回 cost_total"
+    );
+    let stock_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&stock_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查库存批次 id");
+    // P2-2：台账只统计本批 batch_id 新写入的冷行。
+    let (batch_mv_count, batch_mv_qty, batch_mv_amount): (i64, i64, String) = sqlx::query_as(
+        "SELECT count(*)::bigint, COALESCE(SUM(qty_delta), 0)::bigint,
+                COALESCE(SUM(amount_delta), 0)::text
+           FROM archived_stock_movements WHERE batch_id = $1",
     )
-    .bind(stock_cutoff)
+    .bind(stock_batch_id)
     .fetch_one(&fx.pool)
     .await
-    .expect("统计源流水");
-    assert_eq!(stock_done["row_count"], src_mv_count);
-    assert_eq!(stock_done["qty_total"], src_mv_qty);
-    assert_eq!(
-        norm_decimal(&stock_done["cost_total"]),
-        norm_decimal_str(&src_mv_amount)
-    );
+    .expect("统计本批冷表流水");
+    assert_eq!(stock_done["row_count"], batch_mv_count);
+    assert_eq!(stock_done["qty_total"], batch_mv_qty);
     assert_eq!(stock_done["amount_cent"], 0);
+    assert_eq!(
+        audit_count(&fx, "archive.batch_completed", "batch_no", &stock_batch).await,
+        1
+    );
+    // B1 正例：双条件全满足的 manager_cost 在详情/列表可见成本合计；
+    // 缺 can_view_cost（manager_flag）仍为 null。
+    let (status, stock_done_cost) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{stock_batch}"),
+        &fx.manager_cost,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "库存成本详情失败：{stock_done_cost}"
+    );
+    assert_eq!(stock_done_cost["cost_visible"], true);
+    assert_eq!(
+        norm_decimal(&stock_done_cost["cost_total"]),
+        norm_decimal_str(&batch_mv_amount)
+    );
+    let (status, stock_done_flag) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{stock_batch}"),
+        &fx.manager_flag,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "库存无成本详情失败：{stock_done_flag}"
+    );
+    assert_eq!(stock_done_flag["cost_visible"], false);
+    assert!(
+        stock_done_flag["cost_total"].is_null(),
+        "cost.view 有但 can_view_cost=false 不得返回 cost_total"
+    );
+    for (label, token, visible) in [
+        ("缺 cost.view", &fx.manager, false),
+        ("can_view_cost=false", &fx.manager_flag, false),
+        ("双条件满足", &fx.manager_cost, true),
+    ] {
+        let (status, stock_list) = get(
+            &fx.router,
+            "/api/v1/admin/archive-batches?archive_type=stock&status=completed&page_size=100",
+            token,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{label} 批次列表失败：{stock_list}");
+        let row = stock_list["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["batch_no"] == stock_batch.as_str())
+            .unwrap_or_else(|| panic!("{label} 列表缺少库存批次：{stock_list}"));
+        assert_eq!(row["cost_visible"], visible, "{label}");
+        if visible {
+            assert_eq!(
+                norm_decimal(&row["cost_total"]),
+                norm_decimal_str(&batch_mv_amount),
+                "{label} 列表应返回成本合计"
+            );
+        } else {
+            assert!(row["cost_total"].is_null(), "{label} 列表不得返回成本合计");
+        }
+    }
     let cold_mv_old: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM archived_stock_movements
           WHERE movement_id IN ($1, $2)",
@@ -1151,8 +1340,9 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
         );
     }
 
-    // 失败批次不半写：旧订单热表新增 1 张（尚未归档），冷表预先写入一条同 order_id 但金额不一致的脏行；
-    // 新批次复制时 ON CONFLICT DO NOTHING + 逐字段校验失败 → 回滚本批冷表写入、批次 failed、终态审计。
+    // 失败批次不半写（P2-2）：先建失败探针批次并取其 batch_id，再预置一条属于该批、同 order_id
+    // 但金额不一致的冷行；worker 只按本批 batch_id 校验，发现错配 → 整体回滚本批冷表写入、
+    // 批次 failed、终态审计。不修改热表 orders 对齐（冷表不可变 + 热表可变是正常业务现实）。
     let extra_no = format!("XSEXTRA{tiny}");
     let extra_id = seed_order(
         &fx,
@@ -1169,34 +1359,6 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
         0,
     )
     .await;
-    let first_batch_id: i64 =
-        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
-            .bind(&orders_batch)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("查首批次 id");
-    sqlx::query(
-        "INSERT INTO archived_orders
-           (order_id, order_no, customer_id, customer_name, warehouse_id, warehouse_code,
-            warehouse_name, status, payment_method, goods_amount_cent, discount_cent,
-            payable_cent, paid_cent, collected_cent, refunded_cent, placed_at, batch_id)
-         VALUES ($1, $2, $3, $4, $5, $6, 'M5-05仓A', 'completed', 'online',
-                 1234, 0, 1234, 999, 0, 0, '2024-01-11 10:00:00+08'::timestamptz, $7)",
-    )
-    .bind(extra_id)
-    .bind(&extra_no)
-    .bind(fx.customer_a_id)
-    .bind(format!("M5-05客户a{tiny}"))
-    .bind(fx.warehouse_a)
-    .bind(format!("M5A5A{tiny}"))
-    .bind(first_batch_id)
-    .execute(&fx.pool)
-    .await
-    .expect("种冷表脏行");
-    let cold_before: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM archived_orders")
-        .fetch_one(&fx.pool)
-        .await
-        .expect("统计冷表行数");
     let (status, fail_created) = post(
         &fx.router,
         "/api/v1/admin/archive-batches",
@@ -1214,6 +1376,34 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
         .as_str()
         .expect("batch_no")
         .to_owned();
+    let fail_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&fail_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查失败探针批次 id");
+    sqlx::query(
+        "INSERT INTO archived_orders
+           (order_id, order_no, customer_id, customer_name, warehouse_id, warehouse_code,
+            warehouse_name, status, payment_method, goods_amount_cent, discount_cent,
+            payable_cent, paid_cent, collected_cent, refunded_cent, placed_at, batch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, 'M5-05仓A', 'completed', 'online',
+                 1234, 0, 1234, 999, 0, 0, '2024-01-11 10:00:00+08'::timestamptz, $7)",
+    )
+    .bind(extra_id)
+    .bind(&extra_no)
+    .bind(fx.customer_a_id)
+    .bind(format!("M5-05客户a{tiny}"))
+    .bind(fx.warehouse_a)
+    .bind(format!("M5A5A{tiny}"))
+    .bind(fail_batch_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种本批冷表脏行");
+    let cold_before: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM archived_orders")
+        .fetch_one(&fx.pool)
+        .await
+        .expect("统计冷表行数");
     fx.state
         .archive_center_workflow()
         .run_pending_archive_batches_once(10)
@@ -1234,6 +1424,10 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
         "失败批次应带非空 error：{failed_detail}"
     );
     assert!(failed_detail["finished_at"].is_string());
+    assert!(
+        failed_detail["processing_at"].is_null(),
+        "失败后应清空处理时间"
+    );
     assert_eq!(failed_detail["row_count"], 0);
     let cold_after: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM archived_orders")
         .fetch_one(&fx.pool)
@@ -1253,12 +1447,17 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     .await
     .expect("查冲突订单冷行");
     assert_eq!(extra_cold, 0, "失败批次不得覆盖或补写脏行");
-    // 清理探针现场（热表订单与冷表脏行对齐，避免重复本地运行时把脏行带入后续归档校验）。
-    sqlx::query("UPDATE orders SET paid_cent = 999 WHERE id = $1")
-        .bind(extra_id)
-        .execute(&fx.pool)
-        .await
-        .expect("对齐探针订单实付");
+    let probe_row: (i64, i64) =
+        sqlx::query_as("SELECT paid_cent, batch_id FROM archived_orders WHERE order_id = $1")
+            .bind(extra_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查探针脏行");
+    assert_eq!(
+        probe_row,
+        (999, fail_batch_id),
+        "探针脏行保持原样且归属失败批次"
+    );
 
     // 批次列表（archive.manage）：类型/状态筛选与分页。
     let (status, listed) = get(
@@ -1283,6 +1482,1044 @@ async fn u208_archive_batches_cold_queries_failure_atomic_and_restore_drill() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "不存在批次应 404");
+}
+
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn u208b_archive_reclaim_and_manual_cancel() {
+    let _guard = suite_lock().lock().await;
+    let tag = format!("m505c{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let tiny = short_tag(&tag).to_owned();
+
+    // 旧订单 2 张 + 旧库存流水 1 条。
+    let old1_no = format!("XSRC1{tiny}");
+    let old2_no = format!("XSRC2{tiny}");
+    seed_order(
+        &fx,
+        &old1_no,
+        fx.customer_a_id,
+        fx.customer_a_user_id,
+        fx.warehouse_a,
+        "completed",
+        "2024-01-10 10:00:00+08",
+        1000,
+        0,
+        1000,
+        1000,
+        0,
+    )
+    .await;
+    seed_order(
+        &fx,
+        &old2_no,
+        fx.customer_a_id,
+        fx.customer_a_user_id,
+        fx.warehouse_a,
+        "completed",
+        "2024-01-11 10:00:00+08",
+        2000,
+        0,
+        2000,
+        2000,
+        0,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 10, 0, 20)",
+    )
+    .bind(fx.warehouse_a)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    let old_mv: i64 = sqlx::query_scalar(
+        "INSERT INTO stock_movements
+           (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta, created_at)
+         VALUES ($1, $2, 'purchase_in', 10, 2, 20, '2024-01-10 09:00:00+08'::timestamptz)
+         RETURNING id",
+    )
+    .bind(fx.warehouse_a)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种旧流水");
+
+    // P2-1 超时回收：pending 批次模拟进程崩溃后停留在 running（processing_at 超过 2 小时），
+    // B1 负例：创建者缺 can_view_cost，创建响应 cost_total=null。
+    let reclaim_key = format!("ar-reclaim-{tag}");
+    let (status, reclaim_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager_flag,
+        Some(&reclaim_key),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "创建回收探针批次失败：{reclaim_created}"
+    );
+    assert_eq!(reclaim_created["cost_visible"], false);
+    assert!(
+        reclaim_created["cost_total"].is_null(),
+        "缺 can_view_cost 时创建响应不得返回 cost_total"
+    );
+    let reclaim_batch = reclaim_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    let reclaim_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&reclaim_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查回收探针批次 id");
+    sqlx::query(
+        "UPDATE archive_batches
+            SET status = 'running', started_at = now() - interval '2 hours',
+                processing_at = now() - interval '2 hours', updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(reclaim_batch_id)
+    .execute(&fx.pool)
+    .await
+    .expect("模拟崩溃 running 批次");
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（回收）");
+    let (status, reclaimed_detail) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{reclaim_batch}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "回收批次详情：{reclaimed_detail}");
+    assert_eq!(reclaimed_detail["status"], "failed");
+    assert!(
+        reclaimed_detail["error"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "超时回收应带非空 error：{reclaimed_detail}"
+    );
+    assert!(reclaimed_detail["finished_at"].is_string());
+    assert!(
+        reclaimed_detail["processing_at"].is_null(),
+        "回收后应清空 processing_at"
+    );
+    assert_eq!(reclaimed_detail["row_count"], 0);
+    assert_eq!(
+        audit_count(&fx, "archive.reclaimed", "batch_no", &reclaim_batch).await,
+        1,
+        "超时回收应写审计 archive.reclaimed"
+    );
+    let reclaimed_cold_rows: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM archived_orders WHERE batch_id = $1")
+            .bind(reclaim_batch_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查回收批次冷行");
+    assert_eq!(reclaimed_cold_rows, 0, "回收批次不得半写冷表");
+    assert_eq!(
+        audit_count(&fx, "archive.batch_failed", "batch_no", &reclaim_batch).await,
+        0,
+        "超时回收不是执行失败，不写 batch_failed"
+    );
+
+    // 崩溃/超时后能再建同类型批次（failed 不占活跃唯一槽位），并可正常完成。
+    let after_reclaim_key = format!("ar-after-reclaim-{tag}");
+    let (status, after_reclaim_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&after_reclaim_key),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "超时回收后应能再建同类型批次：{after_reclaim_created}"
+    );
+    let after_reclaim_batch = after_reclaim_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（回收后新批次）");
+    let (status, after_reclaim_done) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{after_reclaim_batch}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "回收后新批次详情：{after_reclaim_done}"
+    );
+    assert_eq!(
+        after_reclaim_done["status"], "completed",
+        "回收后新批次应完成：{after_reclaim_done}"
+    );
+    let after_reclaim_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&after_reclaim_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查回收后批次 id");
+    let after_reclaim_cold: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM archived_orders
+          WHERE batch_id = $1 AND order_no IN ($2, $3)",
+    )
+    .bind(after_reclaim_batch_id)
+    .bind(&old1_no)
+    .bind(&old2_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查回收后批次冷行");
+    assert_eq!(after_reclaim_cold, 2, "新批次应捕获旧订单");
+
+    // P2-1 手工取消（pending）：缺键 422、无权限 403（viewer/客户）、200 置 failed、同键重放 200、
+    // 终态再取消 409 平铺 current_status、不存在 404、审计 archive.batch_cancelled。
+    let cancel_stock_key = format!("ar-cancel-stock-{tag}");
+    let (status, cancel_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager_cost,
+        Some(&cancel_stock_key),
+        Some(json!({"archive_type": "stock"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "创建待取消库存批次失败：{cancel_created}"
+    );
+    assert_eq!(cancel_created["cost_visible"], true);
+    let cancel_batch = cancel_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    let cancel_uri = format!("/api/v1/admin/archive-batches/{cancel_batch}/cancel");
+    let (status, _) = post(&fx.router, &cancel_uri, &fx.manager, None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "取消缺幂等键应 422"
+    );
+    let (status, _) = post(
+        &fx.router,
+        &cancel_uri,
+        &fx.viewer_only,
+        Some(&format!("cancel-deny-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "仅 archive.view 不可取消批次"
+    );
+    let (status, _) = post(
+        &fx.router,
+        &cancel_uri,
+        &fx.customer_token,
+        Some(&format!("cancel-cust-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "客户不可取消批次");
+    let cancel_key = format!("cancel-key-{tag}");
+    let (status, cancelled) = post(
+        &fx.router,
+        &cancel_uri,
+        &fx.manager,
+        Some(&cancel_key),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "手工取消失败：{cancelled}");
+    assert_eq!(cancelled["batch_no"], cancel_batch.as_str());
+    assert_eq!(cancelled["status"], "failed");
+    assert_eq!(cancelled["error"], "手工取消归档批次");
+    assert!(cancelled["finished_at"].is_string());
+    assert!(cancelled["processing_at"].is_null());
+    assert_eq!(cancelled["cost_visible"], false);
+    assert!(cancelled["cost_total"].is_null());
+    let (status, replayed_cancel) = post(
+        &fx.router,
+        &cancel_uri,
+        &fx.manager,
+        Some(&cancel_key),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键重放应 200：{replayed_cancel}");
+    assert_eq!(replayed_cancel["status"], "failed");
+    assert_eq!(replayed_cancel["error"], "手工取消归档批次");
+    let (status, conflict_cancel) = post(
+        &fx.router,
+        &cancel_uri,
+        &fx.manager,
+        Some(&format!("cancel-key2-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "终态再取消应 409：{conflict_cancel}"
+    );
+    assert_eq!(conflict_cancel["current_status"], "failed");
+    assert_eq!(conflict_cancel["allowed_actions"], json!([]));
+    let (status, _) = post(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/AR-NOT-EXIST-{tiny}/cancel"),
+        &fx.manager,
+        Some(&format!("cancel-404-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "取消不存在批次应 404");
+    assert_eq!(
+        audit_count(&fx, "archive.batch_cancelled", "batch_no", &cancel_batch).await,
+        1,
+        "手工取消应写审计 archive.batch_cancelled"
+    );
+
+    // 手工取消 pending 后同类型可再建并完成（failed 不占槽位）。
+    let next_stock_key = format!("ar-stock-next-{tag}");
+    let (status, next_stock_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&next_stock_key),
+        Some(json!({"archive_type": "stock"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "取消后应能再建同类型库存批次：{next_stock_created}"
+    );
+    let next_stock_batch = next_stock_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（取消后新库存批次）");
+    let (status, next_stock_done) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{next_stock_batch}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "取消后新库存批次详情：{next_stock_done}"
+    );
+    assert_eq!(next_stock_done["status"], "completed");
+    let next_stock_batch_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&next_stock_batch)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查取消后库存批次 id");
+    let next_stock_cold: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM archived_stock_movements
+          WHERE batch_id = $1 AND movement_id = $2",
+    )
+    .bind(next_stock_batch_id)
+    .bind(old_mv)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查取消后库存冷行");
+    assert_eq!(next_stock_cold, 1, "新库存批次应捕获旧流水");
+
+    // 手工取消 running 批次：置 failed、清 processing_at、释放槽位。
+    let running_key = format!("ar-cancel-running-{tag}");
+    let (status, running_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&running_key),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "创建 running 取消探针失败：{running_created}"
+    );
+    let running_batch = running_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    sqlx::query(
+        "UPDATE archive_batches
+            SET status = 'running', started_at = now(), processing_at = now(), updated_at = now()
+          WHERE batch_no = $1",
+    )
+    .bind(&running_batch)
+    .execute(&fx.pool)
+    .await
+    .expect("置 running");
+    let (status, running_cancelled) = post(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{running_batch}/cancel"),
+        &fx.manager,
+        Some(&format!("cancel-running-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "取消 running 批次失败：{running_cancelled}"
+    );
+    assert_eq!(running_cancelled["status"], "failed");
+    assert_eq!(running_cancelled["error"], "手工取消归档批次");
+    assert!(running_cancelled["processing_at"].is_null());
+    assert!(running_cancelled["finished_at"].is_string());
+    assert_eq!(
+        audit_count(&fx, "archive.batch_cancelled", "batch_no", &running_batch).await,
+        1
+    );
+    let running_next_key = format!("ar-cancel-running-next-{tag}");
+    let (status, running_next_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&running_next_key),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "取消 running 后应能再建同类型批次：{running_next_created}"
+    );
+    let running_next_batch = running_next_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    // 收尾取消掉该 pending 批次，避免影响后续用例。
+    let (status, _) = post(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{running_next_batch}/cancel"),
+        &fx.manager,
+        Some(&format!("cancel-running-next-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 超时阈值可配：processing_at 仅过去 120 秒时，默认 600 秒不回收；策略改为 60 秒才回收。
+    let threshold_key = format!("ar-threshold-{tag}");
+    let (status, threshold_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&threshold_key),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "创建阈值探针批次失败：{threshold_created}"
+    );
+    let threshold_batch = threshold_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    sqlx::query(
+        "UPDATE archive_batches
+            SET status = 'running', started_at = now() - interval '120 seconds',
+                processing_at = now() - interval '120 seconds', updated_at = now()
+          WHERE batch_no = $1",
+    )
+    .bind(&threshold_batch)
+    .execute(&fx.pool)
+    .await
+    .expect("置 120 秒前 running");
+    let _ = fx
+        .state
+        .archive_center_workflow()
+        .reclaim_stale_archive_batches(10)
+        .await
+        .expect("默认阈值回收");
+    let (status, still_running) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{threshold_batch}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        still_running["status"], "running",
+        "默认 600 秒阈值不得回收 120 秒前的 running：{still_running}"
+    );
+    let custom = fx.state.archive_center_workflow().with_archive_policy(60);
+    let reclaimed = custom
+        .reclaim_stale_archive_batches(10)
+        .await
+        .expect("60 秒阈值回收");
+    assert!(reclaimed >= 1, "60 秒阈值应回收超时批次");
+    let (status, threshold_reclaimed) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{threshold_batch}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        threshold_reclaimed["status"], "failed",
+        "策略 60 秒应回收 120 秒前的 running：{threshold_reclaimed}"
+    );
+    assert!(threshold_reclaimed["processing_at"].is_null());
+    assert_eq!(
+        audit_count(&fx, "archive.reclaimed", "batch_no", &threshold_batch).await,
+        1
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn u208c_archive_next_batch_after_rename_and_order_changes() {
+    let _guard = suite_lock().lock().await;
+    let tag = format!("m505d{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let tiny = short_tag(&tag).to_owned();
+    let product_id: i64 = sqlx::query_scalar("SELECT product_id FROM skus WHERE id = $1")
+        .bind(fx.sku_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("查商品 id");
+
+    let old_customer_name = format!("M5-05客户a{tiny}");
+    let old_warehouse_name = "M5-05仓A".to_owned();
+    let old_warehouse_code = format!("M5A5A{tiny}");
+    let old_product_name = "M5-05冷表商品".to_owned();
+    let old_sku_code = format!("M5S5{tiny}");
+    let new_customer_name = format!("M5-05改名客户{tiny}");
+    let new_warehouse_name = format!("M5-05改名仓A{tiny}");
+    let new_warehouse_code = format!("M5N5{tiny}");
+    let new_product_name = format!("M5-05改名商品{tiny}");
+    let new_sku_code = format!("M5S5N{tiny}");
+
+    let old1_no = format!("XSRN1{tiny}");
+    let old1_id = seed_order(
+        &fx,
+        &old1_no,
+        fx.customer_a_id,
+        fx.customer_a_user_id,
+        fx.warehouse_a,
+        "completed",
+        "2024-01-10 10:00:00+08",
+        1000,
+        0,
+        1000,
+        1000,
+        0,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 10, 0, 20)",
+    )
+    .bind(fx.warehouse_a)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    let old_mv: i64 = sqlx::query_scalar(
+        "INSERT INTO stock_movements
+           (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta, created_at)
+         VALUES ($1, $2, 'purchase_in', 10, 2, 20, '2024-01-10 09:00:00+08'::timestamptz)
+         RETURNING id",
+    )
+    .bind(fx.warehouse_a)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种旧流水");
+
+    // 首批归档（订单 + 库存）完成：冷表保存当时名称/金额快照。
+    let (status, orders_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&format!("ar-rename-orders1-{tag}")),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "首批订单批次：{orders_created}"
+    );
+    let orders_batch1 = orders_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（首批订单）");
+    let (status, orders_done1) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{orders_batch1}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orders_done1["status"], "completed");
+    let orders_batch1_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&orders_batch1)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查首批订单批次 id");
+    let first_cold: (String, String, String, i64, String, String) = sqlx::query_as(
+        "SELECT customer_name, warehouse_name, warehouse_code, paid_cent, status, payment_method
+           FROM archived_orders WHERE order_id = $1 AND batch_id = $2",
+    )
+    .bind(old1_id)
+    .bind(orders_batch1_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查首批订单冷行");
+    assert_eq!(
+        first_cold,
+        (
+            old_customer_name.clone(),
+            old_warehouse_name.clone(),
+            old_warehouse_code.clone(),
+            1000,
+            "completed".to_owned(),
+            "online".to_owned()
+        )
+    );
+
+    let (status, stock_created) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&format!("ar-rename-stock1-{tag}")),
+        Some(json!({"archive_type": "stock"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "首批库存批次：{stock_created}");
+    let stock_batch1 = stock_created["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（首批库存）");
+    let (status, stock_done1) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{stock_batch1}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stock_done1["status"], "completed");
+    let stock_batch1_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&stock_batch1)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查首批库存批次 id");
+    let first_mv: (String, String, i64) = sqlx::query_as(
+        "SELECT product_name, sku_code, qty_delta
+           FROM archived_stock_movements WHERE movement_id = $1 AND batch_id = $2",
+    )
+    .bind(old_mv)
+    .bind(stock_batch1_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查首批库存冷行");
+    assert_eq!(first_mv.0, old_product_name);
+    assert_eq!(first_mv.1, old_sku_code);
+    assert_eq!(first_mv.2, 10);
+
+    // 归档后正常业务变化：客户/仓库/商品/规格改名，旧订单退款/关闭，旧流水之后新增新流水，新订单下单。
+    sqlx::query("UPDATE customers SET company_name = $1 WHERE id = $2")
+        .bind(&new_customer_name)
+        .bind(fx.customer_a_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户改名");
+    sqlx::query("UPDATE warehouses SET name = $1, code = $2 WHERE id = $3")
+        .bind(&new_warehouse_name)
+        .bind(&new_warehouse_code)
+        .bind(fx.warehouse_a)
+        .execute(&fx.pool)
+        .await
+        .expect("仓库改名");
+    sqlx::query("UPDATE products SET name = $1 WHERE id = $2")
+        .bind(&new_product_name)
+        .bind(product_id)
+        .execute(&fx.pool)
+        .await
+        .expect("商品改名");
+    sqlx::query("UPDATE skus SET code = $1 WHERE id = $2")
+        .bind(&new_sku_code)
+        .bind(fx.sku_id)
+        .execute(&fx.pool)
+        .await
+        .expect("规格改码");
+    sqlx::query(
+        "UPDATE orders
+            SET paid_cent = 800, payment_method = 'cod', status = 'closed',
+                closed_reason = 'cancelled_after_outbound', refunded_cent = 200
+          WHERE id = $1",
+    )
+    .bind(old1_id)
+    .execute(&fx.pool)
+    .await
+    .expect("旧订单正常变化");
+
+    let old2_no = format!("XSRN2{tiny}");
+    let old2_id = seed_order(
+        &fx,
+        &old2_no,
+        fx.customer_a_id,
+        fx.customer_a_user_id,
+        fx.warehouse_a,
+        "completed",
+        "2024-01-12 10:00:00+08",
+        2222,
+        0,
+        2222,
+        2222,
+        0,
+    )
+    .await;
+    let new_mv: i64 = sqlx::query_scalar(
+        "INSERT INTO stock_movements
+           (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta, created_at)
+         VALUES ($1, $2, 'purchase_in', 5, 3, 15, '2024-01-12 09:00:00+08'::timestamptz)
+         RETURNING id",
+    )
+    .bind(fx.warehouse_a)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种新流水");
+
+    // 下一批订单归档：仍成功（不因旧冷行与热表现状不同而失败），新冷行带新名称快照，旧冷行保持原快照。
+    let (status, orders_created2) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&format!("ar-rename-orders2-{tag}")),
+        Some(json!({"archive_type": "orders"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "改名/改单后再建下一批订单应成功：{orders_created2}"
+    );
+    let orders_batch2 = orders_created2["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（下一批订单）");
+    let (status, orders_done2) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{orders_batch2}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        orders_done2["status"], "completed",
+        "改名/改单后下一批订单应完成：{orders_done2}"
+    );
+    assert!(orders_done2["error"].is_null());
+    let orders_batch2_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&orders_batch2)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查下一批订单批次 id");
+    let batch2_count: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM archived_orders WHERE batch_id = $1")
+            .bind(orders_batch2_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("统计下一批冷行");
+    assert_eq!(orders_done2["row_count"], batch2_count);
+    assert!(batch2_count >= 1);
+    let old1_new_batch: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM archived_orders WHERE batch_id = $1 AND order_id = $2",
+    )
+    .bind(orders_batch2_id)
+    .bind(old1_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查旧订单是否重复入下一批");
+    assert_eq!(old1_new_batch, 0, "已归档旧订单不得重复归属下一批");
+    let new_cold: (String, String, String, i64) = sqlx::query_as(
+        "SELECT customer_name, warehouse_name, warehouse_code, paid_cent
+           FROM archived_orders WHERE batch_id = $1 AND order_id = $2",
+    )
+    .bind(orders_batch2_id)
+    .bind(old2_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查下一批新冷行");
+    assert_eq!(
+        new_cold,
+        (
+            new_customer_name.clone(),
+            new_warehouse_name.clone(),
+            new_warehouse_code.clone(),
+            2222
+        ),
+        "新冷行应捕获改名后的名称"
+    );
+    let old_cold_after: (String, String, i64, String, String) = sqlx::query_as(
+        "SELECT customer_name, warehouse_name, paid_cent, status, payment_method
+           FROM archived_orders WHERE order_id = $1",
+    )
+    .bind(old1_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查旧冷行保持原快照");
+    assert_eq!(
+        old_cold_after,
+        (
+            old_customer_name.clone(),
+            old_warehouse_name.clone(),
+            1000,
+            "completed".to_owned(),
+            "online".to_owned()
+        ),
+        "旧冷行是不可变历史快照，不得被热表变化改写"
+    );
+    let hot_changed: (i64, String, String) =
+        sqlx::query_as("SELECT paid_cent, status, payment_method FROM orders WHERE id = $1")
+            .bind(old1_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查热表旧订单已变化");
+    assert_eq!(hot_changed, (800, "closed".to_owned(), "cod".to_owned()));
+
+    // 下一批库存归档：同样成功；新冷行捕获改名后的商品/规格，旧冷行保持原快照。
+    let (status, stock_created2) = post(
+        &fx.router,
+        "/api/v1/admin/archive-batches",
+        &fx.manager,
+        Some(&format!("ar-rename-stock2-{tag}")),
+        Some(json!({"archive_type": "stock"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "改名后再建下一批库存应成功：{stock_created2}"
+    );
+    let stock_batch2 = stock_created2["batch_no"]
+        .as_str()
+        .expect("batch_no")
+        .to_owned();
+    fx.state
+        .archive_center_workflow()
+        .run_pending_archive_batches_once(10)
+        .await
+        .expect("归档 worker（下一批库存）");
+    let (status, stock_done2) = get(
+        &fx.router,
+        &format!("/api/v1/admin/archive-batches/{stock_batch2}"),
+        &fx.manager,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        stock_done2["status"], "completed",
+        "改名后下一批库存应完成：{stock_done2}"
+    );
+    let stock_batch2_id: i64 =
+        sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+            .bind(&stock_batch2)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("查下一批库存批次 id");
+    let stock2_count: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM archived_stock_movements WHERE batch_id = $1",
+    )
+    .bind(stock_batch2_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计下一批库存冷行");
+    assert_eq!(stock_done2["row_count"], stock2_count);
+    assert!(stock2_count >= 1);
+    let new_mv_cold: (String, String, i64, String) = sqlx::query_as(
+        "SELECT product_name, sku_code, qty_delta, amount_delta::text
+           FROM archived_stock_movements WHERE batch_id = $1 AND movement_id = $2",
+    )
+    .bind(stock_batch2_id)
+    .bind(new_mv)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查下一批新库存冷行");
+    assert_eq!(new_mv_cold.0, new_product_name);
+    assert_eq!(new_mv_cold.1, new_sku_code);
+    assert_eq!(new_mv_cold.2, 5);
+    assert_eq!(norm_decimal_str(&new_mv_cold.3), "15");
+    let old_mv_after: (String, String, i64, String, i64) = sqlx::query_as(
+        "SELECT product_name, sku_code, qty_delta, amount_delta::text, batch_id
+           FROM archived_stock_movements WHERE movement_id = $1",
+    )
+    .bind(old_mv)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查旧库存冷行保持原快照");
+    assert_eq!(old_mv_after.0, old_product_name);
+    assert_eq!(old_mv_after.1, old_sku_code);
+    assert_eq!(old_mv_after.2, 10);
+    assert_eq!(norm_decimal_str(&old_mv_after.3), "20");
+    assert_eq!(old_mv_after.4, stock_batch1_id, "旧冷行仍归属首批");
+}
+
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn u208d_archive_repeatable_read_under_concurrent_updates() {
+    let _guard = suite_lock().lock().await;
+    let tag = format!("m505e{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let tiny = short_tag(&tag).to_owned();
+
+    let ids = Arc::new(std::sync::Mutex::new(Vec::<i64>::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let updater = {
+        let pool = fx.pool.clone();
+        let ids = Arc::clone(&ids);
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let mut tick = 0_i64;
+            while !stop.load(Ordering::Relaxed) {
+                let snapshot = { ids.lock().expect("锁并发订单 id").clone() };
+                for id in snapshot {
+                    let paid = 1000 - (tick % 5) * 100;
+                    let method = if tick % 2 == 0 { "online" } else { "cod" };
+                    sqlx::query(
+                        "UPDATE orders SET paid_cent = $1, payment_method = $2 WHERE id = $3",
+                    )
+                    .bind(paid)
+                    .bind(method)
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .expect("并发改单");
+                }
+                tick += 1;
+                tokio::task::yield_now().await;
+            }
+        })
+    };
+
+    for round in 0..3_i64 {
+        let order_no = format!("XSCC{round}{tiny}");
+        let order_id = seed_order(
+            &fx,
+            &order_no,
+            fx.customer_a_id,
+            fx.customer_a_user_id,
+            fx.warehouse_a,
+            "completed",
+            "2024-01-10 10:00:00+08",
+            1000,
+            0,
+            1000,
+            1000,
+            0,
+        )
+        .await;
+        ids.lock().expect("锁并发订单 id").push(order_id);
+        tokio::task::yield_now().await;
+
+        let (status, created) = post(
+            &fx.router,
+            "/api/v1/admin/archive-batches",
+            &fx.manager,
+            Some(&format!("ar-conc-{round}-{tag}")),
+            Some(json!({"archive_type": "orders"})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "并发轮次 {round} 创建批次失败：{created}"
+        );
+        let batch_no = created["batch_no"].as_str().expect("batch_no").to_owned();
+        let processed = fx
+            .state
+            .archive_center_workflow()
+            .run_pending_archive_batches_once(10)
+            .await
+            .expect("并发归档 worker");
+        assert!(processed >= 1, "并发轮次 {round} 应处理至少 1 批");
+        let (status, detail) = get(
+            &fx.router,
+            &format!("/api/v1/admin/archive-batches/{batch_no}"),
+            &fx.manager,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "并发轮次 {round} 详情：{detail}");
+        assert_eq!(
+            detail["status"], "completed",
+            "REPEATABLE READ 下并发改单不得误报失败：{detail}"
+        );
+        assert!(detail["error"].is_null());
+        assert_eq!(
+            audit_count(&fx, "archive.batch_failed", "batch_no", &batch_no).await,
+            0,
+            "并发改单不得产生失败审计"
+        );
+        let batch_id: i64 =
+            sqlx::query_scalar("SELECT id FROM archive_batches WHERE batch_no = $1")
+                .bind(&batch_no)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("查并发批次 id");
+        let captured: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM archived_orders WHERE batch_id = $1 AND order_id = $2",
+        )
+        .bind(batch_id)
+        .bind(order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("查并发批次冷行");
+        assert_eq!(captured, 1, "并发轮次 {round} 新订单应落入本批冷表");
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    updater.await.expect("并发改单任务不得失败");
 }
 
 async fn audit_count(fx: &Fixture, action: &str, key: &str, value: &str) -> i64 {

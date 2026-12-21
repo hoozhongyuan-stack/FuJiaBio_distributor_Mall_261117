@@ -391,6 +391,10 @@ pub fn build_router(state: AppState) -> Router {
             get(archive::list_batches).post(archive::create_batch),
         )
         .route("/admin/archive-batches/{batch_no}", get(archive::get_batch))
+        .route(
+            "/admin/archive-batches/{batch_no}/cancel",
+            post(archive::cancel_batch),
+        )
         .route("/admin/archive-orders", get(archive::archived_orders))
         .route("/admin/archive-stock", get(archive::archived_stock))
         .route("/admin/dashboard", get(dashboard::summary))

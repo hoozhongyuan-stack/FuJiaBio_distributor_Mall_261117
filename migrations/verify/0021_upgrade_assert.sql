@@ -30,6 +30,14 @@ BEGIN
     RAISE EXCEPTION '0021 升级断言失败：缺少 ux_archive_batches_active';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_indexes
+                  WHERE tablename = 'archive_batches' AND indexname = 'ix_archive_batches_running') THEN
+    RAISE EXCEPTION '0021 升级断言失败：缺少 ix_archive_batches_running';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_name = 'archive_batches' AND column_name = 'processing_at') THEN
+    RAISE EXCEPTION '0021 升级断言失败：缺少 archive_batches.processing_at';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes
                   WHERE tablename = 'archived_orders' AND indexname = 'ix_archived_orders_placed') THEN
     RAISE EXCEPTION '0021 升级断言失败：缺少 ix_archived_orders_placed';
   END IF;
@@ -40,7 +48,7 @@ BEGIN
   IF (SELECT count(*) FROM pg_constraint
        WHERE conrelid IN ('archive_batches'::regclass, 'archived_orders'::regclass,
                           'archived_stock_movements'::regclass)
-         AND contype = 'c') < 10 THEN
+         AND contype = 'c') < 11 THEN
     RAISE EXCEPTION '0021 升级断言失败：归档表 CHECK 约束缺失';
   END IF;
   IF has_table_privilege('b2b_app', 'archived_orders', 'UPDATE')

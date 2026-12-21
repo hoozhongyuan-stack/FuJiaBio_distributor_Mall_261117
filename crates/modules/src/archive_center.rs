@@ -28,6 +28,7 @@ pub struct ArchiveBatchRecord {
     pub error: Option<String>,
     pub created_by: Option<i64>,
     pub started_at: Option<DateTime<Utc>>,
+    pub processing_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -196,7 +197,7 @@ pub trait ArchiveRepository: Send + Sync + std::fmt::Debug {
     fn verify_archived_orders<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
-        _cutoff_at: DateTime<Utc>,
+        _batch_id: i64,
     ) -> BoxFuture<'a, Result<ArchiveOrdersSummary, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("archive::verify_archived_orders")) })
     }
@@ -205,6 +206,7 @@ pub trait ArchiveRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _batch_id: i64,
+        _processing_at: DateTime<Utc>,
         _row_count: i64,
         _amount_cent: i64,
         _now: DateTime<Utc>,
@@ -225,15 +227,17 @@ pub trait ArchiveRepository: Send + Sync + std::fmt::Debug {
     fn verify_archived_stock<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
-        _cutoff_at: DateTime<Utc>,
+        _batch_id: i64,
     ) -> BoxFuture<'a, Result<ArchiveStockSummary, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("archive::verify_archived_stock")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn complete_archive_stock_batch<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _batch_id: i64,
+        _processing_at: DateTime<Utc>,
         _row_count: i64,
         _qty_total: i64,
         _cost_total: Decimal,
@@ -250,6 +254,17 @@ pub trait ArchiveRepository: Send + Sync + std::fmt::Debug {
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<ArchiveBatchRecord>, AppError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// 回收 `processing_at` 早于 `stale_before` 的 `running` 批次为 `failed`（P2-1 超时回收）。
+    fn reclaim_stale_running_archive_batches<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _stale_before: DateTime<Utc>,
+        _error: &'a str,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<ArchiveBatchRecord>, AppError>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn list_archived_orders<'a>(
@@ -346,21 +361,22 @@ impl ArchiveFacade {
     pub async fn verify_archived_orders(
         &self,
         tx: &mut dyn TransactionHandle,
-        cutoff_at: DateTime<Utc>,
+        batch_id: i64,
     ) -> Result<ArchiveOrdersSummary, AppError> {
-        self.repo.verify_archived_orders(tx, cutoff_at).await
+        self.repo.verify_archived_orders(tx, batch_id).await
     }
 
     pub async fn complete_archive_orders_batch(
         &self,
         tx: &mut dyn TransactionHandle,
         batch_id: i64,
+        processing_at: DateTime<Utc>,
         row_count: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> Result<Option<ArchiveBatchRecord>, AppError> {
         self.repo
-            .complete_archive_orders_batch(tx, batch_id, row_count, amount_cent, now)
+            .complete_archive_orders_batch(tx, batch_id, processing_at, row_count, amount_cent, now)
             .await
     }
 
@@ -379,22 +395,32 @@ impl ArchiveFacade {
     pub async fn verify_archived_stock(
         &self,
         tx: &mut dyn TransactionHandle,
-        cutoff_at: DateTime<Utc>,
+        batch_id: i64,
     ) -> Result<ArchiveStockSummary, AppError> {
-        self.repo.verify_archived_stock(tx, cutoff_at).await
+        self.repo.verify_archived_stock(tx, batch_id).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn complete_archive_stock_batch(
         &self,
         tx: &mut dyn TransactionHandle,
         batch_id: i64,
+        processing_at: DateTime<Utc>,
         row_count: i64,
         qty_total: i64,
         cost_total: Decimal,
         now: DateTime<Utc>,
     ) -> Result<Option<ArchiveBatchRecord>, AppError> {
         self.repo
-            .complete_archive_stock_batch(tx, batch_id, row_count, qty_total, cost_total, now)
+            .complete_archive_stock_batch(
+                tx,
+                batch_id,
+                processing_at,
+                row_count,
+                qty_total,
+                cost_total,
+                now,
+            )
             .await
     }
 
@@ -406,6 +432,18 @@ impl ArchiveFacade {
         now: DateTime<Utc>,
     ) -> Result<Option<ArchiveBatchRecord>, AppError> {
         self.repo.fail_archive_batch(tx, batch_id, error, now).await
+    }
+
+    pub async fn reclaim_stale_running_archive_batches(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        stale_before: DateTime<Utc>,
+        error: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<ArchiveBatchRecord>, AppError> {
+        self.repo
+            .reclaim_stale_running_archive_batches(tx, stale_before, error, now)
+            .await
     }
 
     pub async fn list_archived_orders(
@@ -438,8 +476,9 @@ impl ArchiveFacade {
 }
 
 /// 归档批次 JSON（契约 `ArchiveBatch`）。
+/// `cost_total` 按 `cost.view` + `can_view_cost` 双条件返回：`cost_visible=false` 时为 `null`（B1 修复）。
 #[must_use]
-pub fn archive_batch_json(batch: &ArchiveBatchRecord) -> Value {
+pub fn archive_batch_json(batch: &ArchiveBatchRecord, cost_visible: bool) -> Value {
     serde_json::json!({
         "batch_no": batch.batch_no,
         "archive_type": batch.archive_type,
@@ -449,10 +488,16 @@ pub fn archive_batch_json(batch: &ArchiveBatchRecord) -> Value {
         "row_count": batch.row_count,
         "amount_cent": batch.amount_cent,
         "qty_total": batch.qty_total,
-        "cost_total": batch.cost_total.to_string(),
+        "cost_total": if cost_visible {
+            Some(batch.cost_total.to_string())
+        } else {
+            None
+        },
+        "cost_visible": cost_visible,
         "error": batch.error,
         "created_by": batch.created_by,
         "started_at": batch.started_at.map(|value| value.to_rfc3339()),
+        "processing_at": batch.processing_at.map(|value| value.to_rfc3339()),
         "finished_at": batch.finished_at.map(|value| value.to_rfc3339()),
         "created_at": batch.created_at.to_rfc3339(),
         "updated_at": batch.updated_at.to_rfc3339(),

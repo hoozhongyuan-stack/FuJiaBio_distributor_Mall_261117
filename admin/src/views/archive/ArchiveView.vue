@@ -10,6 +10,7 @@ import { reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import {
+  cancelArchiveBatch,
   createArchiveBatch,
   fetchArchiveBatch,
   fetchArchiveBatches,
@@ -41,6 +42,7 @@ const batches = ref<ArchiveBatch[]>([])
 const batchTotal = ref(0)
 const createType = ref<ArchiveType>('orders')
 const creating = ref(false)
+const cancellingNo = ref('')
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<ArchiveBatch | null>(null)
@@ -115,6 +117,28 @@ async function createBatchNow(): Promise<void> {
     }
   } finally {
     creating.value = false
+  }
+}
+
+async function cancelBatch(batch: ArchiveBatch): Promise<void> {
+  batchNotice.value = ''
+  batchError.value = ''
+  cancellingNo.value = batch.batch_no
+  try {
+    const updated = await cancelArchiveBatch(batch.batch_no, newIdempotencyKey('archive-cancel'))
+    batchNotice.value = `归档批次已取消：${updated.batch_no}（状态 ${archiveStatusLabel(updated.status)}）`
+    ElMessage.success(batchNotice.value)
+    await loadBatches()
+  } catch (caught) {
+    const text = describeArchiveError(caught)
+    batchError.value = text
+    ElMessage.error(text)
+    if (caught instanceof ApiError && caught.status === 409) {
+      await loadBatches()
+      batchError.value = text
+    }
+  } finally {
+    cancellingNo.value = ''
   }
 }
 
@@ -297,10 +321,21 @@ watch(
             <el-table-column label="错误" min-width="160">
               <template #default="{ row }">{{ row.error ?? '—' }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="90">
+            <el-table-column label="操作" width="150">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" data-test="batch-detail" @click="openDetail(row)">
                   详情
+                </el-button>
+                <el-button
+                  v-if="row.status === 'pending' || row.status === 'running'"
+                  link
+                  type="danger"
+                  size="small"
+                  :loading="cancellingNo === row.batch_no"
+                  data-test="batch-cancel"
+                  @click="cancelBatch(row)"
+                >
+                  取消
                 </el-button>
               </template>
             </el-table-column>
@@ -412,7 +447,7 @@ watch(
         <p>截止时间：{{ detail.cutoff_at }}</p>
         <p>结果：{{ batchSummaryText(detail) }}</p>
         <p>错误：{{ detail.error ?? '—' }}</p>
-        <p>开始：{{ detail.started_at ?? '—' }} ｜ 完成：{{ detail.finished_at ?? '—' }}</p>
+        <p>开始：{{ detail.started_at ?? '—' }} ｜ 认领：{{ detail.processing_at ?? '—' }} ｜ 完成：{{ detail.finished_at ?? '—' }}</p>
       </div>
     </el-dialog>
   </div>

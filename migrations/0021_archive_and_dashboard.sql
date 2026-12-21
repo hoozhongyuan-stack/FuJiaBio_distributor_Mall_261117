@@ -2,7 +2,7 @@
 -- 0021 归档冷表与工作台（M5-05，D-M5-15 / D-M5-16）
 --
 -- 1) archive_batches：归档批次（pending → running → completed | failed；保留期订单 24 月 / 库存流水 12 月；
---    同一 archive_type 同时仅允许一个活跃批次 pending|running）；
+--    同一 archive_type 同时仅允许一个活跃批次 pending|running，failed 不占活跃槽位；running 记 processing_at 供超时回收）；
 -- 2) archived_orders：订单冷表（只追加，自包含快照；热表 orders 不删除）；
 -- 3) archived_stock_movements：库存流水冷表（只追加，自包含快照；热表 stock_movements 不删除）；
 -- 4) 工作台（GET /admin/dashboard）只读热表聚合，不新建表/视图（索引复用既有表）。
@@ -24,19 +24,23 @@ CREATE TABLE archive_batches (
   error            text,
   created_by       bigint REFERENCES users(id) ON DELETE SET NULL,
   started_at       timestamptz,
+  processing_at    timestamptz,                              -- running 认领时刻；超时回收依据（P2-1）
   finished_at      timestamptz,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_archive_batches_failed_error
     CHECK (status <> 'failed' OR btrim(COALESCE(error, '')) <> ''),
   CONSTRAINT ck_archive_batches_completed_detail
-    CHECK (status <> 'completed' OR (started_at IS NOT NULL AND finished_at IS NOT NULL))
+    CHECK (status <> 'completed' OR (started_at IS NOT NULL AND finished_at IS NOT NULL)),
+  CONSTRAINT ck_archive_batches_running_processing
+    CHECK (status <> 'running' OR processing_at IS NOT NULL)
 );
--- 同一归档类型同时只允许一个活跃批次（pending / running）
+-- 同一归档类型同时只允许一个活跃批次（pending / running）；failed 不占活跃槽位
 CREATE UNIQUE INDEX ux_archive_batches_active
   ON archive_batches (archive_type) WHERE status IN ('pending', 'running');
 CREATE INDEX ix_archive_batches_status ON archive_batches (status, created_at);
 CREATE INDEX ix_archive_batches_creator ON archive_batches (created_by, created_at DESC);
+CREATE INDEX ix_archive_batches_running ON archive_batches (processing_at) WHERE status = 'running';
 
 CREATE TABLE archived_orders (
   order_id          bigint PRIMARY KEY,

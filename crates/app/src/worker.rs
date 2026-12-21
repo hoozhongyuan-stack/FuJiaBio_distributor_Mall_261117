@@ -187,12 +187,22 @@ pub fn spawn_export_jobs(state: &AppState, interval: Duration) -> Option<JoinHan
     }))
 }
 
-/// M5-05：归档批次 worker 循环（每 `interval` 认领并执行 pending 归档批次）。
+/// M5-05：归档批次 worker 循环（每 `interval` 回收超时 running 并认领执行 pending 归档批次）。
+///
+/// 可配环境变量（下限 1）：
+/// - `ARCHIVE_JOB_STALE_SECONDS`：`running` 批次 `processing_at` 超过该秒数视为崩溃/卡死并回收为 `failed`（默认 600）。
 pub fn spawn_archive_jobs(state: &AppState, interval: Duration) -> Option<JoinHandle<()>> {
     if !state.has_database() {
         return None;
     }
-    let workflow = state.archive_center_workflow();
+    let stale_seconds = std::env::var("ARCHIVE_JOB_STALE_SECONDS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(b2b_workflows::ARCHIVE_STALE_SECONDS_DEFAULT);
+    let workflow = state
+        .archive_center_workflow()
+        .with_archive_policy(stale_seconds);
     Some(tokio::spawn(async move {
         loop {
             b2b_workflows::run_archive_jobs_once(&workflow, 3).await;

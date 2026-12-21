@@ -38,6 +38,9 @@ pub trait UnitOfWork: Send + Sync + Debug {
     /// 普通业务事务。连接级默认 `synchronous_commit=off`（见 ADR-002 D8）。
     fn begin(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
 
+    /// `REPEATABLE READ` 只读一致性快照事务（M5-05 归档复制/校验用；同一事务内多次查询看到同一快照）。
+    fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
+
     /// 资金类事务：仅支付入账、退款、结算交款、账户调账四类可调用。
     ///
     /// 实现必须在**第一条写语句之前**执行 `SET LOCAL synchronous_commit = on`，

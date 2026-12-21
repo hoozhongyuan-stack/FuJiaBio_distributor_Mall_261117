@@ -542,6 +542,18 @@ export function fetchArchiveBatch(batchNo: string): Promise<ArchiveBatch> {
   return request<ArchiveBatch>('GET', `/admin/archive-batches/${encodeURIComponent(batchNo)}`)
 }
 
+/** 手工取消/置失败归档批次（archive.manage；幂等键必填）。 */
+export function cancelArchiveBatch(
+  batchNo: string,
+  idempotencyKey: string,
+): Promise<ArchiveBatch> {
+  return request<ArchiveBatch>(
+    'POST',
+    `/admin/archive-batches/${encodeURIComponent(batchNo)}/cancel`,
+    { idempotencyKey },
+  )
+}
+
 /** 订单冷表查询（archive.view；from/to 必填）。 */
 export function fetchArchivedOrders(query: {
   from: string
