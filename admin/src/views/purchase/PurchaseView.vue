@@ -1,32 +1,67 @@
 <script setup lang="ts">
+/**
+ * 采购与供应商页：供应商档案、采购单 / 入库单 / 退货单、供应商付款、期间对账单与往来对账。
+ *
+ * 动作一律「授权项 + 行内动作集」双判定：行带 `allowed_actions` 时以行为准，否则按契约状态闭集
+ * （见 `purchase.ts`）；后端仍是唯一判定（403 提示、409 读顶层状态后刷新）。
+ */
 import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
+  cancelPurchaseOrder,
+  closePurchaseOrder,
   confirmPurchaseReceipt,
   confirmPurchaseReturn,
   confirmSupplierPayment,
   confirmSupplierSettlement,
+  createPurchaseOrder,
+  createPurchaseReceipt,
+  createPurchaseReturn,
+  createSupplier,
+  createSupplierPayment,
+  createSupplierSettlement,
+  exportSupplierReconciliation,
+  fetchPurchaseOrderDetail,
   fetchPurchaseOrders,
+  fetchPurchaseReceiptDetail,
   fetchPurchaseReceipts,
+  fetchPurchaseReturnDetail,
   fetchPurchaseReturns,
+  fetchSupplierLedger,
   fetchSupplierPayments,
+  fetchSupplierReconciliation,
   fetchSuppliers,
   fetchSupplierSettlements,
+  setSupplierStatus,
   submitPurchaseOrder,
+  updateSupplier,
   voidSupplierSettlement,
 } from '@/api/m4'
+import type {
+  CreatePurchaseOrderBody,
+  CreatePurchaseReceiptBody,
+  CreatePurchaseReturnBody,
+  CreateSupplierPaymentBody,
+  CreateSupplierSettlementBody,
+} from '@/api/m4'
 import { hasPermission, useSession } from '@/stores/session'
+import { saveBlob } from '@/utils/download'
+import { yuanToFen } from '@/utils/money'
 import { money } from '@/views/m4/common'
 import {
-  canConfirmPayment,
-  canConfirmReceipt,
-  canConfirmReturn,
-  canSubmitOrder,
+  PURCHASE_ORDER_ACTIONS,
+  PURCHASE_RECEIPT_ACTIONS,
+  PURCHASE_RETURN_ACTIONS,
+  SUPPLIER_PAYMENT_ACTIONS,
+  actionAllowedForRow,
   describePurchaseError,
   docStatusLabel,
+  ledgerKindLabel,
   paymentKindLabel,
+  paymentMethodLabel,
   purchaseEmptyText,
   purchaseOrderStatusLabel,
   rowActions,
@@ -38,13 +73,27 @@ import {
   supplierStatusLabel,
 } from './purchase'
 
-type Tab = 'suppliers' | 'orders' | 'receipts' | 'returns' | 'payments' | 'settlements'
+type Tab =
+  | 'orders'
+  | 'receipts'
+  | 'returns'
+  | 'payments'
+  | 'settlements'
+  | 'suppliers'
+  | 'reconciliation'
 type Row = Record<string, unknown>
+interface LineForm {
+  key: number
+  first: string
+  second: string
+  third: string
+  fourth: string
+}
 
 const PAGE_SIZE = 20
 const { state } = useSession()
 const activeTab = ref<Tab>('orders')
-const filters = reactive({ status: '', supplierId: '' })
+const filters = reactive({ status: '', supplierId: '', warehouseId: '' })
 
 const items = ref<Row[]>([])
 const page = ref(1)
@@ -52,31 +101,127 @@ const total = ref(0)
 const loading = ref(false)
 const forbiddenText = ref('')
 const errorText = ref('')
+const exporting = ref(false)
 
 const canManage = () => hasPermission('purchase.manage')
 const canPay = () => hasPermission('purchase.pay')
 const canReconcile = () => hasPermission('finance.reconcile')
+const canExport = () => hasPermission('export.execute')
 const costVisible = () => state.me?.can_view_cost === true && hasPermission('cost.view')
+
+let lineKey = 1
+function newLine(first = '', second = '', third = '', fourth = ''): LineForm {
+  lineKey += 1
+  return { key: lineKey, first, second, third, fourth }
+}
+
+// ---------------------------------------------------------------- 详情 / 往来明细
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailTab = ref<Tab>('orders')
+const detail = ref<Row | null>(null)
+const detailItems = ref<Row[]>([])
+
+const ledgerVisible = ref(false)
+const ledgerLoading = ref(false)
+const ledgerRows = ref<Row[]>([])
+const ledgerSupplier = ref<Row | null>(null)
+
+// ---------------------------------------------------------------- 表单
+
+const supplierVisible = ref(false)
+const supplierForm = reactive({
+  id: 0,
+  code: '',
+  name: '',
+  contactName: '',
+  phone: '',
+  address: '',
+  note: '',
+})
+
+const orderVisible = ref(false)
+const orderForm = reactive({ supplierId: '', warehouseId: '', businessDate: '', remark: '' })
+const orderLines = ref<LineForm[]>([])
+
+const closeVisible = ref(false)
+const closeForm = reactive({ poNo: '', reason: '' })
+
+const receiptVisible = ref(false)
+const receiptForm = reactive({ poNo: '', businessDate: '', remark: '' })
+const receiptLines = ref<LineForm[]>([])
+
+const returnVisible = ref(false)
+const returnForm = reactive({
+  receiptNo: '',
+  businessDate: '',
+  reason: '',
+  evidenceFileId: '',
+})
+const returnLines = ref<LineForm[]>([])
+
+const paymentVisible = ref(false)
+const paymentForm = reactive({
+  supplierId: '',
+  kind: 'payment',
+  amountYuan: '',
+  businessDate: '',
+  method: 'bank',
+  voucherFileId: '',
+  note: '',
+})
+
+const settlementVisible = ref(false)
+const settlementForm = reactive({
+  supplierId: '',
+  periodStart: '',
+  periodEnd: '',
+  expectedClosingYuan: '',
+})
+
+// ---------------------------------------------------------------- 取值与校验
 
 function positiveInt(raw: string): number | undefined {
   const value = Number(raw)
   return Number.isInteger(value) && value > 0 ? value : undefined
 }
 
+function requireInt(raw: string, label: string): number {
+  const value = positiveInt(raw.trim())
+  if (value === undefined) throw new Error(`${label}必须为正整数`)
+  return value
+}
+
+function requireYuan(raw: string, label: string): number {
+  try {
+    return yuanToFen(raw)
+  } catch {
+    throw new Error(`${label}格式须为 元.角分（最多两位小数）`)
+  }
+}
+
+function requireText(raw: string, label: string): string {
+  const value = raw.trim()
+  if (!value) throw new Error(`${label}必填`)
+  return value
+}
+
 function rowHasCost(row: Row): boolean {
   return row.total_cost_value !== null && row.total_cost_value !== undefined
 }
+
+function errorOf(caught: unknown): string {
+  return caught instanceof Error ? caught.message : '表单填写有误'
+}
+
+// ---------------------------------------------------------------- 列表
 
 async function load(): Promise<void> {
   loading.value = true
   forbiddenText.value = ''
   errorText.value = ''
-  const query = {
-    status: filters.status || undefined,
-    supplier_id: positiveInt(filters.supplierId),
-    page: page.value,
-    page_size: PAGE_SIZE,
-  }
+  const paged = { page: page.value, page_size: PAGE_SIZE }
   try {
     let data: { items: Row[]; page: { total: number } }
     switch (activeTab.value) {
@@ -88,35 +233,47 @@ async function load(): Promise<void> {
         })) as unknown as { items: Row[]; page: { total: number } }
         break
       case 'orders':
-        data = (await fetchPurchaseOrders(query)) as unknown as {
-          items: Row[]
-          page: { total: number }
-        }
+        data = (await fetchPurchaseOrders({
+          status: filters.status || undefined,
+          supplier_id: positiveInt(filters.supplierId),
+          warehouse_id: positiveInt(filters.warehouseId),
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
         break
       case 'receipts':
-        data = (await fetchPurchaseReceipts(query)) as unknown as {
-          items: Row[]
-          page: { total: number }
-        }
+        data = (await fetchPurchaseReceipts({
+          status: filters.status || undefined,
+          supplier_id: positiveInt(filters.supplierId),
+          warehouse_id: positiveInt(filters.warehouseId),
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
         break
       case 'returns':
-        data = (await fetchPurchaseReturns(query)) as unknown as {
-          items: Row[]
-          page: { total: number }
-        }
+        data = (await fetchPurchaseReturns({
+          status: filters.status || undefined,
+          supplier_id: positiveInt(filters.supplierId),
+          warehouse_id: positiveInt(filters.warehouseId),
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
         break
       case 'payments':
-        data = (await fetchSupplierPayments(query)) as unknown as {
-          items: Row[]
-          page: { total: number }
-        }
+        data = (await fetchSupplierPayments({
+          status: filters.status || undefined,
+          supplier_id: positiveInt(filters.supplierId),
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
         break
-      default:
+      case 'settlements':
         data = (await fetchSupplierSettlements({
           status: filters.status || undefined,
           supplier_id: positiveInt(filters.supplierId),
-          page: page.value,
-          page_size: PAGE_SIZE,
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
+        break
+      default:
+        data = (await fetchSupplierReconciliation({
+          supplier_id: positiveInt(filters.supplierId),
+          ...paged,
         })) as unknown as { items: Row[]; page: { total: number } }
     }
     items.value = data.items
@@ -145,6 +302,7 @@ async function search(): Promise<void> {
 async function resetFilters(): Promise<void> {
   filters.status = ''
   filters.supplierId = ''
+  filters.warehouseId = ''
   await search()
 }
 
@@ -157,16 +315,435 @@ watch(activeTab, () => {
   void search()
 })
 
-async function run(action: () => Promise<unknown>, successText: string): Promise<void> {
+// ---------------------------------------------------------------- 动作
+
+async function run(action: () => Promise<unknown>, successText: string): Promise<unknown> {
   try {
-    await action()
+    const result = await action()
     ElMessage.success(successText)
     await load()
+    return result
   } catch (caught) {
     const failure = describePurchaseError(caught)
     ElMessage.warning(failure.message)
     if (failure.refresh) await load()
+    return null
   }
+}
+
+async function submitDialog(
+  action: () => Promise<unknown>,
+  successText: string,
+  close: () => void,
+): Promise<void> {
+  try {
+    await action()
+    ElMessage.success(successText)
+    close()
+    await load()
+  } catch (caught) {
+    const failure = describePurchaseError(caught)
+    ElMessage.warning(failure.message)
+    if (failure.refresh) {
+      close()
+      await load()
+    }
+  }
+}
+
+async function openDetail(row: Row): Promise<void> {
+  detailTab.value = activeTab.value
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = null
+  detailItems.value = []
+  try {
+    let record: Row
+    switch (activeTab.value) {
+      case 'orders':
+        record = (await fetchPurchaseOrderDetail(rowText(row, 'po_no'))) as unknown as Row
+        detailItems.value = (record.items as Row[] | undefined) ?? []
+        break
+      case 'receipts':
+        record = (await fetchPurchaseReceiptDetail(rowText(row, 'receipt_no'))) as unknown as Row
+        detailItems.value = (record.items as Row[] | undefined) ?? []
+        break
+      case 'returns':
+        record = (await fetchPurchaseReturnDetail(rowText(row, 'return_no'))) as unknown as Row
+        detailItems.value = (record.items as Row[] | undefined) ?? []
+        break
+      default:
+        record = row
+    }
+    detail.value = record
+  } catch (caught) {
+    ElMessage.warning(describePurchaseError(caught).message)
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function openLedger(row: Row): Promise<void> {
+  ledgerSupplier.value = row
+  ledgerVisible.value = true
+  ledgerLoading.value = true
+  ledgerRows.value = []
+  try {
+    const data = await fetchSupplierLedger(Number(row.supplier_id), { page: 1, page_size: 50 })
+    ledgerRows.value = data.items as unknown as Row[]
+  } catch (caught) {
+    ElMessage.warning(describePurchaseError(caught).message)
+    ledgerVisible.value = false
+  } finally {
+    ledgerLoading.value = false
+  }
+}
+
+async function exportReconciliation(): Promise<void> {
+  exporting.value = true
+  try {
+    const file = await exportSupplierReconciliation({
+      supplier_id: positiveInt(filters.supplierId),
+      page: 1,
+      page_size: 1000,
+    })
+    saveBlob(file.blob, file.fileName)
+    ElMessage.success('导出已生成')
+  } catch (caught) {
+    ElMessage.warning(describePurchaseError(caught).message)
+  } finally {
+    exporting.value = false
+  }
+}
+
+// ---- 供应商
+
+function openSupplier(row?: Row): void {
+  supplierForm.id = row ? Number(row.id) : 0
+  supplierForm.code = row ? rowText(row, 'code') : ''
+  supplierForm.name = row ? rowText(row, 'name') : ''
+  supplierForm.contactName = row && row.contact_name ? String(row.contact_name) : ''
+  supplierForm.phone = row && row.phone ? String(row.phone) : ''
+  supplierForm.address = row && row.address ? String(row.address) : ''
+  supplierForm.note = row && row.note ? String(row.note) : ''
+  supplierVisible.value = true
+}
+
+async function submitSupplier(): Promise<void> {
+  try {
+    const name = requireText(supplierForm.name, '供应商名称')
+    if (supplierForm.id > 0) {
+      const id = supplierForm.id
+      await submitDialog(
+        () =>
+          updateSupplier(id, {
+            name,
+            contact_name: supplierForm.contactName,
+            phone: supplierForm.phone,
+            address: supplierForm.address,
+            note: supplierForm.note,
+          }),
+        '供应商已更新',
+        () => {
+          supplierVisible.value = false
+        },
+      )
+      return
+    }
+    const code = requireText(supplierForm.code, '供应商编码')
+    await submitDialog(
+      () =>
+        createSupplier({
+          code,
+          name,
+          contact_name: supplierForm.contactName,
+          phone: supplierForm.phone,
+          address: supplierForm.address,
+          note: supplierForm.note,
+        }),
+      '供应商已创建',
+      () => {
+        supplierVisible.value = false
+      },
+    )
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+  }
+}
+
+function toggleSupplierStatus(row: Row): void {
+  const next = rowStatus(row) === 'active' ? 'disabled' : 'active'
+  void run(() => setSupplierStatus(Number(row.id), next), next === 'active' ? '已启用' : '已停用')
+}
+
+// ---- 采购单
+
+function openOrder(): void {
+  orderForm.supplierId = filters.supplierId
+  orderForm.warehouseId = filters.warehouseId
+  orderForm.businessDate = ''
+  orderForm.remark = ''
+  orderLines.value = [newLine()]
+  orderVisible.value = true
+}
+
+function addOrderLine(): void {
+  orderLines.value = [...orderLines.value, newLine()]
+}
+
+function removeOrderLine(index: number): void {
+  orderLines.value = orderLines.value.filter((_, position) => position !== index)
+}
+
+async function submitOrder(): Promise<void> {
+  let body: CreatePurchaseOrderBody
+  try {
+    if (orderLines.value.length === 0) throw new Error('至少需要一行商品')
+    body = {
+      supplier_id: requireInt(orderForm.supplierId, '供应商 id'),
+      warehouse_id: requireInt(orderForm.warehouseId, '仓库 id'),
+      business_date: orderForm.businessDate.trim() || undefined,
+      remark: orderForm.remark,
+      items: orderLines.value.map((line) => ({
+        sku_code: requireText(line.first, '商品编码'),
+        unit_name: requireText(line.second, '采购单位'),
+        qty_ordered: requireInt(line.third, '采购数量'),
+        unit_price_cent: requireYuan(line.fourth, '采购单价'),
+      })),
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  await submitDialog(
+    () => createPurchaseOrder(body, newIdempotencyKey('po-create')),
+    '采购单已创建',
+    () => {
+      orderVisible.value = false
+    },
+  )
+}
+
+function openClose(row: Row): void {
+  closeForm.poNo = rowText(row, 'po_no')
+  closeForm.reason = ''
+  closeVisible.value = true
+}
+
+async function submitClose(): Promise<void> {
+  let reason: string
+  try {
+    reason = requireText(closeForm.reason, '关闭原因')
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  const poNo = closeForm.poNo
+  await submitDialog(
+    () => closePurchaseOrder(poNo, reason, newIdempotencyKey('po-close')),
+    '采购单已关闭剩余',
+    () => {
+      closeVisible.value = false
+    },
+  )
+}
+
+// ---- 入库单
+
+async function openReceipt(row?: Row): Promise<void> {
+  receiptForm.poNo = row ? rowText(row, 'po_no') : ''
+  receiptForm.businessDate = ''
+  receiptForm.remark = ''
+  receiptLines.value = [newLine()]
+  receiptVisible.value = true
+  if (!row) return
+  // 从采购单带入还有剩余可收的明细（`open_base`），减少手抄 id。
+  try {
+    const order = await fetchPurchaseOrderDetail(rowText(row, 'po_no'))
+    const open = order.items.filter((item) => item.open_base > 0)
+    if (open.length > 0) {
+      receiptLines.value = open.map((item) => newLine(String(item.id), String(item.open_base)))
+    }
+  } catch {
+    // 详情取不到就退回手填，不阻断建单。
+  }
+}
+
+function addReceiptLine(): void {
+  receiptLines.value = [...receiptLines.value, newLine()]
+}
+
+function removeReceiptLine(index: number): void {
+  receiptLines.value = receiptLines.value.filter((_, position) => position !== index)
+}
+
+async function submitReceipt(): Promise<void> {
+  let body: CreatePurchaseReceiptBody
+  try {
+    if (receiptLines.value.length === 0) throw new Error('至少需要一行明细')
+    body = {
+      po_no: requireText(receiptForm.poNo, '采购单号'),
+      business_date: receiptForm.businessDate.trim() || undefined,
+      remark: receiptForm.remark,
+      items: receiptLines.value.map((line) => ({
+        po_item_id: requireInt(line.first, '采购明细 id'),
+        qty_base: requireInt(line.second, '入库数量（基础单位）'),
+      })),
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  await submitDialog(
+    () => createPurchaseReceipt(body, newIdempotencyKey('rk-create')),
+    '入库单已创建',
+    () => {
+      receiptVisible.value = false
+    },
+  )
+}
+
+// ---- 退货单
+
+async function openReturn(row?: Row): Promise<void> {
+  returnForm.receiptNo = row ? rowText(row, 'receipt_no') : ''
+  returnForm.businessDate = ''
+  returnForm.reason = ''
+  returnForm.evidenceFileId = ''
+  returnLines.value = [newLine()]
+  returnVisible.value = true
+  if (!row) return
+  try {
+    const receipt = await fetchPurchaseReceiptDetail(rowText(row, 'receipt_no'))
+    const open = receipt.items.filter((item) => item.returnable_base > 0)
+    if (open.length > 0) {
+      returnLines.value = open.map((item) => newLine(String(item.id), String(item.returnable_base)))
+    }
+  } catch {
+    // 详情取不到就退回手填。
+  }
+}
+
+function addReturnLine(): void {
+  returnLines.value = [...returnLines.value, newLine()]
+}
+
+function removeReturnLine(index: number): void {
+  returnLines.value = returnLines.value.filter((_, position) => position !== index)
+}
+
+async function submitReturn(): Promise<void> {
+  let body: CreatePurchaseReturnBody
+  try {
+    if (returnLines.value.length === 0) throw new Error('至少需要一行明细')
+    const evidence = returnForm.evidenceFileId.trim()
+    body = {
+      receipt_no: requireText(returnForm.receiptNo, '入库单号'),
+      business_date: returnForm.businessDate.trim() || undefined,
+      reason: requireText(returnForm.reason, '退货原因'),
+      evidence_file_id: evidence ? requireInt(evidence, '退货证据附件 id') : null,
+      items: returnLines.value.map((line) => ({
+        receipt_item_id: requireInt(line.first, '入库明细 id'),
+        qty_base: requireInt(line.second, '退货数量（基础单位）'),
+      })),
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  await submitDialog(
+    () => createPurchaseReturn(body, newIdempotencyKey('th-create')),
+    '退货单已创建',
+    () => {
+      returnVisible.value = false
+    },
+  )
+}
+
+// ---- 付款 / 收回退款
+
+function openPayment(): void {
+  paymentForm.supplierId = filters.supplierId
+  paymentForm.kind = 'payment'
+  paymentForm.amountYuan = ''
+  paymentForm.businessDate = ''
+  paymentForm.method = 'bank'
+  paymentForm.voucherFileId = ''
+  paymentForm.note = ''
+  paymentVisible.value = true
+}
+
+async function submitPayment(): Promise<void> {
+  let body: CreateSupplierPaymentBody
+  try {
+    const voucher = paymentForm.voucherFileId.trim()
+    body = {
+      supplier_id: requireInt(paymentForm.supplierId, '供应商 id'),
+      kind: paymentForm.kind === 'supplier_refund' ? 'supplier_refund' : 'payment',
+      amount_cent: requireYuan(paymentForm.amountYuan, '金额'),
+      business_date: paymentForm.businessDate.trim() || undefined,
+      method:
+        paymentForm.method === 'cash' || paymentForm.method === 'offset'
+          ? paymentForm.method
+          : 'bank',
+      voucher_file_id: voucher ? requireInt(voucher, '付款凭证附件 id') : null,
+      note: paymentForm.note,
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  await submitDialog(
+    () => createSupplierPayment(body, newIdempotencyKey('fk-create')),
+    '付款单已登记',
+    () => {
+      paymentVisible.value = false
+    },
+  )
+}
+
+async function confirmPayment(row: Row): Promise<void> {
+  const result = (await run(
+    () => confirmSupplierPayment(rowText(row, 'payment_no'), newIdempotencyKey('fk-confirm')),
+    '付款已确认',
+  )) as Row | null
+  if (!result) return
+  if (result.overpaid === true) ElMessage.warning('确认后应付余额为负（预付），已按超付记账并留审计')
+  if (result.duplicate_suspect === true) ElMessage.warning('存在同供应商同金额同业务日的已确认付款，请人工核实')
+}
+
+// ---- 对账单
+
+function openSettlement(): void {
+  settlementForm.supplierId = filters.supplierId
+  settlementForm.periodStart = ''
+  settlementForm.periodEnd = ''
+  settlementForm.expectedClosingYuan = ''
+  settlementVisible.value = true
+}
+
+async function submitSettlement(): Promise<void> {
+  let body: CreateSupplierSettlementBody
+  try {
+    const expected = settlementForm.expectedClosingYuan.trim()
+    body = {
+      supplier_id: requireInt(settlementForm.supplierId, '供应商 id'),
+      period_start: requireText(settlementForm.periodStart, '期间起'),
+      period_end: requireText(settlementForm.periodEnd, '期间止'),
+      expected_closing_cent: expected ? requireYuan(expected, '预期期末余额') : null,
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  await submitDialog(
+    () => createSupplierSettlement(body, newIdempotencyKey('ss-create')),
+    '对账单已生成',
+    () => {
+      settlementVisible.value = false
+    },
+  )
 }
 
 onMounted(load)
@@ -179,12 +756,72 @@ onMounted(load)
         <el-form-item label="供应商 id">
           <el-input v-model="filters.supplierId" clearable style="width: 110px" />
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item v-if="activeTab !== 'settlements' && activeTab !== 'suppliers' && activeTab !== 'payments' && activeTab !== 'reconciliation'" label="仓库 id">
+          <el-input v-model="filters.warehouseId" clearable style="width: 110px" />
+        </el-form-item>
+        <el-form-item v-if="activeTab !== 'reconciliation'" label="状态">
           <el-input v-model="filters.status" clearable placeholder="如 draft" style="width: 150px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">清空筛选</el-button>
+          <el-button
+            v-if="activeTab === 'orders' && canManage()"
+            type="success"
+            data-test="open-order"
+            @click="openOrder"
+          >
+            新建采购单
+          </el-button>
+          <el-button
+            v-if="activeTab === 'receipts' && canManage()"
+            type="success"
+            data-test="open-receipt"
+            @click="openReceipt()"
+          >
+            新建入库单
+          </el-button>
+          <el-button
+            v-if="activeTab === 'returns' && canManage()"
+            type="success"
+            data-test="open-return"
+            @click="openReturn()"
+          >
+            新建退货单
+          </el-button>
+          <el-button
+            v-if="activeTab === 'payments' && canPay()"
+            type="success"
+            data-test="open-payment"
+            @click="openPayment"
+          >
+            登记付款/收回退款
+          </el-button>
+          <el-button
+            v-if="activeTab === 'settlements' && canReconcile()"
+            type="success"
+            data-test="open-settlement"
+            @click="openSettlement"
+          >
+            生成对账单
+          </el-button>
+          <el-button
+            v-if="activeTab === 'suppliers' && canManage()"
+            type="success"
+            data-test="open-supplier"
+            @click="openSupplier()"
+          >
+            新建供应商
+          </el-button>
+          <el-button
+            v-if="activeTab === 'reconciliation' && canExport() && canReconcile()"
+            type="warning"
+            :loading="exporting"
+            data-test="export-reconciliation"
+            @click="exportReconciliation"
+          >
+            导出往来对账
+          </el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -197,6 +834,7 @@ onMounted(load)
         <el-tab-pane label="付款/收回退款" name="payments" />
         <el-tab-pane label="供应商对账单" name="settlements" />
         <el-tab-pane label="供应商档案" name="suppliers" />
+        <el-tab-pane label="往来对账" name="reconciliation" />
       </el-tabs>
 
       <el-skeleton v-if="loading" :rows="6" animated />
@@ -211,7 +849,13 @@ onMounted(load)
       <el-empty v-else-if="items.length === 0" :description="purchaseEmptyText(activeTab)" />
 
       <template v-else>
-        <el-table v-if="activeTab === 'orders'" :data="items" border stripe>
+        <el-table
+          v-if="activeTab === 'orders'"
+          :data="items"
+          border
+          stripe
+          data-test="orders-table"
+        >
           <el-table-column label="采购单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'po_no') }}</template>
           </el-table-column>
@@ -237,13 +881,15 @@ onMounted(load)
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
+          <el-table-column label="操作" width="280" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canSubmitOrder(rowStatus(row), canManage())"
+                v-if="actionAllowedForRow(row, 'submit_purchase', canManage(), PURCHASE_ORDER_ACTIONS)"
                 link
                 type="primary"
                 size="small"
+                data-test="submit-order"
                 @click="
                   run(
                     () => submitPurchaseOrder(rowText(row, 'po_no'), newIdempotencyKey('po-submit')),
@@ -253,12 +899,52 @@ onMounted(load)
               >
                 提交
               </el-button>
-              <span v-else>—</span>
+              <el-button
+                v-if="actionAllowedForRow(row, 'receive_purchase', canManage(), PURCHASE_ORDER_ACTIONS)"
+                link
+                type="success"
+                size="small"
+                data-test="receive-order"
+                @click="openReceipt(row)"
+              >
+                建入库单
+              </el-button>
+              <el-button
+                v-if="actionAllowedForRow(row, 'close_purchase', canManage(), PURCHASE_ORDER_ACTIONS)"
+                link
+                type="warning"
+                size="small"
+                data-test="close-order"
+                @click="openClose(row)"
+              >
+                关闭剩余
+              </el-button>
+              <el-button
+                v-if="actionAllowedForRow(row, 'cancel_purchase', canManage(), PURCHASE_ORDER_ACTIONS)"
+                link
+                type="danger"
+                size="small"
+                data-test="cancel-order"
+                @click="
+                  run(
+                    () => cancelPurchaseOrder(rowText(row, 'po_no'), newIdempotencyKey('po-cancel')),
+                    '采购单已取消',
+                  )
+                "
+              >
+                取消
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'receipts'" :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'receipts'"
+          :data="items"
+          border
+          stripe
+          data-test="receipts-table"
+        >
           <el-table-column label="入库单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'receipt_no') }}</template>
           </el-table-column>
@@ -279,13 +965,15 @@ onMounted(load)
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canConfirmReceipt(rowStatus(row), canManage())"
+                v-if="actionAllowedForRow(row, 'receive_purchase', canManage(), PURCHASE_RECEIPT_ACTIONS)"
                 link
                 type="primary"
                 size="small"
+                data-test="confirm-receipt"
                 @click="
                   run(
                     () =>
@@ -299,12 +987,27 @@ onMounted(load)
               >
                 确认入库
               </el-button>
-              <span v-else>—</span>
+              <el-button
+                v-if="rowStatus(row) === 'confirmed' && canManage()"
+                link
+                type="success"
+                size="small"
+                data-test="return-from-receipt"
+                @click="openReturn(row)"
+              >
+                建退货单
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'returns'" :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'returns'"
+          :data="items"
+          border
+          stripe
+          data-test="returns-table"
+        >
           <el-table-column label="退货单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'return_no') }}</template>
           </el-table-column>
@@ -320,12 +1023,7 @@ onMounted(load)
           <el-table-column label="退货金额" width="120" align="right">
             <template #default="{ row }">{{ money(rowCent(row, 'total_amount_cent')) }}</template>
           </el-table-column>
-          <el-table-column
-            v-if="costVisible()"
-            label="退货成本"
-            width="140"
-            align="right"
-          >
+          <el-table-column v-if="costVisible()" label="退货成本" width="140" align="right">
             <template #default="{ row }">
               {{ rowHasCost(row) ? rowText(row, 'total_cost_value') : '—' }}
             </template>
@@ -342,13 +1040,15 @@ onMounted(load)
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
+          <el-table-column label="操作" width="180" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canConfirmReturn(rowStatus(row), canManage())"
+                v-if="actionAllowedForRow(row, 'return_purchase', canManage(), PURCHASE_RETURN_ACTIONS)"
                 link
                 type="primary"
                 size="small"
+                data-test="confirm-return"
                 @click="
                   run(
                     () =>
@@ -362,12 +1062,17 @@ onMounted(load)
               >
                 确认退货
               </el-button>
-              <span v-else>—</span>
             </template>
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'payments'" :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'payments'"
+          :data="items"
+          border
+          stripe
+          data-test="payments-table"
+        >
           <el-table-column label="付款单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'payment_no') }}</template>
           </el-table-column>
@@ -383,40 +1088,41 @@ onMounted(load)
           <el-table-column label="业务日" width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="方式" width="90">
-            <template #default="{ row }">{{ rowText(row, 'method') }}</template>
+          <el-table-column label="方式" width="100">
+            <template #default="{ row }">{{ paymentMethodLabel(rowText(row, 'method')) }}</template>
+          </el-table-column>
+          <el-table-column label="凭证" width="90">
+            <template #default="{ row }">{{ rowNumber(row, 'voucher_file_id') }}</template>
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canConfirmPayment(rowStatus(row), canPay())"
+                v-if="actionAllowedForRow(row, 'pay_supplier', canPay(), SUPPLIER_PAYMENT_ACTIONS)"
                 link
                 type="primary"
                 size="small"
-                @click="
-                  run(
-                    () =>
-                      confirmSupplierPayment(
-                        rowText(row, 'payment_no'),
-                        newIdempotencyKey('fk-confirm'),
-                      ),
-                    '付款已确认',
-                  )
-                "
+                data-test="confirm-payment"
+                @click="confirmPayment(row)"
               >
                 确认
               </el-button>
-              <span v-else>—</span>
             </template>
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'settlements'" :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'settlements'"
+          :data="items"
+          border
+          stripe
+          data-test="settlements-table"
+        >
           <el-table-column label="对账单 id" width="100">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
@@ -450,20 +1156,19 @@ onMounted(load)
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="160" fixed="right">
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
               <el-button
                 v-if="settlementActionEnabled(rowActions(row), 'confirm_settlement', canReconcile())"
                 link
                 type="primary"
                 size="small"
+                data-test="confirm-settlement"
                 @click="
                   run(
                     () =>
-                      confirmSupplierSettlement(
-                        Number(row.id),
-                        newIdempotencyKey('ss-confirm'),
-                      ),
+                      confirmSupplierSettlement(Number(row.id), newIdempotencyKey('ss-confirm')),
                     '对账单已确认',
                   )
                 "
@@ -475,6 +1180,7 @@ onMounted(load)
                 link
                 type="danger"
                 size="small"
+                data-test="void-settlement"
                 @click="
                   run(
                     () => voidSupplierSettlement(Number(row.id), newIdempotencyKey('ss-void')),
@@ -488,7 +1194,13 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'suppliers'"
+          :data="items"
+          border
+          stripe
+          data-test="suppliers-table"
+        >
           <el-table-column label="编码" width="140">
             <template #default="{ row }">{{ rowText(row, 'code') }}</template>
           </el-table-column>
@@ -508,6 +1220,67 @@ onMounted(load)
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="操作" width="180" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+              <el-button
+                v-if="canManage()"
+                link
+                type="primary"
+                size="small"
+                data-test="edit-supplier"
+                @click="openSupplier(row)"
+              >
+                编辑
+              </el-button>
+              <el-button
+                v-if="canManage()"
+                link
+                type="warning"
+                size="small"
+                data-test="toggle-supplier"
+                @click="toggleSupplierStatus(row)"
+              >
+                {{ rowStatus(row) === 'active' ? '停用' : '启用' }}
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-table v-else :data="items" border stripe data-test="reconciliation-table">
+          <el-table-column label="供应商 id" width="100">
+            <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
+          </el-table-column>
+          <el-table-column label="编码" width="140">
+            <template #default="{ row }">{{ rowText(row, 'code') }}</template>
+          </el-table-column>
+          <el-table-column label="名称" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ rowText(row, 'name') }}</template>
+          </el-table-column>
+          <el-table-column label="应付余额" width="130" align="right">
+            <template #default="{ row }">
+              <strong>{{ money(rowCent(row, 'balance_cent')) }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="入库" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'receipt_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="退货" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'return_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="付款" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'payment_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="收回退款" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'supplier_refund_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" data-test="open-ledger" @click="openLedger(row)">
+                往来明细
+              </el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <div class="pager">
@@ -521,6 +1294,385 @@ onMounted(load)
         </div>
       </template>
     </el-card>
+
+    <!-- 详情抽屉 -->
+    <el-drawer v-model="detailVisible" title="单据详情" size="720px">
+      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <template v-else-if="detail">
+        <el-descriptions :column="2" border size="small">
+          <template v-if="detailTab === 'orders'">
+            <el-descriptions-item label="采购单号">{{ rowText(detail, 'po_no') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              {{ purchaseOrderStatusLabel(rowStatus(detail)) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="供应商 id">{{ rowNumber(detail, 'supplier_id') }}</el-descriptions-item>
+            <el-descriptions-item label="仓库 id">{{ rowNumber(detail, 'warehouse_id') }}</el-descriptions-item>
+            <el-descriptions-item label="业务日">{{ rowText(detail, 'business_date') }}</el-descriptions-item>
+            <el-descriptions-item label="金额">{{ money(rowCent(detail, 'total_amount_cent')) }}</el-descriptions-item>
+            <el-descriptions-item label="已收 / 待收">
+              {{ rowNumber(detail, 'received_base') }} / {{ rowNumber(detail, 'open_base') }}
+            </el-descriptions-item>
+            <el-descriptions-item label="关闭原因">{{ rowText(detail, 'close_reason') }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ rowText(detail, 'remark') }}</el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'receipts'">
+            <el-descriptions-item label="入库单号">{{ rowText(detail, 'receipt_no') }}</el-descriptions-item>
+            <el-descriptions-item label="采购单号">{{ rowText(detail, 'po_no') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ docStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="业务日">{{ rowText(detail, 'business_date') }}</el-descriptions-item>
+            <el-descriptions-item label="数量（基础单位）">{{ rowNumber(detail, 'total_qty_base') }}</el-descriptions-item>
+            <el-descriptions-item label="金额">{{ money(rowCent(detail, 'total_amount_cent')) }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ rowText(detail, 'remark') }}</el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'returns'">
+            <el-descriptions-item label="退货单号">{{ rowText(detail, 'return_no') }}</el-descriptions-item>
+            <el-descriptions-item label="入库单号">{{ rowText(detail, 'receipt_no') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ docStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="原因">{{ rowText(detail, 'reason') }}</el-descriptions-item>
+            <el-descriptions-item label="退货量">{{ rowNumber(detail, 'total_qty_base') }}</el-descriptions-item>
+            <el-descriptions-item label="退货金额">{{ money(rowCent(detail, 'total_amount_cent')) }}</el-descriptions-item>
+            <el-descriptions-item v-if="costVisible()" label="退货成本">
+              {{ rowText(detail, 'total_cost_value') }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="costVisible()" label="价差">
+              {{ rowCent(detail, 'price_diff_cent') === null ? '—' : money(rowCent(detail, 'price_diff_cent')) }}
+            </el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'payments'">
+            <el-descriptions-item label="付款单号">{{ rowText(detail, 'payment_no') }}</el-descriptions-item>
+            <el-descriptions-item label="类型">{{ paymentKindLabel(rowText(detail, 'kind')) }}</el-descriptions-item>
+            <el-descriptions-item label="金额">{{ money(rowCent(detail, 'amount_cent')) }}</el-descriptions-item>
+            <el-descriptions-item label="方式">{{ paymentMethodLabel(rowText(detail, 'method')) }}</el-descriptions-item>
+            <el-descriptions-item label="凭证附件 id">{{ rowNumber(detail, 'voucher_file_id') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ docStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ rowText(detail, 'note') }}</el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'settlements'">
+            <el-descriptions-item label="对账单 id">{{ rowNumber(detail, 'id') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ docStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="期间">
+              {{ rowText(detail, 'period_start') }} ~ {{ rowText(detail, 'period_end') }}
+            </el-descriptions-item>
+            <el-descriptions-item label="期末">{{ money(rowCent(detail, 'closing_balance_cent')) }}</el-descriptions-item>
+            <el-descriptions-item label="调整">{{ money(rowCent(detail, 'adjustment_cent')) }}</el-descriptions-item>
+            <el-descriptions-item label="收回退款">{{ money(rowCent(detail, 'supplier_refund_cent')) }}</el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'suppliers'">
+            <el-descriptions-item label="编码">{{ rowText(detail, 'code') }}</el-descriptions-item>
+            <el-descriptions-item label="名称">{{ rowText(detail, 'name') }}</el-descriptions-item>
+            <el-descriptions-item label="联系人">{{ rowText(detail, 'contact_name') }}</el-descriptions-item>
+            <el-descriptions-item label="电话">{{ rowText(detail, 'phone') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ supplierStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="地址" :span="2">{{ rowText(detail, 'address') }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ rowText(detail, 'note') }}</el-descriptions-item>
+          </template>
+        </el-descriptions>
+
+        <el-table
+          v-if="detailItems.length > 0"
+          :data="detailItems"
+          border
+          size="small"
+          class="detail-items"
+          data-test="detail-items"
+        >
+          <el-table-column label="明细 id" width="90">
+            <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
+          </el-table-column>
+          <el-table-column label="规格 id" width="90">
+            <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab === 'orders'" label="采购量" width="100" align="right">
+            <template #default="{ row }">{{ rowNumber(row, 'qty_ordered') }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab === 'orders'" label="单价" width="110" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'unit_price_cent')) }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab === 'orders'" label="待收" width="90" align="right">
+            <template #default="{ row }">{{ rowNumber(row, 'open_base') }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab !== 'orders'" label="数量（基础单位）" width="140" align="right">
+            <template #default="{ row }">{{ rowNumber(row, 'qty_base') }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab !== 'orders'" label="金额" width="110" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'amount_cent')) }}</template>
+          </el-table-column>
+          <el-table-column
+            v-if="detailTab === 'receipts'"
+            label="可退量"
+            width="90"
+            align="right"
+          >
+            <template #default="{ row }">{{ rowNumber(row, 'returnable_base') }}</template>
+          </el-table-column>
+          <el-table-column v-if="detailTab === 'returns' && costVisible()" label="成本" width="120" align="right">
+            <template #default="{ row }">{{ rowText(row, 'cost_value') }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+
+    <!-- 往来明细抽屉 -->
+    <el-drawer v-model="ledgerVisible" title="供应商往来明细" size="720px">
+      <el-skeleton v-if="ledgerLoading" :rows="6" animated />
+      <template v-else>
+        <el-alert
+          v-if="ledgerSupplier"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="`${rowText(ledgerSupplier, 'name')}（应付余额 ${money(rowCent(ledgerSupplier, 'balance_cent'))}）`"
+        />
+        <el-table :data="ledgerRows" border size="small" class="detail-items" data-test="ledger-table">
+          <el-table-column label="业务日" width="120">
+            <template #default="{ row }">{{ rowText(row, 'entry_date') }}</template>
+          </el-table-column>
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">{{ ledgerKindLabel(rowText(row, 'kind')) }}</template>
+          </el-table-column>
+          <el-table-column label="金额" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'amount_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="来源单号" min-width="150">
+            <template #default="{ row }">{{ rowText(row, 'source_no') }}</template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ rowText(row, 'note') }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+
+    <!-- 供应商 -->
+    <el-dialog v-model="supplierVisible" :title="supplierForm.id > 0 ? '编辑供应商' : '新建供应商'" width="520px">
+      <el-form :model="supplierForm" label-width="110px">
+        <el-form-item label="编码">
+          <el-input v-model="supplierForm.code" :disabled="supplierForm.id > 0" data-test="supplier-code" />
+        </el-form-item>
+        <el-form-item label="名称">
+          <el-input v-model="supplierForm.name" data-test="supplier-name" />
+        </el-form-item>
+        <el-form-item label="联系人">
+          <el-input v-model="supplierForm.contactName" />
+        </el-form-item>
+        <el-form-item label="电话">
+          <el-input v-model="supplierForm.phone" />
+        </el-form-item>
+        <el-form-item label="地址">
+          <el-input v-model="supplierForm.address" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="supplierForm.note" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="supplierVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-supplier" @click="submitSupplier">提交</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建采购单 -->
+    <el-dialog v-model="orderVisible" title="新建采购单" width="760px">
+      <el-form :model="orderForm" label-width="110px">
+        <el-form-item label="供应商 id">
+          <el-input v-model="orderForm.supplierId" data-test="order-supplier" />
+        </el-form-item>
+        <el-form-item label="仓库 id">
+          <el-input v-model="orderForm.warehouseId" data-test="order-warehouse" />
+        </el-form-item>
+        <el-form-item label="业务日">
+          <el-input v-model="orderForm.businessDate" placeholder="YYYY-MM-DD（可空，取当天）" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="orderForm.remark" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="orderLines" border size="small" data-test="order-lines">
+        <el-table-column label="商品编码" min-width="130">
+          <template #default="{ row }">
+            <el-input v-model="row.first" placeholder="sku_code" data-test="order-line-sku" />
+          </template>
+        </el-table-column>
+        <el-table-column label="采购单位" min-width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.second" placeholder="如 箱" data-test="order-line-unit" />
+          </template>
+        </el-table-column>
+        <el-table-column label="数量" min-width="100">
+          <template #default="{ row }">
+            <el-input v-model="row.third" placeholder="2" data-test="order-line-qty" />
+          </template>
+        </el-table-column>
+        <el-table-column label="单价（元）" min-width="120">
+          <template #default="{ row }">
+            <el-input v-model="row.fourth" placeholder="120.00" data-test="order-line-price" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ $index }">
+            <el-button link type="danger" size="small" @click="removeOrderLine($index)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-button class="add-line" size="small" @click="addOrderLine">添加一行</el-button>
+      <template #footer>
+        <el-button @click="orderVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-order" @click="submitOrder">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 关闭采购单剩余 -->
+    <el-dialog v-model="closeVisible" title="关闭采购单剩余" width="460px">
+      <el-form :model="closeForm" label-width="110px">
+        <el-form-item label="采购单号">
+          <el-input v-model="closeForm.poNo" disabled />
+        </el-form-item>
+        <el-form-item label="关闭原因">
+          <el-input v-model="closeForm.reason" type="textarea" :rows="2" data-test="close-reason" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="closeVisible = false">取消</el-button>
+        <el-button type="warning" data-test="submit-close" @click="submitClose">关闭剩余</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建入库单 -->
+    <el-dialog v-model="receiptVisible" title="新建入库单" width="640px">
+      <el-form :model="receiptForm" label-width="110px">
+        <el-form-item label="采购单号">
+          <el-input v-model="receiptForm.poNo" data-test="receipt-po" />
+        </el-form-item>
+        <el-form-item label="业务日">
+          <el-input v-model="receiptForm.businessDate" placeholder="YYYY-MM-DD（可空）" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="receiptForm.remark" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="receiptLines" border size="small" data-test="receipt-lines">
+        <el-table-column label="采购明细 id" min-width="140">
+          <template #default="{ row }">
+            <el-input v-model="row.first" placeholder="po_item_id" data-test="receipt-line-item" />
+          </template>
+        </el-table-column>
+        <el-table-column label="入库量（基础单位）" min-width="160">
+          <template #default="{ row }">
+            <el-input v-model="row.second" data-test="receipt-line-qty" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ $index }">
+            <el-button link type="danger" size="small" @click="removeReceiptLine($index)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-button class="add-line" size="small" @click="addReceiptLine">添加一行</el-button>
+      <template #footer>
+        <el-button @click="receiptVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-receipt" @click="submitReceipt">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建退货单 -->
+    <el-dialog v-model="returnVisible" title="新建退货单" width="640px">
+      <el-form :model="returnForm" label-width="110px">
+        <el-form-item label="入库单号">
+          <el-input v-model="returnForm.receiptNo" data-test="return-receipt" />
+        </el-form-item>
+        <el-form-item label="业务日">
+          <el-input v-model="returnForm.businessDate" placeholder="YYYY-MM-DD（可空）" />
+        </el-form-item>
+        <el-form-item label="退货原因">
+          <el-input v-model="returnForm.reason" type="textarea" :rows="2" data-test="return-reason" />
+        </el-form-item>
+        <el-form-item label="证据附件">
+          <AttachmentField v-model="returnForm.evidenceFileId" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="returnLines" border size="small" data-test="return-lines">
+        <el-table-column label="入库明细 id" min-width="140">
+          <template #default="{ row }">
+            <el-input v-model="row.first" placeholder="receipt_item_id" data-test="return-line-item" />
+          </template>
+        </el-table-column>
+        <el-table-column label="退货量（基础单位）" min-width="160">
+          <template #default="{ row }">
+            <el-input v-model="row.second" data-test="return-line-qty" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ $index }">
+            <el-button link type="danger" size="small" @click="removeReturnLine($index)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-button class="add-line" size="small" @click="addReturnLine">添加一行</el-button>
+      <template #footer>
+        <el-button @click="returnVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-return" @click="submitReturn">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 登记付款 / 收回退款 -->
+    <el-dialog v-model="paymentVisible" title="登记供应商付款 / 收回退款" width="520px">
+      <el-form :model="paymentForm" label-width="110px">
+        <el-form-item label="供应商 id">
+          <el-input v-model="paymentForm.supplierId" data-test="payment-supplier" />
+        </el-form-item>
+        <el-form-item label="类型">
+          <el-radio-group v-model="paymentForm.kind">
+            <el-radio-button value="payment">付款</el-radio-button>
+            <el-radio-button value="supplier_refund">收回退款</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="金额（元）">
+          <el-input v-model="paymentForm.amountYuan" placeholder="如 1200.00" data-test="payment-amount" />
+        </el-form-item>
+        <el-form-item label="业务日">
+          <el-input v-model="paymentForm.businessDate" placeholder="YYYY-MM-DD（可空）" />
+        </el-form-item>
+        <el-form-item label="方式">
+          <el-radio-group v-model="paymentForm.method">
+            <el-radio-button value="bank">银行转账</el-radio-button>
+            <el-radio-button value="cash">现金</el-radio-button>
+            <el-radio-button value="offset">抵扣</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="凭证附件">
+          <AttachmentField v-model="paymentForm.voucherFileId" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="paymentForm.note" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="paymentVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-payment" @click="submitPayment">登记</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 生成供应商对账单 -->
+    <el-dialog v-model="settlementVisible" title="生成供应商对账单" width="460px">
+      <el-form :model="settlementForm" label-width="130px">
+        <el-form-item label="供应商 id">
+          <el-input v-model="settlementForm.supplierId" data-test="settlement-supplier" />
+        </el-form-item>
+        <el-form-item label="期间起">
+          <el-input v-model="settlementForm.periodStart" placeholder="YYYY-MM-DD" data-test="settlement-start" />
+        </el-form-item>
+        <el-form-item label="期间止">
+          <el-input v-model="settlementForm.periodEnd" placeholder="YYYY-MM-DD" data-test="settlement-end" />
+        </el-form-item>
+        <el-form-item label="预期期末（元）">
+          <el-input v-model="settlementForm.expectedClosingYuan" placeholder="可空；与台账不符 422" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="settlementVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-settlement" @click="submitSettlement">生成</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -535,5 +1687,13 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+.detail-items {
+  margin-top: 12px;
+}
+
+.add-line {
+  margin-top: 8px;
 }
 </style>

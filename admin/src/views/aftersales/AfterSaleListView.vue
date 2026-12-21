@@ -1,20 +1,34 @@
 <script setup lang="ts">
+/**
+ * 售后与退款页：售后单（审核 / 登记实收 / 发起退款 / 退款并关单）与退款单（查单 / 线下确认 / 重试）。
+ *
+ * 动作按「授权项 + 状态动作闭集」双判定（见 `afterSales.ts`），后端仍是唯一判定：
+ * 403 只提示无权限，409 读顶层 `current_status` / `allowed_actions` 后刷新。
+ */
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   confirmOfflineRefund,
   fetchAdminAfterSales,
   fetchAdminRefunds,
   fetchAfterSaleDetail,
+  fetchRefundDetail,
+  initiateRefund,
   queryRefund,
+  receiveAfterSale,
+  refundAndCloseOrder,
+  retryRefund,
   reviewAfterSale,
 } from '@/api/m4'
-import type { AfterSale, Refund } from '@/api/m4'
+import type { AfterSale, InitiateRefundBody, ReceiveAfterSaleBody, Refund } from '@/api/m4'
 import { hasPermission, useSession } from '@/stores/session'
+import { yuanToFen } from '@/utils/money'
 import { money } from '@/views/m4/common'
 import {
+  afterSaleActionEnabled,
   afterSaleEmptyText,
   afterSaleKindLabel,
   afterSaleStatusLabel,
@@ -23,6 +37,7 @@ import {
   describeAfterSaleError,
   describeRefundError,
   refundActionEnabled,
+  refundChannelLabel,
   refundEmptyText,
   refundStatusLabel,
 } from './afterSales'
@@ -51,15 +66,96 @@ const detailLoading = ref(false)
 const detail = ref<AfterSale | null>(null)
 const reviewReason = ref('')
 
+const refundDetailVisible = ref(false)
+const refundDetailLoading = ref(false)
+const refundDetail = ref<Refund | null>(null)
+
+interface ReceiveLine {
+  key: number
+  orderItemId: number
+  productName: string
+  qty: number
+  receivedQty: string
+  restockQty: string
+  damageQty: string
+}
+
+const receiveVisible = ref(false)
+const receiveTarget = ref('')
+const receiveForm = reactive({ warehouseId: '', remark: '' })
+const receiveLines = ref<ReceiveLine[]>([])
+
+const refundVisible = ref(false)
+const refundTarget = ref('')
+const refundForm = reactive({
+  channel: 'offline',
+  amountYuan: '',
+  refundPerson: '',
+  payee: '',
+  voucherFileId: '',
+  offlinePaidDate: '',
+  remark: '',
+})
+
+const closeVisible = ref(false)
+const closeForm = reactive({
+  orderNo: '',
+  refundPerson: '',
+  payee: '',
+  voucherFileId: '',
+  offlinePaidDate: '',
+  remark: '',
+})
+
 const canManage = () => hasPermission('after_sale.manage')
+const canReceive = () => hasPermission('after_sale.receive')
 const canExecuteRefund = () => hasPermission('refund.execute')
-const costVisible = () =>
-  state.me?.can_view_cost === true && hasPermission('cost.view')
+const costVisible = () => state.me?.can_view_cost === true && hasPermission('cost.view')
+
+let lineKey = 0
 
 function formatTime(value: string | null): string {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
+
+function positiveInt(raw: string): number | undefined {
+  const value = Number(raw)
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+function requireInt(raw: string, label: string): number {
+  const value = positiveInt(raw.trim())
+  if (value === undefined) throw new Error(`${label}必须为正整数`)
+  return value
+}
+
+function requireCount(raw: string, label: string): number {
+  const value = Number(raw.trim())
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${label}必须为非负整数`)
+  return value
+}
+
+function requireText(raw: string, label: string): string {
+  const value = raw.trim()
+  if (!value) throw new Error(`${label}必填`)
+  return value
+}
+
+function optionalYuan(raw: string, label: string): number | undefined {
+  if (raw.trim() === '') return undefined
+  try {
+    return yuanToFen(raw)
+  } catch {
+    throw new Error(`${label}格式须为 元.角分（最多两位小数）`)
+  }
+}
+
+function errorOf(caught: unknown): string {
+  return caught instanceof Error ? caught.message : '表单填写有误'
+}
+
+// ---------------------------------------------------------------- 列表
 
 async function load(): Promise<void> {
   loading.value = true
@@ -141,6 +237,8 @@ async function changeRefundPage(next: number): Promise<void> {
   await loadRefunds()
 }
 
+// ---------------------------------------------------------------- 售后单
+
 async function openDetail(row: AfterSale): Promise<void> {
   detailVisible.value = true
   detailLoading.value = true
@@ -148,8 +246,7 @@ async function openDetail(row: AfterSale): Promise<void> {
   try {
     detail.value = await fetchAfterSaleDetail(row.after_sale_no)
   } catch (caught) {
-    const failure = describeAfterSaleError(caught)
-    ElMessage.error(failure.message)
+    ElMessage.warning(describeAfterSaleError(caught).message)
     detailVisible.value = false
   } finally {
     detailLoading.value = false
@@ -182,23 +279,201 @@ async function review(row: AfterSale, decision: 'approve' | 'reject'): Promise<v
   }
 }
 
+async function openReceive(row: AfterSale): Promise<void> {
+  receiveTarget.value = row.after_sale_no
+  receiveForm.warehouseId = ''
+  receiveForm.remark = ''
+  receiveLines.value = []
+  receiveVisible.value = true
+  try {
+    const record = await fetchAfterSaleDetail(row.after_sale_no)
+    lineKey = 0
+    receiveLines.value = record.items.map((item) => {
+      lineKey += 1
+      return {
+        key: lineKey,
+        orderItemId: item.order_item_id,
+        productName: item.product_name,
+        qty: item.qty,
+        receivedQty: String(item.received_qty > 0 ? item.received_qty : item.qty),
+        restockQty: String(item.restock_qty > 0 ? item.restock_qty : item.qty),
+        damageQty: String(item.damage_qty),
+      }
+    })
+  } catch (caught) {
+    ElMessage.warning(describeAfterSaleError(caught).message)
+    receiveVisible.value = false
+  }
+}
+
+async function submitReceive(): Promise<void> {
+  let body: ReceiveAfterSaleBody
+  try {
+    if (receiveLines.value.length === 0) throw new Error('至少需要一行实收登记')
+    body = {
+      warehouse_id: requireInt(receiveForm.warehouseId, '仓库 id'),
+      remark: receiveForm.remark,
+      items: receiveLines.value.map((line) => ({
+        order_item_id: line.orderItemId,
+        received_qty: requireCount(line.receivedQty, '实收数量'),
+        restock_qty: requireCount(line.restockQty, '可回库数量'),
+        damage_qty: requireCount(line.damageQty, '破损数量'),
+      })),
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  const afterSaleNo = receiveTarget.value
+  try {
+    await receiveAfterSale(afterSaleNo, body, newIdempotencyKey('as-receive'))
+    ElMessage.success('实收已登记')
+    receiveVisible.value = false
+    await load()
+  } catch (caught) {
+    const failure = describeAfterSaleError(caught)
+    ElMessage.warning(failure.message)
+    if (failure.refresh) {
+      receiveVisible.value = false
+      await load()
+    }
+  }
+}
+
+function openRefund(row: AfterSale): void {
+  refundTarget.value = row.after_sale_no
+  refundForm.channel = 'offline'
+  refundForm.amountYuan = ''
+  refundForm.refundPerson = ''
+  refundForm.payee = ''
+  refundForm.voucherFileId = ''
+  refundForm.offlinePaidDate = ''
+  refundForm.remark = ''
+  refundVisible.value = true
+}
+
+async function submitRefund(): Promise<void> {
+  let body: InitiateRefundBody
+  try {
+    const voucher = refundForm.voucherFileId.trim()
+    body = {
+      channel: refundForm.channel === 'wechat' ? 'wechat' : 'offline',
+      amount_cent: optionalYuan(refundForm.amountYuan, '退款金额'),
+      remark: refundForm.remark,
+    }
+    if (refundForm.channel === 'offline') {
+      body.refund_person = requireText(refundForm.refundPerson, '退款人')
+      body.payee = requireText(refundForm.payee, '收款方')
+      body.voucher_file_id = requireInt(voucher, '退款凭证附件 id')
+      const paidDate = refundForm.offlinePaidDate.trim()
+      if (paidDate) body.offline_paid_date = paidDate
+    } else if (voucher) {
+      body.voucher_file_id = requireInt(voucher, '退款凭证附件 id')
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  const afterSaleNo = refundTarget.value
+  try {
+    await initiateRefund(afterSaleNo, body, newIdempotencyKey('refund-create'))
+    ElMessage.success('退款已发起')
+    refundVisible.value = false
+    await Promise.all([load(), loadRefunds()])
+  } catch (caught) {
+    const failure = describeRefundError(caught)
+    ElMessage.warning(failure.message)
+    if (failure.refresh) {
+      refundVisible.value = false
+      await Promise.all([load(), loadRefunds()])
+    }
+  }
+}
+
+function openRefundAndClose(orderNo = ''): void {
+  closeForm.orderNo = orderNo
+  closeForm.refundPerson = ''
+  closeForm.payee = ''
+  closeForm.voucherFileId = ''
+  closeForm.offlinePaidDate = ''
+  closeForm.remark = ''
+  closeVisible.value = true
+}
+
+async function submitRefundAndClose(): Promise<void> {
+  let orderNo: string
+  let body: {
+    refund_person: string
+    payee: string
+    voucher_file_id: number
+    offline_paid_date?: string
+    remark?: string
+  }
+  try {
+    orderNo = requireText(closeForm.orderNo, '订单号')
+    const paidDate = closeForm.offlinePaidDate.trim()
+    body = {
+      refund_person: requireText(closeForm.refundPerson, '退款人'),
+      payee: requireText(closeForm.payee, '收款方'),
+      voucher_file_id: requireInt(closeForm.voucherFileId, '退款凭证附件 id'),
+      remark: closeForm.remark,
+    }
+    if (paidDate) body.offline_paid_date = paidDate
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  try {
+    const result = await refundAndCloseOrder(orderNo, body, newIdempotencyKey('refund-close'))
+    ElMessage.success(`订单已关闭（退款 ${money(result.refunded_cent)}）`)
+    closeVisible.value = false
+    await Promise.all([load(), loadRefunds()])
+  } catch (caught) {
+    const failure = describeRefundError(caught)
+    ElMessage.warning(failure.message)
+    if (failure.refresh) {
+      closeVisible.value = false
+      await Promise.all([load(), loadRefunds()])
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 退款单
+
 async function runRefundAction(
   row: Refund,
-  action: 'query_refund' | 'confirm_refund',
+  action: 'query_refund' | 'confirm_refund' | 'retry_refund',
 ): Promise<void> {
   try {
     if (action === 'query_refund') {
       await queryRefund(row.refund_no, newIdempotencyKey('refund-query'))
       ElMessage.success('查单已收敛')
-    } else {
+    } else if (action === 'confirm_refund') {
       await confirmOfflineRefund(row.refund_no, newIdempotencyKey('refund-confirm'))
       ElMessage.success('线下退款已确认')
+    } else {
+      await retryRefund(row.refund_no, newIdempotencyKey('refund-retry'))
+      ElMessage.success('已生成重试退款单')
     }
     await loadRefunds()
   } catch (caught) {
     const failure = describeRefundError(caught)
     ElMessage.warning(failure.message)
     if (failure.refresh) await loadRefunds()
+  }
+}
+
+async function openRefundDetail(row: Refund): Promise<void> {
+  refundDetailVisible.value = true
+  refundDetailLoading.value = true
+  refundDetail.value = null
+  try {
+    refundDetail.value = await fetchRefundDetail(row.refund_no)
+  } catch (caught) {
+    ElMessage.warning(describeRefundError(caught).message)
+    refundDetailVisible.value = false
+  } finally {
+    refundDetailLoading.value = false
   }
 }
 
@@ -218,6 +493,14 @@ onMounted(search)
         <el-form-item>
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">清空筛选</el-button>
+          <el-button
+            v-if="canExecuteRefund()"
+            type="warning"
+            data-test="open-refund-and-close"
+            @click="openRefundAndClose()"
+          >
+            退款并关单
+          </el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -230,7 +513,7 @@ onMounted(search)
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
           <el-empty v-else-if="items.length === 0" :description="afterSaleEmptyText()" />
           <template v-else>
-            <el-table :data="items" border stripe row-key="after_sale_no">
+            <el-table :data="items" border stripe row-key="after_sale_no" data-test="after-sales-table">
               <el-table-column prop="after_sale_no" label="售后单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="客户" min-width="140" show-overflow-tooltip>
@@ -253,14 +536,17 @@ onMounted(search)
               <el-table-column label="创建时间" width="170">
                 <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="180" fixed="right">
+              <el-table-column label="操作" width="280" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+                  <el-button link type="primary" size="small" data-test="open-detail" @click="openDetail(row)">
+                    详情
+                  </el-button>
                   <el-button
                     v-if="canReviewAfterSale(row, canManage())"
                     link
                     type="success"
                     size="small"
+                    data-test="approve-after-sale"
                     @click="review(row, 'approve')"
                   >
                     通过
@@ -270,9 +556,30 @@ onMounted(search)
                     link
                     type="danger"
                     size="small"
+                    data-test="reject-after-sale"
                     @click="review(row, 'reject')"
                   >
                     驳回
+                  </el-button>
+                  <el-button
+                    v-if="afterSaleActionEnabled(row, 'receive_goods', canReceive())"
+                    link
+                    type="primary"
+                    size="small"
+                    data-test="receive-after-sale"
+                    @click="openReceive(row)"
+                  >
+                    登记实收
+                  </el-button>
+                  <el-button
+                    v-if="afterSaleActionEnabled(row, 'initiate_refund', canExecuteRefund())"
+                    link
+                    type="warning"
+                    size="small"
+                    data-test="refund-after-sale"
+                    @click="openRefund(row)"
+                  >
+                    发起退款
                   </el-button>
                 </template>
               </el-table-column>
@@ -295,11 +602,11 @@ onMounted(search)
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
           <el-empty v-else-if="refunds.length === 0" :description="refundEmptyText()" />
           <template v-else>
-            <el-table :data="refunds" border stripe row-key="refund_no">
+            <el-table :data="refunds" border stripe row-key="refund_no" data-test="refunds-table">
               <el-table-column prop="refund_no" label="退款单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
-              <el-table-column label="渠道" width="90">
-                <template #default="{ row }">{{ row.channel }}</template>
+              <el-table-column label="渠道" width="110">
+                <template #default="{ row }">{{ refundChannelLabel(row.channel) }}</template>
               </el-table-column>
               <el-table-column label="金额" width="110" align="right">
                 <template #default="{ row }">{{ money(row.amount_cent) }}</template>
@@ -315,13 +622,17 @@ onMounted(search)
               <el-table-column label="失败原因" min-width="140" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.fail_reason ?? '—' }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="160" fixed="right">
+              <el-table-column label="操作" width="280" fixed="right">
                 <template #default="{ row }">
+                  <el-button link type="primary" size="small" data-test="open-refund-detail" @click="openRefundDetail(row)">
+                    详情
+                  </el-button>
                   <el-button
                     v-if="refundActionEnabled(row, 'query_refund', canExecuteRefund())"
                     link
                     type="primary"
                     size="small"
+                    data-test="query-refund"
                     @click="runRefundAction(row, 'query_refund')"
                   >
                     查单收敛
@@ -331,18 +642,21 @@ onMounted(search)
                     link
                     type="success"
                     size="small"
+                    data-test="confirm-refund"
                     @click="runRefundAction(row, 'confirm_refund')"
                   >
                     线下确认
                   </el-button>
-                  <span
-                    v-if="
-                      !refundActionEnabled(row, 'query_refund', canExecuteRefund()) &&
-                      !refundActionEnabled(row, 'confirm_refund', canExecuteRefund())
-                    "
+                  <el-button
+                    v-if="refundActionEnabled(row, 'retry_refund', canExecuteRefund())"
+                    link
+                    type="warning"
+                    size="small"
+                    data-test="retry-refund"
+                    @click="runRefundAction(row, 'retry_refund')"
                   >
-                    —
-                  </span>
+                    重试
+                  </el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -360,7 +674,8 @@ onMounted(search)
       </el-tabs>
     </el-card>
 
-    <el-dialog v-model="detailVisible" title="售后单详情" width="820px">
+    <!-- 售后单详情 -->
+    <el-drawer v-model="detailVisible" title="售后单详情" size="820px">
       <el-skeleton v-if="detailLoading" :rows="6" animated />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small">
@@ -378,7 +693,7 @@ onMounted(search)
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="detail.items" border size="small" class="detail-items">
+        <el-table :data="detail.items" border size="small" class="detail-items" data-test="detail-items">
           <el-table-column prop="product_name" label="商品" min-width="140" show-overflow-tooltip />
           <el-table-column prop="spec_text" label="规格" width="120" />
           <el-table-column label="申请数量" width="90" align="right">
@@ -406,10 +721,167 @@ onMounted(search)
             placeholder="驳回理由（驳回必填）"
             clearable
             style="width: 320px"
+            data-test="review-reason"
           />
-          <el-button type="success" @click="review(detail, 'approve')">审核通过</el-button>
-          <el-button type="danger" @click="review(detail, 'reject')">驳回</el-button>
+          <el-button type="success" data-test="drawer-approve" @click="review(detail, 'approve')">审核通过</el-button>
+          <el-button type="danger" data-test="drawer-reject" @click="review(detail, 'reject')">驳回</el-button>
         </div>
+
+        <div class="review-box">
+          <el-button
+            v-if="afterSaleActionEnabled(detail, 'receive_goods', canReceive())"
+            type="primary"
+            data-test="drawer-receive"
+            @click="openReceive(detail)"
+          >
+            登记实收
+          </el-button>
+          <el-button
+            v-if="afterSaleActionEnabled(detail, 'initiate_refund', canExecuteRefund())"
+            type="warning"
+            data-test="drawer-refund"
+            @click="openRefund(detail)"
+          >
+            发起退款
+          </el-button>
+          <el-button
+            v-if="canExecuteRefund()"
+            type="danger"
+            data-test="drawer-refund-and-close"
+            @click="openRefundAndClose(detail.order_no)"
+          >
+            退款并关单
+          </el-button>
+        </div>
+      </template>
+    </el-drawer>
+
+    <!-- 退款单详情 -->
+    <el-drawer v-model="refundDetailVisible" title="退款单详情" size="640px">
+      <el-skeleton v-if="refundDetailLoading" :rows="5" animated />
+      <el-descriptions v-else-if="refundDetail" :column="2" border size="small" data-test="refund-detail">
+        <el-descriptions-item label="退款单号">{{ refundDetail.refund_no }}</el-descriptions-item>
+        <el-descriptions-item label="订单号">{{ refundDetail.order_no }}</el-descriptions-item>
+        <el-descriptions-item label="渠道">{{ refundChannelLabel(refundDetail.channel) }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ refundStatusLabel(refundDetail.status) }}</el-descriptions-item>
+        <el-descriptions-item label="金额">{{ money(refundDetail.amount_cent) }}</el-descriptions-item>
+        <el-descriptions-item label="尝试次数">{{ refundDetail.attempt_no }}</el-descriptions-item>
+        <el-descriptions-item label="渠道退款单号">{{ refundDetail.out_refund_no }}</el-descriptions-item>
+        <el-descriptions-item label="失败原因">{{ refundDetail.fail_reason ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="退款人">{{ refundDetail.refund_person ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="收款方">{{ refundDetail.payee ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="凭证附件 id">{{ refundDetail.voucher_file_id ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="线下付款日">{{ refundDetail.offline_paid_date ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">{{ refundDetail.remark ?? '—' }}</el-descriptions-item>
+      </el-descriptions>
+    </el-drawer>
+
+    <!-- 登记实收 -->
+    <el-dialog v-model="receiveVisible" title="登记售后实收" width="760px">
+      <el-form :model="receiveForm" label-width="110px">
+        <el-form-item label="仓库 id">
+          <el-input v-model="receiveForm.warehouseId" data-test="receive-warehouse" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="receiveForm.remark" />
+        </el-form-item>
+      </el-form>
+      <el-table :data="receiveLines" border size="small" data-test="receive-lines">
+        <el-table-column prop="productName" label="商品" min-width="140" show-overflow-tooltip />
+        <el-table-column label="申请数量" width="90" align="right">
+          <template #default="{ row }">{{ row.qty }}</template>
+        </el-table-column>
+        <el-table-column label="实收" width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.receivedQty" data-test="receive-line-received" />
+          </template>
+        </el-table-column>
+        <el-table-column label="可回库" width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.restockQty" data-test="receive-line-restock" />
+          </template>
+        </el-table-column>
+        <el-table-column label="破损" width="110">
+          <template #default="{ row }">
+            <el-input v-model="row.damageQty" data-test="receive-line-damage" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="receiveVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-receive" @click="submitReceive">提交实收</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 发起 / 登记退款 -->
+    <el-dialog v-model="refundVisible" title="发起 / 登记退款" width="520px">
+      <el-form :model="refundForm" label-width="120px">
+        <el-form-item label="渠道">
+          <el-radio-group v-model="refundForm.channel">
+            <el-radio-button value="offline">线下</el-radio-button>
+            <el-radio-button value="wechat">在线（微信）</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="退款金额（元）">
+          <el-input v-model="refundForm.amountYuan" placeholder="留空按售后单合计" data-test="refund-amount" />
+        </el-form-item>
+        <template v-if="refundForm.channel === 'offline'">
+          <el-form-item label="退款人">
+            <el-input v-model="refundForm.refundPerson" data-test="refund-person" />
+          </el-form-item>
+          <el-form-item label="收款方">
+            <el-input v-model="refundForm.payee" data-test="refund-payee" />
+          </el-form-item>
+          <el-form-item label="凭证附件">
+            <AttachmentField v-model="refundForm.voucherFileId" />
+          </el-form-item>
+          <el-form-item label="线下付款日">
+            <el-input v-model="refundForm.offlinePaidDate" placeholder="YYYY-MM-DD（可空）" />
+          </el-form-item>
+        </template>
+        <el-form-item label="备注">
+          <el-input v-model="refundForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="refundVisible = false">取消</el-button>
+        <el-button type="warning" data-test="submit-refund" @click="submitRefund">提交退款</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 退款并关单 -->
+    <el-dialog v-model="closeVisible" title="退款并关单" width="520px">
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="未出库订单发生任何退款后不得出库：本动作线下补退剩余可退金额并整单关闭，不拆单。"
+      />
+      <el-form :model="closeForm" label-width="120px">
+        <el-form-item label="订单号">
+          <el-input v-model="closeForm.orderNo" data-test="close-order-no" />
+        </el-form-item>
+        <el-form-item label="退款人">
+          <el-input v-model="closeForm.refundPerson" data-test="close-refund-person" />
+        </el-form-item>
+        <el-form-item label="收款方">
+          <el-input v-model="closeForm.payee" data-test="close-payee" />
+        </el-form-item>
+        <el-form-item label="凭证附件">
+          <AttachmentField v-model="closeForm.voucherFileId" />
+        </el-form-item>
+        <el-form-item label="线下付款日">
+          <el-input v-model="closeForm.offlinePaidDate" placeholder="YYYY-MM-DD（可空）" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="closeForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="closeVisible = false">取消</el-button>
+        <el-button type="danger" data-test="submit-refund-and-close" @click="submitRefundAndClose">
+          退款并关单
+        </el-button>
       </template>
     </el-dialog>
   </div>

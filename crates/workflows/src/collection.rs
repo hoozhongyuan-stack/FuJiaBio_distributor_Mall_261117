@@ -13,8 +13,8 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, FieldError, IdentityId, ShopTimeZone};
 use b2b_modules::{
-    CashCollectionFilter, CashCollectionRecord, FinanceLiteFacade, IdentityKind, PlatformFacade,
-    SessionView,
+    CashCollectionFilter, CashCollectionRecord, CashLedgerFacade, FinanceLiteFacade, IdentityKind,
+    PlatformFacade, SessionView,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -53,6 +53,8 @@ pub struct CollectionWorkflow {
     shop_tz: ShopTimeZone,
     finance: Arc<FinanceLiteFacade>,
     platform: Arc<PlatformFacade>,
+    /// M4-09 G3：交款确认同事务追加台账。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl CollectionWorkflow {
@@ -63,6 +65,7 @@ impl CollectionWorkflow {
         shop_tz: ShopTimeZone,
         finance: Arc<FinanceLiteFacade>,
         platform: Arc<PlatformFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
@@ -70,6 +73,7 @@ impl CollectionWorkflow {
             shop_tz,
             finance,
             platform,
+            ledger,
         }
     }
 
@@ -88,6 +92,8 @@ impl CollectionWorkflow {
             CollectionDeps {
                 finance: self.finance.as_ref(),
                 platform: self.platform.as_ref(),
+                ledger: self.ledger.as_ref(),
+                shop_tz: self.shop_tz,
             },
             session,
             &request.task_no,

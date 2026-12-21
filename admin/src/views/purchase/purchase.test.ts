@@ -2,13 +2,19 @@ import { describe, expect, it } from 'vitest'
 
 import { ApiError } from '@/api/http'
 import {
+  PURCHASE_ORDER_ACTIONS,
+  PURCHASE_RECEIPT_ACTIONS,
+  SUPPLIER_PAYMENT_ACTIONS,
+  actionAllowedForRow,
   canConfirmPayment,
   canConfirmReceipt,
   canConfirmReturn,
   canSubmitOrder,
   describePurchaseError,
   docStatusLabel,
+  ledgerKindLabel,
   paymentKindLabel,
+  paymentMethodLabel,
   purchaseEmptyText,
   purchaseOrderStatusLabel,
   returnCostVisible,
@@ -88,5 +94,43 @@ describe('采购视图逻辑', () => {
     expect(result.kind).toBe('conflict')
     expect(result.refresh).toBe(true)
     expect(result.currentStatus).toBe('confirmed')
+  })
+
+  it('行内动作：行带 allowed_actions 时以行为准，否则按状态闭集', () => {
+    const byRow = actionAllowedForRow(
+      { status: 'draft', allowed_actions: ['cancel_purchase'] },
+      'submit_purchase',
+      true,
+      PURCHASE_ORDER_ACTIONS,
+    )
+    expect(byRow).toBe(false)
+    expect(
+      actionAllowedForRow(
+        { status: 'draft', allowed_actions: [] },
+        'submit_purchase',
+        true,
+        PURCHASE_ORDER_ACTIONS,
+      ),
+    ).toBe(false)
+    expect(actionAllowedForRow({ status: 'draft' }, 'submit_purchase', true, PURCHASE_ORDER_ACTIONS)).toBe(
+      true,
+    )
+    expect(
+      actionAllowedForRow({ status: 'draft' }, 'submit_purchase', false, PURCHASE_ORDER_ACTIONS),
+    ).toBe(false)
+    expect(
+      actionAllowedForRow({ status: 'confirmed' }, 'receive_purchase', true, PURCHASE_RECEIPT_ACTIONS),
+    ).toBe(false)
+    expect(
+      actionAllowedForRow({ status: 'draft' }, 'pay_supplier', true, SUPPLIER_PAYMENT_ACTIONS),
+    ).toBe(true)
+  })
+
+  it('付款方式与往来类型文案，未知值原样回显', () => {
+    expect(paymentMethodLabel('offset')).toBe('抵扣')
+    expect(paymentMethodLabel('mystery')).toBe('mystery')
+    expect(ledgerKindLabel('supplier_refund')).toBe('收回退款')
+    expect(ledgerKindLabel(null)).toBe('—')
+    expect(purchaseEmptyText('reconciliation')).toBe('暂无供应商往来数据')
   })
 })

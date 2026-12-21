@@ -1,37 +1,70 @@
 <script setup lang="ts">
+/**
+ * 结算与对账页：提成 / 配送费（明细 + 结算单 + 付款 + 导出）与客户 / 配送员对账。
+ *
+ * 两项结算授权严格分离（D-M4-17）：提成看 `commission.settle`，配送费看 `delivery_fee.settle`，
+ * 逐页签由后端 403 判定；导出是独立授权项 `export.execute`，未授权不生成文件。
+ */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   confirmSettlement,
   createSettlement,
+  exportCommissionSettlements,
+  exportCustomerReconciliation,
+  exportDeliveryFeeSettlements,
+  fetchCommissionItems,
+  fetchCommissionSettlementDetail,
   fetchCommissionSettlements,
   fetchCourierReconciliation,
   fetchCustomerReconciliation,
+  fetchDeliveryFeeItems,
+  fetchDeliveryFeeSettlementDetail,
   fetchDeliveryFeeSettlements,
   paySettlement,
   voidSettlement,
 } from '@/api/m4'
+import type { PaySettlementBody, Settlement } from '@/api/m4'
 import { hasPermission } from '@/stores/session'
+import { saveBlob } from '@/utils/download'
+import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import {
   SETTLEMENT_PERMISSIONS,
   closingText,
   describeReconciliationError,
   describeSettlementError,
-  settlementActionEnabled,
+  exportEnabled,
+  ledgerNoteText,
+  payMethodLabel,
   settlementEmptyText,
+  settlementItemKindLabel,
+  settlementRowActionEnabled,
   settlementStatusLabel,
   subjectIdOf,
 } from './settlement'
 
-type Tab = 'commission' | 'delivery-fee' | 'customers' | 'couriers'
+type Tab =
+  | 'commission'
+  | 'commission-items'
+  | 'delivery-fee'
+  | 'delivery-fee-items'
+  | 'customers'
+  | 'couriers'
 type Row = Record<string, unknown>
 
 const PAGE_SIZE = 20
 const activeTab = ref<Tab>('commission')
-const filters = reactive({ status: '', periodStart: '', periodEnd: '' })
+const filters = reactive({
+  status: '',
+  subjectId: '',
+  periodStart: '',
+  periodEnd: '',
+  onlyUnsettled: false,
+})
 
 const items = ref<Row[]>([])
 const page = ref(1)
@@ -39,62 +72,130 @@ const total = ref(0)
 const loading = ref(false)
 const forbiddenText = ref('')
 const errorText = ref('')
+const ledgerNote = ref('')
+const exporting = ref(false)
 
 const createVisible = ref(false)
 const createForm = reactive({ subjectId: '', periodStart: '', periodEnd: '' })
 
+const payVisible = ref(false)
+const payTarget = ref<Row | null>(null)
+const payForm = reactive({
+  amountYuan: '',
+  method: 'bank',
+  account: '',
+  voucherFileId: '',
+  note: '',
+})
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<Settlement | null>(null)
+
 const isSettlementTab = computed(
   () => activeTab.value === 'commission' || activeTab.value === 'delivery-fee',
 )
+const isItemsTab = computed(
+  () => activeTab.value === 'commission-items' || activeTab.value === 'delivery-fee-items',
+)
 const kind = computed<'commission' | 'delivery-fee'>(() =>
-  activeTab.value === 'delivery-fee' ? 'delivery-fee' : 'commission',
+  activeTab.value === 'delivery-fee' || activeTab.value === 'delivery-fee-items'
+    ? 'delivery-fee'
+    : 'commission',
 )
 const canSettle = () => hasPermission(SETTLEMENT_PERMISSIONS[kind.value])
 const canReconcile = () => hasPermission('finance.reconcile')
+const canExport = () => hasPermission('export.execute')
 
 function positiveInt(raw: string): number | undefined {
   const value = Number(raw)
   return Number.isInteger(value) && value > 0 ? value : undefined
 }
 
+function requireInt(raw: string, label: string): number {
+  const value = positiveInt(raw.trim())
+  if (value === undefined) throw new Error(`${label}必须为正整数`)
+  return value
+}
+
+function requireText(raw: string, label: string): string {
+  const value = raw.trim()
+  if (!value) throw new Error(`${label}必填`)
+  return value
+}
+
+function optionalYuan(raw: string, label: string): number | null {
+  if (raw.trim() === '') return null
+  try {
+    return yuanToFen(raw)
+  } catch {
+    throw new Error(`${label}格式须为 元.角分（最多两位小数）`)
+  }
+}
+
+function errorOf(caught: unknown): string {
+  return caught instanceof Error ? caught.message : '表单填写有误'
+}
+
 function describe(error: unknown) {
-  return isSettlementTab.value
-    ? describeSettlementError(error, kind.value)
-    : describeReconciliationError(error)
+  if (isSettlementTab.value || isItemsTab.value) {
+    return describeSettlementError(error, kind.value)
+  }
+  return describeReconciliationError(error)
 }
 
 async function load(): Promise<void> {
   loading.value = true
   forbiddenText.value = ''
   errorText.value = ''
+  ledgerNote.value = ''
+  const paged = { page: page.value, page_size: PAGE_SIZE }
   try {
     let data: { items: Row[]; page: { total: number } }
     if (activeTab.value === 'commission') {
       data = (await fetchCommissionSettlements({
         status: filters.status || undefined,
-        page: page.value,
-        page_size: PAGE_SIZE,
+        subject_id: positiveInt(filters.subjectId),
+        ...paged,
       })) as unknown as { items: Row[]; page: { total: number } }
     } else if (activeTab.value === 'delivery-fee') {
       data = (await fetchDeliveryFeeSettlements({
         status: filters.status || undefined,
-        page: page.value,
-        page_size: PAGE_SIZE,
+        subject_id: positiveInt(filters.subjectId),
+        ...paged,
+      })) as unknown as { items: Row[]; page: { total: number } }
+    } else if (activeTab.value === 'commission-items') {
+      data = (await fetchCommissionItems({
+        subject_id: positiveInt(filters.subjectId),
+        period_start: filters.periodStart || undefined,
+        period_end: filters.periodEnd || undefined,
+        only_unsettled: filters.onlyUnsettled || undefined,
+        ...paged,
+      })) as unknown as { items: Row[]; page: { total: number } }
+    } else if (activeTab.value === 'delivery-fee-items') {
+      data = (await fetchDeliveryFeeItems({
+        subject_id: positiveInt(filters.subjectId),
+        period_start: filters.periodStart || undefined,
+        period_end: filters.periodEnd || undefined,
+        only_unsettled: filters.onlyUnsettled || undefined,
+        ...paged,
       })) as unknown as { items: Row[]; page: { total: number } }
     } else if (activeTab.value === 'customers') {
-      data = (await fetchCustomerReconciliation({
+      const response = await fetchCustomerReconciliation({
         period_start: filters.periodStart || undefined,
         period_end: filters.periodEnd || undefined,
-        page: page.value,
-        page_size: PAGE_SIZE,
-      })) as unknown as { items: Row[]; page: { total: number } }
+        ...paged,
+      })
+      data = response as unknown as { items: Row[]; page: { total: number } }
+      ledgerNote.value = ledgerNoteText(response.ledger)
     } else {
-      data = (await fetchCourierReconciliation({
+      const response = await fetchCourierReconciliation({
         period_start: filters.periodStart || undefined,
         period_end: filters.periodEnd || undefined,
-        page: page.value,
-        page_size: PAGE_SIZE,
-      })) as unknown as { items: Row[]; page: { total: number } }
+        ...paged,
+      })
+      data = response as unknown as { items: Row[]; page: { total: number } }
+      ledgerNote.value = ledgerNoteText(response.ledger)
     }
     items.value = data.items
     total.value = data.page.total
@@ -121,8 +222,10 @@ async function search(): Promise<void> {
 
 async function resetFilters(): Promise<void> {
   filters.status = ''
+  filters.subjectId = ''
   filters.periodStart = ''
   filters.periodEnd = ''
+  filters.onlyUnsettled = false
   await search()
 }
 
@@ -147,29 +250,29 @@ async function run(action: () => Promise<unknown>, successText: string): Promise
   }
 }
 
+// ---------------------------------------------------------------- 生成结算单
+
 function openCreate(): void {
-  createForm.subjectId = ''
+  createForm.subjectId = filters.subjectId
   createForm.periodStart = filters.periodStart
   createForm.periodEnd = filters.periodEnd
   createVisible.value = true
 }
 
 async function submitCreate(): Promise<void> {
-  const subjectId = positiveInt(createForm.subjectId)
-  if (subjectId === undefined || !createForm.periodStart || !createForm.periodEnd) {
-    ElMessage.warning('结算对象 id 与期间起止必填')
+  let body: { subject_id: number; period_start: string; period_end: string }
+  try {
+    body = {
+      subject_id: requireInt(createForm.subjectId, '结算对象 id'),
+      period_start: requireText(createForm.periodStart, '期间起'),
+      period_end: requireText(createForm.periodEnd, '期间止'),
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
     return
   }
   try {
-    await createSettlement(
-      kind.value,
-      {
-        subject_id: subjectId,
-        period_start: createForm.periodStart,
-        period_end: createForm.periodEnd,
-      },
-      newIdempotencyKey('settlement-create'),
-    )
+    await createSettlement(kind.value, body, newIdempotencyKey('settlement-create'))
     ElMessage.success('结算单已生成')
     createVisible.value = false
     await load()
@@ -183,6 +286,120 @@ async function submitCreate(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- 付款
+
+function openPay(row: Row): void {
+  payTarget.value = row
+  const closing = row.closing_unpaid_cent
+  payForm.amountYuan =
+    typeof closing === 'number' && closing > 0 ? (closing / 100).toFixed(2) : '0.00'
+  payForm.method = 'bank'
+  payForm.account = ''
+  payForm.voucherFileId = ''
+  payForm.note = ''
+  payVisible.value = true
+}
+
+async function submitPay(): Promise<void> {
+  const target = payTarget.value
+  if (!target) return
+  let body: PaySettlementBody
+  try {
+    const voucher = payForm.voucherFileId.trim()
+    body = {
+      amount_cent: optionalYuan(payForm.amountYuan, '付款金额'),
+      method:
+        payForm.method === 'cash' ||
+        payForm.method === 'wechat' ||
+        payForm.method === 'alipay' ||
+        payForm.method === 'other'
+          ? payForm.method
+          : 'bank',
+      account: payForm.account,
+      voucher_file_id: voucher ? requireInt(voucher, '付款凭证附件 id') : null,
+      note: payForm.note,
+    }
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+    return
+  }
+  const settlementNo = rowText(target, 'settlement_no')
+  try {
+    const result = await paySettlement(
+      kind.value,
+      settlementNo,
+      body,
+      newIdempotencyKey('settlement-pay'),
+    )
+    ElMessage.success(`付款已登记（${result.payment.payment_no}，${money(result.payment.amount_cent)}）`)
+    if (result.payment.duplicate_suspect) {
+      ElMessage.warning('同结算单同方式同金额同业务日已有付款记录，请人工复核')
+    }
+    payVisible.value = false
+    await load()
+  } catch (caught) {
+    const failure = describe(caught)
+    ElMessage.warning(failure.message)
+    if (failure.refresh) {
+      payVisible.value = false
+      await load()
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 详情与导出
+
+async function openDetail(row: Row): Promise<void> {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = null
+  try {
+    const settlementNo = rowText(row, 'settlement_no')
+    detail.value =
+      kind.value === 'commission'
+        ? await fetchCommissionSettlementDetail(settlementNo)
+        : await fetchDeliveryFeeSettlementDetail(settlementNo)
+  } catch (caught) {
+    ElMessage.warning(describe(caught).message)
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function exportCurrent(): Promise<void> {
+  exporting.value = true
+  try {
+    const file =
+      activeTab.value === 'customers'
+        ? await exportCustomerReconciliation({
+            period_start: filters.periodStart || undefined,
+            period_end: filters.periodEnd || undefined,
+            page: 1,
+            page_size: 1000,
+          })
+        : kind.value === 'commission'
+          ? await exportCommissionSettlements({
+              status: filters.status || undefined,
+              subject_id: positiveInt(filters.subjectId),
+              page: 1,
+              page_size: 1000,
+            })
+          : await exportDeliveryFeeSettlements({
+              status: filters.status || undefined,
+              subject_id: positiveInt(filters.subjectId),
+              page: 1,
+              page_size: 1000,
+            })
+    saveBlob(file.blob, file.fileName)
+    ElMessage.success('导出已生成')
+  } catch (caught) {
+    ElMessage.warning(describe(caught).message)
+  } finally {
+    exporting.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -193,17 +410,46 @@ onMounted(load)
         <el-form-item v-if="isSettlementTab" label="状态">
           <el-input v-model="filters.status" clearable placeholder="draft/confirmed/paid" style="width: 170px" />
         </el-form-item>
-        <el-form-item v-else label="期间起">
+        <el-form-item v-if="isSettlementTab || isItemsTab" label="对象 id">
+          <el-input v-model="filters.subjectId" clearable style="width: 110px" />
+        </el-form-item>
+        <el-form-item v-if="!isSettlementTab" label="期间起">
           <el-input v-model="filters.periodStart" clearable placeholder="YYYY-MM-DD" style="width: 140px" />
         </el-form-item>
         <el-form-item v-if="!isSettlementTab" label="期间止">
           <el-input v-model="filters.periodEnd" clearable placeholder="YYYY-MM-DD" style="width: 140px" />
         </el-form-item>
+        <el-form-item v-if="isItemsTab" label="只看未结算">
+          <el-switch v-model="filters.onlyUnsettled" />
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">清空筛选</el-button>
-          <el-button v-if="isSettlementTab && canSettle()" type="success" @click="openCreate">
+          <el-button
+            v-if="isSettlementTab && canSettle()"
+            type="success"
+            data-test="open-create"
+            @click="openCreate"
+          >
             生成结算单
+          </el-button>
+          <el-button
+            v-if="isSettlementTab && exportEnabled(canExport(), canSettle())"
+            type="warning"
+            :loading="exporting"
+            data-test="export-settlements"
+            @click="exportCurrent"
+          >
+            导出结算单
+          </el-button>
+          <el-button
+            v-if="activeTab === 'customers' && exportEnabled(canExport(), canReconcile())"
+            type="warning"
+            :loading="exporting"
+            data-test="export-customers"
+            @click="exportCurrent"
+          >
+            导出客户对账
           </el-button>
         </el-form-item>
       </el-form>
@@ -211,7 +457,7 @@ onMounted(load)
 
     <el-card shadow="never">
       <el-alert
-        v-if="!isSettlementTab && !canReconcile()"
+        v-if="!isSettlementTab && !isItemsTab && !canReconcile()"
         type="warning"
         :closable="false"
         show-icon
@@ -219,10 +465,21 @@ onMounted(load)
       />
       <el-tabs v-model="activeTab">
         <el-tab-pane label="提成结算" name="commission" />
+        <el-tab-pane label="提成明细" name="commission-items" />
         <el-tab-pane label="配送费结算" name="delivery-fee" />
+        <el-tab-pane label="配送费明细" name="delivery-fee-items" />
         <el-tab-pane label="客户净付款对账" name="customers" />
         <el-tab-pane label="配送员代收对账" name="couriers" />
       </el-tabs>
+
+      <el-alert
+        v-if="ledgerNote"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="ledgerNote"
+        data-test="ledger-note"
+      />
 
       <el-skeleton v-if="loading" :rows="6" animated />
       <el-alert
@@ -236,7 +493,7 @@ onMounted(load)
       <el-empty v-else-if="items.length === 0" :description="settlementEmptyText(activeTab)" />
 
       <template v-else>
-        <el-table v-if="isSettlementTab" :data="items" border stripe>
+        <el-table v-if="isSettlementTab" :data="items" border stripe data-test="settlements-table">
           <el-table-column label="结算单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'settlement_no') }}</template>
           </el-table-column>
@@ -272,13 +529,17 @@ onMounted(load)
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
+          <el-table-column label="操作" width="260" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" data-test="open-detail" @click="openDetail(row)">
+                详情
+              </el-button>
               <el-button
-                v-if="settlementActionEnabled(rowStatus(row), 'confirm_settlement', canSettle())"
+                v-if="settlementRowActionEnabled(row, 'confirm_settlement', canSettle())"
                 link
                 type="primary"
                 size="small"
+                data-test="confirm-settlement"
                 @click="
                   run(
                     () =>
@@ -294,30 +555,21 @@ onMounted(load)
                 确认
               </el-button>
               <el-button
-                v-if="settlementActionEnabled(rowStatus(row), 'pay_settlement', canSettle())"
+                v-if="settlementRowActionEnabled(row, 'pay_settlement', canSettle())"
                 link
                 type="success"
                 size="small"
-                @click="
-                  run(
-                    () =>
-                      paySettlement(
-                        kind,
-                        rowText(row, 'settlement_no'),
-                        null,
-                        newIdempotencyKey('settlement-pay'),
-                      ),
-                    '付款已登记',
-                  )
-                "
+                data-test="pay-settlement"
+                @click="openPay(row)"
               >
                 登记付款
               </el-button>
               <el-button
-                v-if="settlementActionEnabled(rowStatus(row), 'void_settlement', canSettle())"
+                v-if="settlementRowActionEnabled(row, 'void_settlement', canSettle())"
                 link
                 type="danger"
                 size="small"
+                data-test="void-settlement"
                 @click="
                   run(
                     () =>
@@ -336,7 +588,73 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'customers'" :data="items" border stripe>
+        <el-table
+          v-else-if="activeTab === 'commission-items'"
+          :data="items"
+          border
+          stripe
+          data-test="commission-items-table"
+        >
+          <el-table-column label="订单号" width="170">
+            <template #default="{ row }">{{ rowText(row, 'order_no') }}</template>
+          </el-table-column>
+          <el-table-column label="订单行 id" width="110">
+            <template #default="{ row }">{{ rowNumber(row, 'order_item_id') }}</template>
+          </el-table-column>
+          <el-table-column label="业务员 id" width="110">
+            <template #default="{ row }">{{ rowNumber(row, 'salesperson_id') }}</template>
+          </el-table-column>
+          <el-table-column label="提成方式" width="120">
+            <template #default="{ row }">{{ rowText(row, 'commission_kind') }}</template>
+          </el-table-column>
+          <el-table-column label="提成" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'commission_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="已结算" width="90">
+            <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
+          </el-table-column>
+          <el-table-column label="签收时间" min-width="170">
+            <template #default="{ row }">{{ rowText(row, 'signed_at') }}</template>
+          </el-table-column>
+        </el-table>
+
+        <el-table
+          v-else-if="activeTab === 'delivery-fee-items'"
+          :data="items"
+          border
+          stripe
+          data-test="delivery-fee-items-table"
+        >
+          <el-table-column label="任务号" width="170">
+            <template #default="{ row }">{{ rowText(row, 'task_no') }}</template>
+          </el-table-column>
+          <el-table-column label="订单号" width="170">
+            <template #default="{ row }">{{ rowText(row, 'order_no') }}</template>
+          </el-table-column>
+          <el-table-column label="配送员 id" width="110">
+            <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
+          </el-table-column>
+          <el-table-column label="配送费" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'delivery_fee_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="实收量" width="100" align="right">
+            <template #default="{ row }">{{ rowNumber(row, 'qty_received_base') }}</template>
+          </el-table-column>
+          <el-table-column label="已结算" width="90">
+            <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
+          </el-table-column>
+          <el-table-column label="签收时间" min-width="170">
+            <template #default="{ row }">{{ rowText(row, 'signed_at') }}</template>
+          </el-table-column>
+        </el-table>
+
+        <el-table
+          v-else-if="activeTab === 'customers'"
+          :data="items"
+          border
+          stripe
+          data-test="customers-table"
+        >
           <el-table-column label="订单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'order_no') }}</template>
           </el-table-column>
@@ -356,7 +674,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" border stripe>
+        <el-table v-else :data="items" border stripe data-test="couriers-table">
           <el-table-column label="配送员 id" width="110">
             <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
           </el-table-column>
@@ -371,6 +689,9 @@ onMounted(load)
           </el-table-column>
           <el-table-column label="退款抵扣" width="120" align="right">
             <template #default="{ row }">{{ money(rowCent(row, 'refund_offset_cent')) }}</template>
+          </el-table-column>
+          <el-table-column label="结算付款" width="120" align="right">
+            <template #default="{ row }">{{ money(rowCent(row, 'settlement_paid_cent')) }}</template>
           </el-table-column>
           <el-table-column label="待上交" width="130" align="right">
             <template #default="{ row }">
@@ -391,21 +712,108 @@ onMounted(load)
       </template>
     </el-card>
 
+    <!-- 结算单详情 -->
+    <el-drawer v-model="detailVisible" title="结算单详情" size="820px">
+      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <template v-else-if="detail">
+        <el-descriptions :column="2" border size="small" data-test="settlement-detail">
+          <el-descriptions-item label="结算单号">{{ detail.settlement_no }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ settlementStatusLabel(detail.status) }}</el-descriptions-item>
+          <el-descriptions-item label="期间">
+            {{ detail.period_start }} ~ {{ detail.period_end }}
+          </el-descriptions-item>
+          <el-descriptions-item label="待付">{{ money(detail.closing_unpaid_cent) }}</el-descriptions-item>
+          <el-descriptions-item label="计提">{{ money(detail.accrual_cent) }}</el-descriptions-item>
+          <el-descriptions-item label="冲减">{{ money(detail.reversal_cent) }}</el-descriptions-item>
+          <el-descriptions-item label="调整">{{ money(detail.adjustment_cent) }}</el-descriptions-item>
+          <el-descriptions-item label="已付">{{ money(detail.paid_cent) }}</el-descriptions-item>
+        </el-descriptions>
+
+        <div class="detail-title">结算明细</div>
+        <el-table :data="detail.items" border size="small" data-test="settlement-items">
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">{{ settlementItemKindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column label="金额" width="110" align="right">
+            <template #default="{ row }">{{ money(row.amount_cent) }}</template>
+          </el-table-column>
+          <el-table-column label="来源" min-width="150">
+            <template #default="{ row }">{{ row.source_type }} #{{ row.source_id ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.note || '—' }}</template>
+          </el-table-column>
+        </el-table>
+
+        <div class="detail-title">付款记录</div>
+        <el-table :data="detail.payments ?? []" border size="small" data-test="settlement-payments">
+          <el-table-column prop="payment_no" label="付款单号" min-width="150" />
+          <el-table-column label="金额" width="110" align="right">
+            <template #default="{ row }">{{ money(row.amount_cent) }}</template>
+          </el-table-column>
+          <el-table-column label="方式" width="110">
+            <template #default="{ row }">{{ payMethodLabel(row.method) }}</template>
+          </el-table-column>
+          <el-table-column label="账户" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.account || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="凭证 id" width="90">
+            <template #default="{ row }">{{ row.voucher_file_id ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="付款时间" min-width="170">
+            <template #default="{ row }">{{ row.paid_at }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+
+    <!-- 生成结算单 -->
     <el-dialog v-model="createVisible" title="生成结算单" width="460px">
       <el-form :model="createForm" label-width="110px">
         <el-form-item label="结算对象 id">
-          <el-input v-model="createForm.subjectId" placeholder="业务员 / 配送员 id" />
+          <el-input v-model="createForm.subjectId" placeholder="业务员 / 配送员 id" data-test="create-subject" />
         </el-form-item>
         <el-form-item label="期间起">
-          <el-input v-model="createForm.periodStart" placeholder="YYYY-MM-DD" />
+          <el-input v-model="createForm.periodStart" placeholder="YYYY-MM-DD" data-test="create-start" />
         </el-form-item>
         <el-form-item label="期间止">
-          <el-input v-model="createForm.periodEnd" placeholder="YYYY-MM-DD" />
+          <el-input v-model="createForm.periodEnd" placeholder="YYYY-MM-DD" data-test="create-end" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitCreate">生成</el-button>
+        <el-button type="primary" data-test="submit-create" @click="submitCreate">生成</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 登记付款 -->
+    <el-dialog v-model="payVisible" title="登记结算付款" width="520px">
+      <el-form :model="payForm" label-width="120px">
+        <el-form-item label="付款金额（元）">
+          <el-input v-model="payForm.amountYuan" placeholder="留空按待付全额结清" data-test="pay-amount" />
+        </el-form-item>
+        <el-form-item label="付款方式">
+          <el-radio-group v-model="payForm.method">
+            <el-radio-button value="bank">银行转账</el-radio-button>
+            <el-radio-button value="cash">现金</el-radio-button>
+            <el-radio-button value="wechat">微信</el-radio-button>
+            <el-radio-button value="alipay">支付宝</el-radio-button>
+            <el-radio-button value="other">其他</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="付款账户">
+          <el-input v-model="payForm.account" placeholder="如 6222 **** 1234" data-test="pay-account" />
+        </el-form-item>
+        <el-form-item label="付款凭证">
+          <AttachmentField v-model="payForm.voucherFileId" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="payForm.note" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="payVisible = false">取消</el-button>
+        <el-button type="success" data-test="submit-pay" @click="submitPay">登记付款</el-button>
       </template>
     </el-dialog>
   </div>
@@ -422,5 +830,10 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+.detail-title {
+  margin: 16px 0 8px;
+  font-weight: 600;
 }
 </style>

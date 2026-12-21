@@ -459,6 +459,39 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
     .execute(&fx.pool)
     .await
     .expect("种代收");
+    // M4-09 G1/G3：对账改读资金台账，夹具同步种台账行（签收代收 / 已确认交款 / 在线收款）。
+    sqlx::query(
+        "INSERT INTO cash_ledger_entries
+           (subject_type, courier_id, customer_id, order_id, task_id, warehouse_id,
+            business_date, occurred_at, kind, direction, amount_cent,
+            source_type, source_no, event_key, note)
+         VALUES
+           ('courier', $1, $2, $3, $4,
+            (SELECT id FROM warehouses WHERE code = $5),
+            CURRENT_DATE, now(), 'collected', 'in', 52000,
+            'cash_collection', $6, $7, 'M4-06 夹具：签收代收'),
+           ('courier', $1, $2, $3, $4,
+            (SELECT id FROM warehouses WHERE code = $5),
+            CURRENT_DATE, now(), 'remitted', 'out', -30000,
+            'cash_collection', $6, $8, 'M4-06 夹具：已确认交款'),
+           ('customer', NULL, $2, $3, NULL,
+            (SELECT id FROM warehouses WHERE code = $5),
+            CURRENT_DATE, now(), 'payment', 'in', 9000,
+            'payment', $9, $10, 'M4-06 夹具：在线收款')",
+    )
+    .bind(fx.courier_id)
+    .bind(fx.customer_id)
+    .bind(order_id)
+    .bind(task_id)
+    .bind(format!("M4W6{}", fx.tag))
+    .bind(format!("PS2026{}{suffix}", fx.tag))
+    .bind(format!("m406:collected:{}{suffix}", fx.tag))
+    .bind(format!("m406:remitted:{}{suffix}", fx.tag))
+    .bind(format!("ZF2026{}{suffix}", fx.tag))
+    .bind(format!("m406:payment:{}{suffix}", fx.tag))
+    .execute(&fx.pool)
+    .await
+    .expect("种台账行");
     SeededOrder {
         order_id,
         order_item_id,
@@ -569,7 +602,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-{tag}")),
-        Some(json!({})),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "付款失败：{paid}");
@@ -582,7 +615,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-again-{tag}")),
-        Some(json!({})),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "重复付款必须 409：{again}");
@@ -646,7 +679,7 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/delivery-fee/settlements/{fee_no}/pay"),
         &fx.settle_finance,
         Some(&format!("dfs-pay-{tag}")),
-        Some(json!({"amount_cent": 3000})),
+        Some(json!({"amount_cent": 3000, "method": "bank", "account": "6222***0001"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "配送费付款失败：{fee_paid}");
@@ -963,8 +996,10 @@ async fn pay_settlement(
     amount_cent: Option<i64>,
 ) -> (StatusCode, Value) {
     let body = match amount_cent {
-        Some(amount) => json!({ "amount_cent": amount }),
-        None => json!({}),
+        Some(amount) => {
+            json!({ "amount_cent": amount, "method": "bank", "account": "6222***0001" })
+        }
+        None => json!({ "method": "bank", "account": "6222***0001" }),
     };
     call(
         &fx.router,
@@ -1595,6 +1630,26 @@ async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
     .execute(&fx.pool)
     .await
     .expect("种注入订单");
+    let injected_order_id: i64 = sqlx::query_scalar("SELECT id FROM orders WHERE order_no = $1")
+        .bind(format!("=1+1{tag}"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读注入订单 id");
+    sqlx::query(
+        "INSERT INTO cash_ledger_entries
+           (subject_type, customer_id, order_id, warehouse_id, business_date, occurred_at,
+            kind, direction, amount_cent, source_type, source_no, event_key, note)
+         VALUES ('customer', $1, $2, $3, CURRENT_DATE, now(), 'payment', 'in', 0 + 1,
+                 'payment', $4, $5, 'M4-06 夹具：CSV 注入订单台账行')",
+    )
+    .bind(fx.customer_id)
+    .bind(injected_order_id)
+    .bind(fx.warehouse_id)
+    .bind(format!("=1+1{tag}"))
+    .bind(format!("m406:inject:{tag}"))
+    .execute(&fx.pool)
+    .await
+    .expect("种注入订单台账行");
     let (status, csv) = get_text(
         &fx.router,
         &format!(

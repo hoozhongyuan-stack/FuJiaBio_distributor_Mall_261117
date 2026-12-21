@@ -18,12 +18,12 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AuditEntry, AuditResult, IdempotencyOutcome, NewSettlement, NewSettlementItem,
-    PendingAmountTriple, PendingCommissionAccrual, PendingCommissionReversal, PlatformFacade,
-    ReconciliationFilter, SessionView, SettlementFacade, SettlementItemFilter,
-    SettlementListFilter, commission_item_json, commission_settlement_json,
+    AuditEntry, AuditResult, CashLedgerFacade, FinanceLiteFacade, IdempotencyOutcome,
+    NewSettlement, NewSettlementItem, PendingAmountTriple, PendingCommissionAccrual,
+    PendingCommissionReversal, PlatformFacade, ReconciliationFilter, SessionView, SettlementFacade,
+    SettlementItemFilter, SettlementListFilter, commission_item_json, commission_settlement_json,
     courier_reconciliation_json, customer_reconciliation_json, delivery_fee_item_json,
-    delivery_fee_settlement_json, settlement_allowed_actions,
+    delivery_fee_settlement_json, ledger_coverage_json, settlement_allowed_actions,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -157,11 +157,15 @@ pub struct ConfirmSettlementRequest {
     pub request_id: Option<String>,
 }
 
-/// 登记付款请求。
+/// 登记付款请求（M4-09 G2：方式 / 账户 / 凭证 / 备注入账，可多次部分付款）。
 #[derive(Debug, Clone)]
 pub struct PaySettlementRequest {
     pub settlement_no: String,
     pub amount_cent: Option<i64>,
+    pub method: String,
+    pub account: String,
+    pub voucher_file_id: Option<i64>,
+    pub note: String,
     pub idempotency_key: String,
     pub request_id: Option<String>,
 }
@@ -199,6 +203,10 @@ pub struct SettlementWorkflow {
     shop_tz: ShopTimeZone,
     platform: Arc<PlatformFacade>,
     settlements: Arc<SettlementFacade>,
+    /// 付款凭证文件校验（存在性 + 上传人）。
+    finance: Arc<FinanceLiteFacade>,
+    /// M4-09 G1/G3：台账覆盖起点（对账响应说明）+ 结算付款台账。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl SettlementWorkflow {
@@ -209,6 +217,8 @@ impl SettlementWorkflow {
         shop_tz: ShopTimeZone,
         platform: Arc<PlatformFacade>,
         settlements: Arc<SettlementFacade>,
+        finance: Arc<FinanceLiteFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
@@ -216,6 +226,8 @@ impl SettlementWorkflow {
             shop_tz,
             platform,
             settlements,
+            finance,
+            ledger,
         }
     }
 
@@ -981,12 +993,18 @@ impl SettlementWorkflow {
             crate::funds::SettlementFundsDeps {
                 settlements: self.settlements.as_ref(),
                 platform: self.platform.as_ref(),
+                finance: self.finance.as_ref(),
+                ledger: self.ledger.as_ref(),
                 shop_tz: self.shop_tz,
             },
             session,
             kind,
             &request.settlement_no,
             request.amount_cent,
+            &request.method,
+            &request.account,
+            request.voucher_file_id,
+            &request.note,
             &request.idempotency_key,
             now,
             request.request_id.as_deref(),
@@ -1170,31 +1188,37 @@ impl SettlementWorkflow {
             parse_date(request.period_end.as_deref(), "period_end")?,
         )?;
         let scope = finance_scope_of(session, now)?;
-        if scope.empty_warehouses {
-            return Ok(page_response(Vec::new(), page, page_size, 0));
-        }
-        let filter = ReconciliationFilter {
-            subject_id: request.subject_id,
-            from,
-            to,
-            scope_warehouse_ids: scope.warehouse_ids,
-            scope_owner_salesperson: scope.owner_salesperson,
-            scope_after: scope.months_after,
-            page,
-            page_size,
-        };
         let mut tx = self.uow.begin().await?;
         let result = async {
+            // G1：对账响应如实说明台账覆盖起点（0017 之前的行由迁移回填）。
+            let coverage = self.ledger.coverage(&mut *tx).await?;
+            if scope.empty_warehouses {
+                let mut body = page_response(Vec::new(), page, page_size, 0);
+                body["ledger"] = ledger_coverage_json(coverage.as_ref());
+                return Ok(body);
+            }
+            let filter = ReconciliationFilter {
+                subject_id: request.subject_id,
+                from,
+                to,
+                scope_warehouse_ids: scope.warehouse_ids,
+                scope_owner_salesperson: scope.owner_salesperson,
+                scope_after: scope.months_after,
+                page,
+                page_size,
+            };
             let (items, total) = self
                 .settlements
                 .list_customer_reconciliation(&mut *tx, &filter)
                 .await?;
-            Ok(page_response(
+            let mut body = page_response(
                 items.iter().map(customer_reconciliation_json).collect(),
                 page,
                 page_size,
                 total,
-            ))
+            );
+            body["ledger"] = ledger_coverage_json(coverage.as_ref());
+            Ok(body)
         }
         .await;
         finish(tx, result).await
@@ -1214,31 +1238,37 @@ impl SettlementWorkflow {
             parse_date(request.period_end.as_deref(), "period_end")?,
         )?;
         let scope = finance_scope_of(session, now)?;
-        if scope.empty_warehouses {
-            return Ok(page_response(Vec::new(), page, page_size, 0));
-        }
-        let filter = ReconciliationFilter {
-            subject_id: request.subject_id,
-            from,
-            to,
-            scope_warehouse_ids: scope.warehouse_ids,
-            scope_owner_salesperson: scope.owner_salesperson,
-            scope_after: scope.months_after,
-            page,
-            page_size,
-        };
         let mut tx = self.uow.begin().await?;
         let result = async {
+            // G1：对账响应如实说明台账覆盖起点（0017 之前的行由迁移回填）。
+            let coverage = self.ledger.coverage(&mut *tx).await?;
+            if scope.empty_warehouses {
+                let mut body = page_response(Vec::new(), page, page_size, 0);
+                body["ledger"] = ledger_coverage_json(coverage.as_ref());
+                return Ok(body);
+            }
+            let filter = ReconciliationFilter {
+                subject_id: request.subject_id,
+                from,
+                to,
+                scope_warehouse_ids: scope.warehouse_ids,
+                scope_owner_salesperson: scope.owner_salesperson,
+                scope_after: scope.months_after,
+                page,
+                page_size,
+            };
             let (items, total) = self
                 .settlements
                 .list_courier_reconciliation(&mut *tx, &filter)
                 .await?;
-            Ok(page_response(
+            let mut body = page_response(
                 items.iter().map(courier_reconciliation_json).collect(),
                 page,
                 page_size,
                 total,
-            ))
+            );
+            body["ledger"] = ledger_coverage_json(coverage.as_ref());
+            Ok(body)
         }
         .await;
         finish(tx, result).await

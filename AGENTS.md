@@ -261,14 +261,17 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql 
 - 未经要求不要开 PR、不要合并、不要改写他人分支历史。
 - 一个提交只做一件事；提交信息写明动机与影响面（迁移/契约/对外行为）。
 
-**M4-09 登记（2026-12-21，累计门禁收口 + PC 后台页面）**：
+**M4-09 登记（2026-12-21，累计门禁收口 + PC 后台页面；评审修复版）**：
 
-- **R1（`refund.query` 两阶段幂等）**：`RefundWorkflow::query` 改 `claim_idempotency_two_phase`；跨事务窗口同键同参回读当前退款单返回 200（不再 500）；不同键并发查单的败者在入账失败后回读，已 `succeeded` 时幂等收敛 200（不再 409），不二次入账；失败/未知分支保持条件更新与释放占位。
-- **R2（在途全额退款后签收/拒收守卫）**：签收（`sign.rs`）与拒收/重派（`delivery_reject.rs`）在订单锁与状态校验后补 `order_is_fully_refunded` 守卫，命中返回 409 顶层 `current_status` + 空 `allowed_actions`，不落签收/代收/回收/券核销；锁序不变（订单 → 任务）。
-- **R3（未出库部分退款不得出库）**：确认出库（`confirm_outbound.rs`）在终态/全额退款守卫后补「`orders.refunded_cent > 0` 即 409」守卫（口径：已退款行不得随单发出，先人工改单/关单），不生成出库单、不消耗预留与库存。
-- **P2-R1（上传落盘清理）**：`upload_file` 改为「写临时文件 `upload/tmp/*.tmp` → 入库 + 审计 → rename 到最终 key → 提交」，任一步失败都删除临时/最终文件；上传前顺带清理历史孤儿（超过 1 小时的临时文件、无库行且超过 24 小时的落盘文件），失败只告警不阻断。
-- **P2-R2（上传授权项 / 限频 / 配额）**：新增授权项 `file.upload`（员工与业务员必需；客户与配送员自助上传不受限）；按身份固定窗口 60s 10 次（429 `RATE_LIMITED`）；按上传人 24h 配额 200 个 / 200 MiB（422）。
-- **P2-3（采购凭证 / 退货证据附件归属）**：建单前校验附件存在、私有、未被其它单据占用且为本人上传（他人附件 403）；建单后经 `InvoiceFacade::claim_file_for_owner` 条件更新归属到本单据（`owner_type='purchase_return'|'supplier_payment'`），0 行即 422 整体回滚；采购模块不直接写 `files`（R2）。
-- **G4（结算付款进资金事务）**：提成/配送费结算付款统一在 `funds.rs` 的 `pay_settlement` 里用 `begin_funds()` 开；门面只暴露 `SettlementFacade::mark_commission_paid_in_funds` / `mark_delivery_fee_paid_in_funds`（只接受 `&mut FundsTx`），非资金版已从 trait / 门面 / 适配器三层删除，架构断言 `plain_transaction_settlement_payment_is_removed` + 资金写入白名单断言守住；锁序沿用 M4-06「结算单（`FOR UPDATE`）→ 条件更新 → 审计」。
-- **G1 / G2 / G3 登记为后续**（本片不扩围）：G1 对账历史期间可复现（需期间快照表）、G2 结算付款独立流水与凭证关联（需付款记录表）、G3 `cash_ledger_entries` 追加写入接入签收/交款事务——三者都需要新增迁移或跨模块写入点，留待后续切片。
+- **迁移**：`0017_cash_ledger_and_settlement_payments.sql`（主链取 `0017`；非主链财务若再引入顺延为 `0018_finance`，`docs/M4-方案与验收用例.md` §5.4 与 `docs/M2-方案与验收用例.md` §7.4 已同步）。内容：台账扩列（`business_date`/`direction`/主体/关联单据/`event_key`/`backfilled`）+ 历史回填、`settlement_payments`、`cash_ledger_coverage`、`file.upload` 存量权限组补授权；`EXPECTED_SCHEMA_VERSION = 17`，空库/升级/二次幂等断言与 CI 步骤同步。
+- **G3（台账真正接入）**：`cash_ledger_entries` 唯一写入口是 `CashLedgerFacade`（`crates/modules/src/cash_ledger.rs`）；签收代收（`sign.rs`，普通事务，与签收同事务）、在线收款（`funds.rs::settle`）、交款（`funds.rs::confirm_collection`）、退款（`funds.rs::settle_refund_success_in_tx`）、结算付款（`funds.rs::pay_settlement`）都在**业务同一事务**内追加一行；资金事务里的追加只能走 `append_in_funds`（只接受 `&mut FundsTx`，架构断言已纳入「只允许在 funds.rs」）。`event_key` 唯一索引 + `ux_cle_collected_task` 兜底不二次追加。
+- **G1（对账按台账期间，历史可复现）**：客户与配送员对账改读台账，按 `occurred_at` 期间汇总（不再依赖会变的 `cash_collections.confirmed_cent`）；口径：客户已付 = 在线收款 + COD 已上交（`remitted` 取反），已退 = `refund_offset`；配送员待上交 = 代收 − 已交 − 退款抵扣，结算付款单列（`settlement_paid_cent`，方向相反不抵减待上交）。0017 之前的行由迁移回填并标 `backfilled=true`，对账响应带 `ledger.covered_from` 与口径说明，**不假装全历史逐事件可复现**。
+- **G2（结算付款可勾稽）**：`settlement_payments`（只追加）记录结算单、金额、方式、账户、凭证、付款时间、操作人、幂等键；`pay_settlement` 在同一资金事务内取号（`JF` 前缀）→ 条件更新累加 `paid_cent` → 追加付款记录 → 追加台账 `settlement_paid`；`Σ settlement_payments.amount_cent` 与 `paid_cent` 恒等；历史已付结算回填一条 `method='legacy'` 汇总行；同结算单 + 同方式 + 同金额 + 同业务日已有记录时响应与审计标 `duplicate_suspect=true`（提示不阻断）。
+- **R2（在途全额退款守卫，覆盖 `pending_delivery`）**：签收、拒收/重派之外，**开始配送**（`delivery_task.rs::start`）也补 `order_is_fully_refunded` 守卫，命中 409 顶层 `current_status` + 空 `allowed_actions`，不开始配送、不改任务状态；锁序不变（订单 → 任务）。
+- **R3（口径定稿：未出库发生任何退款即禁止出库，不拆单）**：`confirm_outbound.rs` 先判终态、再判「只有 `pending_outbound` 可出库」（保证非待出库状态返回真实可执行动作），最后判 `refunded_cent > 0 || order_is_fully_refunded` → 409 顶层 `current_status` + `allowed_actions=['cancel']`。**本系统不拆单**：部分退款后剩余货物不单独发出，出路由「退款并关单」收口。
+- **退款并关单**（`POST /orders/{order_no}/refund-and-close`，`funds.rs::refund_and_close_order`，资金事务）：线下补退剩余可退金额（退款人/收款方/凭证三要素必填，凭证须本人上传）并整单关闭（释放预留、作废纸单/打印任务、取消配送任务），保证订单不悬空。**锁序**：订单（`FOR UPDATE`）→ 取号（`document_sequence`）→ 退款单（INSERT）→ 订单条件更新（`close_refunded_before_outbound`）→ 预留释放（`InventoryFacade::release`）→ 纸单/打印任务 → 配送任务；与「订单 → 任务」总方向一致，不构成环。
+- **P2-R1（上传落盘清理）**：`upload_file` 改为「写临时文件 `upload/tmp/*.tmp` → 入库 + 审计 → rename 到最终 key → 提交」，任一步失败都删除临时/最终文件（`finalize_upload` 收口，提交失败与业务失败两分支都有单测）；上传前顺带清理历史孤儿（超过 1 小时的临时文件、无库行且超过 24 小时的落盘文件），失败只告警不阻断。
+- **P2-R2（上传授权项 / 限频 / 配额 / 幂等）**：授权项 `file.upload`（员工与业务员必需；客户与配送员自助上传不受限；0017 迁移给存量权限组补授权）；按身份固定窗口 60s 10 次（429）；按上传人 24h 配额 200 个 / 200 MiB（422），**配额判定前对上传人加事务级咨询锁** `pg_advisory_xact_lock(1663002624, user_id)`（上传事务内，先于配额读取，防并发超额）；可选 `Idempotency-Key`（同键同参重放首次结果、不重复落库落盘，同键异参 409）；请求体 > 6 MiB 由路由 body limit 返回 413（已入契约）。
+- **P2-3（采购凭证 / 退货证据附件归属）**：建单前校验附件存在、私有、未被其它单据占用且为本人上传（他人附件 403）；建单后经 `InvoiceFacade::claim_file_for_owner` 条件更新归属到本单据，0 行即 422 整体回滚；采购模块不直接写 `files`（R2）。
+- **G4（结算付款进资金事务）**：提成/配送费结算付款统一在 `funds.rs` 的 `pay_settlement` 里用 `begin_funds()` 开；门面只暴露 `SettlementFacade::mark_commission_paid_in_funds` / `mark_delivery_fee_paid_in_funds` / `insert_settlement_payment_in_funds`（只接受 `&mut FundsTx`），非资金版已从 trait / 门面 / 适配器三层删除，架构断言守住；锁序沿用 M4-06「结算单（`FOR UPDATE`）→ 取号 → 付款记录 → 审计」。
 - **M4-09 PC 页面**：新增 `/aftersales`、`/invoices`、`/purchase`、`/stock-ops`、`/settlement` 五个后台页面（列表 + 详情/状态迁移动作），页面逻辑拆到可单测的 `.ts` 模块；R12 口径落到页面：路由 `meta.permission` + 页面内 403 提示（后端判定为准）、成本列按 `can_view_cost` 且 `cost.view` 双条件渲染、金额一律 `utils/money.ts`、409 读顶层 `current_status`/`allowed_actions` 提示后刷新、导出按钮按 `export.execute` 独立授权显示。

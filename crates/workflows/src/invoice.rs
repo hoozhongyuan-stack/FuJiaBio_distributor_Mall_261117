@@ -1179,6 +1179,7 @@ impl InvoiceWorkflow {
         session: Option<&SessionView>,
         content_type: Option<&str>,
         bytes: &[u8],
+        idempotency_key: Option<&str>,
         request_id: Option<&str>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
@@ -1256,6 +1257,36 @@ impl InvoiceWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let result = async {
+            // M4-09：上传幂等键——同键同参重放首次结果（不重复落库/落盘），同键异参 409。
+            if let Some(key) = idempotency_key {
+                let hash = b2b_core::quote::quote_version_hash(&json!({
+                    "sha256": sha256,
+                    "size_bytes": size,
+                    "mime": mime,
+                }));
+                match self
+                    .platform
+                    .claim_idempotency(
+                        &mut *tx,
+                        session.session.identity_id,
+                        UPLOAD_IDEMPOTENCY_SCOPE,
+                        key,
+                        &hash,
+                    )
+                    .await?
+                {
+                    IdempotencyOutcome::Replay { response_body, .. } => {
+                        remove_stored_file(&temp_key);
+                        return Ok(response_body);
+                    }
+                    IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                    IdempotencyOutcome::Proceed => {}
+                }
+            }
+            // M4-09：配额并发——先对上传人加事务级咨询锁，再读配额，避免并发超额。
+            self.invoices
+                .lock_upload_quota(&mut *tx, session.session.user_id.get())
+                .await?;
             // P2-R2：按上传人 24h 配额（条数 + 字节）。
             let (count, used_bytes) = self
                 .invoices
@@ -1299,35 +1330,38 @@ impl InvoiceWorkflow {
             .await?;
             // 提交前把临时文件提升为最终 key：已提交的库行必定有对应文件。
             promote_stored_file(&temp_key, &storage_key)?;
-            Ok(json!({
+            let response = json!({
                 "id": file_id,
                 "mime": mime,
                 "size_bytes": size,
                 "sha256": sha256,
                 "visibility": "private",
                 "created_by": session.session.user_id.get(),
-            }))
+            });
+            if let Some(key) = idempotency_key {
+                self.platform
+                    .save_idempotent_response(
+                        &mut *tx,
+                        session.session.identity_id,
+                        UPLOAD_IDEMPOTENCY_SCOPE,
+                        key,
+                        201,
+                        &response,
+                    )
+                    .await?;
+            }
+            Ok(response)
         }
         .await;
 
-        match result {
-            Ok(value) => {
-                if let Err(err) = tx.commit().await {
-                    remove_stored_file(&storage_key);
-                    remove_stored_file(&temp_key);
-                    return Err(err);
-                }
-                Ok(value)
-            }
-            Err(err) => {
-                if let Err(rollback_err) = tx.rollback().await {
-                    warn!(error = %rollback_err, "上传失败后回滚也失败");
-                }
-                remove_stored_file(&temp_key);
-                remove_stored_file(&storage_key);
-                Err(err)
-            }
-        }
+        finalize_upload(
+            tx,
+            storage_root().as_deref(),
+            &storage_key,
+            &temp_key,
+            result,
+        )
+        .await
     }
 
     /// P2-R1：清理历史孤儿——`upload/tmp/*.tmp` 超过 1 小时、`upload/**` 下无库行且
@@ -1714,6 +1748,38 @@ fn write_stored_file(storage_key: &str, bytes: &[u8]) -> Result<(), AppError> {
         .map_err(|err| AppError::Internal(format!("写入附件失败：{:?}", err.kind())))
 }
 
+/// 上传幂等作用域（M4-09）。
+const UPLOAD_IDEMPOTENCY_SCOPE: &str = "file.upload";
+
+/// 上传收尾：提交成功才算成功；提交失败或业务失败都要清掉磁盘文件
+/// （临时文件 + 已提升的最终文件），保证「已提交库行必有文件、无库行不留孤儿」。
+async fn finalize_upload(
+    tx: Box<dyn b2b_core::TransactionHandle>,
+    root: Option<&std::path::Path>,
+    storage_key: &str,
+    temp_key: &str,
+    result: Result<Value, AppError>,
+) -> Result<Value, AppError> {
+    match result {
+        Ok(value) => {
+            if let Err(err) = tx.commit().await {
+                remove_stored_file_at(root, storage_key);
+                remove_stored_file_at(root, temp_key);
+                return Err(err);
+            }
+            Ok(value)
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "上传失败后回滚也失败");
+            }
+            remove_stored_file_at(root, temp_key);
+            remove_stored_file_at(root, storage_key);
+            Err(err)
+        }
+    }
+}
+
 /// P2-R1：把临时文件提升为最终存储键（提交前完成，保证已提交库行必有文件）。
 fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError> {
     let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
@@ -1731,10 +1797,15 @@ fn promote_stored_file(temp_key: &str, storage_key: &str) -> Result<(), AppError
 
 /// P2-R1：失败路径清理磁盘文件（不存在不算错）。
 fn remove_stored_file(storage_key: &str) {
-    let Some(dir) = std::env::var_os("FILE_STORAGE_DIR") else {
+    remove_stored_file_at(storage_root().as_deref(), storage_key);
+}
+
+/// 按给定根目录清理磁盘文件（不存在不算错）；根目录缺省时不做任何事。
+fn remove_stored_file_at(root: Option<&std::path::Path>, storage_key: &str) {
+    let Some(root) = root else {
         return;
     };
-    remove_path(&std::path::Path::new(&dir).join(storage_key));
+    remove_path(&root.join(storage_key));
 }
 
 fn remove_path(path: &std::path::Path) {
@@ -1836,5 +1907,121 @@ async fn finish<T>(
             }
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod upload_finalize_tests {
+    //! 上传收尾的失败分支（P2-R1 补测）：提交失败与业务失败都必须清掉磁盘文件，
+    //! 保证「已提交库行必有文件、无库行不留孤儿」。
+    use super::*;
+    use b2b_core::ports::BoxFuture;
+    use std::any::Any;
+
+    #[derive(Debug)]
+    struct FakeTx {
+        commit_fails: bool,
+    }
+
+    impl b2b_core::TransactionHandle for FakeTx {
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+
+        fn commit(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+            Box::pin(async move {
+                if self.commit_fails {
+                    Err(AppError::Internal("提交失败".to_owned()))
+                } else {
+                    Ok(())
+                }
+            })
+        }
+
+        fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn seed_files(dir: &std::path::Path, temp_key: &str, storage_key: &str) {
+        std::fs::create_dir_all(dir.join("upload/tmp")).expect("建临时目录");
+        std::fs::create_dir_all(dir.join("upload/20261221")).expect("建最终目录");
+        std::fs::write(dir.join(temp_key), b"tmp").expect("写临时文件");
+        std::fs::write(dir.join(storage_key), b"final").expect("写最终文件");
+    }
+
+    #[tokio::test]
+    async fn commit_failure_removes_temp_and_final_files() {
+        let dir = std::env::temp_dir().join("b2b-upload-finalize-commit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建根目录");
+        let (temp_key, storage_key) = ("upload/tmp/a.tmp", "upload/20261221/a.pdf");
+        seed_files(&dir, temp_key, storage_key);
+
+        let tx: Box<dyn b2b_core::TransactionHandle> = Box::new(FakeTx { commit_fails: true });
+        let err = finalize_upload(
+            tx,
+            Some(&dir),
+            storage_key,
+            temp_key,
+            Ok(json!({ "id": 1 })),
+        )
+        .await
+        .expect_err("提交失败必须报错");
+        assert!(matches!(err, AppError::Internal(_)));
+        assert!(!dir.join(temp_key).exists(), "临时文件必须清理");
+        assert!(!dir.join(storage_key).exists(), "最终文件必须清理");
+    }
+
+    #[tokio::test]
+    async fn business_failure_removes_temp_and_final_files() {
+        let dir = std::env::temp_dir().join("b2b-upload-finalize-business");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建根目录");
+        let (temp_key, storage_key) = ("upload/tmp/b.tmp", "upload/20261221/b.pdf");
+        seed_files(&dir, temp_key, storage_key);
+
+        let tx: Box<dyn b2b_core::TransactionHandle> = Box::new(FakeTx {
+            commit_fails: false,
+        });
+        let err = finalize_upload(
+            tx,
+            Some(&dir),
+            storage_key,
+            temp_key,
+            Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "file",
+                "模拟 rename 失败后的业务错误",
+            )])),
+        )
+        .await
+        .expect_err("业务失败必须报错");
+        assert!(matches!(err, AppError::Validation(_)));
+        assert!(!dir.join(temp_key).exists(), "临时文件必须清理");
+        assert!(!dir.join(storage_key).exists(), "最终文件必须清理");
+    }
+
+    #[tokio::test]
+    async fn success_keeps_final_file() {
+        let dir = std::env::temp_dir().join("b2b-upload-finalize-ok");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建根目录");
+        let (temp_key, storage_key) = ("upload/tmp/c.tmp", "upload/20261221/c.pdf");
+        seed_files(&dir, temp_key, storage_key);
+
+        let tx: Box<dyn b2b_core::TransactionHandle> = Box::new(FakeTx {
+            commit_fails: false,
+        });
+        let value = finalize_upload(
+            tx,
+            Some(&dir),
+            storage_key,
+            temp_key,
+            Ok(json!({ "id": 7 })),
+        )
+        .await
+        .expect("提交成功");
+        assert_eq!(value["id"], 7);
+        assert!(dir.join(storage_key).exists(), "提交成功后最终文件必须保留");
     }
 }

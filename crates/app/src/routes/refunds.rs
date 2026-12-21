@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
-use b2b_workflows::{CreateRefundRequest, RefundListRequest};
+use b2b_workflows::{CreateRefundRequest, RefundAndCloseRequest, RefundListRequest};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -25,6 +25,16 @@ pub struct CreateRefundBody {
     pub refund_person: Option<String>,
     pub payee: Option<String>,
     pub voucher_file_id: Option<i64>,
+    pub offline_paid_date: Option<String>,
+    pub remark: Option<String>,
+}
+
+/// 「退款并关单」请求体（契约 `POST /orders/{order_no}/refund-and-close`，M4-09 R3）。
+#[derive(Debug, Deserialize)]
+pub struct RefundAndCloseBody {
+    pub refund_person: String,
+    pub payee: String,
+    pub voucher_file_id: i64,
     pub offline_paid_date: Option<String>,
     pub remark: Option<String>,
 }
@@ -184,4 +194,33 @@ pub async fn admin_list(
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
+}
+
+/// `POST /api/v1/orders/{order_no}/refund-and-close`
+///
+/// M4-09 R3：未出库订单发生退款后不得出库，本动作补退剩余金额并整单关闭。
+pub async fn refund_and_close(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(order_no): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<RefundAndCloseBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency(&headers, "退款并关单必须携带 Idempotency-Key")?;
+    let request = RefundAndCloseRequest {
+        order_no,
+        refund_person: body.refund_person,
+        payee: body.payee,
+        voucher_file_id: body.voucher_file_id,
+        offline_paid_date: body.offline_paid_date,
+        remark: body.remark.unwrap_or_default(),
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .refund_workflow()
+        .refund_and_close(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
 }

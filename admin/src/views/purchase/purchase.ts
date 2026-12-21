@@ -6,7 +6,7 @@
  * 避免把不同单据的行结构耦合进判定函数。
  */
 
-import { actionEnabled, describeActionError, labelOf } from '@/views/m4/common'
+import { actionEnabled, describeActionError, labelOf, rowActions, rowStatus } from '@/views/m4/common'
 
 export const PURCHASE_ORDER_STATUS_LABELS: Record<string, string> = {
   draft: '草稿',
@@ -40,6 +40,7 @@ export function purchaseEmptyText(tab: string): string {
     returns: '暂无退货单',
     payments: '暂无付款/收回退款单',
     settlements: '暂无供应商对账单',
+    reconciliation: '暂无供应商往来数据',
   }
   return names[tab] ?? '暂无数据'
 }
@@ -95,6 +96,69 @@ export function settlementActionEnabled(
   hasPermission: boolean,
 ): boolean {
   return actionEnabled(allowedActions, action, hasPermission)
+}
+
+/**
+ * 单据状态动作闭集（与后端 `*_allowed_actions` 同口径）。
+ *
+ * 采购单 / 入库单 / 退货单 / 付款单的列表与详情响应**不带** `allowed_actions`
+ * （只有 409 与对账单带），因此页面在字段缺失时按状态闭集渲染；字段存在时一律以行为准，
+ * 最终判定仍在后端（409 顶层 `allowed_actions`）。
+ */
+export const PURCHASE_ORDER_ACTIONS: Record<string, string[]> = {
+  draft: ['submit_purchase', 'cancel_purchase'],
+  submitted: ['receive_purchase', 'close_purchase', 'cancel_purchase'],
+  partially_received: ['receive_purchase', 'close_purchase'],
+}
+
+export const PURCHASE_RECEIPT_ACTIONS: Record<string, string[]> = {
+  draft: ['receive_purchase'],
+}
+
+export const PURCHASE_RETURN_ACTIONS: Record<string, string[]> = {
+  draft: ['return_purchase'],
+}
+
+export const SUPPLIER_PAYMENT_ACTIONS: Record<string, string[]> = {
+  draft: ['pay_supplier'],
+}
+
+/** 行内动作是否可点：行带 `allowed_actions` 时以行为准，否则按状态闭集 + 授权项。 */
+export function actionAllowedForRow(
+  row: Record<string, unknown>,
+  action: string,
+  hasPermission: boolean,
+  byStatus: Record<string, string[]>,
+): boolean {
+  const allowed = Array.isArray(row.allowed_actions)
+    ? rowActions(row)
+    : (byStatus[rowStatus(row)] ?? [])
+  return actionEnabled(allowed, action, hasPermission)
+}
+
+/** 付款方式文案（契约闭集 bank / cash / offset）。 */
+export const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  bank: '银行转账',
+  cash: '现金',
+  offset: '抵扣',
+}
+
+export function paymentMethodLabel(method: string | null | undefined): string {
+  return labelOf(PAYMENT_METHOD_LABELS, method)
+}
+
+/** 供应商往来台账条目类型文案。 */
+export const LEDGER_KIND_LABELS: Record<string, string> = {
+  opening: '期初',
+  receipt: '入库',
+  return: '退货',
+  payment: '付款',
+  supplier_refund: '收回退款',
+  adjustment: '调整',
+}
+
+export function ledgerKindLabel(kind: string | null | undefined): string {
+  return labelOf(LEDGER_KIND_LABELS, kind)
 }
 
 /**

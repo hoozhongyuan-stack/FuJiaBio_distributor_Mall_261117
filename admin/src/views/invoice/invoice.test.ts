@@ -12,6 +12,7 @@ import {
   describeInvoiceError,
   invoiceNetCent,
   invoiceStatusLabel,
+  invoiceTypeLabel,
   redFlushableCent,
 } from './invoice'
 
@@ -92,5 +93,12 @@ describe('发票视图逻辑', () => {
     expect(result.kind).toBe('conflict')
     expect(result.refresh).toBe(true)
     expect(result.allowedActions).toEqual(['issue_invoice'])
+  })
+
+  it('发票类型文案，未知值原样回显', () => {
+    expect(invoiceTypeLabel('special')).toBe('专票')
+    expect(invoiceTypeLabel('normal')).toBe('普票')
+    expect(invoiceTypeLabel('mystery')).toBe('mystery')
+    expect(invoiceTypeLabel(null)).toBe('—')
   })
 })

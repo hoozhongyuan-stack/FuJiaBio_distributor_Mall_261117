@@ -8,23 +8,23 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAfterSales, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCatalog, PgCoupons,
-    PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence, PgIdempotency,
-    PgImports, PgInvoices, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox,
-    PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts,
-    PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgStockOps,
-    PgTransferRequests,
+    PgAfterSales, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCashLedger, PgCatalog,
+    PgCoupons, PgCouriers, PgCustomers, PgDeliveryNotes, PgDeliveryTasks, PgDocumentSequence,
+    PgIdempotency, PgImports, PgInvoices, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds,
+    PgOutbox, PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgPurchases, PgQuotes,
+    PgRecoveryProducts, PgRefunds, PgReservations, PgReturnInbounds, PgSessions, PgSettlements,
+    PgSigns, PgStockOps, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::{
-    AfterSaleFacade, CartFacade, CatalogFacade, CouponFacade, CustomerFacade, DeliveryFacade,
-    DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade, InventoryFacade,
-    InvoiceFacade, NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository,
-    PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade, RecoveryProductFacade,
-    RefundExecutionFacade, ReturnInboundFacade, SettlementFacade, SignFacade, StockOpsFacade,
-    TradeFacade,
+    AfterSaleFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade, CustomerFacade,
+    DeliveryFacade, DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade,
+    InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade, PaymentFacade,
+    PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
+    RecoveryProductFacade, RefundExecutionFacade, ReturnInboundFacade, SettlementFacade,
+    SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
@@ -107,6 +107,8 @@ pub struct AppState {
     pub purchases: Arc<PurchaseFacade>,
     /// 库存作业门面（M4-08）：盘点 / 缺货工单 / 调拨 / 差异核销的唯一写入口。
     pub stock_ops: Arc<StockOpsFacade>,
+    /// 资金台账门面（M4-09 G3）：`cash_ledger_entries` 的唯一写入口。
+    pub ledger: Arc<CashLedgerFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -162,6 +164,7 @@ impl AppState {
             settlements,
             purchases,
             stock_ops,
+            ledger,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -214,6 +217,7 @@ impl AppState {
                 Arc::new(SettlementFacade::new(Arc::new(PgSettlements))),
                 Arc::new(PurchaseFacade::new(Arc::new(PgPurchases))),
                 Arc::new(StockOpsFacade::new(Arc::new(PgStockOps))),
+                Arc::new(CashLedgerFacade::new(Arc::new(PgCashLedger))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -254,7 +258,8 @@ impl AppState {
                     Arc::new(InvoiceFacade::new(stub.clone())),
                     Arc::new(SettlementFacade::new(stub.clone())),
                     Arc::new(PurchaseFacade::new(stub.clone())),
-                    Arc::new(StockOpsFacade::new(stub)),
+                    Arc::new(StockOpsFacade::new(stub.clone())),
+                    Arc::new(CashLedgerFacade::new(stub)),
                 )
             }
         };
@@ -283,6 +288,7 @@ impl AppState {
             settlements,
             purchases,
             stock_ops,
+            ledger,
             trade,
             customer,
             catalog,
@@ -627,6 +633,7 @@ impl AppState {
             Arc::clone(&self.trade),
             Arc::clone(&self.coupons),
             Arc::clone(&self.customer),
+            Arc::clone(&self.ledger),
         )
     }
 
@@ -636,10 +643,12 @@ impl AppState {
         PaymentNotifyWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
+            self.shop_tz,
             Arc::clone(&self.platform),
             self.payment_facade(),
             Arc::clone(&self.trade),
             Arc::clone(&self.coupons),
+            Arc::clone(&self.ledger),
         )
     }
 
@@ -701,6 +710,7 @@ impl AppState {
             Arc::clone(&self.signs),
             Arc::clone(&self.returns),
             Arc::clone(&self.finance),
+            Arc::clone(&self.ledger),
         )
     }
 
@@ -798,6 +808,7 @@ impl AppState {
             Arc::clone(&self.documents),
             Arc::clone(&self.delivery),
             Arc::clone(&self.invoices),
+            Arc::clone(&self.ledger),
         )
     }
 
@@ -824,6 +835,8 @@ impl AppState {
             self.shop_tz,
             Arc::clone(&self.platform),
             Arc::clone(&self.settlements),
+            Arc::clone(&self.finance),
+            Arc::clone(&self.ledger),
         )
     }
 
@@ -864,6 +877,7 @@ impl AppState {
         RefundNotifyWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
+            self.shop_tz,
             self.payment_facade(),
             Arc::clone(&self.refunds),
             Arc::clone(&self.trade),
@@ -874,6 +888,8 @@ impl AppState {
             Arc::clone(&self.documents),
             Arc::clone(&self.delivery),
             Arc::clone(&self.invoices),
+            Arc::clone(&self.ledger),
+            Arc::clone(&self.finance),
         )
     }
 
@@ -886,6 +902,7 @@ impl AppState {
             self.shop_tz,
             Arc::clone(&self.finance),
             Arc::clone(&self.platform),
+            Arc::clone(&self.ledger),
         )
     }
 

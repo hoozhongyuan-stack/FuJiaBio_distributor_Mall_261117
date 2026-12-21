@@ -929,6 +929,26 @@ impl InvoiceRepository for PgInvoices {
         })
     }
 
+    fn lock_upload_quota<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        created_by: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 事务级咨询锁：命名空间 0x6232_6200（上传配额），键 = 上传人 id；
+            // 事务结束自动释放，与停用身份锁（0x6232_6200_0000_0001）不冲突。
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(1663002624, (($1::bigint) % 2147483647)::integer)",
+            )
+            .bind(created_by)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
     fn storage_key_exists<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

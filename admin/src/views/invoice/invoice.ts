@@ -68,3 +68,13 @@ export function invoiceNetCent(row: Invoice): number {
 export function redFlushableCent(row: Invoice): number {
   return Math.max(0, invoiceNetCent(row))
 }
+
+/** 发票类型文案（契约闭集 normal / special）。 */
+export const INVOICE_TYPE_LABELS: Record<string, string> = {
+  normal: '普票',
+  special: '专票',
+}
+
+export function invoiceTypeLabel(type: string | null | undefined): string {
+  return labelOf(INVOICE_TYPE_LABELS, type)
+}

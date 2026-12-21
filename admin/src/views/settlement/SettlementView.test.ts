@@ -1,0 +1,330 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '@/api/http'
+import SettlementView from './SettlementView.vue'
+
+const session = vi.hoisted(() => ({ permissions: [] as string[] }))
+
+const api = vi.hoisted(() => ({
+  fetchCommissionSettlements: vi.fn(),
+  fetchDeliveryFeeSettlements: vi.fn(),
+  fetchCommissionItems: vi.fn(),
+  fetchDeliveryFeeItems: vi.fn(),
+  fetchCustomerReconciliation: vi.fn(),
+  fetchCourierReconciliation: vi.fn(),
+  fetchCommissionSettlementDetail: vi.fn(),
+  fetchDeliveryFeeSettlementDetail: vi.fn(),
+  createSettlement: vi.fn(),
+  confirmSettlement: vi.fn(),
+  paySettlement: vi.fn(),
+  voidSettlement: vi.fn(),
+  exportCommissionSettlements: vi.fn(),
+  exportDeliveryFeeSettlements: vi.fn(),
+  exportCustomerReconciliation: vi.fn(),
+}))
+
+vi.mock('@/stores/session', () => ({
+  hasPermission: (code: string) => session.permissions.includes(code),
+}))
+
+vi.mock('@/api/m4', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/m4')>()),
+  ...api,
+}))
+
+function paged<T>(items: T[]): { items: T[]; page: { page: number; page_size: number; total: number } } {
+  return { items, page: { page: 1, page_size: 20, total: items.length } }
+}
+
+function settlement(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    settlement_no: 'JS202612210001',
+    salesperson_id: 7,
+    period_start: '2026-12-01',
+    period_end: '2026-12-15',
+    status: 'draft',
+    accrual_cent: 100_000,
+    reversal_cent: 0,
+    adjustment_cent: 0,
+    paid_cent: 0,
+    closing_unpaid_cent: 100_000,
+    items: [],
+    ...overrides,
+  }
+}
+
+async function mountView() {
+  const wrapper = mount(SettlementView, {
+    global: { plugins: [ElementPlus], stubs: { teleport: true } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+async function switchTab(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const tab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === label)
+  if (!tab) throw new Error(`页签不存在：${label}`)
+  await tab.trigger('click')
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  session.permissions = ['commission.settle', 'delivery_fee.settle', 'finance.reconcile']
+  api.fetchCommissionSettlements.mockResolvedValue(paged([]))
+  api.fetchDeliveryFeeSettlements.mockResolvedValue(paged([]))
+  api.fetchCommissionItems.mockResolvedValue(paged([]))
+  api.fetchDeliveryFeeItems.mockResolvedValue(paged([]))
+  api.fetchCustomerReconciliation.mockResolvedValue(paged([]))
+  api.fetchCourierReconciliation.mockResolvedValue(paged([]))
+  api.fetchCommissionSettlementDetail.mockResolvedValue(settlement())
+  api.fetchDeliveryFeeSettlementDetail.mockResolvedValue(
+    settlement({ settlement_no: 'JZ202612210001', courier_id: 9 }),
+  )
+  api.exportCommissionSettlements.mockResolvedValue({
+    blob: new Blob(['a,b']),
+    contentType: 'text/csv',
+    fileName: 'commission-settlements.csv',
+  })
+  api.exportDeliveryFeeSettlements.mockResolvedValue({
+    blob: new Blob(['a,b']),
+    contentType: 'text/csv',
+    fileName: 'delivery-fee-settlements.csv',
+  })
+  api.exportCustomerReconciliation.mockResolvedValue({
+    blob: new Blob(['a,b']),
+    contentType: 'text/csv',
+    fileName: 'customer-reconciliation.csv',
+  })
+})
+
+describe('结算与对账页（组件）', () => {
+  it('结算单列表与动作按状态 + 授权项渲染', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([
+        settlement(),
+        settlement({ settlement_no: 'JS202612210002', status: 'confirmed' }),
+        settlement({ settlement_no: 'JS202612210003', status: 'paid' }),
+      ]),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="settlements-table"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('JS202612210001')
+    expect(wrapper.findAll('[data-test="confirm-settlement"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-test="void-settlement"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-test="pay-settlement"]')).toHaveLength(1)
+  })
+
+  it('无对应授权项时动作与导出按钮不渲染', async () => {
+    session.permissions = ['finance.reconcile']
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="confirm-settlement"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="open-create"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="export-settlements"]').exists()).toBe(false)
+  })
+
+  it('登记付款提交方式 / 账户 / 凭证 / 备注与幂等键', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([settlement({ status: 'confirmed' })]),
+    )
+    api.paySettlement.mockResolvedValue({
+      ...settlement({ status: 'paid', paid_cent: 100_000, closing_unpaid_cent: 0 }),
+      payment: {
+        payment_no: 'JF202612210001',
+        amount_cent: 100_000,
+        method: 'bank',
+        account: '6222 **** 1234',
+        voucher_file_id: 42,
+        paid_at: '2026-12-21T03:00:00Z',
+        duplicate_suspect: true,
+      },
+    })
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="pay-settlement"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="pay-account"]').setValue('6222 **** 1234')
+    await wrapper.find('[data-test="attachment-id"]').setValue('42')
+    await wrapper.find('[data-test="submit-pay"]').trigger('click')
+    await flushPromises()
+
+    expect(api.paySettlement).toHaveBeenCalledTimes(1)
+    const [kind, no, body, key] = api.paySettlement.mock.calls[0]
+    expect(kind).toBe('commission')
+    expect(no).toBe('JS202612210001')
+    expect(body).toEqual({
+      amount_cent: 100_000,
+      method: 'bank',
+      account: '6222 **** 1234',
+      voucher_file_id: 42,
+      note: '',
+    })
+    expect(typeof key).toBe('string')
+    // 付款成功后刷新列表。
+    expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(2)
+  })
+
+  it('结算单详情抽屉渲染明细与付款记录', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([settlement({ status: 'confirmed' })]),
+    )
+    api.fetchCommissionSettlementDetail.mockResolvedValue(
+      settlement({
+        status: 'confirmed',
+        items: [
+          {
+            kind: 'accrual',
+            amount_cent: 100_000,
+            source_type: 'order_item',
+            source_id: 11,
+            note: '',
+            order_item_id: 11,
+            task_id: null,
+            qty_received_base: 24,
+          },
+        ],
+        payments: [
+          {
+            payment_no: 'JF202612210001',
+            amount_cent: 40_000,
+            method: 'bank',
+            account: '6222 **** 1234',
+            voucher_file_id: 42,
+            paid_at: '2026-12-21T03:00:00Z',
+            paid_by: 3,
+            note: '',
+          },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="open-detail"]').trigger('click')
+    await flushPromises()
+
+    expect(api.fetchCommissionSettlementDetail).toHaveBeenCalledWith('JS202612210001')
+    expect(wrapper.find('[data-test="settlement-items"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="settlement-payments"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('JF202612210001')
+  })
+
+  it('409 读顶层状态提示并刷新列表', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    api.confirmSettlement.mockRejectedValue(
+      new ApiError({
+        status: 409,
+        code: 'STATE_CONFLICT',
+        message: '已被并发确认',
+        requestId: 'req-409',
+        currentStatus: 'confirmed',
+        allowedActions: ['pay_settlement'],
+      }),
+    )
+    const wrapper = await mountView()
+    expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('[data-test="confirm-settlement"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirmSettlement).toHaveBeenCalledTimes(1)
+    expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(2)
+  })
+
+  it('导出按钮按 export.execute 显示并调用真实导出接口', async () => {
+    session.permissions = ['commission.settle']
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    const hidden = await mountView()
+    expect(hidden.find('[data-test="export-settlements"]').exists()).toBe(false)
+
+    session.permissions = ['commission.settle', 'export.execute']
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="export-settlements"]').trigger('click')
+    await flushPromises()
+
+    expect(api.exportCommissionSettlements).toHaveBeenCalledTimes(1)
+    expect(api.exportCommissionSettlements.mock.calls[0][0]).toEqual({
+      status: undefined,
+      subject_id: undefined,
+      page: 1,
+      page_size: 1000,
+    })
+  })
+
+  it('配送员对账展示结算付款列与台账口径说明', async () => {
+    api.fetchCourierReconciliation.mockResolvedValue({
+      items: [
+        {
+          courier_id: 9,
+          name: '王五',
+          collected_cent: 120_000,
+          remitted_cent: 100_000,
+          refund_offset_cent: 0,
+          settlement_paid_cent: 30_000,
+          outstanding_cent: 20_000,
+        },
+      ],
+      page: { page: 1, page_size: 20, total: 1 },
+      ledger: {
+        covered_from: '2026-12-01T00:00:00Z',
+        backfilled_at: '2026-12-21T00:00:00Z',
+        backfilled: true,
+        note: '0017 之前按汇总回填',
+      },
+    })
+    const wrapper = await mountView()
+    await switchTab(wrapper, '配送员代收对账')
+
+    expect(wrapper.find('[data-test="couriers-table"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('结算付款')
+    expect(wrapper.text()).toContain('300.00')
+    expect(wrapper.find('[data-test="ledger-note"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('0017 之前按汇总回填')
+  })
+
+  it('提成明细页签渲染可结算明细', async () => {
+    api.fetchCommissionItems.mockResolvedValue(
+      paged([
+        {
+          order_item_id: 11,
+          order_no: 'XS202612210001',
+          salesperson_id: 7,
+          commission_kind: 'fixed',
+          commission_cent: 1_200,
+          settled: false,
+          signed_at: '2026-12-20T02:00:00Z',
+        },
+      ]),
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '提成明细')
+
+    expect(wrapper.find('[data-test="commission-items-table"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('XS202612210001')
+    expect(wrapper.text()).toContain('12.00')
+  })
+
+  it('行带 allowed_actions 时以行为准', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([settlement({ status: 'draft', allowed_actions: ['void_settlement'] })]),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="confirm-settlement"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="void-settlement"]').exists()).toBe(true)
+  })
+
+  it('403 只提示无权限，不刷新', async () => {
+    api.fetchCommissionSettlements.mockRejectedValue(
+      new ApiError({ status: 403, code: 'FORBIDDEN', message: '无权', requestId: 'req-403' }),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('无提成结算权限')
+    expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(1)
+  })
+})

@@ -4,7 +4,7 @@
  */
 
 import type { AfterSale, Refund } from '@/api/m4'
-import { describeActionError, labelOf, money } from '@/views/m4/common'
+import { actionEnabled, describeActionError, labelOf, money } from '@/views/m4/common'
 
 export const AFTER_SALE_STATUS_LABELS: Record<string, string> = {
   pending_review: '待审核',
@@ -95,4 +95,40 @@ export function refundAmountText(row: Refund): string {
 /** 售后单合计退款额（明细求和，整数分，不做浮点）。 */
 export function afterSaleTotalRefundCent(row: AfterSale): number {
   return row.items.reduce((sum, item) => sum + item.refund_cent, 0)
+}
+
+/**
+ * 售后单状态动作闭集（与后端 `after_sale_allowed_actions` 同口径）。
+ *
+ * 售后单响应**不带** `allowed_actions`（只有 409 平铺），因此页面按状态闭集渲染；
+ * 行上若带该字段则一律以行为准，最终判定仍在后端。
+ */
+export const AFTER_SALE_STATUS_ACTIONS: Record<string, string[]> = {
+  pending_review: ['withdraw_after_sale', 'review_after_sale'],
+  approved: ['initiate_refund'],
+  awaiting_goods: ['receive_goods'],
+  refund_pending: ['initiate_refund'],
+  refunding: ['query_refund', 'confirm_refund'],
+}
+
+/** 售后单动作是否可点：行带 `allowed_actions` 时以行为准，否则按状态闭集 + 授权项。 */
+export function afterSaleActionEnabled(
+  row: Pick<AfterSale, 'status'> & { allowed_actions?: string[] },
+  action: string,
+  hasPermission: boolean,
+): boolean {
+  const allowed = Array.isArray(row.allowed_actions)
+    ? row.allowed_actions
+    : (AFTER_SALE_STATUS_ACTIONS[row.status] ?? [])
+  return actionEnabled(allowed, action, hasPermission)
+}
+
+/** 退款渠道文案（契约闭集 wechat / offline）。 */
+export const REFUND_CHANNEL_LABELS: Record<string, string> = {
+  wechat: '在线（微信）',
+  offline: '线下',
+}
+
+export function refundChannelLabel(channel: string | null | undefined): string {
+  return labelOf(REFUND_CHANNEL_LABELS, channel)
 }

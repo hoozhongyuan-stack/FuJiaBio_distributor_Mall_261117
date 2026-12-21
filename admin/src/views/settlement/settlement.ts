@@ -30,6 +30,8 @@ export function settlementEmptyText(tab: string): string {
   const names: Record<string, string> = {
     commission: '暂无提成结算单',
     'delivery-fee': '暂无配送费结算单',
+    'commission-items': '暂无提成明细',
+    'delivery-fee-items': '暂无配送费明细',
     customers: '暂无客户对账数据',
     couriers: '暂无配送员对账数据',
   }
@@ -81,6 +83,25 @@ export function closingText(row: Record<string, unknown>): string {
   return typeof value === 'number' ? money(value) : '—'
 }
 
+/**
+ * 行内动作：行带 `allowed_actions` 时以行为准，否则按状态闭集 + 授权项。
+ *
+ * 结算单列表 / 详情响应目前不带 `allowed_actions`（只有 409 平铺），因此默认走状态闭集；
+ * 后端一旦补上该字段，页面无需改动即以行为准。
+ */
+export function settlementRowActionEnabled(
+  row: Record<string, unknown>,
+  action: 'confirm_settlement' | 'pay_settlement' | 'void_settlement',
+  hasPermission: boolean,
+): boolean {
+  const status = typeof row.status === 'string' ? row.status : ''
+  const fromRow = Array.isArray(row.allowed_actions)
+    ? row.allowed_actions.filter((item): item is string => typeof item === 'string')
+    : null
+  if (fromRow) return actionEnabled(fromRow, action, hasPermission)
+  return settlementActionEnabled(status, action, hasPermission)
+}
+
 /** 结算对象 id：提成看 `salesperson_id`，配送费看 `courier_id`。 */
 export function subjectIdOf(row: Record<string, unknown>, kind: SettlementKind): number | null {
   const key = kind === 'commission' ? 'salesperson_id' : 'courier_id'
@@ -91,4 +112,30 @@ export function subjectIdOf(row: Record<string, unknown>, kind: SettlementKind):
 /** 导出按钮是否可见：独立授权项 `export.execute`（T-07，未授权后端 403 且不生成文件）。 */
 export function exportEnabled(hasExportPermission: boolean, hasViewPermission: boolean): boolean {
   return hasExportPermission && hasViewPermission
+}
+
+/** 结算付款方式文案（契约闭集 bank / cash / wechat / alipay / other；`legacy` 为回填行）。 */
+export const SETTLEMENT_PAY_METHOD_LABELS: Record<string, string> = {
+  bank: '银行转账',
+  cash: '现金',
+  wechat: '微信',
+  alipay: '支付宝',
+  other: '其他',
+  legacy: '历史回填',
+}
+
+export function payMethodLabel(method: string | null | undefined): string {
+  return labelOf(SETTLEMENT_PAY_METHOD_LABELS, method)
+}
+
+/**
+ * 对账响应的台账口径说明（0017 回填起点；历史期间可复现范围如实展示）。
+ */
+export function ledgerNoteText(
+  ledger: { covered_from: string | null; backfilled: boolean; note: string } | null | undefined,
+): string {
+  if (!ledger) return ''
+  const from = ledger.covered_from ? `台账覆盖起点 ${ledger.covered_from}` : '台账无覆盖起点'
+  const backfill = ledger.backfilled ? '（含历史回填）' : ''
+  return `${from}${backfill}：${ledger.note}`
 }

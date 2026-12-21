@@ -25,11 +25,11 @@ use b2b_core::{
 };
 use b2b_modules::payment::NotificationResult;
 use b2b_modules::{
-    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CustomerFacade, DeliveryFacade,
-    DocumentFacade, FinanceLiteFacade, IdentityKind, InventoryFacade, InvoiceFacade,
-    NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade, RefundExecutionFacade,
-    RefundListFilter, RefundRecord, SessionView, TradeFacade, TwoPhaseClaimOutcome,
-    after_sale_allowed_actions, refund_allowed_actions, refund_json,
+    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CashLedgerFacade, CustomerFacade,
+    DeliveryFacade, DocumentFacade, FinanceLiteFacade, IdentityKind, InventoryFacade,
+    InvoiceFacade, NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade,
+    RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView, TradeFacade,
+    TwoPhaseClaimOutcome, after_sale_allowed_actions, refund_allowed_actions, refund_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -40,6 +40,8 @@ pub const REFUND_CREATE_SCOPE: &str = "refund.create";
 pub const REFUND_CONFIRM_SCOPE: &str = "refund.confirm";
 pub const REFUND_QUERY_SCOPE: &str = "refund.query";
 pub const REFUND_RETRY_SCOPE: &str = "refund.retry";
+/// 「退款并关单」幂等作用域（M4-09 R3）。
+pub const REFUND_AND_CLOSE_SCOPE: &str = "order.refund_and_close";
 use crate::return_accept::REFUND_PREFIX;
 
 /// 发起/登记退款请求（`POST /after-sales/{after_sale_no}/refund`）。
@@ -51,6 +53,19 @@ pub struct CreateRefundRequest {
     pub refund_person: Option<String>,
     pub payee: Option<String>,
     pub voucher_file_id: Option<i64>,
+    pub offline_paid_date: Option<String>,
+    pub remark: String,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
+
+/// 「退款并关单」请求（`POST /orders/{order_no}/refund-and-close`，M4-09 R3）。
+#[derive(Debug, Clone)]
+pub struct RefundAndCloseRequest {
+    pub order_no: String,
+    pub refund_person: String,
+    pub payee: String,
+    pub voucher_file_id: i64,
     pub offline_paid_date: Option<String>,
     pub remark: String,
     pub idempotency_key: String,
@@ -93,6 +108,8 @@ pub struct RefundWorkflow {
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
     invoices: Arc<InvoiceFacade>,
+    /// M4-09 G3：退款成功同事务追加台账。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl RefundWorkflow {
@@ -114,6 +131,7 @@ impl RefundWorkflow {
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
         invoices: Arc<InvoiceFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
@@ -131,6 +149,7 @@ impl RefundWorkflow {
             documents,
             delivery,
             invoices,
+            ledger,
         }
     }
 
@@ -145,7 +164,51 @@ impl RefundWorkflow {
             documents: self.documents.as_ref(),
             delivery: self.delivery.as_ref(),
             invoices: self.invoices.as_ref(),
+            ledger: self.ledger.as_ref(),
+            finance: self.finance.as_ref(),
+            shop_tz: self.shop_tz,
         }
+    }
+
+    /// 「退款并关单」（M4-09 R3）：未出库订单补退剩余金额并整单关闭，订单不悬空。
+    pub async fn refund_and_close(
+        &self,
+        session: Option<&SessionView>,
+        request: &RefundAndCloseRequest,
+    ) -> Result<RefundResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_refund_permission(session)?;
+        validate_idem(&request.idempotency_key, "退款并关单")?;
+        if request.order_no.trim().is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "order_no",
+                "订单号不能为空",
+            )]));
+        }
+        if request.remark.chars().count() > 500 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "remark",
+                "退款备注不能超过 500 字",
+            )]));
+        }
+        let now = self.clock.now();
+        let offline_paid_date = parse_offline_date(request.offline_paid_date.as_deref())?;
+        let (replayed, response) = crate::funds::refund_and_close_order(
+            self.uow.as_ref(),
+            self.funds_deps(),
+            session,
+            &request.order_no,
+            &request.refund_person,
+            &request.payee,
+            request.voucher_file_id,
+            offline_paid_date,
+            &request.remark,
+            &request.idempotency_key,
+            now,
+            request.request_id.as_deref(),
+        )
+        .await?;
+        Ok(RefundResult { replayed, response })
     }
 
     /// 发起/登记退款（`POST /after-sales/{after_sale_no}/refund`）。
@@ -1343,6 +1406,7 @@ impl RefundWorkflow {
 pub struct RefundNotifyWorkflow {
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     payment: Arc<PaymentFacade>,
     refunds: Arc<RefundExecutionFacade>,
     trade: Arc<TradeFacade>,
@@ -1353,6 +1417,9 @@ pub struct RefundNotifyWorkflow {
     documents: Arc<DocumentFacade>,
     delivery: Arc<DeliveryFacade>,
     invoices: Arc<InvoiceFacade>,
+    /// M4-09 G3：退款成功同事务追加台账。
+    ledger: Arc<CashLedgerFacade>,
+    finance: Arc<FinanceLiteFacade>,
 }
 
 impl RefundNotifyWorkflow {
@@ -1361,6 +1428,7 @@ impl RefundNotifyWorkflow {
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
         payment: Arc<PaymentFacade>,
         refunds: Arc<RefundExecutionFacade>,
         trade: Arc<TradeFacade>,
@@ -1371,10 +1439,13 @@ impl RefundNotifyWorkflow {
         documents: Arc<DocumentFacade>,
         delivery: Arc<DeliveryFacade>,
         invoices: Arc<InvoiceFacade>,
+        ledger: Arc<CashLedgerFacade>,
+        finance: Arc<FinanceLiteFacade>,
     ) -> Self {
         Self {
             uow,
             clock,
+            shop_tz,
             payment,
             refunds,
             trade,
@@ -1385,6 +1456,8 @@ impl RefundNotifyWorkflow {
             documents,
             delivery,
             invoices,
+            ledger,
+            finance,
         }
     }
 
@@ -1410,6 +1483,9 @@ impl RefundNotifyWorkflow {
             documents: self.documents.as_ref(),
             delivery: self.delivery.as_ref(),
             invoices: self.invoices.as_ref(),
+            ledger: self.ledger.as_ref(),
+            finance: self.finance.as_ref(),
+            shop_tz: self.shop_tz,
         };
         let outcome = crate::funds::apply_refund_notification(
             self.uow.as_ref(),

@@ -137,29 +137,29 @@ impl ConfirmOutboundWorkflow {
                 now,
             )?;
 
-            // M4-04 B2：已终态/已全额退款的订单不得出库（U138）。
-            if matches!(order.status.as_str(), "cancelled" | "closed")
-                || order_is_fully_refunded(&order)
-            {
-                return Err(AppError::StateConflict {
-                    current_status: order.status.clone(),
-                    allowed_actions: Vec::new(),
-                });
-            }
-            // R3（M4-04 复评门禁）：未出库订单存在**部分退款**（已成功退款但未退满）时
-            // 不得直接确认出库——已退款/已退货的行不得随单发出，必须先人工处理
-            // （改单 / 关单 / 重新下单）。命中返回 409 顶层 `current_status` + 空 `allowed_actions`。
-            if order.refunded_cent > 0 {
+            // M4-04 B2：已终态订单不得出库（U138）。
+            if matches!(order.status.as_str(), "cancelled" | "closed") {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
                     allowed_actions: Vec::new(),
                 });
             }
             // O8 前置：只有待出库可出库；待打印（未确认出纸）一律 409（U87）。
+            // 放在退款守卫之前，保证非待出库状态返回真实可执行动作（评审 P2-1）。
             if order.status != "pending_outbound" {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
                     allowed_actions: allowed_actions_for(&order.status),
+                });
+            }
+            // R3（M4-09 定稿口径）：未出库订单发生**任何退款**（含全额）即禁止出库——
+            // 已退数量不得随单发出，且本系统**不拆单**。命中返回 409 顶层
+            // `current_status` + `allowed_actions=['cancel']`，由「退款并关单」动作
+            // （`POST /orders/{order_no}/refund-and-close`）补退剩余金额并整单关闭。
+            if order.refunded_cent > 0 || order_is_fully_refunded(&order) {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: vec!["cancel".to_owned()],
                 });
             }
 

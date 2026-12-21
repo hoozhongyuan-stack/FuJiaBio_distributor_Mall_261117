@@ -358,6 +358,7 @@ pub async fn upload_file(
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let idempotency_key = parse_idempotency_key(&headers)?;
     let request_id = request_id::current();
     let response = state
         .invoice_workflow()
@@ -365,6 +366,7 @@ pub async fn upload_file(
             Some(&view),
             content_type.as_deref(),
             &body,
+            idempotency_key.as_deref(),
             request_id.as_deref(),
         )
         .await

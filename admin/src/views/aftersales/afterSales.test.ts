@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api/http'
 import type { AfterSale, Refund } from '@/api/m4'
 import {
+  afterSaleActionEnabled,
   afterSaleEmptyText,
   afterSaleKindLabel,
   afterSaleStatusLabel,
@@ -11,6 +12,7 @@ import {
   describeAfterSaleError,
   refundActionEnabled,
   refundAmountText,
+  refundChannelLabel,
   refundStatusLabel,
 } from './afterSales'
 
@@ -119,5 +121,26 @@ describe('售后与退款视图逻辑', () => {
   it('金额展示统一走 formatCent，合计为整数分求和', () => {
     expect(refundAmountText(refund())).toBe('96.00')
     expect(afterSaleTotalRefundCent(afterSale())).toBe(9600)
+  })
+
+  it('售后动作按状态闭集，行带 allowed_actions 时以行为准', () => {
+    expect(afterSaleActionEnabled(afterSale(), 'review_after_sale', true)).toBe(true)
+    expect(afterSaleActionEnabled(afterSale(), 'review_after_sale', false)).toBe(false)
+    expect(afterSaleActionEnabled(afterSale({ status: 'awaiting_goods' }), 'receive_goods', true)).toBe(
+      true,
+    )
+    expect(afterSaleActionEnabled(afterSale({ status: 'approved' }), 'initiate_refund', true)).toBe(
+      true,
+    )
+    expect(afterSaleActionEnabled(afterSale({ status: 'closed' }), 'initiate_refund', true)).toBe(false)
+    expect(
+      afterSaleActionEnabled(
+        { status: 'pending_review', allowed_actions: ['withdraw_after_sale'] },
+        'review_after_sale',
+        true,
+      ),
+    ).toBe(false)
+    expect(refundChannelLabel('offline')).toBe('线下')
+    expect(refundChannelLabel('mystery')).toBe('mystery')
   })
 })

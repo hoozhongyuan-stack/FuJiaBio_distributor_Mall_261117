@@ -98,6 +98,38 @@ export function stockActionEnabled(
   return actionEnabled(allowedActions, action, hasPermission)
 }
 
+/** 盘点范围文案（契约闭集 all / category / sku）。 */
+export const COUNT_SCOPE_LABELS: Record<string, string> = {
+  all: '全仓',
+  category: '按分类',
+  sku: '按规格',
+}
+
+export function countScopeLabel(scope: string | null | undefined): string {
+  return labelOf(COUNT_SCOPE_LABELS, scope)
+}
+
+/** 缺货工单处置结论文案（契约闭集 reduce / cancel / transfer）。 */
+export const TICKET_RESOLUTION_LABELS: Record<string, string> = {
+  reduce: '减量',
+  cancel: '取消订单',
+  transfer: '换仓补货',
+}
+
+export function ticketResolutionLabel(resolution: string | null | undefined): string {
+  return labelOf(TICKET_RESOLUTION_LABELS, resolution)
+}
+
+/** 调拨差异核销方式文案（契约闭集 loss / return）。 */
+export const VARIANCE_KIND_LABELS: Record<string, string> = {
+  loss: '报损',
+  return: '退回原仓',
+}
+
+export function varianceKindLabel(kind: string | null | undefined): string {
+  return labelOf(VARIANCE_KIND_LABELS, kind)
+}
+
 /** 在途行文案：超期单独标记，不与数量合并。 */
 export function inTransitText(row: Record<string, unknown>): string {
   const qty = typeof row.in_transit_base === 'number' ? row.in_transit_base : 0

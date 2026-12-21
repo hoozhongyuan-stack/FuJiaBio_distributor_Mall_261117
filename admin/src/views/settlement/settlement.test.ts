@@ -7,10 +7,13 @@ import {
   describeReconciliationError,
   describeSettlementError,
   exportEnabled,
+  ledgerNoteText,
+  payMethodLabel,
   settlementActionEnabled,
   settlementEmptyText,
   settlementForbiddenText,
   settlementItemKindLabel,
+  settlementRowActionEnabled,
   settlementStatusLabel,
   subjectIdOf,
 } from './settlement'
@@ -82,5 +85,34 @@ describe('结算与对账视图逻辑', () => {
     expect(forbidden.kind).toBe('forbidden')
     expect(forbidden.message).toBe('无对账查看权限')
     expect(forbidden.refresh).toBe(false)
+  })
+
+  it('行带 allowed_actions 时以行为准，否则按状态闭集', () => {
+    expect(settlementRowActionEnabled({ status: 'draft' }, 'confirm_settlement', true)).toBe(true)
+    expect(
+      settlementRowActionEnabled(
+        { status: 'draft', allowed_actions: ['void_settlement'] },
+        'confirm_settlement',
+        true,
+      ),
+    ).toBe(false)
+    expect(
+      settlementRowActionEnabled({ status: 'draft', allowed_actions: [] }, 'void_settlement', true),
+    ).toBe(false)
+    expect(settlementRowActionEnabled({ status: 'confirmed' }, 'pay_settlement', false)).toBe(false)
+  })
+
+  it('付款方式文案与台账口径说明', () => {
+    expect(payMethodLabel('alipay')).toBe('支付宝')
+    expect(payMethodLabel('legacy')).toBe('历史回填')
+    expect(payMethodLabel('mystery')).toBe('mystery')
+    expect(
+      ledgerNoteText({
+        covered_from: '2026-12-01T00:00:00Z',
+        backfilled: true,
+        note: '0017 之前按汇总回填',
+      }),
+    ).toBe('台账覆盖起点 2026-12-01T00:00:00Z（含历史回填）：0017 之前按汇总回填')
+    expect(ledgerNoteText(null)).toBe('')
   })
 })

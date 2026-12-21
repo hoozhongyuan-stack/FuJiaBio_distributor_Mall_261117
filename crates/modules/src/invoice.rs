@@ -426,6 +426,16 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("invoice::upload_usage")) })
     }
 
+    /// 上传配额串行化（M4-09）：对上传人加事务级咨询锁，先于配额读取，
+    /// 避免并发上传同时读到「还剩 1 个」后双双写入造成超额。
+    fn lock_upload_quota<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _created_by: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::lock_upload_quota")) })
+    }
+
     /// 存储键是否已有库行（M4-05 P2-R1 孤儿文件清理用）。
     fn storage_key_exists<'a>(
         &'a self,
@@ -720,6 +730,15 @@ impl InvoiceFacade {
         since: DateTime<Utc>,
     ) -> Result<(i64, i64), AppError> {
         self.repo.upload_usage(tx, created_by, since).await
+    }
+
+    /// 上传配额串行化：对上传人加事务级咨询锁（AGENTS.md R3 登记）。
+    pub async fn lock_upload_quota(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        created_by: i64,
+    ) -> Result<(), AppError> {
+        self.repo.lock_upload_quota(tx, created_by).await
     }
 
     /// 存储键是否已有库行（M4-05 P2-R1 孤儿文件清理用）。

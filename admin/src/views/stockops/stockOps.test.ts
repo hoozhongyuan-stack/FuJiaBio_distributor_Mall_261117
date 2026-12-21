@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ApiError } from '@/api/http'
 import {
+  countScopeLabel,
   countStatusLabel,
   describeStockOpsError,
   dispositionLabel,
@@ -10,8 +11,10 @@ import {
   outboundStatusLabel,
   stockActionEnabled,
   stockOpsEmptyText,
+  ticketResolutionLabel,
   ticketStatusLabel,
   transferStatusLabel,
+  varianceKindLabel,
 } from './stockOps'
 
 describe('库存作业视图逻辑', () => {
@@ -60,5 +63,14 @@ describe('库存作业视图逻辑', () => {
     expect(result.kind).toBe('conflict')
     expect(result.refresh).toBe(true)
     expect(result.allowedActions).toEqual(['record_count', 'confirm_count'])
+  })
+
+  it('盘点范围 / 工单处置 / 差异核销文案，未知值原样回显', () => {
+    expect(countScopeLabel('sku')).toBe('按规格')
+    expect(countScopeLabel('mystery')).toBe('mystery')
+    expect(ticketResolutionLabel('transfer')).toBe('换仓补货')
+    expect(ticketResolutionLabel(null)).toBe('—')
+    expect(varianceKindLabel('return')).toBe('退回原仓')
+    expect(varianceKindLabel('loss')).toBe('报损')
   })
 })

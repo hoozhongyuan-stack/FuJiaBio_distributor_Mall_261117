@@ -22,8 +22,8 @@ use b2b_core::{
 };
 use b2b_modules::payment::{NotificationResult, PaymentRecord};
 use b2b_modules::{
-    CouponFacade, CustomerFacade, IdempotencyOutcome, PaymentFacade, PlatformFacade, SessionView,
-    TradeFacade,
+    CashLedgerFacade, CouponFacade, CustomerFacade, IdempotencyOutcome, PaymentFacade,
+    PlatformFacade, SessionView, TradeFacade,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -51,6 +51,8 @@ pub struct PaymentWorkflow {
     trade: Arc<TradeFacade>,
     coupons: Arc<CouponFacade>,
     customer: Arc<CustomerFacade>,
+    /// M4-09 G3：在线收款同事务追加台账。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl PaymentWorkflow {
@@ -65,6 +67,7 @@ impl PaymentWorkflow {
         trade: Arc<TradeFacade>,
         coupons: Arc<CouponFacade>,
         customer: Arc<CustomerFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
@@ -75,6 +78,7 @@ impl PaymentWorkflow {
             trade,
             coupons,
             customer,
+            ledger,
         }
     }
 
@@ -89,6 +93,8 @@ impl PaymentWorkflow {
             trade: self.trade.as_ref(),
             coupons: self.coupons.as_ref(),
             platform: self.platform.as_ref(),
+            ledger: self.ledger.as_ref(),
+            shop_tz: self.shop_tz,
         }
     }
 
@@ -550,29 +556,37 @@ impl PaymentWorkflow {
 pub struct PaymentNotifyWorkflow {
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
     platform: Arc<PlatformFacade>,
     payment: Arc<PaymentFacade>,
     trade: Arc<TradeFacade>,
     coupons: Arc<CouponFacade>,
+    /// M4-09 G3：在线收款同事务追加台账。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl PaymentNotifyWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
         platform: Arc<PlatformFacade>,
         payment: Arc<PaymentFacade>,
         trade: Arc<TradeFacade>,
         coupons: Arc<CouponFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
             clock,
+            shop_tz,
             platform,
             payment,
             trade,
             coupons,
+            ledger,
         }
     }
 
@@ -603,6 +617,8 @@ impl PaymentNotifyWorkflow {
             trade: self.trade.as_ref(),
             coupons: self.coupons.as_ref(),
             platform: self.platform.as_ref(),
+            ledger: self.ledger.as_ref(),
+            shop_tz: self.shop_tz,
         }
     }
 }

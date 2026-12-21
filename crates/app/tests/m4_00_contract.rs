@@ -130,6 +130,7 @@ const M4_PATHS: &[&str] = &[
     "/refunds/{refund_no}/query",
     "/refunds/{refund_no}/retry",
     "/admin/refunds",
+    "/orders/{order_no}/refund-and-close",
     "/callbacks/wechatpay/refund",
     "/files/{file_id}",
     "/admin/payment-notifications",

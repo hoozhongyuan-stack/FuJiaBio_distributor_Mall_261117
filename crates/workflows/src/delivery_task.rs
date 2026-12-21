@@ -704,6 +704,15 @@ impl DeliveryTaskWorkflow {
             if order.status != "pending_delivery" {
                 return Err(order_conflict(&order.status));
             }
+            // R2（M4-09）：`pending_delivery` 订单已全额退款时同样禁止开始配送——
+            // 钱已退、货不能再送（否则货到门口才在签收处 409）。命中返回 409 顶层
+            // `current_status` + 空 `allowed_actions`，不开始配送、不改任务状态。
+            if crate::order::order_is_fully_refunded(&order) {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
             if !self.delivery.start(&mut *tx, &request.task_no, now).await? {
                 return Err(task_conflict(&task.status));
             }

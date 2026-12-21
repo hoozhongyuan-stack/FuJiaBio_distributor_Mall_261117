@@ -243,6 +243,9 @@ fn funds_use_cases_never_open_plain_transactions() {
         // M4-09 G4：结算付款同样只能经资金事务写（M4-07 评审 P1-1 同类）。
         "mark_commission_paid_in_funds",
         "mark_delivery_fee_paid_in_funds",
+        // M4-09 G2/G3：结算付款记录与台账追加同样只能经资金事务写。
+        "insert_settlement_payment_in_funds",
+        "append_in_funds",
     ] {
         assert!(
             source.contains(required),
@@ -379,6 +382,9 @@ fn funds_writes_only_appear_in_funds_use_case() {
             // M4-09 G4：结算付款的资金写入同样只允许在 funds.rs。
             "mark_commission_paid_in_funds",
             "mark_delivery_fee_paid_in_funds",
+            // M4-09 G2/G3：结算付款记录与台账追加的资金写入同样只允许在 funds.rs。
+            "insert_settlement_payment_in_funds",
+            "append_in_funds",
         ] {
             assert!(
                 !source.contains(forbidden),

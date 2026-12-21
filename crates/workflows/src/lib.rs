@@ -152,8 +152,9 @@ pub use receipt::{
     page_json, summary_json,
 };
 pub use refund::{
-    CreateRefundRequest, REFUND_CONFIRM_SCOPE, REFUND_CREATE_SCOPE, REFUND_QUERY_SCOPE,
-    REFUND_RETRY_SCOPE, RefundListRequest, RefundNotifyWorkflow, RefundResult, RefundWorkflow,
+    CreateRefundRequest, REFUND_AND_CLOSE_SCOPE, REFUND_CONFIRM_SCOPE, REFUND_CREATE_SCOPE,
+    REFUND_QUERY_SCOPE, REFUND_RETRY_SCOPE, RefundAndCloseRequest, RefundListRequest,
+    RefundNotifyWorkflow, RefundResult, RefundWorkflow,
 };
 pub use return_accept::{
     ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, CANCEL_MOVEMENT_KIND,
