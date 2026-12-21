@@ -1429,13 +1429,10 @@ impl CouponRepository for PgCoupons {
                 .await
                 .map_err(map_sqlx_error)?;
             if exists.is_some() {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "slug",
-                    "页面 slug 已存在",
-                )]));
+                return Err(slug_conflict());
             }
             validate_component_refs(tx, &input.components, now).await?;
-            let page_id: i64 = sqlx::query_scalar(
+            let inserted = sqlx::query_scalar(
                 "INSERT INTO pages (slug, title, status, created_at, updated_at)
                  VALUES ($1, $2, 'draft', $3, $3) RETURNING id",
             )
@@ -1443,8 +1440,13 @@ impl CouponRepository for PgCoupons {
             .bind(input.title.trim())
             .bind(now)
             .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
+            .await;
+            let page_id: i64 = match inserted {
+                Ok(id) => id,
+                // 并发同名 slug 撞 `pages_slug_key` 唯一约束：统一 409 平铺，不落 500。
+                Err(err) if is_unique_violation(&err) => return Err(slug_conflict()),
+                Err(err) => return Err(map_sqlx_error(err)),
+            };
             let version_id: i64 = sqlx::query_scalar(
                 "INSERT INTO page_versions (page_id, version_no, status, title, remark, created_at, updated_at)
                  VALUES ($1, 1, 'draft', $2, $3, $4, $4) RETURNING id",
@@ -1604,8 +1606,8 @@ impl CouponRepository for PgCoupons {
             let Some(page_status) = page_status else {
                 return Err(AppError::NotFound);
             };
-            let draft: Option<(i64, String)> = sqlx::query_as(
-                "SELECT id, title FROM page_versions
+            let draft: Option<(i64, String, i32)> = sqlx::query_as(
+                "SELECT id, title, version_no FROM page_versions
                   WHERE page_id = $1 AND status = 'draft'
                   ORDER BY version_no DESC LIMIT 1",
             )
@@ -1613,12 +1615,35 @@ impl CouponRepository for PgCoupons {
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            let Some((draft_id, draft_title)) = draft else {
+            let Some((draft_id, draft_title, draft_version_no)) = draft else {
                 return Err(AppError::StateConflict {
                     current_status: page_status,
                     allowed_actions: Vec::new(),
                 });
             };
+            // 发布必须版本号单调：草稿必须是页内最新版本，且不得低于当前 published 版本号。
+            let max_version_no: i32 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(version_no), 0) FROM page_versions WHERE page_id = $1",
+            )
+            .bind(page_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let published_no: Option<i32> = sqlx::query_scalar(
+                "SELECT version_no FROM page_versions WHERE page_id = $1 AND status = 'published'",
+            )
+            .bind(page_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if draft_version_no != max_version_no
+                || published_no.is_some_and(|published| draft_version_no < published)
+            {
+                return Err(AppError::StateConflict {
+                    current_status: page_status,
+                    allowed_actions: vec!["save_draft".to_owned()],
+                });
+            }
             sqlx::query(
                 "UPDATE page_versions SET status = 'archived', updated_at = $2
                   WHERE page_id = $1 AND status = 'published'",
@@ -1664,7 +1689,7 @@ impl CouponRepository for PgCoupons {
         page_id: i64,
         version_id: i64,
         now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<PageView, AppError>> {
+    ) -> BoxFuture<'a, Result<(PageView, Vec<i64>), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let exists: Option<i64> =
@@ -1700,11 +1725,21 @@ impl CouponRepository for PgCoupons {
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            // 锁序：pages → page_versions；先把旧 published 置 archived，再插入新 published，
+            // P2-2：回滚前先归档遗留草稿（superseded），避免回滚后再次发布旧草稿造成版本倒退。
+            let superseded_drafts: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM page_versions
+                  WHERE page_id = $1 AND status = 'draft'
+                  ORDER BY version_no ASC, id ASC",
+            )
+            .bind(page_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            // 锁序：pages → page_versions；先把旧 published 与遗留 draft 置 archived，再插入新 published，
             // 避免与「同页最多一版 published」部分唯一索引冲突。
             sqlx::query(
                 "UPDATE page_versions SET status = 'archived', updated_at = $2
-                  WHERE page_id = $1 AND status = 'published'",
+                  WHERE page_id = $1 AND status IN ('published', 'draft')",
             )
             .bind(page_id)
             .bind(now)
@@ -1743,9 +1778,10 @@ impl CouponRepository for PgCoupons {
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            load_page(tx, page_id)
+            let page = load_page(tx, page_id)
                 .await?
-                .ok_or_else(|| AppError::Internal("回滚后未读到页面".to_owned()))
+                .ok_or_else(|| AppError::Internal("回滚后未读到页面".to_owned()))?;
+            Ok((page, superseded_drafts))
         })
     }
 
@@ -1816,6 +1852,7 @@ impl CouponRepository for PgCoupons {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let table = kind.table();
+            let select = slot_select(table);
             let (total, rows) = if let Some(status) = status {
                 let total: i64 =
                     sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE status = $1"))
@@ -1824,8 +1861,8 @@ impl CouponRepository for PgCoupons {
                         .await
                         .map_err(map_sqlx_error)?;
                 let rows = sqlx::query(&format!(
-                    "{SLOT_SELECT} FROM {table} WHERE status = $1
-                     ORDER BY sort_no ASC, id ASC LIMIT $2 OFFSET $3"
+                    "{select} WHERE t.status = $1
+                     ORDER BY t.sort_no ASC, t.id ASC LIMIT $2 OFFSET $3"
                 ))
                 .bind(status)
                 .bind(page_size)
@@ -1840,7 +1877,7 @@ impl CouponRepository for PgCoupons {
                     .await
                     .map_err(map_sqlx_error)?;
                 let rows = sqlx::query(&format!(
-                    "{SLOT_SELECT} FROM {table} ORDER BY sort_no ASC, id ASC LIMIT $1 OFFSET $2"
+                    "{select} ORDER BY t.sort_no ASC, t.id ASC LIMIT $1 OFFSET $2"
                 ))
                 .bind(page_size)
                 .bind((page - 1).max(0) * page_size)
@@ -1866,7 +1903,8 @@ impl CouponRepository for PgCoupons {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let table = kind.table();
-            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+            let select = slot_select(table);
+            let row = sqlx::query(&format!("{select} WHERE t.id = $1"))
                 .bind(slot_id)
                 .fetch_optional(&mut **tx)
                 .await
@@ -1904,7 +1942,8 @@ impl CouponRepository for PgCoupons {
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+            let select = slot_select(table);
+            let row = sqlx::query(&format!("{select} WHERE t.id = $1"))
                 .bind(slot_id)
                 .fetch_one(&mut **tx)
                 .await
@@ -1967,7 +2006,8 @@ impl CouponRepository for PgCoupons {
                     allowed_actions: vec!["set_status".to_owned()],
                 });
             }
-            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+            let select = slot_select(table);
+            let row = sqlx::query(&format!("{select} WHERE t.id = $1"))
                 .bind(slot_id)
                 .fetch_one(&mut **tx)
                 .await
@@ -1987,14 +2027,15 @@ impl CouponRepository for PgCoupons {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let table = kind.table();
-            let current: Option<(String, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
-                "SELECT status, end_at FROM {table} WHERE id = $1 FOR UPDATE"
-            ))
-            .bind(slot_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            let Some((current, end_at)) = current else {
+            let current: Option<(String, Option<DateTime<Utc>>, Option<i64>)> =
+                sqlx::query_as(&format!(
+                    "SELECT status, end_at, image_file_id FROM {table} WHERE id = $1 FOR UPDATE"
+                ))
+                .bind(slot_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some((current, end_at, image_file_id)) = current else {
                 return Err(AppError::NotFound);
             };
             if current == status {
@@ -2008,11 +2049,17 @@ impl CouponRepository for PgCoupons {
                     allowed_actions: vec![other.to_owned()],
                 });
             }
-            if status == "enabled" && end_at.is_some_and(|end| end <= now) {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "end_at",
-                    "结束时间已过，不能上线",
-                )]));
+            if status == "enabled" {
+                if end_at.is_some_and(|end| end <= now) {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "end_at",
+                        "结束时间已过，不能上线",
+                    )]));
+                }
+                // 上线（发布）前复核图片仍为公开文件；私有/缺失一律 422。
+                if let Some(file_id) = image_file_id {
+                    ensure_public_file(tx, file_id).await?;
+                }
             }
             let updated = sqlx::query(&format!(
                 "UPDATE {table} SET status = $3, updated_at = $4 WHERE id = $1 AND status = $2"
@@ -2030,7 +2077,8 @@ impl CouponRepository for PgCoupons {
                     allowed_actions: vec![status.to_owned()],
                 });
             }
-            let row = sqlx::query(&format!("{SLOT_SELECT} FROM {table} WHERE id = $1"))
+            let select = slot_select(table);
+            let row = sqlx::query(&format!("{select} WHERE t.id = $1"))
                 .bind(slot_id)
                 .fetch_one(&mut **tx)
                 .await
@@ -2137,6 +2185,10 @@ async fn insert_page_components(
     components: &[DecorationComponentInput],
 ) -> Result<(), AppError> {
     for component in components {
+        // P3：ref_ids 去重（升序）后入库，避免重复引用占用存储与渲染。
+        let mut ref_ids = component.ref_ids.clone();
+        ref_ids.sort_unstable();
+        ref_ids.dedup();
         sqlx::query(
             "INSERT INTO page_components (version_id, component_type, sort_no, title, config, ref_ids)
              VALUES ($1, $2, $3, $4, $5, $6)",
@@ -2146,7 +2198,7 @@ async fn insert_page_components(
         .bind(component.sort_no)
         .bind(component.title.trim())
         .bind(&component.config)
-        .bind(&component.ref_ids)
+        .bind(&ref_ids)
         .execute(&mut *conn)
         .await
         .map_err(map_sqlx_error)?;
@@ -2217,6 +2269,54 @@ async fn validate_component_refs(
             }
             _ => {}
         }
+        // P2-3：组件内文件引用（config.file_id / config.image_file_id；image 组件 ref_ids）同样只允许公开文件。
+        let mut file_refs: Vec<(i64, String)> = Vec::new();
+        if let Some(config) = component.config.as_object() {
+            for key in ["file_id", "image_file_id"] {
+                if let Some(value) = config.get(key) {
+                    if let Some(file_id) = value.as_i64() {
+                        file_refs.push((file_id, format!("components[{index}].config.{key}")));
+                    } else {
+                        errors.push(FieldError::at(
+                            index,
+                            format!("components[{index}].config.{key}"),
+                            "文件 id 必须为整数",
+                        ));
+                    }
+                }
+            }
+        }
+        if component.component_type == "image" {
+            for file_id in &component.ref_ids {
+                file_refs.push((*file_id, format!("components[{index}].ref_ids")));
+            }
+        }
+        if !file_refs.is_empty() {
+            let file_ids: Vec<i64> = file_refs
+                .iter()
+                .map(|(file_id, _)| *file_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let public_ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM files WHERE id = ANY($1) AND visibility = 'public'",
+            )
+            .bind(&file_ids)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+            let public_set: BTreeSet<i64> = public_ids.into_iter().collect();
+            let mut reported: BTreeSet<String> = BTreeSet::new();
+            for (file_id, field) in file_refs {
+                if !public_set.contains(&file_id) && reported.insert(field.clone()) {
+                    errors.push(FieldError::at(
+                        index,
+                        field,
+                        "引用文件不存在或非公开（仅支持 visibility=public；公共素材上传由 M5-02 的 /admin/materials 提供）",
+                    ));
+                }
+            }
+        }
     }
     if errors.is_empty() {
         Ok(())
@@ -2225,28 +2325,56 @@ async fn validate_component_refs(
     }
 }
 
+async fn ensure_public_file(conn: &mut sqlx::PgConnection, file_id: i64) -> Result<(), AppError> {
+    let visibility: Option<String> =
+        sqlx::query_scalar("SELECT visibility FROM files WHERE id = $1")
+            .bind(file_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(map_sqlx_error)?;
+    if visibility.as_deref() != Some("public") {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "image_file_id",
+            "图片文件不存在或非公开（仅支持 visibility=public；公共素材上传由 M5-02 的 /admin/materials 提供）",
+        )]));
+    }
+    Ok(())
+}
+
 async fn validate_slot_file(
     conn: &mut sqlx::PgConnection,
     input: &DecorationSlotInput,
 ) -> Result<(), AppError> {
     if let Some(file_id) = input.image_file_id {
-        let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM files WHERE id = $1")
-            .bind(file_id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(map_sqlx_error)?;
-        if exists.is_none() {
-            return Err(AppError::Validation(vec![FieldError::new(
-                "image_file_id",
-                "图片文件不存在",
-            )]));
-        }
+        ensure_public_file(conn, file_id).await?;
     }
     Ok(())
 }
 
-const SLOT_SELECT: &str = "SELECT id, title, image_file_id, link_type, link_ref, sort_no, status, \
-                           start_at, end_at, created_at, updated_at";
+/// 运营位查询：读取侧按同一规则过滤图片（仅 `files.visibility='public'` 才返回 `image_file_id`）。
+fn slot_select(table: &str) -> String {
+    format!(
+        "SELECT t.id, t.title, \
+                CASE WHEN f.visibility = 'public' THEN t.image_file_id ELSE NULL END AS image_file_id, \
+                t.link_type, t.link_ref, t.sort_no, t.status, t.start_at, t.end_at, \
+                t.created_at, t.updated_at \
+           FROM {table} t LEFT JOIN files f ON f.id = t.image_file_id"
+    )
+}
+
+/// 同名 slug 冲突：顺序与并发统一 409 平铺（不落 500）。
+fn slug_conflict() -> AppError {
+    AppError::StateConflict {
+        current_status: "exists".to_owned(),
+        allowed_actions: Vec::new(),
+    }
+}
+
+fn is_unique_violation(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| code == "23505")
+}
 
 fn slot_view(row: &sqlx::postgres::PgRow) -> Result<DecorationSlotView, AppError> {
     Ok(DecorationSlotView {

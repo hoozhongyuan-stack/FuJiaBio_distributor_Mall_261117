@@ -2773,7 +2773,7 @@ impl b2b_modules::CouponRepository for StubRepositories {
         _page_id: i64,
         _version_id: i64,
         _now: chrono::DateTime<chrono::Utc>,
-    ) -> BoxFuture<'a, Result<b2b_modules::PageView, AppError>> {
+    ) -> BoxFuture<'a, Result<(b2b_modules::PageView, Vec<i64>), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("decoration::rollback_page")) })
     }
 

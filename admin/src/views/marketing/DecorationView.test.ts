@@ -330,6 +330,27 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(wrapper.text()).toContain('已上线')
   })
 
+  it('保存草稿 422：按 details[].field 提示 components[i].xxx 且保留弹窗', async () => {
+    mockedSavePageDraft.mockRejectedValueOnce(
+      apiError(422, 'VALIDATION_FAILED', '参数校验失败', {
+        details: [{ field: 'components[0].ref_ids', reason: '引用的商品不存在或未上架' }],
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '编辑/版本').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+
+    expect(mockedSavePageDraft).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('components[0].ref_ids')
+    expect(mockedMessage.error).toHaveBeenCalled()
+    // 弹窗保持打开（仍能再次点击保存草稿）
+    expect(buttonByText(wrapper, '保存草稿')).toBeTruthy()
+  })
+
   it('运营位上下线 409：提示当前状态并刷新列表', async () => {
     mockedFetchSlots.mockResolvedValue(paged([slot({ status: 'enabled' })]))
     mockedChangeSlotStatus.mockRejectedValueOnce(

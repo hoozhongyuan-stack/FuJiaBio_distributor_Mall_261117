@@ -333,14 +333,15 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         page_id: i64,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<PageView, AppError>>;
-    /// 装修：回滚 = 以历史版本为源生成新版本并发布（历史版本不可变）。
+    /// 装修：回滚 = 以历史版本为源生成新版本并发布（历史版本不可变）；
+    /// 同时归档遗留草稿（返回被归档的草稿版本 id 列表供审计 `decoration.draft_superseded`）。
     fn rollback_page<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         page_id: i64,
         version_id: i64,
         now: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<PageView, AppError>>;
+    ) -> BoxFuture<'a, Result<(PageView, Vec<i64>), AppError>>;
     /// 装修：下线当前 published 版本。
     fn offline_page<'a>(
         &'a self,
@@ -1195,7 +1196,7 @@ impl CouponFacade {
         page_id: i64,
         version_id: i64,
         now: DateTime<Utc>,
-    ) -> Result<PageView, AppError> {
+    ) -> Result<(PageView, Vec<i64>), AppError> {
         self.repo.rollback_page(tx, page_id, version_id, now).await
     }
     pub async fn offline_page(
@@ -1356,6 +1357,19 @@ pub fn validate_page_save(
                 index,
                 format!("components[{index}].config"),
                 "组件 config 必须为 JSON 对象",
+            ));
+        } else if serde_json::to_string(&component.config).is_ok_and(|text| text.len() > 65_536) {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].config"),
+                "组件 config 序列化后不超过 64 KiB",
+            ));
+        }
+        if component.ref_ids.len() > 100 {
+            errors.push(FieldError::at(
+                index,
+                format!("components[{index}].ref_ids"),
+                "每个组件引用不超过 100 个",
             ));
         }
         if matches!(

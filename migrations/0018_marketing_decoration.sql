@@ -52,7 +52,8 @@ CREATE TABLE page_components (
                                            'coupon_grid', 'rich_text', 'image')),
   sort_no        integer NOT NULL CHECK (sort_no > 0),
   title          text NOT NULL DEFAULT '' CHECK (char_length(title) <= 100),
-  config         jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(config) = 'object'),
+  config         jsonb NOT NULL DEFAULT '{}'::jsonb
+                 CHECK (jsonb_typeof(config) = 'object' AND pg_column_size(config) <= 65536),
   ref_ids        bigint[] NOT NULL DEFAULT '{}',
   created_at     timestamptz NOT NULL DEFAULT now(),
   UNIQUE (version_id, sort_no)

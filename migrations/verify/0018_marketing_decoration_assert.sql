@@ -85,6 +85,15 @@ SELECT pg_temp.expect_sqlstate(
      WHERE p.slug = 'home-0018' AND v.version_no = 2$$,
   '组件排序同版本唯一'
 );
+-- 组件 config 大小上限（64 KiB，23514）
+SELECT pg_temp.expect_sqlstate(
+  '23514',
+  $$INSERT INTO page_components (version_id, component_type, sort_no, title, config)
+    SELECT v.id, 'rich_text', 2, 'oversize', jsonb_build_object('text', repeat('a', 70000))
+      FROM page_versions v JOIN pages p ON p.id = v.page_id
+     WHERE p.slug = 'home-0018' AND v.version_no = 2$$,
+  '组件 config 超过 64 KiB 被拒'
+);
 -- 时间窗校验（23514）
 SELECT pg_temp.expect_sqlstate(
   '23514',

@@ -746,7 +746,7 @@ impl MarketingWorkflow {
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
                 IdempotencyOutcome::Proceed => {}
             }
-            let page = self
+            let (page, superseded_drafts) = self
                 .coupons
                 .rollback_page(&mut *tx, page_id, version_id, now)
                 .await?;
@@ -762,9 +762,26 @@ impl MarketingWorkflow {
                     "source_version_id": version_id,
                     "published_version_id": page.published_version_id,
                     "latest_version_no": page.latest_version_no,
+                    "superseded_draft_version_ids": superseded_drafts,
                 }),
             )
             .await?;
+            if !superseded_drafts.is_empty() {
+                self.append_audit(
+                    &mut *tx,
+                    session,
+                    "decoration.draft_superseded",
+                    "page",
+                    page.page_id,
+                    json!({
+                        "slug": page.slug,
+                        "source_version_id": version_id,
+                        "published_version_id": page.published_version_id,
+                        "superseded_draft_version_ids": superseded_drafts,
+                    }),
+                )
+                .await?;
+            }
             self.platform
                 .save_idempotent_response(
                     &mut *tx,

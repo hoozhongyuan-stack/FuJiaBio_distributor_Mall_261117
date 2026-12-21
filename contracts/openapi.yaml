@@ -4023,11 +4023,15 @@ paths:
       tags: [admin, marketing]
       summary: 新建微页面（草稿 v1，M5-01；U198）
       description: |
-        slug 全店唯一（2–64 位小写字母/数字/连字符）；组件 1–50 个，`component_type` 闭集
+        slug 全店唯一（2–64 位小写字母/数字/连字符；重复/并发同名冲突 409 顶层 `current_status='exists'`
+        + `allowed_actions=[]`）；组件 1–50 个，`component_type` 闭集
         （banner/notice/product_grid/category_grid/coupon_grid/rich_text/image），`sort_no` 版本内唯一且 > 0，
-        `config` 须为 JSON 对象；product_grid/category_grid/coupon_grid 的 `ref_ids` 非空且引用对象存在：
-        商品 `status='on'`、分类 `hidden=false`、券 `status='active'` 且未过期；错误 422 定位
-        `details[].field=components[i].xxx` 与 `details[].index=i`。新页面为 `draft`，草稿不对外。
+        `config` 须为 JSON 对象且序列化后 ≤ 64 KiB；`ref_ids` 每组件 ≤ 100 且去重后入库；
+        product_grid/category_grid/coupon_grid 的 `ref_ids` 非空且引用对象存在：商品 `status='on'`、分类
+        `hidden=false`、券 `status='active'` 且未过期；组件内文件引用（`config.file_id`/`config.image_file_id`
+        及 `image` 组件 `ref_ids`）仅允许 `visibility='public'` 的公开文件（私有/不存在 422；公共素材上传由
+        M5-02 的 `/admin/materials` 提供）；错误 422 定位 `details[].field=components[i].xxx` 与
+        `details[].index=i`。新页面为 `draft`，草稿不对外。
       security:
         - pcSession: []
       parameters:
@@ -4056,6 +4060,12 @@ paths:
                 $ref: '#/components/schemas/Page'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: 同名 slug 已存在（顺序与并发统一；顶层 `current_status='exists'`，`allowed_actions=[]`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -4131,7 +4141,8 @@ paths:
       description: |
         锁序 `pages FOR UPDATE → page_versions`：旧 `published` 置 `archived`，当前 `draft` 置 `published`
         并写 `published_at`，`pages.status='published'`；已发布版本内容只读。
-        无草稿时 409（顶层 `current_status` + `allowed_actions`）。请求级幂等 `page.publish`
+        无草稿时 409（顶层 `current_status` + `allowed_actions`）；**版本号单调**：待发布草稿须为页内最新版本且
+        不低于已发布版本号，否则 409（`allowed_actions=["save_draft"]`，需先保存新草稿）。请求级幂等 `page.publish`
         （`Idempotency-Key` 必填，按 actor 隔离；同键同参重放首次 200，同键异参 409）。写审计 `page.published`。
       security:
         - pcSession: []
@@ -4164,7 +4175,9 @@ paths:
       summary: 回滚微页面到历史版本（M5-01；U197）
       description: |
         目标版本须为 `archived` 或 `offline`；以目标版本内容复制生成新版本 N+1 并发布（历史版本不可变），
-        旧 `published` 置 `archived`；目标版本为 `draft`/`published` 或不属于本页时 409/404。
+        旧 `published` 置 `archived`；**遗留草稿同时置 `archived`（superseded）并写审计
+        `decoration.draft_superseded`**，避免回滚后再次发布旧草稿造成版本倒退；目标版本为
+        `draft`/`published` 或不属于本页时 409/404。
         请求级幂等 `page.rollback`（`Idempotency-Key` 必填，按 actor 隔离）。写审计 `page.rolled_back`。
       security:
         - pcSession: []
@@ -4271,7 +4284,8 @@ paths:
       summary: 新建 Banner（M5-01；U199）
       description: |
         `link_type` 闭集 none/page/product/category/coupon/url；非 none 必填 `link_ref`（url 须 http:// 或 https://）；
-        `sort_no >= 0`；`end_at > start_at`；`enabled` 且 `end_at <= now` 422 `end_at`；`image_file_id` 须存在；
+        `sort_no >= 0`；`end_at > start_at`；`enabled` 且 `end_at <= now` 422 `end_at`；`image_file_id` 须为
+        `visibility='public'` 的公开文件（私有/不存在 422 `image_file_id`；公共素材上传由 M5-02 提供）；
         写审计 `banner.created`。
       security:
         - pcSession: []
@@ -8870,11 +8884,12 @@ components:
           enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
         sort_no: { type: integer, minimum: 1, description: 版本内唯一 }
         title: { type: string, maxLength: 100 }
-        config: { type: object, description: '组件配置 JSON 对象' }
+        config: { type: object, description: '组件配置 JSON 对象，序列化后 ≤ 64 KiB' }
         ref_ids:
           type: array
+          maxItems: 100
           items: { type: integer, format: int64 }
-          description: 'product_grid/category_grid/coupon_grid 必填；引用须存在且启用'
+          description: 'product_grid/category_grid/coupon_grid 必填；引用须存在且启用；image 组件 ref_ids 为公开文件 id；去重后入库'
 
     PageComponent:
       type: object
@@ -8935,7 +8950,10 @@ components:
       properties:
         id: { type: integer, format: int64 }
         title: { type: string }
-        image_file_id: { type: [integer, 'null'], format: int64 }
+        image_file_id:
+          type: [integer, 'null']
+          format: int64
+          description: '仅 visibility=public 的公开文件；私有/不存在 422；读取侧同规则过滤（非公开返回 null）'
         link_type: { type: string, enum: [none, page, product, category, coupon, url] }
         link_ref: { type: string }
         sort_no: { type: integer, minimum: 0 }
