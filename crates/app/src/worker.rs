@@ -1,10 +1,11 @@
 //! 后台任务装配：outbox 消费者（M2 通知）与超时关单循环（M2-10）。
 //!
 //! 分两类处理器：
-//! - `document.issued` / `identity.disabled` / `permission.changed` / `delivery.assigned` /
+//! - `document.issued` / `identity.disabled` / `permission.changed` /
 //!   `delivery.transfer_requested` / `delivery.transfer_decided`：只记录（M0 骨架 + M3-12 履约事件）；
-//! - `order.submitted` / `payment.succeeded` / `outbound.confirmed` / `delivery.started` /
-//!   `order.signed` / `delivery.signed`：写站内通知与未触达留痕（M2-11 / M3-12），
+//! - `order.submitted` / `payment.succeeded` / `outbound.confirmed` / `delivery.assigned` /
+//!   `delivery.started` / `order.signed` / `delivery.signed` / `after_sale.updated` /
+//!   `refund.succeeded` / `coupon.arrived`：写通知中心/未触达/发送记录（M2-11 / M3-12 / M5-03），
 //!   失败只让事件重试，不回滚业务事务。
 //!
 //! 关单循环与 outbox 独立：即使通知积压，超时订单也会被关闭并释放库存与券。
@@ -25,39 +26,45 @@ use crate::state::AppState;
 /// M3-12 起履约类事件也在此登记：`delivery.assigned`（派单/抢单/转单生效）、
 /// `delivery.transfer_requested` / `delivery.transfer_decided`（转单申请与决定）
 /// 只落 outbox 供后续触达消费，不写站内通知（节点 4/5/6 之外无通知节点）。
-pub const LOGGED_EVENTS: [&str; 6] = [
+pub const LOGGED_EVENTS: [&str; 5] = [
     "document.issued",
     "identity.disabled",
     "permission.changed",
-    "delivery.assigned",
     "delivery.transfer_requested",
     "delivery.transfer_decided",
 ];
 
-/// 通知类事件类型（M2-11 首批 + M3-12 履约节点 4/5/6）。
-pub const NOTIFICATION_EVENTS: [&str; 6] = [
+/// 通知类事件类型（M2-11 首批 + M3-12 履约 + M5-03 九节点）。
+pub const NOTIFICATION_EVENTS: [&str; 10] = [
     "order.submitted",
     "payment.succeeded",
     "outbound.confirmed",
+    "delivery.assigned",
     "delivery.started",
     "order.signed",
     "delivery.signed",
+    "after_sale.updated",
+    "refund.succeeded",
+    "coupon.arrived",
 ];
 
 /// 已接入的全部事件类型。
-pub const HANDLED_EVENTS: [&str; 12] = [
+pub const HANDLED_EVENTS: [&str; 15] = [
     "document.issued",
     "identity.disabled",
     "permission.changed",
-    "delivery.assigned",
     "delivery.transfer_requested",
     "delivery.transfer_decided",
     "order.submitted",
     "payment.succeeded",
     "outbound.confirmed",
+    "delivery.assigned",
     "delivery.started",
     "order.signed",
     "delivery.signed",
+    "after_sale.updated",
+    "refund.succeeded",
+    "coupon.arrived",
 ];
 
 #[derive(Debug)]

@@ -18,8 +18,8 @@ use b2b_modules::{
     AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
     DecorationSlotView, IdempotencyOutcome, InvoiceFacade, MaterialView, MyCouponView,
-    NewCouponBatch, NewCouponConfig, PageComponentView, PageVersionView, PageView, PlatformFacade,
-    PublishedPageView, SessionView,
+    NewCouponBatch, NewCouponConfig, NewOutboxEvent, PageComponentView, PageVersionView, PageView,
+    PlatformFacade, PublishedPageView, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -447,6 +447,27 @@ impl MarketingWorkflow {
                 .map(|row| coupon_instance_json(&row))
                 .ok_or_else(|| AppError::Internal("领券后未读到券实例".to_owned()))?;
 
+            // M5-03：领券成功同事务入队 `coupon.arrived`（通知节点 `coupon_arrived`）。
+            let coupon_name = body["name"].as_str().unwrap_or("优惠券").to_owned();
+            let arrived_key = format!("coupon.arrived:{}", claimed.coupon_instance_id);
+            self.platform
+                .enqueue_event(
+                    &mut *tx,
+                    NewOutboxEvent {
+                        event_type: "coupon.arrived",
+                        aggregate_type: "coupon_instance",
+                        aggregate_id: claimed.coupon_instance_id,
+                        payload: json!({
+                            "customer_id": customer_id.get(),
+                            "coupon_id": claimed.coupon_id,
+                            "coupon_instance_id": claimed.coupon_instance_id,
+                            "name": coupon_name,
+                            "expires_at": claimed.expires_at,
+                        }),
+                        dedupe_key: Some(&arrived_key),
+                    },
+                )
+                .await?;
             self.platform
                 .save_idempotent_response(
                     &mut *tx,

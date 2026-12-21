@@ -18,9 +18,9 @@ use b2b_modules::{
     AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
     AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
     CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
-    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade,
-    PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade, after_sale_allowed_actions,
-    after_sale_json,
+    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, NewOutboxEvent,
+    OutboundFacade, PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade,
+    after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
 use rust_decimal::Decimal;
@@ -890,6 +890,7 @@ impl AfterSaleWorkflow {
                 let response = self
                     .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
                     .await?;
+                self.enqueue_after_sale_updated(&mut *tx, &record).await?;
                 self.append_audit(
                     &mut *tx,
                     session,
@@ -1021,6 +1022,7 @@ impl AfterSaleWorkflow {
             let response = self
                 .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
                 .await?;
+            self.enqueue_after_sale_updated(&mut *tx, &record).await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1273,6 +1275,7 @@ impl AfterSaleWorkflow {
             let response = self
                 .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
                 .await?;
+            self.enqueue_after_sale_updated(&mut *tx, &record).await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1352,6 +1355,39 @@ impl AfterSaleWorkflow {
             .await?
             .ok_or_else(|| AppError::Internal("客户身份缺少所属账号".to_owned()))?;
         Ok((profile.customer_id, owner_user_id.get()))
+    }
+
+    /// 售后状态变化入队 `after_sale.updated`（与业务同事务；outbox 异步写通知）。
+    async fn enqueue_after_sale_updated(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        record: &AfterSaleRecord,
+    ) -> Result<(), AppError> {
+        let dedupe_key = format!(
+            "after_sale.updated:{}:{}",
+            record.after_sale_no, record.status
+        );
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type: "after_sale.updated",
+                    aggregate_type: "after_sale",
+                    aggregate_id: record.after_sale_id,
+                    payload: json!({
+                        "after_sale_no": record.after_sale_no,
+                        "after_sale_id": record.after_sale_id,
+                        "order_id": record.order_id,
+                        "order_no": record.order_no,
+                        "customer_id": record.customer_id.get(),
+                        "status": record.status,
+                        "kind": record.kind,
+                    }),
+                    dedupe_key: Some(&dedupe_key),
+                },
+            )
+            .await?;
+        Ok(())
     }
 
     async fn append_audit(

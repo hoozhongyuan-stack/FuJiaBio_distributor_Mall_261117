@@ -8,7 +8,8 @@
     "pages/order/detail/index",
     "pages/coupon/list/index",
     "pages/marketing/home/index",
-    "pages/marketing/page/index"
+    "pages/marketing/page/index",
+    "pages/notifications/index"
   ],
   "subPackages": [
     {

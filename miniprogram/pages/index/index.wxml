@@ -50,6 +50,10 @@
         <view class="entry-icon">活</view>
         <view class="entry-name">活动首页</view>
       </view>
+      <view class="entry" bindtap="goNotifications">
+        <view class="entry-icon">信</view>
+        <view class="entry-name">消息中心</view>
+      </view>
       <view class="entry" bindtap="goCart">
         <view class="entry-icon">车</view>
         <view class="entry-name">购物车</view>

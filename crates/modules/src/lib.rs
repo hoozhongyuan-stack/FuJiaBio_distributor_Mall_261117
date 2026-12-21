@@ -119,8 +119,10 @@ pub use marketing::{
     order_coupon_drafts, validate_coupon_config,
 };
 pub use notify::{
-    NODES as NOTIFICATION_NODES, NotificationDraft, NotificationFacade, NotificationRepository,
-    NotificationView,
+    NODES as NOTIFICATION_NODES, NewSendAttempt, NotificationCenterItem, NotificationDraft,
+    NotificationFacade, NotificationRecord, NotificationRepository, NotificationSettingsView,
+    NotificationTemplateView, NotificationView, SubscribeGateway, SubscribeGatewayError,
+    SubscribeRequest, SubscriptionPreferenceView, default_template, is_valid_node,
 };
 pub use payment::{
     NewNotification, NewPayment, NotificationResult, PaymentFacade, PaymentRecord,
