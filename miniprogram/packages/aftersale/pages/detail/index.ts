@@ -1,12 +1,13 @@
 /**
  * 售后详情与进度（`GET /after-sales/{after_sale_no}`）。
  *
- * 展示状态时间线、审核结论、实收与回库、退款进度；`pending_review` 可撤回。
+ * 展示状态时间线、审核结论、实收与回库、退款进度；是否可撤回由响应顶层 `allowed_actions` 驱动
+ * （缺失时才回退到 `pending_review` 状态门禁）。
  * 撤回带幂等键（同一次重试复用）；409 读顶层 `current_status` / `allowed_actions` 提示后刷新；
  * 403 业务拒绝只在页面内提示（不登出）。
  *
- * 退款进度：售后响应不含退款单号，页面接受可选 `refund_no` 参数，有则回查 `GET /refunds/{refund_no}`
- * （客户本人可查本人订单的退款），没有则只按售后状态展示退款环节。
+ * 退款进度优先用响应自带的 `refund` 摘要；仅在摘要缺失且带了可选 `refund_no` 参数时回查
+ * `GET /refunds/{refund_no}`（客户本人可查本人订单的退款），都没有则只按售后状态展示退款环节。
  */
 
 import {
@@ -18,13 +19,14 @@ import {
   withdrawAfterSale,
 } from '../../../../utils/api'
 import {
+  afterSaleActionsHint,
   afterSaleInitiatorText,
   afterSaleKindText,
   afterSaleProgress,
   afterSaleRefundTotalCent,
   afterSaleStatusText,
   AfterSaleStep,
-  canWithdrawAfterSale,
+  canPerformAfterSaleAction,
   idempotencyKeyAfterFailure,
   nextSubmitKey,
   refundStatusText,
@@ -240,7 +242,7 @@ Page({
       steps: toStepViews(afterSaleProgress(afterSale)),
       items: toItemViews(afterSale),
       refund,
-      canWithdraw: canWithdrawAfterSale(afterSale.status),
+      canWithdraw: canPerformAfterSaleAction(afterSale, 'withdraw_after_sale'),
     })
   },
 
@@ -274,6 +276,8 @@ Page({
   },
 
   async withdraw() {
+    // 重复点击只发一次请求。
+    if (this.data.withdrawing) return
     const key = nextSubmitKey(this.data.withdrawKey, () => newIdempotencyKey('aswithdraw'))
     this.setData({ withdrawing: true, withdrawKey: key, errorMessage: '', requestId: '' })
     try {
@@ -286,16 +290,17 @@ Page({
       if (isApiError(error) && error.status === 409) {
         // 读顶层 `current_status` / `allowed_actions`：状态已变，提示后回查详情。
         const current = error.current_status === undefined ? '' : error.current_status
+        const actionsHint = afterSaleActionsHint(error.allowed_actions)
+        const baseHint =
+          current === '' ? error.message : `售后状态已变为「${afterSaleStatusText(current)}」`
+        const message = actionsHint === '' ? baseHint : `${baseHint}，可执行：${actionsHint}`
         this.setData({
           withdrawing: false,
           withdrawKey: idempotencyKeyAfterFailure(key, 409),
-          errorMessage: error.message,
+          errorMessage: message,
           requestId: error.request_id,
         })
-        wx.showToast({
-          title: current === '' ? error.message : `售后状态已变为「${afterSaleStatusText(current)}」`,
-          icon: 'none',
-        })
+        wx.showToast({ title: message, icon: 'none' })
         await this.load(true)
         return
       }

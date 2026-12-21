@@ -223,6 +223,34 @@ test('撤回：只有 pending_review 可撤回', () => {
   assert.equal(aftersale.canWithdrawAfterSale(''), false)
 })
 
+test('动作：allowed_actions 存在时以其为准，缺失时撤回回退 pending_review', () => {
+  const pending = makeAfterSale({ allowed_actions: ['withdraw_after_sale', 'review_after_sale'] })
+  assert.equal(aftersale.canPerformAfterSaleAction(pending, 'withdraw_after_sale'), true)
+  assert.equal(aftersale.canPerformAfterSaleAction(pending, 'initiate_refund'), false)
+
+  const approved = makeAfterSale({ status: 'approved', allowed_actions: ['initiate_refund'] })
+  assert.equal(aftersale.canPerformAfterSaleAction(approved, 'withdraw_after_sale'), false)
+  assert.equal(aftersale.canPerformAfterSaleAction(approved, 'initiate_refund'), true)
+
+  // 空数组是明确「没有可执行动作」，不回退状态门禁。
+  const noActions = makeAfterSale({ status: 'pending_review', allowed_actions: [] })
+  assert.equal(aftersale.canPerformAfterSaleAction(noActions, 'withdraw_after_sale'), false)
+
+  // 未提供 allowed_actions（旧响应）：仅撤回按状态回退。
+  const legacy = makeAfterSale({ status: 'pending_review' })
+  assert.equal(aftersale.canPerformAfterSaleAction(legacy, 'withdraw_after_sale'), true)
+  assert.equal(aftersale.canPerformAfterSaleAction(legacy, 'initiate_refund'), false)
+  const legacyApproved = makeAfterSale({ status: 'approved' })
+  assert.equal(aftersale.canPerformAfterSaleAction(legacyApproved, 'withdraw_after_sale'), false)
+
+  assert.equal(aftersale.afterSaleActionText('withdraw_after_sale'), '撤回申请')
+  assert.equal(aftersale.afterSaleActionText('initiate_refund'), '发起退款')
+  assert.equal(aftersale.afterSaleActionText('unknown_action'), 'unknown_action')
+  assert.equal(aftersale.afterSaleActionsHint(['withdraw_after_sale', 'review_after_sale']), '撤回申请、审核')
+  assert.equal(aftersale.afterSaleActionsHint([]), '')
+  assert.equal(aftersale.afterSaleActionsHint(undefined), '')
+})
+
 // ---------- 可退量 / 可退额 ----------
 
 test('占用：只有处理中四态占量，pending_review 不占量，且只算本订单', () => {
@@ -551,6 +579,12 @@ test('api：我的售后列表、详情、撤回与退款详情路径正确', as
     data: { status: 'pending_review', page: 2, page_size: 10 },
     extra: undefined,
   })
+
+  await api.fetchMyAfterSales({ order_no: 'SO-9', page: 1, page_size: 100 })
+  assert.deepEqual(lastCall().data, { order_no: 'SO-9', page: 1, page_size: 100 })
+
+  await api.fetchMyAfterSales({ order_no: '', status: '' })
+  assert.deepEqual(lastCall().data, {})
 
   await api.fetchMyAfterSales({})
   assert.deepEqual(lastCall().data, {})

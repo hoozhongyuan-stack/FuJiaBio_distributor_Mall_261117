@@ -877,6 +877,25 @@ impl InvoiceRepository for PgInvoices {
         })
     }
 
+    fn list_files_by_owner<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        owner_type: &'a str,
+        owner_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query_scalar(
+                "SELECT id FROM files WHERE owner_type = $1 AND owner_id = $2 ORDER BY id",
+            )
+            .bind(owner_type)
+            .bind(owner_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)
+        })
+    }
+
     fn claim_file_for_owner<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

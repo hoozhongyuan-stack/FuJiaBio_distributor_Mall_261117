@@ -18,8 +18,9 @@ use b2b_modules::{
     AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
     AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
     CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
-    IdentityKind, InventoryFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade, PlatformFacade,
-    RefundExecutionFacade, SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
+    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade,
+    PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade, after_sale_allowed_actions,
+    after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
 use rust_decimal::Decimal;
@@ -138,6 +139,8 @@ pub struct AfterSaleWorkflow {
     outbounds: Arc<OutboundFacade>,
     /// M4-10：售后详情附带最近一笔退款摘要（跨模块只走门面，R2）。
     refunds: Arc<RefundExecutionFacade>,
+    /// M4-10：举证文件 id 回读（`files` 表归发票/附件模块，跨模块只经 `InvoiceFacade`）。
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl AfterSaleWorkflow {
@@ -156,6 +159,7 @@ impl AfterSaleWorkflow {
         inventory: Arc<InventoryFacade>,
         outbounds: Arc<OutboundFacade>,
         refunds: Arc<RefundExecutionFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -170,7 +174,24 @@ impl AfterSaleWorkflow {
             inventory,
             outbounds,
             refunds,
+            invoices,
         }
+    }
+
+    /// 售后响应 + 举证文件 id（M4-10）：附件下载鉴权（U144）的消费方。
+    async fn json_with_proofs(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        record: &AfterSaleRecord,
+        cost_visible: bool,
+    ) -> Result<Value, AppError> {
+        let mut body = after_sale_json(record, cost_visible);
+        body["proof_file_ids"] = json!(
+            self.invoices
+                .list_files_by_owner(tx, "after_sale_proof", record.after_sale_id)
+                .await?
+        );
+        Ok(body)
     }
 
     /// 提交售后（客户本人或客服代客发起）。
@@ -410,7 +431,9 @@ impl AfterSaleWorkflow {
                 )
                 .await?;
 
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -471,7 +494,13 @@ impl AfterSaleWorkflow {
                 page,
                 page_size,
             };
-            let (items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
+            let (mut items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
+            for item in &mut items {
+                item.proof_file_ids = self
+                    .invoices
+                    .list_files_by_owner(&mut *tx, "after_sale_proof", item.after_sale_id)
+                    .await?;
+            }
             Ok(list_response(&items, page, page_size, total, false))
         }
         .await;
@@ -512,7 +541,9 @@ impl AfterSaleWorkflow {
                     now,
                 )?;
             }
-            let mut body = after_sale_json(&record, response_cost_visible(session));
+            let mut body = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             // M4-10：进度需要退款环节——附最近一笔退款摘要（无退款单时为 null）。
             body["refund"] = match self
                 .refunds
@@ -579,7 +610,13 @@ impl AfterSaleWorkflow {
         };
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let (items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
+            let (mut items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
+            for item in &mut items {
+                item.proof_file_ids = self
+                    .invoices
+                    .list_files_by_owner(&mut *tx, "after_sale_proof", item.after_sale_id)
+                    .await?;
+            }
             Ok(list_response(
                 &items,
                 page,
@@ -689,7 +726,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -834,7 +873,9 @@ impl AfterSaleWorkflow {
                     .find_by_no(&mut *tx, &request.after_sale_no)
                     .await?
                     .ok_or(AppError::NotFound)?;
-                let response = after_sale_json(&record, response_cost_visible(session));
+                let response = self
+                    .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                    .await?;
                 self.append_audit(
                     &mut *tx,
                     session,
@@ -963,7 +1004,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1213,7 +1256,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,

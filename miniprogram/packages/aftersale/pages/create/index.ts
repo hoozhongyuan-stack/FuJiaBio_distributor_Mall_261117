@@ -4,12 +4,14 @@
  * - 类型：仅退款 / 退货退款；按订单行填数量与退款金额（整数分，输入按元解析）；
  * - 可退量/可退额 = 订单行 − 已退 − 处理中占用（占用取自「我的售后」，`pending_review` 不占量）；
  * - 举证图片：选图 → 读字节 → 按魔数识别 MIME → `POST /files` → 回填 `proof_file_ids`；
+ *   每张图生成一把 `Idempotency-Key`，同一张图失败重试复用同一把键（同键同参重放首次结果）；
  * - 提交带 `Idempotency-Key`，重复点击与网络/5xx 重试复用同一把键；
  * - 403 业务码（如 `AFTER_SALE_WINDOW_EXPIRED`）只在页面内提示，不登出；
  *   409 读顶层 `current_status` / `allowed_actions` 提示后刷新；422 按 `details[].field` 定位到控件。
  */
 
 import {
+  AfterSale,
   AfterSaleKind,
   createAfterSale,
   fetchMyAfterSales,
@@ -26,6 +28,7 @@ import {
   detailItemIndex,
   FieldIssue,
   detectImageMime,
+  afterSaleActionsHint,
   afterSaleEntryHint,
   idempotencyKeyAfterFailure,
   isUploadSizeAllowed,
@@ -71,6 +74,24 @@ interface ProofView {
   mime: string
 }
 
+/** 上传失败待重试的图片：保留该图专属的幂等键，重试时必须复用。 */
+interface PendingProofView {
+  path: string
+  mime: string
+  key: string
+  error: string
+}
+
+interface UploadFailure {
+  message: string
+  requestId: string
+  /** 预检失败（读文件/类型/大小）没有发起上传，无需重试键；上传失败才带。 */
+  pending?: PendingProofView
+  sessionTerminated?: boolean
+}
+
+type UploadOutcome = { ok: true; proof: ProofView } | { ok: false; failure: UploadFailure }
+
 interface KindOption {
   value: AfterSaleKind
   label: string
@@ -99,6 +120,7 @@ type CreateData = {
   itemsError: string
   proofError: string
   proofs: ProofView[]
+  pendingProofs: PendingProofView[]
   maxProofs: number
   uploading: boolean
   submitting: boolean
@@ -158,6 +180,7 @@ Page({
     itemsError: '',
     proofError: '',
     proofs: [],
+    pendingProofs: [],
     maxProofs: MAX_PROOF_COUNT,
     uploading: false,
     submitting: false,
@@ -183,12 +206,23 @@ Page({
     this.setData({ loading: true, loadError: '', requestId: '' })
     try {
       const order = await fetchOrder(this.data.orderNo)
-      // 处理中占用：列表接口不接受订单号过滤，这里按订单号在本地筛；取不到就按 0 占用，
-      // 后端审核通过时还会在订单锁内复核一次。
+      // 处理中占用：按 order_no 过滤拉取该订单的全部售后（未取完 total 继续翻页），
+      // 取不到就按 0 占用；后端审核通过时还会在订单锁内复核一次。
       let occupied: Record<number, OccupiedAmount> = {}
       try {
-        const mine = await fetchMyAfterSales({ page: 1, page_size: OCCUPANCY_PAGE_SIZE })
-        occupied = occupiedByOrderItem(mine.items, order.order_no)
+        const all: AfterSale[] = []
+        let page = 1
+        for (;;) {
+          const mine = await fetchMyAfterSales({
+            order_no: this.data.orderNo,
+            page,
+            page_size: OCCUPANCY_PAGE_SIZE,
+          })
+          all.push(...mine.items)
+          if (mine.items.length === 0 || all.length >= mine.page.total) break
+          page += 1
+        }
+        occupied = occupiedByOrderItem(all, this.data.orderNo)
       } catch {
         occupied = {}
       }
@@ -273,7 +307,7 @@ Page({
 
   onChooseProof() {
     if (this.data.uploading) return
-    const remain = MAX_PROOF_COUNT - this.data.proofs.length
+    const remain = MAX_PROOF_COUNT - this.data.proofs.length - this.data.pendingProofs.length
     if (remain <= 0) {
       wx.showToast({ title: `最多上传 ${MAX_PROOF_COUNT} 张`, icon: 'none' })
       return
@@ -288,37 +322,102 @@ Page({
     })
   },
 
+  /** 校验并上传单张图片；`key` 为该图专属幂等键，重试时必须复用。 */
+  async uploadOne(path: string, key: string): Promise<UploadOutcome> {
+    let raw: string | ArrayBuffer
+    try {
+      raw = wx.getFileSystemManager().readFileSync(path)
+    } catch {
+      return { ok: false, failure: { message: '读取图片失败，请重试', requestId: '' } }
+    }
+    if (typeof raw === 'string') {
+      return { ok: false, failure: { message: '读取图片失败，请重试', requestId: '' } }
+    }
+    const bytes = new Uint8Array(raw)
+    const mime = detectImageMime(bytes)
+    if (mime === null) {
+      return { ok: false, failure: { message: '只支持 JPG / PNG 图片', requestId: '' } }
+    }
+    if (!isUploadSizeAllowed(bytes.byteLength)) {
+      return { ok: false, failure: { message: '图片大小不能超过 5MB', requestId: '' } }
+    }
+    try {
+      const uploaded = await uploadProofFile(raw, mime, key)
+      return { ok: true, proof: { file_id: uploaded.id, path, mime } }
+    } catch (error) {
+      if (isSessionTerminated(error)) {
+        return {
+          ok: false,
+          failure: { message: describeError(error).message, requestId: '', sessionTerminated: true },
+        }
+      }
+      const view = describeError(error)
+      // 同一张图重试必须复用同一把键（同键同参重放首次结果），不换键。
+      return {
+        ok: false,
+        failure: {
+          message: view.message,
+          requestId: view.request_id,
+          pending: { path, mime, key, error: view.message },
+        },
+      }
+    }
+  },
+
   async uploadFiles(files: WechatMiniprogram.ImageFile[]) {
     if (files.length === 0) return
     this.setData({ uploading: true, proofError: '', errorMessage: '', requestId: '' })
     const proofs = this.data.proofs.slice()
-    const manager = wx.getFileSystemManager()
+    const pendingProofs = this.data.pendingProofs.slice()
+    let lastError = ''
+    let lastRequestId = ''
     for (const file of files) {
-      try {
-        const raw = manager.readFileSync(file.path)
-        if (typeof raw === 'string') {
-          this.setData({ proofError: '读取图片失败，请重试' })
-          continue
-        }
-        const bytes = new Uint8Array(raw)
-        const mime = detectImageMime(bytes)
-        if (mime === null) {
-          this.setData({ proofError: '只支持 JPG / PNG 图片' })
-          continue
-        }
-        if (!isUploadSizeAllowed(bytes.byteLength)) {
-          this.setData({ proofError: '图片大小不能超过 5MB' })
-          continue
-        }
-        const uploaded = await uploadProofFile(raw, mime)
-        proofs.push({ file_id: uploaded.id, path: file.path, mime })
-      } catch (error) {
-        if (isSessionTerminated(error)) return
-        const view = describeError(error)
-        this.setData({ proofError: view.message, requestId: view.request_id })
+      // 每张图生成一把幂等键：失败重试同一张图时复用，成功即落地并清除。
+      const key = newIdempotencyKey('proof')
+      const outcome = await this.uploadOne(file.path, key)
+      if (outcome.ok) {
+        proofs.push(outcome.proof)
+        continue
       }
+      lastError = outcome.failure.message
+      lastRequestId = outcome.failure.requestId
+      if (outcome.failure.pending !== undefined) pendingProofs.push(outcome.failure.pending)
+      if (outcome.failure.sessionTerminated === true) break
     }
-    this.setData({ uploading: false, proofs })
+    this.setData({
+      uploading: false,
+      proofs,
+      pendingProofs,
+      proofError: lastError,
+      requestId: lastRequestId,
+    })
+  },
+
+  /** 重试失败图片：复用该图原幂等键（不得换键重试）。 */
+  async onRetryProof(event: DatasetEvent<{ index: number }>) {
+    if (this.data.uploading) return
+    const index = event.currentTarget.dataset.index
+    const pending = this.data.pendingProofs[index]
+    if (pending === undefined) return
+    this.setData({ uploading: true, proofError: '', errorMessage: '', requestId: '' })
+    const outcome = await this.uploadOne(pending.path, pending.key)
+    const proofs = this.data.proofs.slice()
+    const pendingProofs = this.data.pendingProofs.slice()
+    if (outcome.ok) {
+      pendingProofs.splice(index, 1)
+      proofs.push(outcome.proof)
+      this.setData({ uploading: false, proofs, pendingProofs })
+      return
+    }
+    if (outcome.failure.pending !== undefined && pendingProofs[index] !== undefined) {
+      pendingProofs[index] = outcome.failure.pending
+    }
+    this.setData({
+      uploading: false,
+      pendingProofs,
+      proofError: outcome.failure.message,
+      requestId: outcome.failure.requestId,
+    })
   },
 
   onRemoveProof(event: DatasetEvent<{ index: number }>) {
@@ -457,17 +556,18 @@ Page({
         return
       }
       if (isApiError(error) && error.status === 409) {
+        // 409 的 `current_status` / `allowed_actions` 在响应体顶层，不在 details。
         const current = error.current_status === undefined ? '' : error.current_status
+        const actionsHint = afterSaleActionsHint(error.allowed_actions)
+        const baseHint = current === '' ? error.message : `订单状态已变为「${statusText(current)}」`
+        const message = actionsHint === '' ? baseHint : `${baseHint}，可执行：${actionsHint}`
         this.setData({
           submitting: false,
           submitKey: idempotencyKeyAfterFailure(key, 409),
-          errorMessage: error.message,
+          errorMessage: message,
           requestId: error.request_id,
         })
-        wx.showToast({
-          title: current === '' ? error.message : `订单状态已变为「${statusText(current)}」`,
-          icon: 'none',
-        })
+        wx.showToast({ title: message, icon: 'none' })
         // 状态已变：回查订单与占用，表单按新口径重置。
         void this.load()
         return

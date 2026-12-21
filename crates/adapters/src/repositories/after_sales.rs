@@ -520,38 +520,33 @@ impl AfterSaleRepository for PgAfterSales {
                 return Ok(());
             }
             let tx = downcast_tx(tx)?;
-            let valid: i64 = sqlx::query_scalar(
+            // M4-10 P1-3：原子认领——与发票/采购侧同口径的**条件更新**：
+            // 只认领私有、本人上传、尚未被任何单据占用（或已归属本售后单）的文件。
+            // 并发下两个售后单抢同一文件时，后写者 `rows_affected` 少 1 行即整体回滚（422），
+            // 不会覆盖他人/其他单据已占用的附件。
+            let affected = sqlx::query(
                 r#"
-                SELECT count(*)
-                  FROM files
+                UPDATE files
+                   SET owner_type = 'after_sale_proof', owner_id = $2
                  WHERE id = ANY($1)
                    AND visibility = 'private'
                    AND (created_by IS NULL OR created_by = $3)
-                   AND (owner_type IS NULL OR owner_type = 'after_sale_proof')
                    AND (owner_id IS NULL OR (owner_type = 'after_sale_proof' AND owner_id = $2))
                 "#,
             )
             .bind(file_ids.to_vec())
             .bind(after_sale_id)
             .bind(owner_user_id)
-            .fetch_one(&mut **tx)
+            .execute(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
-            if valid != file_ids.len() as i64 {
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected != file_ids.len() as u64 {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "proof_file_ids",
                     "售后举证文件不存在、非私有、非本人上传或已归属其他单据",
                 )]));
             }
-            sqlx::query(
-                "UPDATE files SET owner_type = 'after_sale_proof', owner_id = $2 \
-                  WHERE id = ANY($1)",
-            )
-            .bind(file_ids.to_vec())
-            .bind(after_sale_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
             Ok(())
         })
     }
@@ -620,6 +615,7 @@ fn map_record(row: &sqlx::postgres::PgRow) -> Result<AfterSaleRecord, AppError> 
         closed_at: row.try_get("closed_at").map_err(map_sqlx_error)?,
         version: row.try_get("version").map_err(map_sqlx_error)?,
         items: Vec::new(),
+        proof_file_ids: Vec::new(),
         scope_warehouse_id: row.try_get("scope_warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")

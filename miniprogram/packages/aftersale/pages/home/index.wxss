@@ -23,6 +23,21 @@
   box-shadow: inset 0 -4rpx 0 #1677ff;
 }
 
+.order-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #eef3ff;
+  border-radius: 12rpx;
+  padding: 16rpx 24rpx;
+  margin-bottom: 16rpx;
+}
+
+.order-filter-clear {
+  font-size: 24rpx;
+  color: #1677ff;
+}
+
 .after-sale-cell {
   position: relative;
 }

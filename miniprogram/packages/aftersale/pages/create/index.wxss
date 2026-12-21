@@ -58,6 +58,13 @@
   color: #1677ff;
 }
 
+.proof-pending-error {
+  margin-top: 8rpx;
+  color: #c4341c;
+  font-size: 22rpx;
+  word-break: break-all;
+}
+
 .total {
   font-size: 32rpx;
 }

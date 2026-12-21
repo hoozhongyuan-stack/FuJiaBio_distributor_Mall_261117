@@ -8,7 +8,8 @@
  * 4. 文件上传走 `upload`（原始字节 + 声明的 `Content-Type`），页面不自己读文件后拼请求；
  * 5. 非 2xx 统一抛 `ApiError`：`status`、`code`、`message`、`request_id`，409 的
  *    `current_status` / `allowed_actions` 在**顶层**，422 的 `details[]` 按字段定位控件；
- * 6. 401/403 清令牌并回登录页，403 保留后端文案（不静默）。
+ * 6. 仅 401 或 403 `IDENTITY_DISABLED` 终止会话（清令牌并回入口页）；其他 403 业务码
+ *    只保留后端文案并在页面内提示，不清令牌、不跳登录页。
  */
 
 import { clearToken, getActingCustomerId, getToken, setActingCustomerId as persistActingCustomerId } from './session'

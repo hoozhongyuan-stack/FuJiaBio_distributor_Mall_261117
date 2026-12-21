@@ -1,11 +1,14 @@
 /**
- * 售后纯逻辑：状态文案与进度步骤、撤回判定、可退量/可退额上限、表单校验、
- * 幂等键复用规则、举证文件类型识别。
+ * 售后纯逻辑：状态文案与进度步骤、动作可用性（`allowed_actions`）、可退量/可退额上限、
+ * 表单校验、幂等键复用规则、举证文件类型识别。
  *
  * 规则与 `crates/workflows/src/after_sale.rs` 同口径（前端只做预校验，最终以后端为准）：
  * - 可退量 = 订单行数量 − 已退量 − 处理中占用；可退额 = 行净额 − 已退额 − 处理中占用；
  * - 只有 `approved` / `awaiting_goods` / `refund_pending` / `refunding` 计入占用，`pending_review` 不占量；
- * - 撤回只允许 `pending_review`；客户自助申请要求订单已签收且未过 `after_sale_deadline_at`。
+ * - 动作可用性优先看响应自带的顶层 `allowed_actions`，缺失时撤回回退到 `pending_review` 状态门禁；
+ * - 客户自助申请要求订单已签收且未过 `after_sale_deadline_at`。
+ * - 退款金额前端校验保持 `refund_cent > 0`：这是展示/交互层的提示（避免提交 0 元申请），
+ *   不改变后端/契约口径（契约 `minimum: 0`，后端允许 0，最终以后端为准）。
  *
  * 本模块不发请求、不触碰 `wx`，页面与 `tests/aftersale.test.mjs` 共用。
  */
@@ -102,9 +105,45 @@ export function isAfterSaleKind(value: string): value is AfterSaleKind {
   return AFTER_SALE_KINDS.indexOf(value as AfterSaleKind) >= 0
 }
 
-/** 撤回只允许 `pending_review`（后端 `withdraw` 的状态门禁，409 带顶层 `current_status`）。 */
+/**
+ * 撤回的状态门禁：仅 `pending_review` 可撤回（后端 `withdraw` 的状态门禁，
+ * 409 带顶层 `current_status` 与 `allowed_actions`）。
+ * 页面应优先用 `canPerformAfterSaleAction(afterSale, 'withdraw_after_sale')`。
+ */
 export function canWithdrawAfterSale(status: string): boolean {
   return status === 'pending_review'
+}
+
+const AFTER_SALE_ACTION_TEXT: Record<string, string> = {
+  withdraw_after_sale: '撤回申请',
+  review_after_sale: '审核',
+  initiate_refund: '发起退款',
+  receive_goods: '登记收货',
+  query_refund: '查询退款',
+  confirm_refund: '确认退款',
+}
+
+/** 售后动作 → 中文文案；未知动作原样返回，便于发现契约漂移。 */
+export function afterSaleActionText(action: string): string {
+  return pick(AFTER_SALE_ACTION_TEXT, action)
+}
+
+/** 把 409 顶层 `allowed_actions` 拼成可读提示；为空时返回空字符串。 */
+export function afterSaleActionsHint(actions: string[] | undefined): string {
+  if (actions === undefined || actions.length === 0) return ''
+  return actions.map((action) => afterSaleActionText(action)).join('、')
+}
+
+/**
+ * 动作是否可执行：响应带 `allowed_actions` 时只看该数组（后端为准）；
+ * 缺失时仅撤回回退到状态门禁 `canWithdrawAfterSale`，其他动作保守返回 false。
+ */
+export function canPerformAfterSaleAction(afterSale: AfterSale, action: string): boolean {
+  if (afterSale.allowed_actions !== undefined) {
+    return afterSale.allowed_actions.indexOf(action) >= 0
+  }
+  if (action === 'withdraw_after_sale') return canWithdrawAfterSale(afterSale.status)
+  return false
 }
 
 /** 售后单申请退款合计（分）。 */
@@ -199,7 +238,8 @@ export interface OccupiedAmount {
 
 /**
  * 按订单行汇总「处理中」售后占用的可退量/可退额（`pending_review` 不占量）。
- * 只统计本订单；后端在审核通过时会在订单锁内再复核一次，前端只是预校验。
+ * 调用方按 `order_no` 过滤售后列表后传入；函数内仍按订单号再筛一次，避免混入其他订单。
+ * 后端在审核通过时会在订单锁内再复核一次，前端只是预校验。
  */
 export function occupiedByOrderItem(
   afterSales: AfterSale[],
@@ -257,7 +297,9 @@ export interface FieldIssue {
 /**
  * 提交前校验。字段名与后端一致（`reason` / `description` / `items` / `proof_file_ids` /
  * `items[i].qty` / `items[i].refund_cent` / `items[i].order_item_id`）。
- * 退款金额要求 > 0（后端只拦负数），可退量/可退额按「已退 + 处理中占用」扣减。
+ * 退款金额这里要求 > 0 只是前端展示/交互层守卫（避免提交 0 元申请），**不改变**后端/契约口径
+ * （契约 `minimum: 0`，后端允许 `refund_cent = 0`，最终以后端为准）。
+ * 可退量/可退额按「已退 + 处理中占用」扣减。
  */
 export function validateAfterSaleDraft(
   draft: AfterSaleDraft,
@@ -306,6 +348,7 @@ export function validateAfterSaleDraft(
       }
     }
 
+    // 前端展示/交互层守卫：不提交 0 元申请；后端/契约口径为 `minimum: 0`（允许 0），不改后端规则。
     if (!Number.isSafeInteger(item.refund_cent) || item.refund_cent < 1) {
       issues.push({ field: `items[${index}].refund_cent`, reason: '退款金额必须大于 0' })
     } else if (line !== undefined) {

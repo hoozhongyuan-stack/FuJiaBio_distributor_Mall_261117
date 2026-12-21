@@ -57,12 +57,12 @@ export interface AfterSale {
   cancelled_at?: string | null
   closed_at?: string | null
   /**
-   * 行内动作集（后端给出时以行为准）。
-   *
-   * 当前售后响应只在 409 顶层平铺 `current_status` / `allowed_actions`；订单维度的收口动作
-   * `refund-and-close` 见 [`REFUND_AND_CLOSE_ACTION`]。
+   * 行内动作集（M4-10：售后响应已带 `allowed_actions`，与 409 顶层同源，前端据此驱动按钮；
+   * 缺失时回退状态闭集规则，见 `afterSales.ts`）。
    */
   allowed_actions?: string[]
+  /** 举证文件 id 列表（M4-10；下载走 `GET /files/{file_id}`，需售后权限 + 范围）。 */
+  proof_file_ids?: number[]
 }
 
 export interface RefundNotification {
@@ -184,6 +184,47 @@ export function fetchAdminAfterSales(query: AfterSaleListQuery): Promise<Paged<A
 
 export function fetchAfterSaleDetail(afterSaleNo: string): Promise<AfterSale> {
   return request<AfterSale>('GET', `/after-sales/${encodeURIComponent(afterSaleNo)}`)
+}
+
+export type AfterSaleKind = 'refund_only' | 'return_refund'
+
+/** `POST /orders/{order_no}/after-sales` 请求体中的一行明细。 */
+export interface CreateAfterSaleItemBody {
+  order_item_id: number
+  qty: number
+  refund_cent: number
+}
+
+/** `POST /orders/{order_no}/after-sales` 请求体（客户本人或后台代客发起共用）。 */
+export interface CreateAfterSaleBody {
+  kind: AfterSaleKind
+  reason: string
+  description?: string
+  is_complaint?: boolean
+  proof_file_ids?: number[]
+  items: CreateAfterSaleItemBody[]
+}
+
+/** 代客发起时标识目标客户的请求头（服务端要求正整数客户 id）。 */
+export const ACTING_CUSTOMER_HEADER = 'X-Acting-Customer-Id'
+
+/**
+ * 代客发起售后（U129 / C19）：`POST /orders/{order_no}/after-sales`。
+ *
+ * 后台员工需 `after_sale.manage`，通过 `X-Acting-Customer-Id` 指定客户（客户归属/仓库/时限
+ * 范围由后端判定）；写操作必须带 `Idempotency-Key`，同一次提交的重试复用同一把键。
+ */
+export function createAfterSale(
+  orderNo: string,
+  body: CreateAfterSaleBody,
+  actingCustomerId: number,
+  idempotencyKey: string,
+): Promise<AfterSale> {
+  return request<AfterSale>('POST', `/orders/${encodeURIComponent(orderNo)}/after-sales`, {
+    body,
+    idempotencyKey,
+    headers: { [ACTING_CUSTOMER_HEADER]: String(actingCustomerId) },
+  })
 }
 
 export function reviewAfterSale(

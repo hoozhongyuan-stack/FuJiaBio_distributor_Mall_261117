@@ -13,10 +13,13 @@ import { routeLocationKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import { fetchAdminCustomers, fetchOrderDetail } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   REFUND_AND_CLOSE_ACTION,
   confirmOfflineRefund,
+  createAfterSale,
+  downloadAttachment,
   fetchAdminAfterSales,
   fetchAdminRefunds,
   fetchAfterSaleDetail,
@@ -27,21 +30,38 @@ import {
   refundAndCloseOrder,
   retryRefund,
   reviewAfterSale,
+  uploadAttachment,
 } from '@/api/m4'
-import type { AfterSale, InitiateRefundBody, ReceiveAfterSaleBody, Refund } from '@/api/m4'
+import type {
+  AfterSale,
+  AfterSaleKind,
+  InitiateRefundBody,
+  ReceiveAfterSaleBody,
+  Refund,
+} from '@/api/m4'
+import type { CustomerSummary, OrderDetail } from '@/api/types'
 import { hasPermission, useSession } from '@/stores/session'
+import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
-import { money } from '@/views/m4/common'
+import { describeActionError, money } from '@/views/m4/common'
 import type { ActionFailure } from '@/views/m4/common'
 import {
   afterSaleActionEnabled,
   afterSaleEmptyText,
   afterSaleKindLabel,
+  afterSaleProofFileIds,
   afterSaleStatusLabel,
   afterSaleTotalRefundCent,
+  buildProxyCreatePayload,
   canReviewAfterSale,
   describeAfterSaleError,
+  describeProofDownloadError,
+  describeProxyCreateError,
   describeRefundError,
+  emptyProxyFieldErrors,
+  proxyCustomerFallbackHint,
+  proxyFieldErrorsFromDetails,
+  proxyOrderLinesFromOrder,
   refundActionEnabled,
   refundAndCloseContext,
   refundAndCloseEntryEnabled,
@@ -50,6 +70,7 @@ import {
   refundEmptyText,
   refundStatusLabel,
 } from './afterSales'
+import type { ProxyFieldErrorState, ProxyOrderLine } from './afterSales'
 
 const PAGE_SIZE = 20
 const { state } = useSession()
@@ -117,6 +138,32 @@ const closeForm = reactive({
   offlinePaidDate: '',
   remark: '',
 })
+
+// 代客发起（U129）
+const PROOF_MIMES = ['application/pdf', 'image/png', 'image/jpeg']
+const PROOF_ACCEPT = PROOF_MIMES.join(',')
+const proxyVisible = ref(false)
+const proxySubmitting = ref(false)
+const proxyProofUploading = ref(false)
+const proxyOrderLoading = ref(false)
+const proxyError = ref('')
+const proxySubmitKey = ref('')
+const proxyCustomers = ref<CustomerSummary[]>([])
+const proxyCustomerHint = ref('')
+const proxyOrder = ref<OrderDetail | null>(null)
+const proxyLines = ref<ProxyOrderLine[]>([])
+const proxyForm = reactive({
+  actingCustomerId: '',
+  orderNo: '',
+  kind: 'refund_only' as AfterSaleKind,
+  reason: '',
+  description: '',
+  isComplaint: false,
+  proofFileIds: [] as number[],
+})
+const proxyErrors = reactive<ProxyFieldErrorState>(emptyProxyFieldErrors())
+
+const detailProofIds = computed<number[]>(() => afterSaleProofFileIds(detail.value))
 
 const canManage = () => hasPermission('after_sale.manage')
 const canReceive = () => hasPermission('after_sale.receive')
@@ -198,6 +245,177 @@ function optionalYuan(raw: string, label: string): number | undefined {
 
 function errorOf(caught: unknown): string {
   return caught instanceof Error ? caught.message : '表单填写有误'
+}
+
+// ---------------------------------------------------------------- 举证附件 / 代客发起
+
+async function downloadProof(fileId: number): Promise<void> {
+  try {
+    const file = await downloadAttachment(fileId)
+    saveBlob(file.blob, file.fileName)
+    ElMessage.success(`附件 #${fileId} 下载已开始`)
+  } catch (caught) {
+    ElMessage.warning(describeProofDownloadError(caught).message)
+  }
+}
+
+async function loadProxyCustomers(): Promise<void> {
+  try {
+    const data = await fetchAdminCustomers({ status: 'approved', page: 1, page_size: 100 })
+    proxyCustomers.value = data.items
+    proxyCustomerHint.value = data.items.length === 0 ? proxyCustomerFallbackHint() : ''
+  } catch {
+    proxyCustomers.value = []
+    proxyCustomerHint.value = proxyCustomerFallbackHint()
+  }
+}
+
+function openProxyCreate(): void {
+  proxyForm.actingCustomerId = ''
+  proxyForm.orderNo = ''
+  proxyForm.kind = 'refund_only'
+  proxyForm.reason = ''
+  proxyForm.description = ''
+  proxyForm.isComplaint = false
+  proxyForm.proofFileIds = []
+  proxyOrder.value = null
+  proxyLines.value = []
+  proxyError.value = ''
+  proxySubmitKey.value = ''
+  proxyCustomerHint.value = ''
+  proxyCustomers.value = []
+  Object.assign(proxyErrors, emptyProxyFieldErrors())
+  proxyVisible.value = true
+  void loadProxyCustomers()
+}
+
+function resetProxyOrder(value: unknown): void {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (proxyOrder.value && proxyOrder.value.order_no !== text) {
+    proxyOrder.value = null
+    proxyLines.value = []
+  }
+}
+
+async function loadProxyOrder(): Promise<void> {
+  const orderNo = proxyForm.orderNo.trim()
+  if (!orderNo) {
+    ElMessage.warning('请先输入订单号')
+    return
+  }
+  proxyOrderLoading.value = true
+  proxyError.value = ''
+  proxyErrors.orderNo = ''
+  try {
+    const order = await fetchOrderDetail(orderNo)
+    proxyOrder.value = order
+    proxyLines.value = proxyOrderLinesFromOrder(order)
+    proxySubmitKey.value = ''
+  } catch (caught) {
+    const failure = describeProxyCreateError(caught)
+    proxyOrder.value = null
+    proxyLines.value = []
+    ElMessage.warning(failure.message)
+  } finally {
+    proxyOrderLoading.value = false
+  }
+}
+
+async function onProxyProofPick(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  if (files.length === 0) return
+  proxyProofUploading.value = true
+  proxyErrors.proof = ''
+  try {
+    for (const file of files) {
+      if (!PROOF_MIMES.includes(file.type)) {
+        proxyErrors.proof = '附件只支持 PDF / PNG / JPEG'
+        continue
+      }
+      const created = await uploadAttachment(file, file.type, newIdempotencyKey('file-upload'))
+      proxyForm.proofFileIds.push(created.id)
+    }
+  } catch (caught) {
+    proxyErrors.proof = describeActionError(caught, '无附件上传权限').message
+    ElMessage.warning(proxyErrors.proof)
+  } finally {
+    proxyProofUploading.value = false
+    input.value = ''
+  }
+}
+
+function removeProxyProof(index: number): void {
+  proxyForm.proofFileIds.splice(index, 1)
+}
+
+async function submitProxyCreate(): Promise<void> {
+  if (proxySubmitting.value) return
+  const orderNo = proxyForm.orderNo.trim()
+  if (!orderNo) {
+    proxyError.value = '请先输入订单号'
+    ElMessage.warning(proxyError.value)
+    return
+  }
+  if (!proxyOrder.value || proxyOrder.value.order_no !== orderNo) {
+    proxyError.value = '请先点击「加载订单」核对订单行后再提交'
+    ElMessage.warning(proxyError.value)
+    return
+  }
+  const built = buildProxyCreatePayload({
+    actingCustomerId: proxyForm.actingCustomerId,
+    orderNo,
+    kind: proxyForm.kind,
+    reason: proxyForm.reason,
+    description: proxyForm.description,
+    isComplaint: proxyForm.isComplaint,
+    proofFileIds: [...proxyForm.proofFileIds],
+    lines: proxyLines.value,
+  })
+  Object.assign(proxyErrors, proxyFieldErrorsFromDetails(built.issues, built.lineIndexes))
+  if (built.issues.length > 0 || built.body === null || built.actingCustomerId === null) {
+    proxyError.value = built.issues.length > 0 ? built.issues[0].reason : '表单填写有误'
+    ElMessage.warning(proxyError.value)
+    return
+  }
+  proxyError.value = ''
+  const key = proxySubmitKey.value || newIdempotencyKey('after-sale-create')
+  proxySubmitKey.value = key
+  proxySubmitting.value = true
+  try {
+    const created = await createAfterSale(
+      proxyOrder.value.order_no,
+      built.body,
+      built.actingCustomerId,
+      key,
+    )
+    ElMessage.success('售后已提交')
+    proxySubmitKey.value = ''
+    proxyVisible.value = false
+    await load()
+    await openDetail(created)
+  } catch (caught) {
+    const failure = describeProxyCreateError(caught)
+    noteFailure(failure)
+    ElMessage.warning(failure.message)
+    if (caught instanceof ApiError && caught.status === 422) {
+      Object.assign(proxyErrors, proxyFieldErrorsFromDetails(caught.details, built.lineIndexes))
+      proxyError.value = failure.message
+      return
+    }
+    if (caught instanceof ApiError && caught.status === 403) {
+      proxyError.value = failure.message
+      return
+    }
+    if (failure.refresh) {
+      proxyVisible.value = false
+      await load()
+      return
+    }
+    proxyError.value = failure.message
+  } finally {
+    proxySubmitting.value = false
+  }
 }
 
 // ---------------------------------------------------------------- 列表
@@ -566,6 +784,14 @@ onMounted(async () => {
           <el-button type="primary" :loading="loading" @click="search">查询</el-button>
           <el-button @click="resetFilters">清空筛选</el-button>
           <el-button
+            v-if="canManage()"
+            type="success"
+            data-test="open-proxy-create"
+            @click="openProxyCreate"
+          >
+            代客发起
+          </el-button>
+          <el-button
             v-if="refundAndCloseVisible(rowActionsHit)"
             type="warning"
             data-test="open-refund-and-close"
@@ -795,6 +1021,24 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
+        <div class="proof-box" data-test="detail-proofs">
+          <span class="proof-label">举证附件：</span>
+          <template v-if="detailProofIds.length > 0">
+            <el-button
+              v-for="fileId in detailProofIds"
+              :key="fileId"
+              link
+              type="primary"
+              size="small"
+              :data-test="`detail-proof-download-${fileId}`"
+              @click="downloadProof(fileId)"
+            >
+              附件 #{{ fileId }} 下载
+            </el-button>
+          </template>
+          <span v-else data-test="detail-proof-empty">无</span>
+        </div>
+
         <div v-if="canReviewAfterSale(detail, canManage())" class="review-box">
           <el-input
             v-model="reviewReason"
@@ -964,6 +1208,227 @@ onMounted(async () => {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 代客发起售后（U129） -->
+    <el-dialog v-model="proxyVisible" title="代客发起售后" width="900px">
+      <el-alert
+        v-if="proxyError"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="proxyError"
+        data-test="proxy-error"
+      />
+      <el-form :model="proxyForm" label-width="110px">
+        <el-form-item label="客户">
+          <div class="proxy-row">
+            <select
+              v-if="proxyCustomers.length > 0"
+              v-model="proxyForm.actingCustomerId"
+              class="native-select"
+              data-test="proxy-customer-select"
+            >
+              <option value="">选择已审核客户</option>
+              <option
+                v-for="customer in proxyCustomers"
+                :key="customer.customer_id"
+                :value="String(customer.customer_id)"
+              >
+                {{ customer.company_name }}（ID {{ customer.customer_id }}）
+              </option>
+            </select>
+            <el-input
+              v-model="proxyForm.actingCustomerId"
+              placeholder="客户 ID（正整数；也可从上方选择）"
+              data-test="proxy-customer-id"
+            />
+          </div>
+          <div v-if="proxyCustomerHint" class="field-hint" data-test="proxy-customer-hint">
+            {{ proxyCustomerHint }}
+          </div>
+          <div v-if="proxyErrors.customer" class="field-error" data-test="proxy-customer-error">
+            {{ proxyErrors.customer }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="订单号">
+          <div class="proxy-row">
+            <el-input
+              v-model="proxyForm.orderNo"
+              placeholder="订单号"
+              data-test="proxy-order-no"
+              @update:model-value="resetProxyOrder"
+            />
+            <el-button
+              type="primary"
+              :loading="proxyOrderLoading"
+              data-test="proxy-load-order"
+              @click="loadProxyOrder"
+            >
+              加载订单
+            </el-button>
+          </div>
+          <div v-if="proxyErrors.orderNo" class="field-error" data-test="proxy-order-error">
+            {{ proxyErrors.orderNo }}
+          </div>
+        </el-form-item>
+
+        <template v-if="proxyOrder">
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            :title="`订单 ${proxyOrder.order_no}（${afterSaleStatusLabel(proxyOrder.status)}）`"
+            data-test="proxy-order-info"
+          />
+          <el-table
+            :data="proxyLines"
+            border
+            size="small"
+            class="detail-items"
+            data-test="proxy-order-lines"
+          >
+            <el-table-column prop="productName" label="商品" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="specText" label="规格" width="100" />
+            <el-table-column label="原购" width="76" align="right">
+              <template #default="{ row }">{{ row.qty }} {{ row.unitName }}</template>
+            </el-table-column>
+            <el-table-column label="已退数量" width="78" align="right">
+              <template #default="{ row }">{{ row.returnedQty }}</template>
+            </el-table-column>
+            <el-table-column label="行净额" width="96" align="right">
+              <template #default="{ row }">{{ money(row.netAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="已退金额" width="96" align="right">
+              <template #default="{ row }">{{ money(row.refundedCent) }}</template>
+            </el-table-column>
+            <el-table-column label="可退数量" width="78" align="right">
+              <template #default="{ row }">{{ row.availableQty }}</template>
+            </el-table-column>
+            <el-table-column label="可退净额" width="96" align="right">
+              <template #default="{ row }">{{ money(row.availableAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="申请数量" width="130">
+              <template #default="{ row, $index }">
+                <el-input v-model="row.qtyInput" data-test="proxy-line-qty" />
+                <div
+                  v-if="proxyErrors.lines[$index]?.qty"
+                  class="field-error"
+                  data-test="proxy-line-qty-error"
+                >
+                  {{ proxyErrors.lines[$index].qty }}
+                </div>
+                <div
+                  v-if="proxyErrors.lines[$index]?.row"
+                  class="field-error"
+                  data-test="proxy-line-row-error"
+                >
+                  {{ proxyErrors.lines[$index].row }}
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="退款金额（元）" width="130">
+              <template #default="{ row, $index }">
+                <el-input
+                  v-model="row.refundYuanInput"
+                  placeholder="如 96.00"
+                  data-test="proxy-line-refund"
+                />
+                <div
+                  v-if="proxyErrors.lines[$index]?.refund"
+                  class="field-error"
+                  data-test="proxy-line-refund-error"
+                >
+                  {{ proxyErrors.lines[$index].refund }}
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="proxyErrors.items" class="field-error" data-test="proxy-items-error">
+            {{ proxyErrors.items }}
+          </div>
+        </template>
+
+        <el-form-item label="类型">
+          <el-radio-group v-model="proxyForm.kind" data-test="proxy-kind">
+            <el-radio-button value="refund_only">仅退款</el-radio-button>
+            <el-radio-button value="return_refund">退货退款</el-radio-button>
+          </el-radio-group>
+          <div v-if="proxyErrors.kind" class="field-error" data-test="proxy-kind-error">
+            {{ proxyErrors.kind }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="原因">
+          <el-input v-model="proxyForm.reason" placeholder="必填" data-test="proxy-reason" />
+          <div v-if="proxyErrors.reason" class="field-error" data-test="proxy-reason-error">
+            {{ proxyErrors.reason }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="说明">
+          <el-input
+            v-model="proxyForm.description"
+            type="textarea"
+            :rows="2"
+            data-test="proxy-description"
+          />
+          <div
+            v-if="proxyErrors.description"
+            class="field-error"
+            data-test="proxy-description-error"
+          >
+            {{ proxyErrors.description }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="客诉代发起">
+          <el-checkbox v-model="proxyForm.isComplaint" data-test="proxy-is-complaint">
+            标记为客诉代发起
+          </el-checkbox>
+        </el-form-item>
+
+        <el-form-item label="举证附件">
+          <div class="proxy-proof">
+            <input
+              class="picker"
+              type="file"
+              multiple
+              :accept="PROOF_ACCEPT"
+              :disabled="proxyProofUploading"
+              data-test="proxy-proof-file"
+              @change="onProxyProofPick"
+            />
+            <div v-if="proxyForm.proofFileIds.length > 0" data-test="proxy-proof-list">
+              <el-tag
+                v-for="(fileId, index) in proxyForm.proofFileIds"
+                :key="fileId"
+                closable
+                size="small"
+                data-test="proxy-proof-item"
+                @close="removeProxyProof(index)"
+              >
+                #{{ fileId }}
+              </el-tag>
+            </div>
+          </div>
+          <div v-if="proxyErrors.proof" class="field-error" data-test="proxy-proof-error">
+            {{ proxyErrors.proof }}
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="proxyVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="proxySubmitting"
+          data-test="proxy-submit"
+          @click="submitProxyCreate"
+        >
+          提交售后
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -989,5 +1454,62 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   margin-top: 12px;
+}
+
+.proof-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.proof-label {
+  color: var(--el-text-color-secondary);
+}
+
+.proxy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.native-select {
+  min-width: 220px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-regular);
+}
+
+.proxy-proof {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.picker {
+  max-width: 220px;
+  font-size: 12px;
+}
+
+.field-hint {
+  width: 100%;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.field-error {
+  width: 100%;
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

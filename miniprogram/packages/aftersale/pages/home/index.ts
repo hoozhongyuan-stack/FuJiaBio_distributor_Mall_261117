@@ -1,8 +1,12 @@
 /**
  * 我的售后列表（`GET /customers/me/after-sales`）。
  *
- * 状态筛选走后端闭集（`status` 传后端枚举，不合法会 422）；分页按 Tab 各自保存页码与数据，
+ * 状态筛选走后端闭集（`status` 传后端枚举，不合法会 422）；支持 `onLoad(query)` 的 `order_no`
+ * 参数按订单过滤（显示「仅看该订单」提示，可清除）；分页按 Tab 各自保存页码与数据，
  * 上拉加载更多、下拉刷新只重置当前 Tab；点击进详情，行内「申请售后」带订单号跳创建页。
+ *
+ * 快速切 Tab 的竞态：每次请求带递增序号（`requestGuard`），只有最新序号能落地与退出 loading；
+ * 旧 Tab 响应晚到直接忽略，不覆盖当前 Tab；失败的 Tab `loaded=false` 允许重试。
  */
 
 import { AfterSale, fetchMyAfterSales } from '../../../../utils/api'
@@ -16,6 +20,7 @@ import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { describeError } from '../../../../utils/request'
+import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
 
 const PAGE_SIZE = 10
 
@@ -51,6 +56,12 @@ type ListData = {
   requestId: string
   emptyText: string
   finished: boolean
+  /** 按订单过滤（来自 `onLoad` 的 `order_no` 参数）；空字符串表示不按订单过滤。 */
+  orderNo: string
+  /** 请求序号：只有最新序号能落地。 */
+  requestSeq: number
+  /** 当前 loading 所属的 Tab key，用于避免同一 Tab 重复加载更多。 */
+  loadingKey: string
 }
 
 const TABS: Tab[] = [{ key: '', label: '全部' }].concat(
@@ -91,9 +102,15 @@ Page({
     requestId: '',
     emptyText: '暂无售后申请',
     finished: false,
+    orderNo: '',
+    requestSeq: 0,
+    loadingKey: '',
   } as ListData,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const raw = query === undefined || query.order_no === undefined ? '' : query.order_no
+    const orderNo = raw === '' ? '' : decodeURIComponent(raw)
+    this.setData({ orderNo })
     void this.loadTab(0, true)
   },
 
@@ -121,6 +138,7 @@ Page({
     const tab = this.data.tabs[index]
     if (tab === undefined || index === this.data.activeIndex) return
     const state = this.data.states[tab.key]
+    const needsLoad = state === undefined || !state.loaded
     this.setData({
       activeIndex: index,
       items: state === undefined ? [] : state.items,
@@ -128,8 +146,12 @@ Page({
       emptyText: `暂无${tab.label}售后`,
       errorMessage: '',
       requestId: '',
+      loading: false,
+      loadingKey: '',
+      // 切到已加载 Tab 时不会发起新请求，主动推进序号使旧 Tab 的迟到响应失效。
+      requestSeq: needsLoad ? this.data.requestSeq : this.data.requestSeq + 1,
     })
-    if (state === undefined || !state.loaded) {
+    if (needsLoad) {
       void this.loadTab(index, true)
     }
   },
@@ -139,17 +161,27 @@ Page({
     if (tab === undefined) return
     const state = this.data.states[tab.key]
     if (state === undefined) return
-    if (this.data.loading) return
     if (!reset && state.finished) return
+    if (!reset && this.data.loading && this.data.loadingKey === tab.key) return
 
     const page = reset ? 1 : state.page + 1
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const req = beginRequest(this.data.requestSeq)
+    this.setData({
+      requestSeq: req.seq,
+      loadingKey: tab.key,
+      loading: req.loading,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const response = await fetchMyAfterSales({
         status: tab.key === '' ? undefined : tab.key,
+        order_no: this.data.orderNo === '' ? undefined : this.data.orderNo,
         page,
         page_size: PAGE_SIZE,
       })
+      const settle = settleSuccess(req.seq, this.data.requestSeq)
+      if (settle === null) return
       const rows = response.items.map(toRow)
       const merged = reset ? rows : state.items.concat(rows)
       const finished = rows.length === 0 || merged.length >= response.page.total
@@ -160,14 +192,45 @@ Page({
       const isActive = this.data.activeIndex === index
       this.setData({
         states,
-        loading: false,
+        loading: settle.loading,
+        loadingKey: '',
         items: isActive ? merged : this.data.items,
         finished: isActive ? finished : this.data.finished,
       })
     } catch (error) {
+      const settle = settleFailure(req.seq, this.data.requestSeq)
+      if (settle === null) return
       const view = describeError(error)
-      this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      const latest = this.data.states[tab.key]
+      // 加载失败：该 Tab 标为未加载，允许再次切换/重试时重新拉取。
+      const states: Record<string, TabState> =
+        latest === undefined
+          ? this.data.states
+          : { ...this.data.states, [tab.key]: { ...latest, loaded: false } }
+      this.setData({
+        states,
+        loading: settle.loading,
+        loadingKey: '',
+        errorMessage: view.message,
+        requestId: view.request_id,
+      })
     }
+  },
+
+  /** 清除按订单过滤，所有 Tab 重新按全量条件拉取当前 Tab。 */
+  clearOrderFilter() {
+    if (this.data.orderNo === '') return
+    this.setData({
+      orderNo: '',
+      states: emptyStates(),
+      items: [],
+      finished: false,
+      errorMessage: '',
+      requestId: '',
+      loading: false,
+      loadingKey: '',
+    })
+    void this.loadTab(this.data.activeIndex, true)
   },
 
   copyRequestId() {

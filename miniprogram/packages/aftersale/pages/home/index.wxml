@@ -9,6 +9,11 @@
     >{{item.label}}</view>
   </scroll-view>
 
+  <view class="order-filter" wx:if="{{orderNo}}">
+    <view class="muted">仅看该订单 {{orderNo}}</view>
+    <view class="order-filter-clear" bindtap="clearOrderFilter">查看全部</view>
+  </view>
+
   <view class="error-box" wx:if="{{errorMessage}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">

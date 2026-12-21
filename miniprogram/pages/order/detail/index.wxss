@@ -48,8 +48,12 @@
   line-height: 1.5;
 }
 
-.after-sale-btn {
+.after-sale-actions {
   margin-top: 16rpx;
+}
+
+.after-sale-btn {
+  margin-top: 0;
 }
 
 .timeline-row {

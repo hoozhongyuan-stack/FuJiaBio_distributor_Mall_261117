@@ -109,12 +109,15 @@
           <view class="muted">售后截止日</view>
           <view>{{afterSaleDeadlineText}}</view>
         </view>
-        <view
-          class="btn btn-plain btn-small after-sale-btn"
-          wx:if="{{canApplyAfterSale}}"
-          bindtap="onApplyAfterSale"
-        >申请售后</view>
-        <view class="muted action-hint" wx:elif="{{afterSaleHint}}">{{afterSaleHint}}</view>
+        <view class="row-gap after-sale-actions">
+          <view
+            class="btn btn-plain btn-small after-sale-btn"
+            wx:if="{{canApplyAfterSale}}"
+            bindtap="onApplyAfterSale"
+          >申请售后</view>
+          <view class="btn btn-plain btn-small after-sale-btn" bindtap="goAfterSales">查看售后</view>
+        </view>
+        <view class="muted action-hint" wx:if="{{!canApplyAfterSale && afterSaleHint}}">{{afterSaleHint}}</view>
       </block>
     </view>
 

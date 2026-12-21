@@ -404,6 +404,16 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("invoice::find_file_for_auth")) })
     }
 
+    /// 按主体列附件 id（M4-10：售后举证文件回读；`files` 表归本模块写主权，跨模块经门面读）。
+    fn list_files_by_owner<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _owner_type: &'a str,
+        _owner_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<i64>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::list_files_by_owner")) })
+    }
+
     /// 通用附件认领（M4-07 P2-3）：按 `owner_type` 归属到指定单据，
     /// 已被任何单据占用（`owner_id` 非空）或非私有文件一律认领失败。
     fn claim_file_for_owner<'a>(
@@ -707,6 +717,18 @@ impl InvoiceFacade {
         file_id: i64,
     ) -> Result<Option<FileAuthRecord>, AppError> {
         self.repo.find_file_for_auth(tx, file_id).await
+    }
+
+    /// 按主体列附件 id（M4-10：售后举证回读）。
+    pub async fn list_files_by_owner(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        owner_type: &str,
+        owner_id: i64,
+    ) -> Result<Vec<i64>, AppError> {
+        self.repo
+            .list_files_by_owner(tx, owner_type, owner_id)
+            .await
     }
 
     /// 通用附件认领（M4-07 P2-3）：`owner_type` + `owner_id` 条件更新，0 行即已被占用。

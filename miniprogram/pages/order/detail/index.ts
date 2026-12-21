@@ -247,6 +247,14 @@ Page({
     })
   },
 
+  /** 查看该订单的售后记录：带 order_no 打开「我的售后」，列表按订单过滤。 */
+  goAfterSales() {
+    if (this.data.orderNo === '') return
+    wx.navigateTo({
+      url: `/packages/aftersale/pages/home/index?order_no=${encodeURIComponent(this.data.orderNo)}`,
+    })
+  },
+
   /** 取消订单：弹窗收集原因；同一次取消重试复用同一把幂等键。 */
   onCancel() {
     if (!this.data.canCancel) {

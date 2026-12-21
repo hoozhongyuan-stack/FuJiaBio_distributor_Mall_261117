@@ -757,6 +757,10 @@ export interface AfterSale {
   received_remark: string
   invoice_check_required: boolean
   refund: AfterSaleRefund | null
+  /** 后端按当前状态给出的可执行动作（如 `withdraw_after_sale` / `initiate_refund`）。 */
+  allowed_actions?: string[]
+  /** 已上传的举证文件 id；无举证时为空数组。 */
+  proof_file_ids: number[]
   items: AfterSaleItem[]
   created_at: string
   cancelled_at: string | null
@@ -779,6 +783,8 @@ export interface CreateAfterSaleInput {
 
 export interface AfterSaleListQuery {
   status?: string
+  /** 按订单号过滤（后端支持；售后列表未传时返回本人全部售后）。 */
+  order_no?: string
   page?: number
   page_size?: number
 }
@@ -845,6 +851,7 @@ export function createAfterSale(
 export function fetchMyAfterSales(query: AfterSaleListQuery): Promise<PageMeta<AfterSale>> {
   const data: Record<string, unknown> = {}
   if (query.status !== undefined && query.status !== '') data.status = query.status
+  if (query.order_no !== undefined && query.order_no !== '') data.order_no = query.order_no
   if (query.page !== undefined) data.page = query.page
   if (query.page_size !== undefined) data.page_size = query.page_size
   return get<PageMeta<AfterSale>>('/customers/me/after-sales', data)
@@ -866,6 +873,7 @@ export function withdrawAfterSale(afterSaleNo: string, idempotencyKey: string): 
 /**
  * 上传举证文件（`POST /files`，原始字节 + 声明 MIME）。
  * 客户自助上传不受 `file.upload` 授权限制；限频 60s 10 次（429）、24h 配额 200 个（422）。
+ * 可选 `Idempotency-Key`：同一张图失败重试必须复用同一把键（同键同参重放首次结果，同键异参 409）。
  */
 export function uploadProofFile(
   body: ArrayBuffer,

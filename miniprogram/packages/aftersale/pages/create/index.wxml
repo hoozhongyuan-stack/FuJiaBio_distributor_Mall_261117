@@ -113,9 +113,18 @@
           <image class="proof-image" src="{{item.path}}" mode="aspectFill"></image>
           <view class="proof-remove" data-index="{{index}}" bindtap="onRemoveProof">删除</view>
         </view>
+        <view class="proof" wx:for="{{pendingProofs}}" wx:key="key">
+          <image class="proof-image" src="{{item.path}}" mode="aspectFill"></image>
+          <view class="proof-pending-error">{{item.error}}</view>
+          <view
+            class="proof-remove"
+            data-index="{{index}}"
+            bindtap="onRetryProof"
+          >重试上传</view>
+        </view>
       </view>
       <view
-        class="btn btn-plain btn-small {{uploading || proofs.length >= maxProofs ? 'btn-disabled' : ''}}"
+        class="btn btn-plain btn-small {{uploading || proofs.length + pendingProofs.length >= maxProofs ? 'btn-disabled' : ''}}"
         bindtap="onChooseProof"
       >{{uploading ? '上传中…' : '选择图片并上传'}}</view>
       <view class="hint">仅支持 JPG / PNG，单张不超过 5MB。</view>

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { toApiError } from './http'
+import { clearToken, request, setToken, toApiError } from './http'
 
 describe('toApiError', () => {
   it('409 的状态字段在顶层，原样读出来给页面', () => {
@@ -62,5 +62,38 @@ describe('toApiError', () => {
     expect(error.code).toBe('HTTP_502')
     expect(error.requestId).toBe('hdr-9')
     expect(error.message).toContain('502')
+  })
+})
+
+describe('request', () => {
+  it('额外请求头（X-Acting-Customer-Id）与内置头合并', async () => {
+    setToken('tok-1')
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calls.push({ url, init })
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+    try {
+      await request('POST', '/orders/XS202612210001/after-sales', {
+        body: { kind: 'refund_only' },
+        idempotencyKey: 'key-1',
+        headers: { 'X-Acting-Customer-Id': '5' },
+      })
+      expect(calls).toHaveLength(1)
+      const headers = calls[0].init.headers as Record<string, string>
+      expect(headers['X-Acting-Customer-Id']).toBe('5')
+      expect(headers['Idempotency-Key']).toBe('key-1')
+      expect(headers.Authorization).toBe('Bearer tok-1')
+      expect(headers['Content-Type']).toBe('application/json')
+    } finally {
+      clearToken()
+      vi.unstubAllGlobals()
+    }
   })
 })
