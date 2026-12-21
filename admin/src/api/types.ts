@@ -577,3 +577,63 @@ export interface PaperReceiptQuery {
   page?: number
   page_size?: number
 }
+
+/** 微页面组件（`PageComponent`，M5-01）。 */
+export interface PageComponent {
+  component_id: number
+  component_type: 'banner' | 'notice' | 'product_grid' | 'category_grid' | 'coupon_grid' | 'rich_text' | 'image'
+  sort_no: number
+  title: string
+  config: Record<string, unknown>
+  ref_ids: number[]
+}
+
+/** 微页面组件入参（`PageComponentInput`）。 */
+export interface PageComponentInput {
+  component_type: string
+  sort_no: number
+  title?: string
+  config?: Record<string, unknown>
+  ref_ids?: number[]
+}
+
+/** 微页面版本（`PageVersion`）。 */
+export interface PageVersion {
+  version_id: number
+  page_id: number
+  version_no: number
+  status: 'draft' | 'published' | 'archived' | 'offline'
+  title: string
+  remark: string
+  published_at: string | null
+  created_at: string
+  components: PageComponent[]
+}
+
+/** 微页面（`Page`，含版本与组件）。 */
+export interface PageItem {
+  page_id: number
+  slug: string
+  title: string
+  status: 'draft' | 'published' | 'offline'
+  latest_version_no: number
+  published_version_id: number | null
+  created_at: string
+  updated_at: string
+  versions: PageVersion[]
+}
+
+/** 首页运营位（`DecorationSlot`：Banner / 导航 / 弹窗）。 */
+export interface DecorationSlot {
+  id: number
+  title: string
+  image_file_id: number | null
+  link_type: 'none' | 'page' | 'product' | 'category' | 'coupon' | 'url'
+  link_ref: string
+  sort_no: number
+  status: 'enabled' | 'disabled'
+  start_at: string | null
+  end_at: string | null
+  created_at: string
+  updated_at: string
+}
