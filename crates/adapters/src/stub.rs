@@ -2672,6 +2672,44 @@ impl b2b_modules::CouponRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Ok(0) })
     }
+
+    fn list_batches<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _coupon_id: Option<i64>,
+        _status: Option<&'a str>,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::CouponBatchView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::CouponBatchView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn issue_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::NewCouponBatch,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::CouponBatchView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::issue_batch")) })
+    }
+
+    fn withdraw_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _batch_no: &'a str,
+        _reason: &'a str,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::CouponBatchView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::withdraw_batch")) })
+    }
 }
 
 impl ImportRepository for StubRepositories {

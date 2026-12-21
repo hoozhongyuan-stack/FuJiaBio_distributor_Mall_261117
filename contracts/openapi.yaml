@@ -2347,8 +2347,8 @@ paths:
       description: |
         只回补批次中**发放失败的名额**；已发放且未使用的券仅作废实例、不回补总量；
         占用中（`occupied`）不动；已核销（`used`）不可撤回。
-        判定顺序固定：锁批次 → 校验未撤回 → 作废 available → 统计 occupied/used → 回补 fail_count → 置 withdrawn。
-        全流程同一事务，失败不得部分生效。
+        判定顺序固定：锁 coupons → 锁批次 → 校验未撤回 → 作废 available → 统计 occupied/used → 回补 fail_count → 置 withdrawn。
+        全流程同一事务，失败不得部分生效；请求级幂等作用域 `coupon_batch.withdraw`（按 actor 隔离，同键同参重放、异参 409）。
       security:
         - pcSession: []
       parameters:
@@ -2374,12 +2374,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CouponBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
-          description: 批次已撤回（返回首次结果）或状态不可撤回
+          description: |
+            批次已撤回：409 顶层 `current_status="withdrawn"`、`allowed_actions=[]`；
+            幂等键异参 409 `IDEMPOTENCY_KEY_REUSED`。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /cash-collections/{task_no}/confirm:
     post:
@@ -3968,6 +3976,136 @@ paths:
           $ref: '#/components/responses/StateConflict'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+
+  /admin/coupon-batches:
+    get:
+      tags: [admin, marketing]
+      summary: 定向发放批次列表（M5-00，marketing.view）
+      description: |
+        按 `id` 倒序返回定向发放批次台账；`status` 由 `withdrawn_at` 派生：
+        `issued`（未撤回）/ `withdrawn`（已撤回）。列表只读、不加行锁。
+      security:
+        - pcSession: []
+      parameters:
+        - name: coupon_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [issued, withdrawn] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CouponBatch'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 创建定向发放批次并立即发放（M5-00，marketing.edit；C13 / Q08）
+      description: |
+        目标三选一：`customers`（显式客户名单，去重后 ≥1）、`level`（`target_ref`=等级 id，命中该等级且
+        `approved` 的客户）、`group`（`target_ref`=客户分组名，命中该分组且 `approved` 的客户）。
+        券必须为 `active` 且未过期；余量不足 422。创建时一次性预扣 `deducted_qty=target_count`；
+        逐客户发放：非 `approved` 或已达每人限领上限计入 `fail_count`（不生成实例），成功者生成
+        `coupon_instances(source='directed', batch_id, status='available', expires_at=coupon.valid_to)`。
+        恒等式 `success_count + fail_count = target_count = deducted_qty`；
+        `remaining_qty -= target_count`、`issued_qty += success_count`。
+        请求级幂等 `coupon_batch.issue`（按 actor 隔离）：同键同参重放首次（200），同键异参 409。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coupon_id, target_type]
+              properties:
+                coupon_id: { type: integer, format: int64 }
+                target_type: { type: string, enum: [customers, level, group] }
+                target_ref:
+                  type: string
+                  description: customers 时必须为空；level 时为等级 id 字符串；group 时为客户分组名
+                customer_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                  description: 仅 customers 目标使用
+      responses:
+        '200':
+          description: 幂等重放（同键同参返回首次批次）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponBatch'
+        '201':
+          description: 已创建并完成发放
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 券未启用/已暂停/已结束（`current_status` 为券状态，`allowed_actions` 同券配置状态动作）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 参数/目标为空/不存在客户/券已过期/余量不足（`details[].field` 定位）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/coupon-batches/{batch_no}:
+    get:
+      tags: [admin, marketing]
+      summary: 定向发放批次详情（M5-00，marketing.view）
+      security:
+        - pcSession: []
+      parameters:
+        - name: batch_no
+          in: path
+          required: true
+          schema: { type: string, example: FF202612150001 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponBatch'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /orders/{order_no}/after-sales:
     post:
@@ -7829,6 +7967,7 @@ components:
         batch_no: { type: string }
         coupon_id: { type: integer, format: int64 }
         target_type: { type: string, enum: [customers, level, group] }
+        target_ref: { type: string, description: 等级 id 或客户分组名；customers 时为空 }
         target_count: { type: integer }
         deducted_qty:
           type: integer

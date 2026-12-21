@@ -9,16 +9,41 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, Clock, CustomerId, IdentityId, TransactionHandle};
+use b2b_core::quote::quote_version_hash;
+use b2b_core::{
+    AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone, TransactionHandle,
+};
 use b2b_modules::{
-    CouponConfigView, CouponFacade, IdempotencyOutcome, MyCouponView, NewCouponConfig,
-    PlatformFacade,
+    AuditEntry, AuditResult, CouponBatchView, CouponConfigView, CouponFacade, IdempotencyOutcome,
+    MyCouponView, NewCouponBatch, NewCouponConfig, PlatformFacade, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 /// 领券幂等作用域（与 `idempotency_keys.scope` 一致）。
 pub const CLAIM_COUPON_SCOPE: &str = "coupon.claim";
+/// 定向发放批次幂等作用域。
+pub const ISSUE_COUPON_BATCH_SCOPE: &str = "coupon_batch.issue";
+/// 撤回定向发放批次幂等作用域。
+pub const WITHDRAW_COUPON_BATCH_SCOPE: &str = "coupon_batch.withdraw";
+/// 定向发放批次号前缀（契约示例 `FF202612150001`）。
+pub const COUPON_BATCH_PREFIX: &str = "FF";
+
+/// 创建定向发放批次请求（路由层转换）。
+#[derive(Debug, Clone)]
+pub struct IssueCouponBatchRequest {
+    pub coupon_id: i64,
+    pub target_type: String,
+    pub target_ref: Option<String>,
+    pub customer_ids: Option<Vec<i64>>,
+}
+
+/// 撤回定向发放批次请求。
+#[derive(Debug, Clone)]
+pub struct WithdrawCouponBatchRequest {
+    pub batch_no: String,
+    pub reason: String,
+}
 
 /// 营销用例。
 #[derive(Clone)]
@@ -27,6 +52,7 @@ pub struct MarketingWorkflow {
     coupons: Arc<CouponFacade>,
     platform: Arc<PlatformFacade>,
     clock: Arc<dyn Clock>,
+    shop_tz: ShopTimeZone,
 }
 
 impl MarketingWorkflow {
@@ -36,13 +62,265 @@ impl MarketingWorkflow {
         coupons: Arc<CouponFacade>,
         platform: Arc<PlatformFacade>,
         clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
     ) -> Self {
         Self {
             uow,
             coupons,
             platform,
             clock,
+            shop_tz,
         }
+    }
+
+    /// 定向发放批次列表（`coupon_id`/`status` 可空）。
+    pub async fn list_batches(
+        &self,
+        coupon_id: Option<i64>,
+        status: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Value, AppError> {
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 50);
+        let mut tx = self.uow.begin().await?;
+        let (items, total) = self
+            .coupons
+            .list_batches(&mut *tx, coupon_id, status, page, page_size)
+            .await?;
+        commit(tx).await?;
+        Ok(json!({
+            "items": items.iter().map(coupon_batch_json).collect::<Vec<_>>(),
+            "page": { "page": page, "page_size": page_size, "total": total },
+        }))
+    }
+
+    /// 定向发放批次详情。
+    pub async fn batch_detail(&self, batch_no: &str) -> Result<Value, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let batch = self.coupons.find_batch(&mut *tx, batch_no).await?;
+        commit(tx).await?;
+        batch
+            .as_ref()
+            .map(coupon_batch_json)
+            .ok_or(AppError::NotFound)
+    }
+
+    /// 创建定向发放批次并立即发放（幂等 + 取号 + 审计；锁序见 AGENTS.md R3）。
+    pub async fn issue_batch(
+        &self,
+        session: Option<&SessionView>,
+        request: &IssueCouponBatchRequest,
+        idempotency_key: &str,
+    ) -> Result<(Value, bool), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let now = self.clock.now();
+        let business_date = self.shop_tz.business_date(now);
+        let mut customer_ids = request.customer_ids.clone().unwrap_or_default();
+        customer_ids.sort_unstable();
+        customer_ids.dedup();
+        let target_ref = request
+            .target_ref
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned();
+        let request_hash = quote_version_hash(&json!({
+            "coupon_id": request.coupon_id,
+            "target_type": request.target_type,
+            "target_ref": target_ref,
+            "customer_ids": customer_ids,
+        }));
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    ISSUE_COUPON_BATCH_SCOPE,
+                    idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok((response_body, true));
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let batch_no = self
+                .platform
+                .next_document_no(&mut *tx, COUPON_BATCH_PREFIX, business_date)
+                .await?
+                .as_str()
+                .to_owned();
+            let input = NewCouponBatch {
+                batch_no,
+                coupon_id: request.coupon_id,
+                target_type: request.target_type.clone(),
+                target_ref: target_ref.clone(),
+                customer_ids,
+                issued_by: session.session.user_id.get(),
+            };
+            let batch = self.coupons.issue_batch(&mut *tx, &input, now).await?;
+            let body = coupon_batch_json(&batch);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "coupon_batch.issued",
+                batch.batch_id,
+                json!({
+                    "batch_no": batch.batch_no,
+                    "coupon_id": batch.coupon_id,
+                    "target_type": batch.target_type,
+                    "target_ref": batch.target_ref,
+                    "target_count": batch.target_count,
+                    "deducted_qty": batch.deducted_qty,
+                    "success_count": batch.success_count,
+                    "fail_count": batch.fail_count,
+                }),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    ISSUE_COUPON_BATCH_SCOPE,
+                    idempotency_key,
+                    201,
+                    &body,
+                )
+                .await?;
+            Ok((body, false))
+        }
+        .await;
+        match result {
+            Ok((body, replayed)) => {
+                commit(tx).await?;
+                Ok((body, replayed))
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 撤回定向发放批次（Q08；幂等 + 审计）。
+    pub async fn withdraw_batch(
+        &self,
+        session: Option<&SessionView>,
+        request: &WithdrawCouponBatchRequest,
+        idempotency_key: &str,
+    ) -> Result<(Value, bool), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        let reason = request.reason.trim();
+        if reason.is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "reason",
+                "撤回原因不能为空",
+            )]));
+        }
+        if reason.chars().count() > 200 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "reason",
+                "撤回原因不超过 200 字",
+            )]));
+        }
+        let now = self.clock.now();
+        let request_hash = quote_version_hash(&json!({
+            "batch_no": request.batch_no,
+            "reason": reason,
+        }));
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let actor = session.session.identity_id;
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    actor,
+                    WITHDRAW_COUPON_BATCH_SCOPE,
+                    idempotency_key,
+                    &request_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => {
+                    return Ok((response_body, true));
+                }
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let batch = self
+                .coupons
+                .withdraw_batch(&mut *tx, &request.batch_no, reason, now)
+                .await?;
+            let body = coupon_batch_json(&batch);
+            self.append_audit(
+                &mut *tx,
+                session,
+                "coupon_batch.withdrawn",
+                batch.batch_id,
+                json!({
+                    "batch_no": batch.batch_no,
+                    "coupon_id": batch.coupon_id,
+                    "reason": reason,
+                    "fail_count": batch.fail_count,
+                    "restored_qty": batch.restored_qty,
+                    "voided_instances": batch.voided_instances,
+                    "occupied_skipped": batch.occupied_skipped,
+                    "used_untouched": batch.used_untouched,
+                }),
+            )
+            .await?;
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    actor,
+                    WITHDRAW_COUPON_BATCH_SCOPE,
+                    idempotency_key,
+                    200,
+                    &body,
+                )
+                .await?;
+            Ok((body, false))
+        }
+        .await;
+        match result {
+            Ok((body, replayed)) => {
+                commit(tx).await?;
+                Ok((body, replayed))
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn append_audit(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        action: &str,
+        batch_id: i64,
+        after_data: Value,
+    ) -> Result<(), AppError> {
+        let mut entry = AuditEntry::ok(action, "coupon_batch", Some(batch_id));
+        entry.actor_user_id = Some(session.session.user_id);
+        entry.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        entry.after_data = Some(after_data);
+        entry.result = AuditResult::Ok;
+        self.platform.append_audit(tx, &entry).await
     }
 
     /// 我的券；`status` 按契约取 `available` / `used` / `expired`，缺省返回全部。
@@ -227,6 +505,28 @@ async fn commit(tx: Box<dyn TransactionHandle>) -> Result<(), AppError> {
 
 async fn rollback(tx: Box<dyn TransactionHandle>) -> Result<(), AppError> {
     tx.rollback().await
+}
+
+/// 定向发放批次响应（契约 `CouponBatch`）。
+fn coupon_batch_json(view: &CouponBatchView) -> Value {
+    json!({
+        "batch_no": view.batch_no,
+        "coupon_id": view.coupon_id,
+        "target_type": view.target_type,
+        "target_ref": view.target_ref,
+        "target_count": view.target_count,
+        "deducted_qty": view.deducted_qty,
+        "success_count": view.success_count,
+        "fail_count": view.fail_count,
+        "restored_qty": view.restored_qty,
+        "voided_instances": view.voided_instances,
+        "occupied_skipped": view.occupied_skipped,
+        "used_untouched": view.used_untouched,
+        "status": view.status,
+        "issued_by": view.issued_by,
+        "created_at": as_utc(view.created_at),
+        "withdrawn_at": view.withdrawn_at.map(as_utc),
+    })
 }
 
 /// 券实例响应（契约 `CouponInstance`）。

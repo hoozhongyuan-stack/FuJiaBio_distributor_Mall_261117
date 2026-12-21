@@ -451,6 +451,26 @@ export interface CouponConfig {
   sku_ids: number[]
 }
 
+/** 定向发放批次台账（`CouponBatch`，M5-00）。 */
+export interface CouponBatch {
+  batch_no: string
+  coupon_id: number
+  target_type: 'customers' | 'level' | 'group'
+  target_ref: string
+  target_count: number
+  deducted_qty: number
+  success_count: number
+  fail_count: number
+  restored_qty: number
+  voided_instances: number
+  occupied_skipped: number
+  used_untouched: number
+  status: 'issued' | 'withdrawn'
+  issued_by: number
+  created_at: string
+  withdrawn_at: string | null
+}
+
 /** `GET /admin/customer-levels` 响应项。 */
 export interface CustomerLevel {
   level_id: number

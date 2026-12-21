@@ -7,13 +7,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use b2b_core::ports::BoxFuture;
-use b2b_core::{AppError, CustomerId, OrderId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, FieldError, OrderId, TransactionHandle};
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use b2b_modules::marketing::{
-    ClaimedCoupon, CouponConfigView, CouponFacts, CouponRefundFact, CouponRepository, MyCouponView,
-    NewCouponConfig, OccupiedCoupon,
+    ClaimedCoupon, CouponBatchView, CouponConfigView, CouponFacts, CouponRefundFact,
+    CouponRepository, MyCouponView, NewCouponBatch, NewCouponConfig, OccupiedCoupon,
+    coupon_status_actions,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -749,6 +750,421 @@ impl CouponRepository for PgCoupons {
             Ok(result.rows_affected())
         })
     }
+
+    fn list_batches<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: Option<i64>,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<CouponBatchView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::bigint IS NULL OR coupon_id = $1)
+                  AND ($2::text IS NULL
+                       OR ($2 = 'issued' AND withdrawn_at IS NULL)
+                       OR ($2 = 'withdrawn' AND withdrawn_at IS NOT NULL))
+            "#;
+            let total: i64 = sqlx::query_scalar(&format!(
+                "SELECT count(*) FROM coupon_batches {WHERE_CLAUSE}"
+            ))
+            .bind(coupon_id)
+            .bind(status)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let rows = sqlx::query(&format!(
+                "{BATCH_SELECT} {WHERE_CLAUSE} ORDER BY id DESC LIMIT $3 OFFSET $4"
+            ))
+            .bind(coupon_id)
+            .bind(status)
+            .bind(page_size)
+            .bind((page - 1).max(0) * page_size)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut views = Vec::with_capacity(rows.len());
+            for row in &rows {
+                views.push(batch_view(row)?);
+            }
+            Ok((views, total))
+        })
+    }
+
+    fn find_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CouponBatchView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!("{BATCH_SELECT} WHERE batch_no = $1"))
+                .bind(batch_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            match row {
+                None => Ok(None),
+                Some(row) => Ok(Some(batch_view(&row)?)),
+            }
+        })
+    }
+
+    fn issue_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 锁序（AGENTS.md R3）：批次号已在用例层取号 → coupons（FOR UPDATE）
+            // → coupon_batches（INSERT）→ coupon_instances（INSERT，客户 id 升序）。
+            let coupon = sqlx::query(
+                r#"
+                SELECT status, remaining_qty, per_user_limit, valid_to
+                  FROM coupons
+                 WHERE id = $1
+                 FOR UPDATE
+                "#,
+            )
+            .bind(input.coupon_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(coupon) = coupon else {
+                return Err(AppError::NotFound);
+            };
+            let coupon_status: String = coupon.try_get("status").map_err(map_sqlx_error)?;
+            let remaining_qty: i32 = coupon.try_get("remaining_qty").map_err(map_sqlx_error)?;
+            let per_user_limit: i32 = coupon.try_get("per_user_limit").map_err(map_sqlx_error)?;
+            let valid_to: DateTime<Utc> = coupon.try_get("valid_to").map_err(map_sqlx_error)?;
+            if coupon_status != "active" {
+                let allowed = coupon_status_actions(&coupon_status);
+                return Err(AppError::StateConflict {
+                    current_status: coupon_status,
+                    allowed_actions: allowed,
+                });
+            }
+            if valid_to <= now {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "coupon_id",
+                    "券已过期，不能定向发放",
+                )]));
+            }
+
+            let targets: Vec<(i64, String)> = match input.target_type.as_str() {
+                "customers" => {
+                    let mut ids = input.customer_ids.clone();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let rows = sqlx::query(
+                        "SELECT id, status FROM customers WHERE id = ANY($1) ORDER BY id",
+                    )
+                    .bind(&ids)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    if rows.len() != ids.len() {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "customer_ids",
+                            "客户名单中存在不存在的客户 id",
+                        )]));
+                    }
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                "level" => {
+                    let level_id: i64 = input.target_ref.trim().parse().map_err(|_| {
+                        AppError::Validation(vec![FieldError::new(
+                            "target_ref",
+                            "按等级发放时 target_ref 必须是等级 id",
+                        )])
+                    })?;
+                    let exists: Option<i64> =
+                        sqlx::query_scalar("SELECT id FROM customer_levels WHERE id = $1")
+                            .bind(level_id)
+                            .fetch_optional(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                    if exists.is_none() {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "target_ref",
+                            format!("等级 {level_id} 不存在"),
+                        )]));
+                    }
+                    let rows = sqlx::query(
+                        "SELECT id, status FROM customers
+                          WHERE level_id = $1 AND status = 'approved' ORDER BY id",
+                    )
+                    .bind(level_id)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                "group" => {
+                    let rows = sqlx::query(
+                        "SELECT id, status FROM customers
+                          WHERE group_name = $1 AND status = 'approved' ORDER BY id",
+                    )
+                    .bind(input.target_ref.trim())
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                _ => {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "target_type",
+                        "目标类型只支持 customers / level / group",
+                    )]));
+                }
+            };
+            if targets.is_empty() {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "target_ref",
+                    "目标客户为空",
+                )]));
+            }
+            let target_count = i32::try_from(targets.len()).map_err(|_| {
+                AppError::Validation(vec![FieldError::new("target_ref", "目标客户数量过大")])
+            })?;
+            if remaining_qty < target_count {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "coupon_id",
+                    format!("可发余量 {remaining_qty} 不足本次目标 {target_count} 人"),
+                )]));
+            }
+
+            let ids: Vec<i64> = targets.iter().map(|(id, _)| *id).collect();
+            let existing_rows = sqlx::query(
+                "SELECT customer_id, count(*)::bigint AS cnt
+                   FROM coupon_instances
+                  WHERE coupon_id = $1 AND customer_id = ANY($2)
+                  GROUP BY customer_id",
+            )
+            .bind(input.coupon_id)
+            .bind(&ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut existing: BTreeMap<i64, i64> = BTreeMap::new();
+            for row in &existing_rows {
+                existing.insert(
+                    row.try_get("customer_id").map_err(map_sqlx_error)?,
+                    row.try_get("cnt").map_err(map_sqlx_error)?,
+                );
+            }
+            // 失败口径（D-M5-03）：非 approved 或该券在该客户名下已达每人限领。
+            let success_ids: Vec<i64> = targets
+                .iter()
+                .filter(|(id, status)| {
+                    status == "approved"
+                        && existing.get(id).copied().unwrap_or(0) < i64::from(per_user_limit)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            let success_count = i32::try_from(success_ids.len()).unwrap_or(target_count);
+            let fail_count = target_count - success_count;
+
+            let batch_id: i64 = sqlx::query_scalar(
+                r#"
+                INSERT INTO coupon_batches
+                  (batch_no, coupon_id, target_type, target_ref, target_count, deducted_qty,
+                   success_count, fail_count, issued_by, created_at)
+                VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9)
+                RETURNING id
+                "#,
+            )
+            .bind(&input.batch_no)
+            .bind(input.coupon_id)
+            .bind(&input.target_type)
+            .bind(input.target_ref.trim())
+            .bind(target_count)
+            .bind(success_count)
+            .bind(fail_count)
+            .bind(input.issued_by)
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            for customer_id in &success_ids {
+                sqlx::query(
+                    r#"
+                    INSERT INTO coupon_instances
+                      (coupon_id, customer_id, status, source, batch_id, claimed_at, expires_at)
+                    VALUES ($1, $2, 'available', 'directed', $3, $4, $5)
+                    "#,
+                )
+                .bind(input.coupon_id)
+                .bind(customer_id)
+                .bind(batch_id)
+                .bind(now)
+                .bind(valid_to)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+
+            let updated = sqlx::query(
+                r#"
+                UPDATE coupons
+                   SET remaining_qty = remaining_qty - $2,
+                       issued_qty = issued_qty + $3
+                 WHERE id = $1 AND remaining_qty >= $2
+                "#,
+            )
+            .bind(input.coupon_id)
+            .bind(target_count)
+            .bind(success_count)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::Internal(
+                    "定向发券余量扣减未命中目标行".to_owned(),
+                ));
+            }
+
+            let row = sqlx::query(&format!("{BATCH_SELECT} WHERE id = $1"))
+                .bind(batch_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            batch_view(&row)
+        })
+    }
+
+    fn withdraw_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+        reason: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 无锁读批次取 coupon_id，再按「coupons → coupon_batches → coupon_instances」加锁。
+            let coupon_id: Option<i64> =
+                sqlx::query_scalar("SELECT coupon_id FROM coupon_batches WHERE batch_no = $1")
+                    .bind(batch_no)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            let Some(coupon_id) = coupon_id else {
+                return Err(AppError::NotFound);
+            };
+            let _coupon: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM coupons WHERE id = $1 FOR UPDATE")
+                    .bind(coupon_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            let row = sqlx::query(&format!("{BATCH_SELECT} WHERE batch_no = $1 FOR UPDATE"))
+                .bind(batch_no)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Err(AppError::NotFound);
+            };
+            let batch = batch_view(&row)?;
+            if batch.withdrawn_at.is_some() {
+                return Err(AppError::StateConflict {
+                    current_status: "withdrawn".to_owned(),
+                    allowed_actions: Vec::new(),
+                });
+            }
+
+            let voided = sqlx::query(
+                r#"
+                UPDATE coupon_instances
+                   SET status = 'void', void_reason = $2
+                 WHERE batch_id = $1 AND status = 'available'
+                "#,
+            )
+            .bind(batch.batch_id)
+            .bind(reason)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected() as i32;
+            let occupied: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM coupon_instances WHERE batch_id = $1 AND status = 'occupied'",
+            )
+            .bind(batch.batch_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let used: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM coupon_instances WHERE batch_id = $1 AND status = 'used'",
+            )
+            .bind(batch.batch_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            // Q08：只有发放失败的名额回补总量。
+            let restored = batch.fail_count;
+            sqlx::query("UPDATE coupons SET remaining_qty = remaining_qty + $2 WHERE id = $1")
+                .bind(coupon_id)
+                .bind(restored)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let updated = sqlx::query(
+                r#"
+                UPDATE coupon_batches
+                   SET restored_qty = $2, voided_instances = $3, occupied_skipped = $4,
+                       used_untouched = $5, withdrawn_at = $6
+                 WHERE id = $1 AND withdrawn_at IS NULL
+                "#,
+            )
+            .bind(batch.batch_id)
+            .bind(restored)
+            .bind(voided)
+            .bind(i32::try_from(occupied).unwrap_or(i32::MAX))
+            .bind(i32::try_from(used).unwrap_or(i32::MAX))
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(AppError::Internal(
+                    "批次撤回条件更新未命中目标行".to_owned(),
+                ));
+            }
+            let row = sqlx::query(&format!("{BATCH_SELECT} WHERE id = $1"))
+                .bind(batch.batch_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            batch_view(&row)
+        })
+    }
 }
 
 /// 券配置查询的公共列（列表与单条复用；`c` 为 `coupons` 别名）。
@@ -787,5 +1203,42 @@ fn config_view(row: &sqlx::postgres::PgRow) -> Result<CouponConfigView, AppError
         level_ids: row.try_get("level_ids").map_err(map_sqlx_error)?,
         category_ids: row.try_get("category_ids").map_err(map_sqlx_error)?,
         sku_ids: row.try_get("sku_ids").map_err(map_sqlx_error)?,
+    })
+}
+
+/// 批次查询公共列（`coupon_batches`）。
+const BATCH_SELECT: &str = r#"
+    SELECT id, batch_no, coupon_id, target_type, target_ref, target_count, deducted_qty,
+           success_count, fail_count, restored_qty, voided_instances, occupied_skipped,
+           used_untouched, issued_by, created_at, withdrawn_at
+      FROM coupon_batches
+"#;
+
+/// 行 → 定向发放批次视图（`status` 由 `withdrawn_at` 派生）。
+fn batch_view(row: &sqlx::postgres::PgRow) -> Result<CouponBatchView, AppError> {
+    let withdrawn_at: Option<DateTime<Utc>> =
+        row.try_get("withdrawn_at").map_err(map_sqlx_error)?;
+    Ok(CouponBatchView {
+        batch_id: row.try_get("id").map_err(map_sqlx_error)?,
+        batch_no: row.try_get("batch_no").map_err(map_sqlx_error)?,
+        coupon_id: row.try_get("coupon_id").map_err(map_sqlx_error)?,
+        target_type: row.try_get("target_type").map_err(map_sqlx_error)?,
+        target_ref: row.try_get("target_ref").map_err(map_sqlx_error)?,
+        target_count: row.try_get("target_count").map_err(map_sqlx_error)?,
+        deducted_qty: row.try_get("deducted_qty").map_err(map_sqlx_error)?,
+        success_count: row.try_get("success_count").map_err(map_sqlx_error)?,
+        fail_count: row.try_get("fail_count").map_err(map_sqlx_error)?,
+        restored_qty: row.try_get("restored_qty").map_err(map_sqlx_error)?,
+        voided_instances: row.try_get("voided_instances").map_err(map_sqlx_error)?,
+        occupied_skipped: row.try_get("occupied_skipped").map_err(map_sqlx_error)?,
+        used_untouched: row.try_get("used_untouched").map_err(map_sqlx_error)?,
+        status: if withdrawn_at.is_some() {
+            "withdrawn".to_owned()
+        } else {
+            "issued".to_owned()
+        },
+        issued_by: row.try_get("issued_by").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+        withdrawn_at,
     })
 }

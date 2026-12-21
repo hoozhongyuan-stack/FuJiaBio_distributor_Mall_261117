@@ -1,14 +1,35 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 
-import { changeCouponStatus, createCoupon, fetchCoupons, fetchLevels } from '@/api/endpoints'
-import { ApiError } from '@/api/http'
-import type { CouponConfig, CustomerLevel } from '@/api/types'
+import {
+  changeCouponStatus,
+  createCoupon,
+  createCouponBatch,
+  fetchCouponBatches,
+  fetchCoupons,
+  fetchLevels,
+  withdrawCouponBatch,
+} from '@/api/endpoints'
+import { ApiError, newIdempotencyKey } from '@/api/http'
+import type { CouponBatch, CouponConfig, CustomerLevel } from '@/api/types'
+import { hasPermission } from '@/stores/session'
 import { formatCent, yuanToFen } from '@/utils/money'
 import { couponKindLabel, couponStatusLabel } from '@/utils/status'
+
+import {
+  batchCountsSummary,
+  batchStatusLabel,
+  batchWithdrawSummary,
+  buildCouponBatchPayload,
+  canWithdrawBatch,
+  emptyCouponBatchForm,
+  formatBatchTime,
+  targetText,
+} from './couponBatches'
+import type { CouponBatchForm } from './couponBatches'
 
 const PAGE_SIZE = 20
 
@@ -23,6 +44,19 @@ const error = ref<ApiError | null>(null)
 
 const levels = ref<CustomerLevel[]>([])
 const levelsUnavailable = ref(false)
+
+const batches = ref<CouponBatch[]>([])
+const batchTotal = ref(0)
+const batchPage = ref(1)
+const batchStatusFilter = ref('')
+const batchCouponFilter = ref<number | null>(null)
+const batchLoading = ref(false)
+const batchError = ref<ApiError | null>(null)
+const batchDialogVisible = ref(false)
+const batchSubmitting = ref(false)
+const batchForm = reactive<CouponBatchForm>(emptyCouponBatchForm())
+const batchSubmitKey = ref('')
+const withdrawKeys = reactive<Record<string, string>>({})
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
@@ -221,6 +255,150 @@ async function changeStatus(row: CouponConfig, next: string): Promise<void> {
   }
 }
 
+function canEditMarketing(): boolean {
+  return hasPermission('marketing.edit')
+}
+
+async function loadBatches(): Promise<void> {
+  batchLoading.value = true
+  batchError.value = null
+  try {
+    const data = await fetchCouponBatches({
+      coupon_id: batchCouponFilter.value ?? undefined,
+      status: batchStatusFilter.value || undefined,
+      page: batchPage.value,
+      page_size: PAGE_SIZE,
+    })
+    batches.value = data.items
+    batchTotal.value = data.page.total
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      batchError.value = caught
+      batches.value = []
+      batchTotal.value = 0
+      return
+    }
+    throw caught
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+function openBatchDialog(): void {
+  Object.assign(batchForm, emptyCouponBatchForm())
+  batchSubmitKey.value = ''
+  batchDialogVisible.value = true
+}
+
+async function submitBatch(): Promise<void> {
+  const { payload, issues } = buildCouponBatchPayload(batchForm)
+  if (!payload) {
+    const first = issues[0]
+    ElMessage.warning(first ? `${first.field}：${first.reason}` : '请检查发放表单')
+    return
+  }
+  batchSubmitting.value = true
+  const key = batchSubmitKey.value || newIdempotencyKey('coupon-batch')
+  batchSubmitKey.value = key
+  try {
+    const batch = await createCouponBatch(
+      payload as unknown as Record<string, unknown>,
+      key,
+    )
+    batchSubmitKey.value = ''
+    ElMessage.success(
+      `已发放：成功 ${batch.success_count} 人，失败 ${batch.fail_count} 人（批次 ${batch.batch_no}）`,
+    )
+    batchDialogVisible.value = false
+    batchPage.value = 1
+    await Promise.all([loadBatches(), load()])
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      if (caught.status === 409) {
+        batchSubmitKey.value = ''
+        ElMessage.warning(
+          `当前状态「${caught.currentStatus ?? '未知'}」，可执行：${
+            caught.allowedActions.join('、') || '无'
+          }`,
+        )
+        await Promise.all([load(), loadBatches()])
+        return
+      }
+      if (caught.status === 422) {
+        batchSubmitKey.value = ''
+        const first = caught.details[0]
+        ElMessage.error(first ? `${first.field}：${first.reason}` : caught.message)
+        return
+      }
+      if (caught.status === 403) {
+        batchSubmitKey.value = ''
+      }
+      ElMessage.error(`${caught.message}（${caught.code}）`)
+      return
+    }
+    throw caught
+  } finally {
+    batchSubmitting.value = false
+  }
+}
+
+async function withdrawBatch(row: CouponBatch): Promise<void> {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      '撤回只作废未使用的券并回补发放失败名额；占用中跳过、已核销不动。',
+      `撤回批次 ${row.batch_no}`,
+      {
+        inputPlaceholder: '请输入撤回原因（必填，200 字以内）',
+        inputValidator: (value: string) => {
+          const trimmed = (value ?? '').trim()
+          if (trimmed === '') return '撤回原因不能为空'
+          if (trimmed.length > 200) return '撤回原因不超过 200 字'
+          return true
+        },
+        confirmButtonText: '确认撤回',
+        cancelButtonText: '取消',
+      },
+    )
+    reason = String(result.value).trim()
+  } catch {
+    return
+  }
+  const key = withdrawKeys[row.batch_no] || newIdempotencyKey('coupon-batch-withdraw')
+  withdrawKeys[row.batch_no] = key
+  try {
+    const result = await withdrawCouponBatch(row.batch_no, reason, key)
+    delete withdrawKeys[row.batch_no]
+    ElMessage.success(
+      `已撤回：回补 ${result.restored_qty}，作废 ${result.voided_instances}，跳过 ${result.occupied_skipped}，已用不动 ${result.used_untouched}`,
+    )
+    await Promise.all([loadBatches(), load()])
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      if ([403, 404, 409, 422].includes(caught.status)) {
+        delete withdrawKeys[row.batch_no]
+      }
+      if (caught.status === 409) {
+        ElMessage.warning(
+          `当前状态「${caught.currentStatus ?? '未知'}」，可执行：${
+            caught.allowedActions.join('、') || '无'
+          }`,
+        )
+        await loadBatches()
+        return
+      }
+      if (caught.status === 422) {
+        const first = caught.details[0]
+        ElMessage.error(first ? `${first.field}：${first.reason}` : caught.message)
+        return
+      }
+      ElMessage.error(`${caught.message}（${caught.code}）`)
+      return
+    }
+    throw caught
+  }
+}
+
 function statusActions(status: CouponConfig['status']): Array<{ label: string; value: string }> {
   switch (status) {
     case 'draft':
@@ -254,7 +432,7 @@ function windowText(start: string | null, end: string | null): string {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadLevels()])
+  await Promise.all([load(), loadLevels(), loadBatches()])
 })
 </script>
 
@@ -418,6 +596,154 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submit">创建草稿</el-button>
+      </template>
+    </el-dialog>
+
+    <el-card shadow="never" style="margin-top: 16px">
+      <template #header>
+        <div class="card-header">
+          <span>定向发放批次</span>
+          <div class="tools">
+            <el-select
+              v-model="batchCouponFilter"
+              clearable
+              placeholder="全部券"
+              style="width: 220px"
+              @change="() => { batchPage = 1; loadBatches() }"
+            >
+              <el-option
+                v-for="coupon in items"
+                :key="coupon.coupon_id"
+                :label="`#${coupon.coupon_id} ${coupon.name}（余 ${coupon.remaining_qty}）`"
+                :value="coupon.coupon_id"
+              />
+            </el-select>
+            <el-select
+              v-model="batchStatusFilter"
+              clearable
+              placeholder="全部状态"
+              style="width: 140px"
+              @change="() => { batchPage = 1; loadBatches() }"
+            >
+              <el-option label="已发放" value="issued" />
+              <el-option label="已撤回" value="withdrawn" />
+            </el-select>
+            <el-button @click="loadBatches">刷新批次</el-button>
+            <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">
+              新建发放
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-skeleton v-if="batchLoading" :rows="4" animated />
+
+      <el-alert
+        v-else-if="batchError"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="batchError.message"
+      >
+        <div class="error-body">
+          <span>{{ batchError.code }}</span>
+          <span v-if="batchError.requestId">request_id：{{ batchError.requestId }}</span>
+        </div>
+      </el-alert>
+
+      <el-empty v-else-if="batches.length === 0" description="还没有定向发放批次" />
+
+      <template v-else>
+        <el-table :data="batches" border stripe row-key="batch_no">
+          <el-table-column prop="batch_no" label="批次号" width="180" />
+          <el-table-column prop="coupon_id" label="券 ID" width="80" align="right" />
+          <el-table-column label="目标" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ targetText(row) }}</template>
+          </el-table-column>
+          <el-table-column label="发放计数" width="200">
+            <template #default="{ row }">{{ batchCountsSummary(row) }}</template>
+          </el-table-column>
+          <el-table-column label="撤回计数" min-width="230" show-overflow-tooltip>
+            <template #default="{ row }">{{ batchWithdrawSummary(row) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" disable-transitions>{{ batchStatusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="创建时间" width="180">
+            <template #default="{ row }">{{ formatBatchTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="canEditMarketing() && canWithdrawBatch(row)"
+                link
+                type="danger"
+                size="small"
+                @click="withdrawBatch(row)"
+              >
+                撤回
+              </el-button>
+              <span v-else class="hint">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="pager">
+          <el-pagination
+            :current-page="batchPage"
+            :page-size="PAGE_SIZE"
+            :total="batchTotal"
+            layout="total, prev, pager, next"
+            @current-change="(next: number) => { batchPage = next; loadBatches() }"
+          />
+        </div>
+      </template>
+    </el-card>
+
+    <el-dialog v-model="batchDialogVisible" title="定向发放优惠券" width="560px">
+      <el-form label-width="110px">
+        <el-form-item label="选择券" required>
+          <el-select v-model="batchForm.couponId" filterable placeholder="选择已启用的券" style="width: 100%">
+            <el-option
+              v-for="coupon in items"
+              :key="coupon.coupon_id"
+              :label="`#${coupon.coupon_id} ${coupon.name}（余 ${coupon.remaining_qty}，每人限 ${coupon.per_user_limit}）`"
+              :value="coupon.coupon_id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目标类型" required>
+          <el-radio-group v-model="batchForm.targetType">
+            <el-radio value="customers">客户名单</el-radio>
+            <el-radio value="level">客户等级</el-radio>
+            <el-radio value="group">客户分组</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="batchForm.targetType === 'customers'" label="客户 id" required>
+          <el-input
+            v-model="batchForm.customerIdsText"
+            type="textarea"
+            :rows="3"
+            placeholder="多个客户 id 用逗号/空格/换行分隔，重复自动去重"
+          />
+        </el-form-item>
+        <el-form-item v-else :label="batchForm.targetType === 'level' ? '等级 id' : '分组名'" required>
+          <el-input
+            v-model="batchForm.targetRef"
+            :placeholder="batchForm.targetType === 'level' ? '例如 1' : '客户分组名（精确匹配）'"
+          />
+        </el-form-item>
+        <el-form-item label="目标说明">
+          <span class="hint">
+            非 approved 客户与已达每人限领上限的客户计入失败名额；发放时一次性预扣可发余量。
+          </span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchSubmitting" @click="submitBatch">确认发放</el-button>
       </template>
     </el-dialog>
   </div>

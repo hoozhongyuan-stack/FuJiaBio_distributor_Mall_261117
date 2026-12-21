@@ -6,6 +6,7 @@ import { request } from './http'
 import type {
   AdminCustomerQuery,
   AdminOrderQuery,
+  CouponBatch,
   CouponConfig,
   CustomerLevel,
   CustomerSummary,
@@ -135,6 +136,41 @@ export function createCoupon(body: Record<string, unknown>): Promise<CouponConfi
 /** 改券配置状态（非法迁移 409，带顶层 `allowed_actions`）。 */
 export function changeCouponStatus(couponId: number, status: string): Promise<CouponConfig> {
   return request<CouponConfig>('PUT', `/admin/coupons/${couponId}/status`, { body: { status } })
+}
+
+/** 定向发放批次列表（`marketing.view`）。 */
+export function fetchCouponBatches(query: {
+  coupon_id?: number
+  status?: string
+  page?: number
+  page_size?: number
+}): Promise<Paged<CouponBatch>> {
+  return request<Paged<CouponBatch>>('GET', '/admin/coupon-batches', { query })
+}
+
+/** 创建定向发放批次并立即发放（`marketing.edit`，必须带幂等键）。 */
+export function createCouponBatch(
+  body: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<CouponBatch> {
+  return request<CouponBatch>('POST', '/admin/coupon-batches', { body, idempotencyKey })
+}
+
+/** 定向发放批次详情（`marketing.view`）。 */
+export function fetchCouponBatch(batchNo: string): Promise<CouponBatch> {
+  return request<CouponBatch>('GET', `/admin/coupon-batches/${encodeURIComponent(batchNo)}`)
+}
+
+/** 撤回定向发放批次（`marketing.edit`，必须带幂等键）。 */
+export function withdrawCouponBatch(
+  batchNo: string,
+  reason: string,
+  idempotencyKey: string,
+): Promise<CouponBatch> {
+  return request<CouponBatch>('POST', `/coupon-batches/${encodeURIComponent(batchNo)}/withdraw`, {
+    body: { reason },
+    idempotencyKey,
+  })
 }
 
 /** 客户等级（券配置表单的适用等级）。 */

@@ -270,6 +270,73 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         expected: &'a str,
         next: &'a str,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 定向发放批次列表（`coupon_id`/`status` 可空），返回当页与总数。
+    fn list_batches<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        coupon_id: Option<i64>,
+        status: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<CouponBatchView>, i64), AppError>>;
+
+    /// 读单张定向发放批次。
+    fn find_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CouponBatchView>, AppError>>;
+
+    /// 创建批次并逐客户发放（锁序：取号在用例层 → `coupons` → 批次 → 实例）。
+    fn issue_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchView, AppError>>;
+
+    /// 撤回批次（Q08：只回补失败名额；available 作废、occupied 跳过、used 不动）。
+    fn withdraw_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        batch_no: &'a str,
+        reason: &'a str,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchView, AppError>>;
+}
+
+/// 定向发放批次视图（契约 `CouponBatch`；`status` 由 `withdrawn_at` 派生）。
+#[derive(Debug, Clone)]
+pub struct CouponBatchView {
+    pub batch_id: i64,
+    pub batch_no: String,
+    pub coupon_id: i64,
+    pub target_type: String,
+    pub target_ref: String,
+    pub target_count: i32,
+    pub deducted_qty: i32,
+    pub success_count: i32,
+    pub fail_count: i32,
+    pub restored_qty: i32,
+    pub voided_instances: i32,
+    pub occupied_skipped: i32,
+    pub used_untouched: i32,
+    pub status: String,
+    pub issued_by: i64,
+    pub created_at: DateTime<Utc>,
+    pub withdrawn_at: Option<DateTime<Utc>>,
+}
+
+/// 定向发放批次入参（批次号由用例层取号后传入）。
+#[derive(Debug, Clone)]
+pub struct NewCouponBatch {
+    pub batch_no: String,
+    pub coupon_id: i64,
+    pub target_type: String,
+    pub target_ref: String,
+    pub customer_ids: Vec<i64>,
+    pub issued_by: i64,
 }
 
 /// 后台券配置视图（与契约 `Coupon` 一一对应）。
@@ -579,6 +646,71 @@ impl CouponFacade {
             .ok_or(AppError::NotFound)
     }
 
+    /// 定向发放批次列表（`status` 仅 issued / withdrawn）。
+    pub async fn list_batches(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        coupon_id: Option<i64>,
+        status: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<CouponBatchView>, i64), AppError> {
+        if let Some(value) = status {
+            if !matches!(value, "issued" | "withdrawn") {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "status",
+                    "批次状态只支持 issued / withdrawn",
+                )]));
+            }
+        }
+        self.repo
+            .list_batches(tx, coupon_id, status, page, page_size)
+            .await
+    }
+
+    pub async fn find_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_no: &str,
+    ) -> Result<Option<CouponBatchView>, AppError> {
+        self.repo.find_batch(tx, batch_no).await
+    }
+
+    /// 创建定向发放批次并立即发放；目标/余量/券状态校验在仓库锁内完成。
+    pub async fn issue_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> Result<CouponBatchView, AppError> {
+        validate_coupon_batch(input)?;
+        self.repo.issue_batch(tx, input, now).await
+    }
+
+    /// 撤回定向发放批次（Q08）；原因必填（trim 后 1..=200 字符）。
+    pub async fn withdraw_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        batch_no: &str,
+        reason: &str,
+        now: DateTime<Utc>,
+    ) -> Result<CouponBatchView, AppError> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "reason",
+                "撤回原因不能为空",
+            )]));
+        }
+        if reason.chars().count() > 200 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "reason",
+                "撤回原因不超过 200 字",
+            )]));
+        }
+        self.repo.withdraw_batch(tx, batch_no, reason, now).await
+    }
+
     /// 券回退计算（M2-05B，纯计算不写库；M4 退款复用）。
     #[must_use]
     pub fn plan_refund(
@@ -758,6 +890,57 @@ pub fn order_coupon_drafts(plan: &DiscountPlan) -> Vec<OrderCouponDraft> {
             sort_no: coupon.sort_no,
         })
         .collect()
+}
+
+/// 定向发放批次入参校验（目标类型与目标字段互斥）。
+fn validate_coupon_batch(input: &NewCouponBatch) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    let target_ref = input.target_ref.trim();
+    if input.batch_no.trim().is_empty() {
+        errors.push(FieldError::new("batch_no", "批次号不能为空"));
+    }
+    match input.target_type.as_str() {
+        "customers" => {
+            if input.customer_ids.is_empty() {
+                errors.push(FieldError::new(
+                    "customer_ids",
+                    "按客户名单发放时 customer_ids 不能为空",
+                ));
+            }
+            if input.customer_ids.iter().any(|id| *id <= 0) {
+                errors.push(FieldError::new("customer_ids", "客户 id 必须为正整数"));
+            }
+            if !target_ref.is_empty() {
+                errors.push(FieldError::new(
+                    "target_ref",
+                    "按客户名单发放时 target_ref 必须为空",
+                ));
+            }
+        }
+        "level" | "group" => {
+            if target_ref.is_empty() {
+                errors.push(FieldError::new(
+                    "target_ref",
+                    "按等级/分组发放时 target_ref 不能为空",
+                ));
+            }
+            if !input.customer_ids.is_empty() {
+                errors.push(FieldError::new(
+                    "customer_ids",
+                    "按等级/分组发放时不得传 customer_ids",
+                ));
+            }
+        }
+        _ => errors.push(FieldError::new(
+            "target_type",
+            "目标类型只支持 customers / level / group",
+        )),
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
 }
 
 /// 券配置校验（后台新建/编辑用；M2 只做基础校验）。
