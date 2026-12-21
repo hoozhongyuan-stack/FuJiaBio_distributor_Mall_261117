@@ -7,7 +7,7 @@
 //! ```
 //! fail-closed：未设置 `B2B_TEST_DATABASE_URL` 时显式失败（不得静默跳过）。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -27,6 +27,7 @@ const PASSWORD: &str = "M5-00-pass";
 
 struct Fixture {
     tag: String,
+    db_url: String,
     pool: PgPool,
     router: Router,
     level_a: i64,
@@ -48,6 +49,94 @@ struct Fixture {
     editor2: String,
     viewer: String,
     no_perm: String,
+}
+
+/// 支付开关夹具守卫（P3-3）：首个夹具保存原值并置 true，最后一个夹具释放时恢复原值。
+struct ShopSettingsState {
+    active: usize,
+    original: Option<(bool, bool)>,
+}
+
+fn shop_state() -> &'static Mutex<ShopSettingsState> {
+    static STATE: OnceLock<Mutex<ShopSettingsState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(ShopSettingsState {
+            active: 0,
+            original: None,
+        })
+    })
+}
+
+fn shop_setup_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn restore_shop_settings_blocking(url: &str, cod: bool, online: bool) {
+    let url = url.to_owned();
+    let _ = std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        rt.block_on(async move {
+            if let Ok(pool) = PgPool::connect(&url).await {
+                let _ = sqlx::query(
+                    "UPDATE shop_settings SET cod_enabled = $1, online_pay_enabled = $2 WHERE id = 1",
+                )
+                .bind(cod)
+                .bind(online)
+                .execute(&pool)
+                .await;
+                pool.close().await;
+            }
+        });
+    })
+    .join();
+}
+
+async fn enable_shop_payment(pool: &PgPool) {
+    let _setup = shop_setup_lock().lock().await;
+    {
+        let mut state = shop_state().lock().expect("支付开关守卫锁");
+        if state.active > 0 {
+            state.active += 1;
+            return;
+        }
+    }
+    let original: (bool, bool) =
+        sqlx::query_as("SELECT cod_enabled, online_pay_enabled FROM shop_settings WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .expect("读取店铺支付开关原值");
+    sqlx::query(
+        "UPDATE shop_settings SET cod_enabled = true, online_pay_enabled = true WHERE id = 1",
+    )
+    .execute(pool)
+    .await
+    .expect("开通支付方式");
+    let mut state = shop_state().lock().expect("支付开关守卫锁");
+    state.original = Some(original);
+    state.active += 1;
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let restore = {
+            let mut state = shop_state().lock().expect("支付开关守卫锁");
+            state.active = state.active.saturating_sub(1);
+            if state.active == 0 {
+                state.original.take()
+            } else {
+                None
+            }
+        };
+        if let Some((cod, online)) = restore {
+            restore_shop_settings_blocking(&self.db_url, cod, online);
+        }
+    }
 }
 
 fn run_suffix() -> String {
@@ -171,7 +260,7 @@ async fn seed_customer(
     tag: &str,
     suffix: &str,
     status: &str,
-    level_id: i64,
+    level_id: Option<i64>,
     group_name: &str,
 ) -> (i64, String) {
     let token = format!("m5-00-{tag}-{suffix}");
@@ -229,13 +318,8 @@ async fn fixture(tag: &str) -> Fixture {
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
 
-    // 开通店铺在线支付/COD，供定向券真实下单核销。
-    sqlx::query(
-        "UPDATE shop_settings SET cod_enabled = true, online_pay_enabled = true WHERE id = 1",
-    )
-    .execute(&pool)
-    .await
-    .expect("开通支付方式");
+    // 开通店铺在线支付/COD，供定向券真实下单核销；原值由 Fixture::drop 在最后释放时恢复。
+    enable_shop_payment(&pool).await;
 
     // 真实下单用最小目录：仓库 + 分类/商品/规格/单位（1 盒 = 1 基础单位，单价 10.00 元）+ 库存。
     let warehouse_id: i64 = sqlx::query_scalar(
@@ -314,11 +398,14 @@ async fn fixture(tag: &str) -> Fixture {
     let group_a = format!("M5分组A{tag}");
     let group_b = format!("M5分组B{tag}");
 
-    let (customer_a, token_a) = seed_customer(&pool, tag, "a", "approved", level_a, &group_a).await;
-    let (customer_b, token_b) = seed_customer(&pool, tag, "b", "approved", level_a, &group_a).await;
-    let (customer_c, token_c) = seed_customer(&pool, tag, "c", "approved", level_b, &group_b).await;
-    let (customer_d, _) = seed_customer(&pool, tag, "d", "pending", level_a, &group_a).await;
-    let (customer_e, _) = seed_customer(&pool, tag, "e", "approved", level_b, &group_b).await;
+    let (customer_a, token_a) =
+        seed_customer(&pool, tag, "a", "approved", Some(level_a), &group_a).await;
+    let (customer_b, token_b) =
+        seed_customer(&pool, tag, "b", "approved", Some(level_a), &group_a).await;
+    let (customer_c, token_c) =
+        seed_customer(&pool, tag, "c", "approved", Some(level_b), &group_b).await;
+    let (customer_d, _) = seed_customer(&pool, tag, "d", "pending", Some(level_a), &group_a).await;
+    let (customer_e, _) = seed_customer(&pool, tag, "e", "approved", Some(level_b), &group_b).await;
     let address_a: i64 = sqlx::query_scalar(
         "INSERT INTO customer_addresses
            (customer_id, receiver, phone, province, city, district, detail, is_default)
@@ -377,6 +464,7 @@ async fn fixture(tag: &str) -> Fixture {
 
     Fixture {
         tag: tag.to_owned(),
+        db_url: url.clone(),
         pool,
         router,
         level_a,
@@ -1719,4 +1807,490 @@ async fn p3_void_instance_excluded_from_user_limit_and_reissue_succeeds() {
             .await
             .expect("读第二批 id");
     assert_eq!(instances[1].1, Some(second_batch_id));
+}
+
+// ---------------------------------------------------------------------------
+// P3-1：等级边界（客户未设等级计失败；券未配置适用等级 422）与全部等级不符 0 成功批次
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M5-00 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
+async fn p3_unset_customer_level_and_unconfigured_coupon_levels() {
+    let tag = format!("m500lv{}", run_suffix());
+    let fx = fixture(&tag).await;
+
+    // 客户 F：approved 但未设等级（level_id IS NULL）。
+    let (customer_f, _token_f) =
+        seed_customer(&fx.pool, &tag, "f", "approved", None, &fx.group_a).await;
+
+    let coupon_id = fx.active_coupon("lvedge", 10, 1, vec![fx.level_a]).await;
+    let (status, batch) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches",
+        &fx.editor,
+        Some(&format!("p3-unset-{tag}")),
+        Some(json!({
+            "coupon_id": coupon_id,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_a, customer_f],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "未设等级客户发放失败：{batch}");
+    assert_eq!(batch["target_count"], 2);
+    assert_eq!(batch["success_count"], 1, "仅 A 级客户成功");
+    assert_eq!(batch["fail_count"], 1, "未设等级客户计失败");
+    let f_instances: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM coupon_instances WHERE coupon_id = $1 AND customer_id = $2",
+    )
+    .bind(coupon_id)
+    .bind(customer_f)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读 F 实例");
+    assert_eq!(f_instances, 0, "未设等级客户不得生成死券");
+    // 整批预扣 2，issued 只加成功 1。
+    assert_eq!(fx.coupon_row(coupon_id).await, (10, 1, 8));
+
+    // 券未配置适用等级：预览与发放均 422（coupon_id），不落批次、不动余量。
+    let no_level_coupon = fx.active_coupon("nolevel", 10, 1, vec![fx.level_a]).await;
+    sqlx::query("DELETE FROM coupon_levels WHERE coupon_id = $1")
+        .bind(no_level_coupon)
+        .execute(&fx.pool)
+        .await
+        .expect("删除券适用等级");
+    let body = json!({
+        "coupon_id": no_level_coupon,
+        "target_type": "customers",
+        "customer_ids": [fx.customer_a],
+    });
+    let (status, preview) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "券未配置适用等级预览应 422：{preview}"
+    );
+    assert_eq!(preview["code"], "VALIDATION_FAILED");
+    assert!(
+        preview["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "coupon_id")),
+        "应定位 coupon_id：{preview}"
+    );
+    let (status, issue) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches",
+        &fx.editor,
+        Some(&format!("p3-nolevel-{tag}")),
+        Some(body),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "券未配置适用等级发放应 422：{issue}"
+    );
+    assert_eq!(issue["code"], "VALIDATION_FAILED");
+    assert!(
+        issue["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "coupon_id")),
+        "应定位 coupon_id：{issue}"
+    );
+    assert_eq!(fx.coupon_row(no_level_coupon).await, (10, 0, 10));
+    let no_level_batches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM coupon_batches WHERE coupon_id = $1")
+            .bind(no_level_coupon)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读批次计数");
+    assert_eq!(no_level_batches, 0, "422 不得落批次");
+
+    // 全部目标等级不符 → 0 成功批次；整批预扣 1，撤回回补失败名额 1。
+    let mismatch_coupon = fx.active_coupon("allmis", 10, 1, vec![fx.level_a]).await;
+    let (status, zero_batch) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches",
+        &fx.editor,
+        Some(&format!("p3-allmis-{tag}")),
+        Some(json!({
+            "coupon_id": mismatch_coupon,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_c],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "全部不符仍建批：{zero_batch}");
+    let zero_no = zero_batch["batch_no"].as_str().expect("批次号").to_owned();
+    assert_eq!(zero_batch["success_count"], 0);
+    assert_eq!(zero_batch["fail_count"], 1);
+    assert_eq!(fx.instance_count_for_batch(&zero_no).await, 0);
+    assert_eq!(fx.coupon_row(mismatch_coupon).await, (10, 0, 9));
+    let (status, withdrawn) = post(
+        &fx.router,
+        &format!("/api/v1/coupon-batches/{zero_no}/withdraw"),
+        &fx.editor,
+        Some(&format!("p3-allmis-wd-{tag}")),
+        Some(json!({"reason": "无人命中撤回"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "撤回失败：{withdrawn}");
+    assert_eq!(withdrawn["restored_qty"], 1);
+    assert_eq!(withdrawn["voided_instances"], 0);
+    assert_eq!(fx.coupon_row(mismatch_coupon).await, (10, 0, 10));
+}
+
+// ---------------------------------------------------------------------------
+// U211：定向发放只读预览（命中/跳过分类/预计发券量/余量是否足够；不写库不占名额）
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M5-00 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
+async fn u211_preview_is_read_only_and_reports_hits_skips_and_quota() {
+    let tag = format!("m500pv{}", run_suffix());
+    let fx = fixture(&tag).await;
+
+    let coupon_id = fx.active_coupon("preview", 10, 1, vec![fx.level_a]).await;
+    // B 已持有该券（self），计入每人限领（不含 void）。
+    fx.seed_existing_instance(coupon_id, fx.customer_b).await;
+    let body = json!({
+        "coupon_id": coupon_id,
+        "target_type": "customers",
+        "customer_ids": [fx.customer_a, fx.customer_b, fx.customer_c, fx.customer_d, fx.customer_a],
+    });
+
+    // 权限：只读 view / 无营销权限均 403（与发放同口径 marketing.edit）。
+    for token in [&fx.viewer, &fx.no_perm] {
+        let (status, denied) = post(
+            &fx.router,
+            "/api/v1/admin/coupon-batches/preview",
+            token,
+            None,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "无 marketing.edit 预览应 403：{denied}"
+        );
+    }
+
+    let row_before = fx.coupon_row(coupon_id).await;
+    assert_eq!(row_before, (10, 1, 9));
+    let instances_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM coupon_instances WHERE coupon_id = $1")
+            .bind(coupon_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预览前实例数");
+    let audit_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'coupon_batch.issued' AND object_type = 'coupon_batch'
+            AND (after_data->>'coupon_id')::bigint = $1",
+    )
+    .bind(coupon_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读预览前审计数");
+
+    let (status, preview) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "预览失败：{preview}");
+    assert_eq!(preview["coupon_id"], coupon_id);
+    assert_eq!(preview["target_type"], "customers");
+    assert_eq!(preview["target_count"], 4, "去重后 4 人（命中人数）");
+    assert_eq!(preview["expected_issue_count"], 1, "仅 A 预计发放");
+    assert_eq!(preview["skip_status_count"], 1, "D pending");
+    assert_eq!(preview["skip_level_count"], 1, "C 等级 B 不适用");
+    assert_eq!(preview["skip_limit_count"], 1, "B 已持有");
+    assert_eq!(preview["skip_total_count"], 3);
+    assert_eq!(preview["remaining_qty"], 9);
+    assert_eq!(preview["required_qty"], 4, "整批预扣按 target_count");
+    assert_eq!(preview["sufficient"], true);
+    assert_eq!(preview["shortage_qty"], 0);
+
+    // 只读：不写库、不占名额、不落批次/实例/审计，券余量不变。
+    assert_eq!(fx.coupon_row(coupon_id).await, row_before);
+    let instances_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM coupon_instances WHERE coupon_id = $1")
+            .bind(coupon_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预览后实例数");
+    assert_eq!(instances_after, instances_before);
+    let batch_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM coupon_batches WHERE coupon_id = $1")
+            .bind(coupon_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预览后批次数");
+    assert_eq!(batch_count, 0, "预览不得落批次");
+    let audit_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'coupon_batch.issued' AND object_type = 'coupon_batch'
+            AND (after_data->>'coupon_id')::bigint = $1",
+    )
+    .bind(coupon_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读预览后审计数");
+    assert_eq!(audit_after, audit_before, "预览不得写审计");
+
+    // 实际发放后再预览：A 也达每人限领 → 预计 0、跳过 4。
+    let (status, issued) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches",
+        &fx.editor,
+        Some(&format!("u211-issue-{tag}")),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "发放失败：{issued}");
+    let batch_no = issued["batch_no"].as_str().expect("批次号").to_owned();
+    assert_eq!(issued["success_count"], 1);
+    assert_eq!(issued["fail_count"], 3);
+    assert_eq!(
+        fx.coupon_row(coupon_id).await,
+        (10, 2, 5),
+        "9 - 4 整批预扣，issued 1+1"
+    );
+    let (status, after_issue) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_issue["target_count"], 4);
+    assert_eq!(after_issue["expected_issue_count"], 0);
+    assert_eq!(after_issue["skip_limit_count"], 2);
+    assert_eq!(after_issue["skip_level_count"], 1);
+    assert_eq!(after_issue["skip_status_count"], 1);
+    assert_eq!(after_issue["skip_total_count"], 4);
+    assert_eq!(after_issue["remaining_qty"], 5);
+    assert_eq!(after_issue["required_qty"], 4);
+    assert_eq!(after_issue["sufficient"], true);
+
+    // 撤回后：失败名额 3 回补、A 的 void 不计限领 → 预计再发 1，余量 8。
+    let (status, withdrawn) = post(
+        &fx.router,
+        &format!("/api/v1/coupon-batches/{batch_no}/withdraw"),
+        &fx.editor,
+        Some(&format!("u211-wd-{tag}")),
+        Some(json!({"reason": "预览后撤回"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "撤回失败：{withdrawn}");
+    assert_eq!(withdrawn["restored_qty"], 3);
+    assert_eq!(fx.coupon_row(coupon_id).await, (10, 2, 8));
+    let (status, after_withdraw) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        after_withdraw["expected_issue_count"], 1,
+        "A 的 void 不计限领"
+    );
+    assert_eq!(after_withdraw["skip_limit_count"], 1, "仅 B 达限领");
+    assert_eq!(after_withdraw["skip_level_count"], 1);
+    assert_eq!(after_withdraw["skip_status_count"], 1);
+    assert_eq!(after_withdraw["remaining_qty"], 8);
+    assert_eq!(after_withdraw["sufficient"], true);
+
+    // 余量不足：券总量 2、目标 4 人 → required 4 > remaining 2，sufficient=false、缺口 2。
+    let tight_coupon = fx
+        .active_coupon("tight", 2, 1, vec![fx.level_a, fx.level_b])
+        .await;
+    let (status, tight) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": tight_coupon,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_a, fx.customer_b, fx.customer_c, fx.customer_d],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "余量不足预览应 200：{tight}");
+    assert_eq!(tight["target_count"], 4);
+    assert_eq!(
+        tight["expected_issue_count"], 3,
+        "A/B/C 通过，D pending 跳过"
+    );
+    assert_eq!(tight["skip_status_count"], 1);
+    assert_eq!(tight["skip_level_count"], 0);
+    assert_eq!(tight["skip_limit_count"], 0);
+    assert_eq!(tight["remaining_qty"], 2);
+    assert_eq!(tight["required_qty"], 4);
+    assert_eq!(tight["sufficient"], false);
+    assert_eq!(tight["shortage_qty"], 2);
+    assert_eq!(fx.coupon_row(tight_coupon).await, (2, 0, 2), "预览不占名额");
+
+    // 等级目标：只命中 approved 且等级匹配（A/B），待审 D 不计入。
+    let (status, level_preview) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": tight_coupon,
+            "target_type": "level",
+            "target_ref": fx.level_a.to_string(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "等级预览失败：{level_preview}");
+    assert_eq!(level_preview["target_type"], "level");
+    assert_eq!(level_preview["target_count"], 2);
+    assert_eq!(level_preview["expected_issue_count"], 2);
+    assert_eq!(level_preview["skip_status_count"], 0);
+    assert_eq!(level_preview["remaining_qty"], 2);
+    assert_eq!(level_preview["sufficient"], true);
+
+    // 错误口径：不存在券 404；草稿券 409 顶层状态；过期券 422；不存在客户 422。
+    let (status, missing) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": 999999999,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_a],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "不存在券应 404：{missing}");
+
+    let draft = fx.create_coupon("pvdraft", 5, 1, vec![fx.level_a]).await;
+    let draft_id = draft["coupon_id"].as_i64().expect("draft id");
+    let (status, conflict) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": draft_id,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_a],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "草稿券预览应 409：{conflict}");
+    assert_eq!(conflict["code"], "STATE_CONFLICT");
+    assert_eq!(conflict["current_status"], "draft");
+    assert_eq!(conflict["allowed_actions"], json!(["active", "ended"]));
+
+    let expired_id = fx.active_coupon("pvexp", 5, 1, vec![fx.level_a]).await;
+    sqlx::query(
+        "UPDATE coupons SET valid_from = now() - interval '2 days', valid_to = now() - interval '1 day'
+          WHERE id = $1",
+    )
+    .bind(expired_id)
+    .execute(&fx.pool)
+    .await
+    .expect("置券过期");
+    let (status, expired) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": expired_id,
+            "target_type": "customers",
+            "customer_ids": [fx.customer_a],
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "过期券预览应 422：{expired}"
+    );
+    assert!(
+        expired["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "coupon_id")),
+        "应定位 coupon_id：{expired}"
+    );
+    let (status, bad_customer) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": coupon_id,
+            "target_type": "customers",
+            "customer_ids": [999999999],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        bad_customer["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "customer_ids")),
+        "应定位 customer_ids：{bad_customer}"
+    );
+    let (status, empty_target) = post(
+        &fx.router,
+        "/api/v1/admin/coupon-batches/preview",
+        &fx.editor,
+        None,
+        Some(json!({
+            "coupon_id": coupon_id,
+            "target_type": "customers",
+            "customer_ids": [],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        empty_target["details"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["field"] == "customer_ids")),
+        "空目标应定位 customer_ids：{empty_target}"
+    );
+
+    // 所有预览均未新增批次/实例/审计。
+    let final_batches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM coupon_batches WHERE coupon_id = $1")
+            .bind(coupon_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读最终批次");
+    assert_eq!(final_batches, 1, "仅实际发放产生 1 个批次");
+    let final_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'coupon_batch.issued' AND object_type = 'coupon_batch'
+            AND (after_data->>'coupon_id')::bigint = $1",
+    )
+    .bind(coupon_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读最终审计");
+    assert_eq!(final_audit, 1, "仅实际发放写 1 条审计");
 }

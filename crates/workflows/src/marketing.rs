@@ -14,8 +14,8 @@ use b2b_core::{
     AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone, TransactionHandle,
 };
 use b2b_modules::{
-    AuditEntry, AuditResult, CouponBatchView, CouponConfigView, CouponFacade, IdempotencyOutcome,
-    MyCouponView, NewCouponBatch, NewCouponConfig, PlatformFacade, SessionView,
+    AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
+    IdempotencyOutcome, MyCouponView, NewCouponBatch, NewCouponConfig, PlatformFacade, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -104,6 +104,35 @@ impl MarketingWorkflow {
             .as_ref()
             .map(coupon_batch_json)
             .ok_or(AppError::NotFound)
+    }
+
+    /// 定向发放只读预览（不取号、不写库、不占名额；403/409/422 与发放同口径）。
+    pub async fn preview_batch(
+        &self,
+        request: &IssueCouponBatchRequest,
+    ) -> Result<Value, AppError> {
+        let now = self.clock.now();
+        let mut customer_ids = request.customer_ids.clone().unwrap_or_default();
+        customer_ids.sort_unstable();
+        customer_ids.dedup();
+        let target_ref = request
+            .target_ref
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned();
+        let input = NewCouponBatch {
+            batch_no: String::new(),
+            coupon_id: request.coupon_id,
+            target_type: request.target_type.clone(),
+            target_ref,
+            customer_ids,
+            issued_by: 0,
+        };
+        let mut tx = self.uow.begin().await?;
+        let preview = self.coupons.preview_batch(&mut *tx, &input, now).await?;
+        commit(tx).await?;
+        Ok(coupon_batch_preview_json(&preview))
     }
 
     /// 创建定向发放批次并立即发放（幂等 + 取号 + 审计；锁序见 AGENTS.md R3）。
@@ -505,6 +534,24 @@ async fn commit(tx: Box<dyn TransactionHandle>) -> Result<(), AppError> {
 
 async fn rollback(tx: Box<dyn TransactionHandle>) -> Result<(), AppError> {
     tx.rollback().await
+}
+
+/// 定向发放只读预览响应（契约 `CouponBatchPreview`）。
+fn coupon_batch_preview_json(preview: &CouponBatchPreview) -> Value {
+    json!({
+        "coupon_id": preview.coupon_id,
+        "target_type": preview.target_type,
+        "target_count": preview.target_count,
+        "expected_issue_count": preview.expected_issue_count,
+        "skip_status_count": preview.skip_status_count,
+        "skip_level_count": preview.skip_level_count,
+        "skip_limit_count": preview.skip_limit_count,
+        "skip_total_count": preview.skip_total_count,
+        "remaining_qty": preview.remaining_qty,
+        "required_qty": preview.required_qty,
+        "sufficient": preview.sufficient,
+        "shortage_qty": preview.shortage_qty,
+    })
 }
 
 /// 定向发放批次响应（契约 `CouponBatch`）。

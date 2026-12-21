@@ -288,6 +288,14 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         batch_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<CouponBatchView>, AppError>>;
 
+    /// 只读预览定向发放（与发放同校验/同目标解析/同失败分类，但不写库、不占名额）。
+    fn preview_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchPreview, AppError>>;
+
     /// 创建批次并逐客户发放（锁序：取号在用例层 → `coupons` → 批次 → 实例）。
     fn issue_batch<'a>(
         &'a self,
@@ -337,6 +345,30 @@ pub struct NewCouponBatch {
     pub target_ref: String,
     pub customer_ids: Vec<i64>,
     pub issued_by: i64,
+}
+
+/// 定向发放只读预览（契约 `CouponBatchPreview`；不写库、不占名额）。
+#[derive(Debug, Clone)]
+pub struct CouponBatchPreview {
+    pub coupon_id: i64,
+    pub target_type: String,
+    /// 去重/匹配后的目标人数（命中人数，含后续按等级/状态/限领跳过者）。
+    pub target_count: i32,
+    /// 预计成功发券量（等级/状态/限领均通过）。
+    pub expected_issue_count: i32,
+    /// 非 approved 跳过数。
+    pub skip_status_count: i32,
+    /// 客户等级不在券适用等级内（含客户未设等级）跳过数。
+    pub skip_level_count: i32,
+    /// 该券在该客户名下（不含 void）已达每人限领的跳过数。
+    pub skip_limit_count: i32,
+    pub skip_total_count: i32,
+    /// 当前可发余量。
+    pub remaining_qty: i32,
+    /// 整批预扣所需名额（= target_count，与发放容量校验同口径）。
+    pub required_qty: i32,
+    pub sufficient: bool,
+    pub shortage_qty: i32,
 }
 
 /// 后台券配置视图（与契约 `Coupon` 一一对应）。
@@ -687,6 +719,17 @@ impl CouponFacade {
         self.repo.issue_batch(tx, input, now).await
     }
 
+    /// 只读预览定向发放；不取号、不写库、不占名额。
+    pub async fn preview_batch(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        input: &NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> Result<CouponBatchPreview, AppError> {
+        validate_coupon_batch_target(input)?;
+        self.repo.preview_batch(tx, input, now).await
+    }
+
     /// 撤回定向发放批次（Q08）；原因必填（trim 后 1..=200 字符）。
     pub async fn withdraw_batch(
         &self,
@@ -895,10 +938,23 @@ pub fn order_coupon_drafts(plan: &DiscountPlan) -> Vec<OrderCouponDraft> {
 /// 定向发放批次入参校验（目标类型与目标字段互斥）。
 fn validate_coupon_batch(input: &NewCouponBatch) -> Result<(), AppError> {
     let mut errors = Vec::new();
-    let target_ref = input.target_ref.trim();
     if input.batch_no.trim().is_empty() {
         errors.push(FieldError::new("batch_no", "批次号不能为空"));
     }
+    if let Err(AppError::Validation(target_errors)) = validate_coupon_batch_target(input) {
+        errors.extend(target_errors);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
+/// 目标三选一校验（发放与只读预览共用；不校验批次号/签发人）。
+fn validate_coupon_batch_target(input: &NewCouponBatch) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    let target_ref = input.target_ref.trim();
     match input.target_type.as_str() {
         "customers" => {
             if input.customer_ids.is_empty() {

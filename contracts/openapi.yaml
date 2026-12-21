@@ -3859,6 +3859,7 @@ paths:
       description: |
         每人限领与总量扣减在同一事务内完成；`Idempotency-Key` 同键同参返回首次券实例，
         不重复生成实例。领完、超限、未开始或已结束返回 409 并带 `current_status`。
+        每人限领按该券在该客户名下的非作废实例计数（`status <> 'void'`；撤回作废的 `void` 实例不占限领）。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: coupon_id
@@ -4088,6 +4089,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /admin/coupon-batches/preview:
+    post:
+      tags: [admin, marketing]
+      summary: 只读预览定向发放命中人数/跳过分类/预计券量与余量是否足够（M5-00b，marketing.edit；U211）
+      description: |
+        入参与发放一致（`coupon_id` / `target_type` / `target_ref` / `customer_ids`），不要求 Idempotency-Key。
+        权限同发放：`marketing.edit` + `customer_target` 四维范围 fail-closed（无权限/空范围 403）；
+        券不存在 404；券未启用 409（顶层 `current_status` + `allowed_actions`）；
+        券已过期或未配置适用等级 422（`details[field=coupon_id]`）；目标为空/不存在等 422（与发放同定位）。
+        目标解析与失败分类与发放完全一致：`customers` 去重后逐个校验；`level`/`group` 只命中 `approved`。
+        跳过分类优先级：非 `approved` → 客户等级不在券适用等级内（含未设等级）→ 该券在客户名下
+        （不含已作废 `void`）已达每人限领；其余计入预计发券量。
+        整批预扣口径（Q08 ①）：`required_qty = target_count`，`sufficient = remaining_qty >= required_qty`，
+        `shortage_qty = max(0, required_qty - remaining_qty)`。
+        **只读**：不加锁、不取号、不写库、不占名额、不写审计；不改变券余量/实例/批次。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coupon_id, target_type]
+              properties:
+                coupon_id: { type: integer, format: int64 }
+                target_type: { type: string, enum: [customers, level, group] }
+                target_ref:
+                  type: string
+                  description: customers 时必须为空；level 时为等级 id 字符串；group 时为客户分组名
+                customer_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                  description: 仅 customers 目标使用
+      responses:
+        '200':
+          description: 只读预览结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponBatchPreview'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /admin/coupon-batches/{batch_no}:
     get:
@@ -7988,6 +8041,36 @@ components:
         issued_by: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         withdrawn_at: { type: [string, 'null'], format: date-time }
+
+    CouponBatchPreview:
+      type: object
+      description: 定向发放只读预览（M5-00b / U211；不写库、不占名额）
+      required:
+        - coupon_id
+        - target_type
+        - target_count
+        - expected_issue_count
+        - skip_status_count
+        - skip_level_count
+        - skip_limit_count
+        - skip_total_count
+        - remaining_qty
+        - required_qty
+        - sufficient
+        - shortage_qty
+      properties:
+        coupon_id: { type: integer, format: int64 }
+        target_type: { type: string, enum: [customers, level, group] }
+        target_count: { type: integer, description: 去重/匹配后的命中人数（含后续跳过者） }
+        expected_issue_count: { type: integer, description: 预计发券量（等级/状态/限领均通过） }
+        skip_status_count: { type: integer, description: 非 approved 跳过数 }
+        skip_level_count: { type: integer, description: 客户等级不在券适用等级内（含未设等级）跳过数 }
+        skip_limit_count: { type: integer, description: 已达每人限领（不含 void）跳过数 }
+        skip_total_count: { type: integer, description: 三类跳过合计 }
+        remaining_qty: { type: integer, description: 当前可发余量 }
+        required_qty: { type: integer, description: 整批预扣所需名额（= target_count） }
+        sufficient: { type: boolean, description: remaining_qty >= required_qty }
+        shortage_qty: { type: integer, description: 余量缺口（足够时为 0） }
 
     Coupon:
       type: object

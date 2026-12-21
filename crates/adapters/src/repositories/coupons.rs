@@ -12,9 +12,9 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use b2b_modules::marketing::{
-    ClaimedCoupon, CouponBatchView, CouponConfigView, CouponFacts, CouponRefundFact,
-    CouponRepository, MyCouponView, NewCouponBatch, NewCouponConfig, OccupiedCoupon,
-    coupon_status_actions,
+    ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
+    CouponRefundFact, CouponRepository, MyCouponView, NewCouponBatch, NewCouponConfig,
+    OccupiedCoupon, coupon_status_actions,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -1084,6 +1084,215 @@ impl CouponRepository for PgCoupons {
                 .await
                 .map_err(map_sqlx_error)?;
             batch_view(&row)
+        })
+    }
+
+    fn preview_batch<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        input: &'a NewCouponBatch,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<CouponBatchPreview, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 只读预览：与发放同校验、同目标解析、同失败分类；不加锁、不取号、不写库、不占名额。
+            let coupon = sqlx::query(
+                "SELECT status, remaining_qty, per_user_limit, valid_to FROM coupons WHERE id = $1",
+            )
+            .bind(input.coupon_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(coupon) = coupon else {
+                return Err(AppError::NotFound);
+            };
+            let coupon_status: String = coupon.try_get("status").map_err(map_sqlx_error)?;
+            let remaining_qty: i32 = coupon.try_get("remaining_qty").map_err(map_sqlx_error)?;
+            let per_user_limit: i32 = coupon.try_get("per_user_limit").map_err(map_sqlx_error)?;
+            let valid_to: DateTime<Utc> = coupon.try_get("valid_to").map_err(map_sqlx_error)?;
+            if coupon_status != "active" {
+                return Err(AppError::StateConflict {
+                    current_status: coupon_status.clone(),
+                    allowed_actions: coupon_status_actions(&coupon_status),
+                });
+            }
+            if valid_to <= now {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "coupon_id",
+                    "券已过期，不能定向发放",
+                )]));
+            }
+            let applicable_levels: Vec<i64> = sqlx::query_scalar(
+                "SELECT level_id FROM coupon_levels WHERE coupon_id = $1 ORDER BY level_id",
+            )
+            .bind(input.coupon_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if applicable_levels.is_empty() {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "coupon_id",
+                    "券未配置适用等级，不能定向发放",
+                )]));
+            }
+            let targets: Vec<(i64, String, Option<i64>)> = match input.target_type.as_str() {
+                "customers" => {
+                    let mut ids = input.customer_ids.clone();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let rows = sqlx::query(
+                        "SELECT id, status, level_id FROM customers WHERE id = ANY($1) ORDER BY id",
+                    )
+                    .bind(&ids)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    if rows.len() != ids.len() {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "customer_ids",
+                            "客户名单中存在不存在的客户 id",
+                        )]));
+                    }
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                "level" => {
+                    let level_id: i64 = input.target_ref.trim().parse().map_err(|_| {
+                        AppError::Validation(vec![FieldError::new(
+                            "target_ref",
+                            "按等级发放时 target_ref 必须是等级 id",
+                        )])
+                    })?;
+                    let exists: Option<i64> =
+                        sqlx::query_scalar("SELECT id FROM customer_levels WHERE id = $1")
+                            .bind(level_id)
+                            .fetch_optional(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                    if exists.is_none() {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "target_ref",
+                            format!("等级 {level_id} 不存在"),
+                        )]));
+                    }
+                    let rows = sqlx::query(
+                        "SELECT id, status, level_id FROM customers
+                          WHERE level_id = $1 AND status = 'approved' ORDER BY id",
+                    )
+                    .bind(level_id)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                "group" => {
+                    let rows = sqlx::query(
+                        "SELECT id, status, level_id FROM customers
+                          WHERE group_name = $1 AND status = 'approved' ORDER BY id",
+                    )
+                    .bind(input.target_ref.trim())
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    rows.iter()
+                        .map(|row| {
+                            Ok((
+                                row.try_get::<i64, _>("id").map_err(map_sqlx_error)?,
+                                row.try_get::<String, _>("status").map_err(map_sqlx_error)?,
+                                row.try_get::<Option<i64>, _>("level_id")
+                                    .map_err(map_sqlx_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, AppError>>()?
+                }
+                _ => {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "target_type",
+                        "目标类型只支持 customers / level / group",
+                    )]));
+                }
+            };
+            if targets.is_empty() {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "target_ref",
+                    "目标客户为空",
+                )]));
+            }
+            let target_count = i32::try_from(targets.len()).map_err(|_| {
+                AppError::Validation(vec![FieldError::new("target_ref", "目标客户数量过大")])
+            })?;
+            let ids: Vec<i64> = targets.iter().map(|(id, _, _)| *id).collect();
+            let existing_rows = sqlx::query(
+                "SELECT customer_id, count(*)::bigint AS cnt
+                   FROM coupon_instances
+                  WHERE coupon_id = $1 AND customer_id = ANY($2) AND status <> 'void'
+                  GROUP BY customer_id",
+            )
+            .bind(input.coupon_id)
+            .bind(&ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut existing: BTreeMap<i64, i64> = BTreeMap::new();
+            for row in &existing_rows {
+                existing.insert(
+                    row.try_get("customer_id").map_err(map_sqlx_error)?,
+                    row.try_get("cnt").map_err(map_sqlx_error)?,
+                );
+            }
+            // 分类优先级（与发放失败枚举一致）：非 approved → 等级不符/未设等级 → 每人限领（不含 void）→ 预计发放。
+            let (mut skip_status, mut skip_level, mut skip_limit, mut expected_issue) =
+                (0_i32, 0_i32, 0_i32, 0_i32);
+            for (id, status, level_id) in &targets {
+                if status != "approved" {
+                    skip_status += 1;
+                } else if !level_id.is_some_and(|level| applicable_levels.contains(&level)) {
+                    skip_level += 1;
+                } else if existing.get(id).copied().unwrap_or(0) >= i64::from(per_user_limit) {
+                    skip_limit += 1;
+                } else {
+                    expected_issue += 1;
+                }
+            }
+            let skip_total_count = skip_status + skip_level + skip_limit;
+            let required_qty = target_count;
+            let sufficient = remaining_qty >= required_qty;
+            let shortage_qty = if sufficient {
+                0
+            } else {
+                required_qty - remaining_qty
+            };
+            Ok(CouponBatchPreview {
+                coupon_id: input.coupon_id,
+                target_type: input.target_type.clone(),
+                target_count,
+                expected_issue_count: expected_issue,
+                skip_status_count: skip_status,
+                skip_level_count: skip_level,
+                skip_limit_count: skip_limit,
+                skip_total_count,
+                remaining_qty,
+                required_qty,
+                sufficient,
+                shortage_qty,
+            })
         })
     }
 

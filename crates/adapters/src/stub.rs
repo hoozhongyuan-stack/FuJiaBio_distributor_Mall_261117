@@ -2692,6 +2692,15 @@ impl b2b_modules::CouponRepository for StubRepositories {
         Box::pin(async { Ok(None) })
     }
 
+    fn preview_batch<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::NewCouponBatch,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::CouponBatchPreview, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("coupon::preview_batch")) })
+    }
+
     fn issue_batch<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

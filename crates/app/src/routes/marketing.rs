@@ -217,6 +217,27 @@ pub async fn admin_batch_list(
     Ok(Json(body))
 }
 
+/// `POST /api/v1/admin/coupon-batches/preview`（只读预览；权限/范围校验同发放）。
+pub async fn admin_batch_preview(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CreateCouponBatchBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.edit", &customer_target(&view)).await?;
+    let request = b2b_workflows::IssueCouponBatchRequest {
+        coupon_id: body.coupon_id,
+        target_type: body.target_type,
+        target_ref: body.target_ref,
+        customer_ids: body.customer_ids,
+    };
+    let preview = state
+        .marketing_workflow()
+        .preview_batch(&request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(preview))
+}
+
 /// `POST /api/v1/admin/coupon-batches`
 pub async fn admin_batch_create(
     State(state): State<AppState>,

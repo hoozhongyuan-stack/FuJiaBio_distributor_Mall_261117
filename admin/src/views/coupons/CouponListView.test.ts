@@ -3,7 +3,7 @@ import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
-import type { CouponBatch, CouponConfig, CustomerLevel } from '@/api/types'
+import type { CouponBatch, CouponBatchPreview, CouponConfig, CustomerLevel } from '@/api/types'
 import { hasPermission } from '@/stores/session'
 
 import CouponListView from './CouponListView.vue'
@@ -27,6 +27,7 @@ vi.mock('@/api/endpoints', () => ({
   createCoupon: vi.fn(),
   changeCouponStatus: vi.fn(),
   fetchCouponBatches: vi.fn(),
+  previewCouponBatch: vi.fn(),
   createCouponBatch: vi.fn(),
   withdrawCouponBatch: vi.fn(),
 }))
@@ -45,12 +46,14 @@ import {
   fetchCouponBatches,
   fetchCoupons,
   fetchLevels,
+  previewCouponBatch,
   withdrawCouponBatch,
 } from '@/api/endpoints'
 
 const mockedFetchCoupons = vi.mocked(fetchCoupons)
 const mockedFetchLevels = vi.mocked(fetchLevels)
 const mockedFetchCouponBatches = vi.mocked(fetchCouponBatches)
+const mockedPreviewCouponBatch = vi.mocked(previewCouponBatch)
 const mockedCreateCouponBatch = vi.mocked(createCouponBatch)
 const mockedWithdrawCouponBatch = vi.mocked(withdrawCouponBatch)
 const mockedMessage = vi.mocked(ElMessage, true)
@@ -96,6 +99,24 @@ function batch(overrides: Partial<CouponBatch> = {}): CouponBatch {
     issued_by: 1,
     created_at: '2026-12-21T02:00:00Z',
     withdrawn_at: null,
+    ...overrides,
+  }
+}
+
+function preview(overrides: Partial<CouponBatchPreview> = {}): CouponBatchPreview {
+  return {
+    coupon_id: 7,
+    target_type: 'customers',
+    target_count: 3,
+    expected_issue_count: 2,
+    skip_status_count: 0,
+    skip_level_count: 1,
+    skip_limit_count: 0,
+    skip_total_count: 1,
+    remaining_qty: 9,
+    required_qty: 3,
+    sufficient: true,
+    shortage_qty: 0,
     ...overrides,
   }
 }
@@ -148,6 +169,7 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
       items: [batch()],
       page: { page: 1, page_size: 20, total: 1 },
     } as never)
+    mockedPreviewCouponBatch.mockResolvedValue(preview())
     mockedCreateCouponBatch.mockResolvedValue(batch({ success_count: 1, fail_count: 0 }))
     mockedWithdrawCouponBatch.mockResolvedValue(
       batch({
@@ -197,6 +219,26 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     vm.batchForm.couponId = 7
     vm.batchForm.targetType = 'customers'
     vm.batchForm.customerIdsText = '11, 12 11'
+    // 必须先预览：未预览时确认按钮禁用。
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeDefined()
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+
+    expect(mockedPreviewCouponBatch).toHaveBeenCalledTimes(1)
+    expect(mockedPreviewCouponBatch).toHaveBeenCalledWith({
+      coupon_id: 7,
+      target_type: 'customers',
+      customer_ids: [11, 12],
+    })
+    const previewText = wrapper.get('[data-testid="batch-preview"]').text()
+    expect(previewText).toContain('命中人数 3')
+    expect(previewText).toContain('预计发券量 2')
+    expect(previewText).toContain('跳过 1')
+    expect(previewText).toContain('等级不符或未设等级 1')
+    expect(wrapper.get('[data-testid="batch-preview-quota"]').text()).toContain('余量足够')
+    expect(mockedCreateCouponBatch).not.toHaveBeenCalled()
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeUndefined()
+
     await buttonByText(wrapper, '确认发放').trigger('click')
     await flushPromises()
 
@@ -224,6 +266,8 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     vm.batchForm.couponId = 7
     vm.batchForm.targetType = 'customers'
     vm.batchForm.customerIdsText = '1,2,3'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
     await buttonByText(wrapper, '确认发放').trigger('click')
     await flushPromises()
     expect(mockedMessage.error).toHaveBeenCalledWith('coupon_id：可发余量 1 不足本次目标 3 人')
@@ -246,6 +290,8 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     vm.batchForm.couponId = 7
     vm.batchForm.targetType = 'customers'
     vm.batchForm.customerIdsText = '1'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
     const couponCallsBefore = mockedFetchCoupons.mock.calls.length
     await buttonByText(wrapper, '确认发放').trigger('click')
     await flushPromises()
@@ -264,9 +310,65 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     vm.batchForm.couponId = 7
     vm.batchForm.targetType = 'customers'
     vm.batchForm.customerIdsText = '1'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
     await buttonByText(wrapper, '确认发放').trigger('click')
     await flushPromises()
     expect(mockedMessage.error).toHaveBeenCalledWith('无权限（FORBIDDEN）')
+  })
+
+  it('预览余量不足：展示缺口并禁用确认发放', async () => {
+    mockedPreviewCouponBatch.mockResolvedValueOnce(
+      preview({ target_count: 5, required_qty: 5, remaining_qty: 3, sufficient: false, shortage_qty: 2 }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '新建发放').trigger('click')
+    const vm = wrapper.vm as unknown as {
+      batchForm: { couponId: number | null; targetType: string; customerIdsText: string }
+    }
+    vm.batchForm.couponId = 7
+    vm.batchForm.targetType = 'customers'
+    vm.batchForm.customerIdsText = '1,2,3,4,5'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="batch-preview-quota"]').text()).toContain('余量不足（缺口 2）')
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeDefined()
+    expect(mockedCreateCouponBatch).not.toHaveBeenCalled()
+  })
+
+  it('预览 422：按 details 字段提示且不产生预览；预览 409：读顶层状态提示并刷新', async () => {
+    mockedPreviewCouponBatch.mockRejectedValueOnce(
+      apiError(422, 'VALIDATION_FAILED', '参数校验失败', {
+        details: [{ field: 'coupon_id', reason: '券未配置适用等级，不能定向发放' }],
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '新建发放').trigger('click')
+    const vm = wrapper.vm as unknown as {
+      batchForm: { couponId: number | null; targetType: string; customerIdsText: string }
+    }
+    vm.batchForm.couponId = 7
+    vm.batchForm.targetType = 'customers'
+    vm.batchForm.customerIdsText = '1'
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+    expect(mockedMessage.error).toHaveBeenCalledWith('coupon_id：券未配置适用等级，不能定向发放')
+    expect(wrapper.find('[data-testid="batch-preview"]').exists()).toBe(false)
+    expect(buttonByText(wrapper, '确认发放').attributes('disabled')).toBeDefined()
+
+    mockedPreviewCouponBatch.mockRejectedValueOnce(
+      apiError(409, 'STATE_CONFLICT', '状态冲突', {
+        currentStatus: 'draft',
+        allowedActions: ['active', 'ended'],
+      }),
+    )
+    const couponCallsBefore = mockedFetchCoupons.mock.calls.length
+    await buttonByText(wrapper, '预览命中').trigger('click')
+    await flushPromises()
+    expect(mockedMessage.warning).toHaveBeenCalledWith('当前状态「draft」，可执行：active、ended')
+    expect(mockedFetchCoupons.mock.calls.length).toBeGreaterThan(couponCallsBefore)
   })
 
   it('撤回确认：prompt 输入原因后提交幂等撤回并刷新', async () => {
@@ -309,6 +411,36 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     await flushPromises()
     expect(mockedMessage.warning).toHaveBeenCalledWith('当前状态「withdrawn」，可执行：无')
     expect(mockedFetchCouponBatches.mock.calls.length).toBeGreaterThan(batchCallsBefore)
+    expect(mockedMessage.success).not.toHaveBeenCalled()
+  })
+
+  it('撤回 403：提示无权限且不刷新成功', async () => {
+    mockedPrompt.mockResolvedValueOnce({ value: '越权撤回' } as never)
+    mockedWithdrawCouponBatch.mockRejectedValueOnce(apiError(403, 'FORBIDDEN', '无权限', {}))
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '撤回').trigger('click')
+    await flushPromises()
+    expect(mockedMessage.error).toHaveBeenCalledWith('无权限（FORBIDDEN）')
+    expect(mockedMessage.success).not.toHaveBeenCalled()
+  })
+
+  it('撤回空原因：prompt 校验拒绝空白，后端 422 按 details 提示', async () => {
+    mockedPrompt.mockResolvedValueOnce({ value: '空原因' } as never)
+    mockedWithdrawCouponBatch.mockRejectedValueOnce(
+      apiError(422, 'VALIDATION_FAILED', '参数校验失败', {
+        details: [{ field: 'reason', reason: '撤回原因不能为空' }],
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    await buttonByText(wrapper, '撤回').trigger('click')
+    await flushPromises()
+    const promptOptions = mockedPrompt.mock.calls[0]?.[2] as
+      | { inputValidator?: (value: string) => string | true }
+      | undefined
+    expect(promptOptions?.inputValidator?.('   ')).toBe('撤回原因不能为空')
+    expect(mockedMessage.error).toHaveBeenCalledWith('reason：撤回原因不能为空')
     expect(mockedMessage.success).not.toHaveBeenCalled()
   })
 
