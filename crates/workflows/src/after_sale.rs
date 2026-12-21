@@ -18,8 +18,9 @@ use b2b_modules::{
     AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
     AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
     CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
-    IdentityKind, InventoryFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade, PlatformFacade,
-    SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
+    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, OutboundFacade,
+    PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade, after_sale_allowed_actions,
+    after_sale_json,
 };
 use chrono::{DateTime, Duration, Months, Utc};
 use rust_decimal::Decimal;
@@ -60,7 +61,9 @@ pub struct CreateAfterSaleRequest {
     pub kind: String,
     pub reason: String,
     pub description: String,
-    pub is_complaint: bool,
+    /// `None` = 未显式传：员工代客发起缺省按客诉代发起（U129，`true`），客户缺省 `false`；
+    /// 显式 `false` 可关闭客诉标记（M4-10 复评 P2-2：PC 勾选框真正落库）。
+    pub is_complaint: Option<bool>,
     pub proof_file_ids: Vec<i64>,
     pub items: Vec<CreateAfterSaleItem>,
     pub acting_customer_id: Option<CustomerId>,
@@ -136,6 +139,10 @@ pub struct AfterSaleWorkflow {
     after_sales: Arc<AfterSaleFacade>,
     inventory: Arc<InventoryFacade>,
     outbounds: Arc<OutboundFacade>,
+    /// M4-10：售后详情附带最近一笔退款摘要（跨模块只走门面，R2）。
+    refunds: Arc<RefundExecutionFacade>,
+    /// M4-10：举证文件 id 回读（`files` 表归发票/附件模块，跨模块只经 `InvoiceFacade`）。
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl AfterSaleWorkflow {
@@ -153,6 +160,8 @@ impl AfterSaleWorkflow {
         after_sales: Arc<AfterSaleFacade>,
         inventory: Arc<InventoryFacade>,
         outbounds: Arc<OutboundFacade>,
+        refunds: Arc<RefundExecutionFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -166,7 +175,25 @@ impl AfterSaleWorkflow {
             after_sales,
             inventory,
             outbounds,
+            refunds,
+            invoices,
         }
+    }
+
+    /// 售后响应 + 举证文件 id（M4-10）：附件下载鉴权（U144）的消费方。
+    async fn json_with_proofs(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        record: &AfterSaleRecord,
+        cost_visible: bool,
+    ) -> Result<Value, AppError> {
+        let mut body = after_sale_json(record, cost_visible);
+        body["proof_file_ids"] = json!(
+            self.invoices
+                .list_files_by_owner(tx, "after_sale_proof", record.after_sale_id)
+                .await?
+        );
+        Ok(body)
     }
 
     /// 提交售后（客户本人或客服代客发起）。
@@ -228,12 +255,19 @@ impl AfterSaleWorkflow {
             let (customer_id, proof_owner_user_id) = self
                 .resolve_customer(&mut *tx, session, request.acting_customer_id)
                 .await?;
-            if !is_staff && request.is_complaint {
+            if !is_staff && request.is_complaint == Some(true) {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "is_complaint",
                     "仅后台代客发起可标注客诉代发起",
                 )]));
             }
+            // M4-10 复评 P2-2：员工代客发起缺省为客诉代发起（U129），显式 false 可关闭；
+            // 客户侧恒为 false。
+            let is_complaint = if is_staff {
+                request.is_complaint.unwrap_or(true)
+            } else {
+                false
+            };
 
             let order = self
                 .trade
@@ -374,8 +408,8 @@ impl AfterSaleWorkflow {
                 initiated_by: if is_staff { "staff" } else { "customer" }.to_owned(),
                 initiator_id: Some(session.session.user_id.get()),
                 initiated_channel: if is_staff { "admin" } else { "miniprogram" }.to_owned(),
-                // 后台代客发起统一标注「客诉代发起」（PRD §9.1 / U129）。
-                is_complaint: is_staff,
+                // 后台代客发起缺省标注「客诉代发起」（PRD §9.1 / U129）；请求显式 false 时尊重之。
+                is_complaint,
                 reason: request.reason.trim().to_owned(),
                 description: request.description.trim().to_owned(),
                 items: request
@@ -397,16 +431,23 @@ impl AfterSaleWorkflow {
                     request.request_id.as_deref(),
                 )
                 .await?;
+            // M4-10 复评 B1：允许的上传人 = acting customer（或客户本人）的 users.id
+            // 与当前会话 user 的 users.id（客服代客发起时可用自己会话上传的举证凭证）。
+            let mut proof_owner_ids = vec![proof_owner_user_id, session.session.user_id.get()];
+            proof_owner_ids.sort_unstable();
+            proof_owner_ids.dedup();
             self.after_sales
                 .bind_proof_files(
                     &mut *tx,
                     record.after_sale_id,
                     &proof_files,
-                    proof_owner_user_id,
+                    &proof_owner_ids,
                 )
                 .await?;
 
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -463,10 +504,17 @@ impl AfterSaleWorkflow {
             let filter = AfterSaleCustomerFilter {
                 customer_id: profile.customer_id,
                 status: request.status.clone(),
+                order_no: request.order_no.clone(),
                 page,
                 page_size,
             };
-            let (items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
+            let (mut items, total) = self.after_sales.list_customer(&mut *tx, &filter).await?;
+            for item in &mut items {
+                item.proof_file_ids = self
+                    .invoices
+                    .list_files_by_owner(&mut *tx, "after_sale_proof", item.after_sale_id)
+                    .await?;
+            }
             Ok(list_response(&items, page, page_size, total, false))
         }
         .await;
@@ -507,7 +555,27 @@ impl AfterSaleWorkflow {
                     now,
                 )?;
             }
-            Ok(after_sale_json(&record, response_cost_visible(session)))
+            let mut body = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
+            // M4-10：进度需要退款环节——附最近一笔退款摘要（无退款单时为 null）。
+            body["refund"] = match self
+                .refunds
+                .latest_for_after_sale(&mut *tx, record.after_sale_id)
+                .await?
+            {
+                Some(refund) => json!({
+                    "refund_no": refund.refund_no,
+                    "status": refund.status,
+                    "amount_cent": refund.amount_cent,
+                    "channel": refund.channel,
+                    "attempt_no": refund.attempt_no,
+                    "finished_at": refund.finished_at,
+                    "fail_reason": refund.fail_reason,
+                }),
+                None => Value::Null,
+            };
+            Ok(body)
         }
         .await;
         finish(tx, result).await
@@ -556,7 +624,13 @@ impl AfterSaleWorkflow {
         };
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let (items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
+            let (mut items, total) = self.after_sales.list_admin(&mut *tx, &filter).await?;
+            for item in &mut items {
+                item.proof_file_ids = self
+                    .invoices
+                    .list_files_by_owner(&mut *tx, "after_sale_proof", item.after_sale_id)
+                    .await?;
+            }
             Ok(list_response(
                 &items,
                 page,
@@ -666,7 +740,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -811,7 +887,9 @@ impl AfterSaleWorkflow {
                     .find_by_no(&mut *tx, &request.after_sale_no)
                     .await?
                     .ok_or(AppError::NotFound)?;
-                let response = after_sale_json(&record, response_cost_visible(session));
+                let response = self
+                    .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                    .await?;
                 self.append_audit(
                     &mut *tx,
                     session,
@@ -940,7 +1018,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1190,7 +1270,9 @@ impl AfterSaleWorkflow {
                 .find_by_no(&mut *tx, &request.after_sale_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let response = after_sale_json(&record, response_cost_visible(session));
+            let response = self
+                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -1438,11 +1520,12 @@ fn validate_create(request: &CreateAfterSaleRequest) -> Result<(), AppError> {
                 "售后数量必须大于 0",
             ));
         }
-        if item.refund_cent < 0 {
+        // 0 元售后无业务意义（退款单要求合计 > 0），提交即 422，不进入 refund_pending。
+        if item.refund_cent < 1 {
             errors.push(FieldError::at(
                 index,
                 format!("items[{index}].refund_cent"),
-                "退款金额不能为负",
+                "退款金额必须大于 0（至少 1 分）",
             ));
         }
         if !seen.insert(item.order_item_id) {

@@ -1,0 +1,91 @@
+.status {
+  font-size: 34rpx;
+  font-weight: 700;
+}
+
+.link {
+  color: #1677ff;
+}
+
+.text {
+  line-height: 1.6;
+  margin-top: 8rpx;
+}
+
+.reject {
+  color: #c4341c;
+}
+
+.item {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f2f4f8;
+}
+
+.item:last-child {
+  border-bottom: none;
+}
+
+.item-name {
+  font-size: 28rpx;
+  margin-bottom: 6rpx;
+}
+
+.step {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+}
+
+.step-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  background: #d9dde5;
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.step-main {
+  flex: 1;
+}
+
+.step-label {
+  font-size: 27rpx;
+}
+
+.step-done .step-dot {
+  background: #52c41a;
+}
+
+.step-current .step-dot {
+  background: #1677ff;
+}
+
+.step-current .step-label {
+  color: #1677ff;
+  font-weight: 600;
+}
+
+.step-failed .step-dot {
+  background: #c4341c;
+}
+
+.step-failed .step-label {
+  color: #c4341c;
+}
+
+.step-skipped .step-label {
+  color: #b6bdc9;
+}
+
+.proof-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f0f0f0;
+}
+
+.proof-row:last-child {
+  border-bottom: none;
+}

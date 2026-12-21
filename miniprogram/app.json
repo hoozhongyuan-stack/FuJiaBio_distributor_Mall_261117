@@ -35,7 +35,7 @@
     {
       "root": "packages/aftersale",
       "name": "aftersale",
-      "pages": ["pages/home/index"]
+      "pages": ["pages/home/index", "pages/create/index", "pages/detail/index"]
     }
   ],
   "window": {

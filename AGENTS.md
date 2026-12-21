@@ -275,3 +275,14 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql 
 - **P2-3（采购凭证 / 退货证据附件归属）**：建单前校验附件存在、私有、未被其它单据占用且为本人上传（他人附件 403）；建单后经 `InvoiceFacade::claim_file_for_owner` 条件更新归属到本单据，0 行即 422 整体回滚；采购模块不直接写 `files`（R2）。
 - **G4（结算付款进资金事务）**：提成/配送费结算付款统一在 `funds.rs` 的 `pay_settlement` 里用 `begin_funds()` 开；门面只暴露 `SettlementFacade::mark_commission_paid_in_funds` / `mark_delivery_fee_paid_in_funds` / `insert_settlement_payment_in_funds`（只接受 `&mut FundsTx`），非资金版已从 trait / 门面 / 适配器三层删除，架构断言守住；锁序沿用 M4-06「结算单（`FOR UPDATE`）→ 取号 → 付款记录 → 审计」。
 - **M4-09 PC 页面**：新增 `/aftersales`、`/invoices`、`/purchase`、`/stock-ops`、`/settlement` 五个后台页面（列表 + 详情/状态迁移动作），页面逻辑拆到可单测的 `.ts` 模块；R12 口径落到页面：路由 `meta.permission` + 页面内 403 提示（后端判定为准）、成本列按 `can_view_cost` 且 `cost.view` 双条件渲染、金额一律 `utils/money.ts`、409 读顶层 `current_status`/`allowed_actions` 提示后刷新、导出按钮按 `export.execute` 独立授权显示。
+
+**M4-10 登记（2026-12-21，小程序售后入口 + PC 代客发起 + 举证附件）**：
+
+- **迁移**：零迁移（`EXPECTED_SCHEMA_VERSION = 17` 不变）。
+- **跨模块读（R2）**：售后响应回读举证文件 id 经 `InvoiceFacade::list_files_by_owner`（`files` 表写主权归附件/发票模块），`AfterSaleWorkflow` 注入 `InvoiceFacade` 门面，不碰 `files` SQL；售后详情附带退款摘要经 `RefundExecutionFacade::latest_for_after_sale`（只读）；`allowed_actions` 与 409 顶层同源（`after_sale_allowed_actions`）。
+- **举证认领（P1-3 / 复评 B1）**：`bind_proof_files` 为**条件更新**（`WHERE id = ANY($1) AND visibility='private' AND (created_by IS NULL OR created_by = ANY($3)) AND (owner_id IS NULL OR (owner_type='after_sale_proof' AND owner_id=$2))`）+ `rows_affected` 必须等于文件数，少一行即 422 整体回滚；`$3` 为允许的上传人 users.id 集合 = acting customer（或客户本人）与当前会话 user（客服代客发起可用自己会话上传的凭证）；并发抢同一文件只成一单（不再先 `SELECT count(*)` 再无条件 `UPDATE`）。
+- **客诉代发起（复评 P2-2）**：`is_complaint` 请求缺省（`None`）时员工代客发起按 `true`（U129）、客户恒 `false`；显式 `false` 按 `false` 落库；客户传 `true` 422；PC 勾选框缺省勾选并真正传请求体。
+- **U144 附件鉴权**：`GET /files/{id}` 的 `after_sale_proof` 分支沿用既有口径——本人客户 200、他人 403、员工需 `after_sale.view/manage/receive` 之一且命中仓库/客户归属/近 N 月；证据由真库用例覆盖（四向鉴权 + 并发认领）。
+- **锁序（R3）**：本片不新增多行锁；提交售后沿用「订单（`FOR UPDATE`）→ 售后单 / 举证文件条件更新」；`files` 认领是单行条件更新，不引入新的锁环。
+- **前端约定**：`allowed_actions` 来自售后响应并用于驱动按钮（小程序详情撤回、PC 售后行内动作），缺失时回退状态闭集；`refund_cent` 三处统一 `>= 1` 分（后端 `< 1` 即 422 / 契约 `minimum: 1` / 表单校验 `≥ 0.01 元`，0 元售后不允许，1 分可走完审核/收货/发起退款）；小程序 403 业务码只页面内提示不登出，409 读顶层 `current_status` + `allowed_actions`，422 按 `details[].field` 定位；上传与提交均带 `Idempotency-Key` 并复用（失败重试同键，403/409/422 换键）。
+- **归属**：U129（PC 代客发起）与 U144（客户自助 + 举证附件）并入本片；U135 / U137 / U185 留给 M4-11。

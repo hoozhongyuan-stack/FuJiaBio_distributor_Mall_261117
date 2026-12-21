@@ -95,6 +95,9 @@ pub struct AfterSaleRecord {
     pub closed_at: Option<DateTime<Utc>>,
     pub version: i64,
     pub items: Vec<AfterSaleItemRecord>,
+    /// 举证文件 id（`files.owner_type='after_sale_proof' AND owner_id=after_sale_id`；
+    /// 由用例层经 `InvoiceFacade::list_files_by_owner` 回填，M4-10）。
+    pub proof_file_ids: Vec<i64>,
     /// 订单所属仓库（员工四维数据范围判定用，不对外输出）。
     pub scope_warehouse_id: i64,
     /// 客户当前归属业务员（`customer_scope=own` 判定用）。
@@ -142,6 +145,8 @@ pub struct AfterSaleReceiveUpdate {
 pub struct AfterSaleCustomerFilter {
     pub customer_id: CustomerId,
     pub status: Option<String>,
+    /// 按订单号过滤（M4-10：小程序按订单计算处理中占用）。
+    pub order_no: Option<String>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -253,12 +258,15 @@ pub trait AfterSaleRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 校验并回填售后举证文件（`files.owner_type='after_sale_proof'`）。
+    ///
+    /// `allowed_owner_user_ids`：允许的文件上传人 users.id 集合——客户本人（或代客发起时的
+    /// acting customer）与当前会话 user（M4-10 复评 B1：客服代客发起时允许用自己会话上传的凭证）。
     fn bind_proof_files<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &'a [i64],
-        owner_user_id: i64,
+        allowed_owner_user_ids: &'a [i64],
     ) -> BoxFuture<'a, Result<(), AppError>>;
 }
 
@@ -390,10 +398,10 @@ impl AfterSaleFacade {
         tx: &mut dyn TransactionHandle,
         after_sale_id: i64,
         file_ids: &[i64],
-        owner_user_id: i64,
+        allowed_owner_user_ids: &[i64],
     ) -> Result<(), AppError> {
         self.repo
-            .bind_proof_files(tx, after_sale_id, file_ids, owner_user_id)
+            .bind_proof_files(tx, after_sale_id, file_ids, allowed_owner_user_ids)
             .await
     }
 }
@@ -451,6 +459,11 @@ pub fn after_sale_json(record: &AfterSaleRecord, cost_visible: bool) -> Value {
         "created_at": record.created_at,
         "cancelled_at": record.cancelled_at,
         "closed_at": record.closed_at,
+        // M4-10：当前状态下允许的动作（与 409 顶层 `allowed_actions` 同源），
+        // 前端（小程序详情 / PC 售后）据此驱动按钮，不再只靠状态闭集推导。
+        "allowed_actions": after_sale_allowed_actions(&record.status),
+        // M4-10：举证文件 id（附件下载走 `GET /files/{file_id}`，U144 鉴权）。
+        "proof_file_ids": record.proof_file_ids,
     })
 }
 

@@ -1,0 +1,70 @@
+.warn {
+  margin-top: 12rpx;
+  color: #d46b08;
+}
+
+.line {
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #f2f4f8;
+}
+
+.line:last-child {
+  border-bottom: none;
+}
+
+.line-name {
+  font-size: 28rpx;
+  margin-bottom: 6rpx;
+}
+
+.field {
+  margin-top: 16rpx;
+}
+
+.field-label {
+  font-size: 24rpx;
+  color: #5c6472;
+  margin-bottom: 8rpx;
+}
+
+.field-error {
+  margin-top: 8rpx;
+  color: #c4341c;
+  font-size: 24rpx;
+}
+
+.proofs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.proof {
+  width: 180rpx;
+}
+
+.proof-image {
+  width: 180rpx;
+  height: 180rpx;
+  border-radius: 12rpx;
+  background: #e9edf4;
+}
+
+.proof-remove {
+  margin-top: 8rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #1677ff;
+}
+
+.proof-pending-error {
+  margin-top: 8rpx;
+  color: #c4341c;
+  font-size: 22rpx;
+  word-break: break-all;
+}
+
+.total {
+  font-size: 32rpx;
+}

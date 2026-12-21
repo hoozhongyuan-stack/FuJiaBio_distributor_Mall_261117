@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   closeTransferVariance,
+  createAfterSale,
   createPurchaseOrder,
   createSupplierSettlement,
   downloadAttachment,
@@ -56,6 +57,37 @@ afterEach(() => {
 })
 
 describe('M4 接口拼装', () => {
+  it('代客发起售后：订单路径 + X-Acting-Customer-Id + Idempotency-Key + 契约请求体', async () => {
+    await createAfterSale(
+      'XS202612210001',
+      {
+        kind: 'return_refund',
+        reason: '破损',
+        description: '已拍照',
+        is_complaint: true,
+        proof_file_ids: [31, 32],
+        items: [{ order_item_id: 11, qty: 1, refund_cent: 9_600 }],
+      },
+      5,
+      'after-sale-create-1',
+    )
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('/api/v1/orders/XS202612210001/after-sales')
+    expect(calls[0].init.method).toBe('POST')
+    const headers = headersOf(calls[0].init)
+    expect(headers['Idempotency-Key']).toBe('after-sale-create-1')
+    expect(headers['X-Acting-Customer-Id']).toBe('5')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      kind: 'return_refund',
+      reason: '破损',
+      description: '已拍照',
+      is_complaint: true,
+      proof_file_ids: [31, 32],
+      items: [{ order_item_id: 11, qty: 1, refund_cent: 9_600 }],
+    })
+  })
+
   it('新建采购单：POST + Idempotency-Key + 契约请求体', async () => {
     await createPurchaseOrder(
       {

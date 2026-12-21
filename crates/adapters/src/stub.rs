@@ -492,7 +492,7 @@ impl AfterSaleRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _after_sale_id: i64,
         _file_ids: &'a [i64],
-        _owner_user_id: i64,
+        _allowed_owner_user_ids: &'a [i64],
     ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("after_sales::bind_proof_files")) })
     }

@@ -102,6 +102,12 @@ export interface OrderItem {
   line_amount_cent: number
   discount_share_cent: number
   net_amount_cent: number
+  /** 已退数量（销售单位；订单详情返回，代客发起售后算可退量用）。 */
+  returned_qty?: number
+  /** 已退金额（分；订单详情返回，代客发起售后算可退净额用）。 */
+  refunded_cent?: number
+  /** 签收实收数量（销售单位）；未签收为 null。 */
+  qty_received?: number | null
 }
 
 /** 订单券明细（`order_coupons`）。 */
@@ -452,6 +458,30 @@ export interface CustomerLevel {
   discount_bps: number
   sort_no: number
   active: boolean
+}
+
+/** `GET /admin/customers` 响应项（契约 `CustomerSummary`）。 */
+export interface CustomerSummary {
+  customer_id: number
+  company_name: string
+  store_short_name: string
+  group_name: string
+  contact_name: string
+  phone: string
+  status: 'pending' | 'approved' | 'rejected' | 'disabled'
+  level_id: number | null
+  level_name: string | null
+  salesperson_id: number | null
+  payment_methods: string[]
+  reject_reason: string | null
+}
+
+/** 后台客户列表筛选（`GET /admin/customers`）。 */
+export interface AdminCustomerQuery {
+  status?: string
+  keyword?: string
+  page?: number
+  page_size?: number
 }
 
 /** 后台订单列表筛选（`GET /admin/orders`）。 */

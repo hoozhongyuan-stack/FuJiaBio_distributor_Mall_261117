@@ -95,6 +95,8 @@ interface RequestOptions {
   query?: Record<string, unknown>
   body?: unknown
   idempotencyKey?: string
+  /** 额外请求头（如代客发起的 `X-Acting-Customer-Id`）；内置头由请求层统一补齐。 */
+  headers?: Record<string, string>
 }
 
 /** 原始字节请求（附件上传：请求体就是文件本身，不走 JSON）。 */
@@ -126,8 +128,9 @@ function buildQuery(query: Record<string, unknown> | undefined): string {
 function buildHeaders(
   contentType: string | null,
   idempotencyKey: string | undefined,
+  extra?: Record<string, string>,
 ): Record<string, string> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...(extra ?? {}) }
   if (contentType) headers['Content-Type'] = contentType
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -167,7 +170,7 @@ export async function request<T>(
 ): Promise<T> {
   const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
     method,
-    headers: buildHeaders('application/json', options.idempotencyKey),
+    headers: buildHeaders('application/json', options.idempotencyKey, options.headers),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
 

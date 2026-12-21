@@ -58,6 +58,10 @@
         <view class="entry-icon">券</view>
         <view class="entry-name">我的券</view>
       </view>
+      <view class="entry" bindtap="goAfterSales">
+        <view class="entry-icon">售</view>
+        <view class="entry-name">我的售后</view>
+      </view>
       <view class="entry" wx:if="{{canAssist}}" bindtap="goSalesman">
         <view class="entry-icon">客</view>
         <view class="entry-name">代客下单</view>

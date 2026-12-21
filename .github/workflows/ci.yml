@@ -329,12 +329,16 @@ jobs:
           SQLX_OFFLINE: "true"
         run: cargo test -p b2b-app --test m4_00_contract -- --nocapture
 
-      # M4-02 售后申请与审核（真库）：U127–U130 / U143 / U181 / U186。
+      # M4-02 售后申请与审核（真库）：U127–U130 / U143 / U181 / U186 + M4-10 举证下载鉴权（U144）/ 原子认领。
+      # FILE_STORAGE_DIR 必须注入：举证下载断言真实字节（未设置时 U144 用例跳过）。
       - name: M4-02 售后申请与审核（真库）
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app --test m4_02_after_sale -- --nocapture
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_02_after_sale -- --nocapture
 
       # M4-03 售后收货与退货回库成本（真库）：U131 / U133 / U146 / U184 / U26。
       - name: M4-03 售后收货与退货回库（真库）

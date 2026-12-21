@@ -3315,3 +3315,138 @@ async fn p2_refund_and_close_restores_coupon_and_voids_documents_and_task() {
     .expect("读台账行");
     assert_eq!(ledger_rows, 1);
 }
+
+/// M4-10：售后详情附最近一笔退款摘要（进度展示）；我的售后列表支持按订单号过滤。
+#[tokio::test]
+async fn m4_10_after_sale_detail_carries_refund_summary_and_list_filters_by_order() {
+    let tag = format!("m404m10{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("m10", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    let after_sale_no = fx
+        .seed_after_sale(
+            &order,
+            "m10",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 2,
+                refund_cent: 9_600,
+            },
+        )
+        .await;
+
+    // 1) 未发起退款：refund 为 null。
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "售后详情失败：{detail}");
+    assert!(
+        detail["refund"].is_null(),
+        "无退款单时必须为 null：{detail}"
+    );
+
+    // 2) 发起退款后：详情带退款摘要（单号/金额/状态）。
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+        &fx.finance,
+        &format!("refund-m10-{tag}"),
+        json!({"remark": "M4-10 进度"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "发起退款失败：{created}");
+    let refund_no = created["refund_no"].as_str().expect("退款单号").to_owned();
+
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "售后详情失败：{detail}");
+    assert_eq!(detail["refund"]["refund_no"], refund_no.as_str());
+    assert_eq!(detail["refund"]["amount_cent"], 9_600);
+    assert!(
+        detail["refund"]["status"].is_string(),
+        "退款状态必须可见：{}",
+        detail["refund"]
+    );
+
+    // 3) 我的售后列表按订单号过滤（多订单下只返回目标订单，total 同源）。
+    let (other_order, _) = fx
+        .seed_order("m10b", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    let other_after_sale_no = fx
+        .seed_after_sale(
+            &other_order,
+            "m10b",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 1,
+                refund_cent: 4_800,
+            },
+        )
+        .await;
+    let (status, all) = get(
+        &fx.router,
+        "/api/v1/customers/me/after-sales?page=1&page_size=20",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "我的售后全量列表失败：{all}");
+    assert!(
+        all["page"]["total"].as_i64().unwrap_or(0) >= 2,
+        "夹具应含两笔售后：{all}"
+    );
+    let (status, mine) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/customers/me/after-sales?order_no={}",
+            order.order_no
+        ),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "我的售后列表失败：{mine}");
+    assert_eq!(
+        mine["page"]["total"], 1,
+        "过滤后 total 必须与行同源：{mine}"
+    );
+    assert_eq!(mine["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(mine["items"][0]["order_no"], order.order_no.as_str());
+    assert_eq!(mine["items"][0]["after_sale_no"], after_sale_no.as_str());
+    assert_ne!(
+        mine["items"][0]["after_sale_no"],
+        other_after_sale_no.as_str()
+    );
+
+    // 客户视角成本字段必须为 null（R12 / U186）。
+    assert!(mine["items"][0]["items"][0]["restock_unit_cost"].is_null());
+    assert!(mine["items"][0]["items"][0]["restock_value"].is_null());
+
+    let (status, none) = get(
+        &fx.router,
+        "/api/v1/customers/me/after-sales?order_no=XS-NOT-EXIST",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(none["page"]["total"], 0);
+    assert_eq!(none["items"].as_array().map(Vec::len), Some(0));
+}

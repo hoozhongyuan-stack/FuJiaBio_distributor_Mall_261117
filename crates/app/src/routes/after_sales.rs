@@ -90,7 +90,7 @@ pub async fn create(
         kind: body.kind,
         reason: body.reason,
         description: body.description.unwrap_or_default(),
-        is_complaint: body.is_complaint.unwrap_or(false),
+        is_complaint: body.is_complaint,
         proof_file_ids: body.proof_file_ids.unwrap_or_default(),
         items: body
             .items
@@ -127,7 +127,7 @@ pub async fn list_mine(
 ) -> Result<Json<Value>, ApiError> {
     let request = AfterSaleListRequest {
         status: query.status,
-        order_no: None,
+        order_no: query.order_no,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };

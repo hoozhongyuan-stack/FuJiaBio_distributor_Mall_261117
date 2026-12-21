@@ -5,9 +5,11 @@
  * 1. 基地址取 `getApp().globalData.baseUrl`，空字符串表示同源；统一拼 `${baseUrl}/api/v1${path}`；
  * 2. 有令牌就带 `Authorization: Bearer <token>`，代客时带 `X-Acting-Customer-Id`；
  * 3. 写操作由调用方传 `Idempotency-Key`（用 `newIdempotencyKey` 生成），重复点击必须复用同一把键；
- * 4. 非 2xx 统一抛 `ApiError`：`status`、`code`、`message`、`request_id`，409 的
+ * 4. 文件上传走 `upload`（原始字节 + 声明的 `Content-Type`），页面不自己读文件后拼请求；
+ * 5. 非 2xx 统一抛 `ApiError`：`status`、`code`、`message`、`request_id`，409 的
  *    `current_status` / `allowed_actions` 在**顶层**，422 的 `details[]` 按字段定位控件；
- * 5. 401/403 清令牌并回登录页，403 保留后端文案（不静默）。
+ * 6. 仅 401 或 403 `IDENTITY_DISABLED` 终止会话（清令牌并回入口页）；其他 403 业务码
+ *    只保留后端文案并在页面内提示，不清令牌、不跳登录页。
  */
 
 import { clearToken, getActingCustomerId, getToken, setActingCustomerId as persistActingCustomerId } from './session'
@@ -101,6 +103,10 @@ export interface RequestOptions {
   path: string
   method?: HttpMethod
   data?: Record<string, unknown>
+  /** 原始二进制请求体（`POST /files`），与 `data` 互斥。 */
+  body?: ArrayBuffer
+  /** 覆盖默认的 `application/json`；上传文件时必须是后端白名单里的 MIME。 */
+  contentType?: string
   /** 写操作必带，同一次业务动作（含重试、重复点击）必须复用同一把键。 */
   idempotencyKey?: string
   /**
@@ -108,6 +114,8 @@ export interface RequestOptions {
    * 仅用于「按契约本来就可能 403」的读接口，例如代客身份访问 `GET /customers/me/addresses`。
    */
   skipAuthRedirect?: boolean
+  /** 覆盖默认超时（上传文件等大请求体用）。 */
+  timeoutMs?: number
 }
 
 /** `get/post/patch/del` 的附加参数。 */
@@ -118,6 +126,8 @@ export interface RequestExtra {
 
 const API_PREFIX = '/api/v1'
 const TIMEOUT_MS = 15000
+/** 上传最大 5 MiB（后端上限），给足传输时间。 */
+const UPLOAD_TIMEOUT_MS = 60000
 
 interface RawResponse {
   statusCode: number
@@ -142,7 +152,9 @@ function buildUrl(path: string): string {
 }
 
 function buildHeader(options: RequestOptions): Record<string, string> {
-  const header: Record<string, string> = { 'Content-Type': 'application/json' }
+  const header: Record<string, string> = {
+    'Content-Type': options.contentType === undefined ? 'application/json' : options.contentType,
+  }
   const token = getToken()
   if (token !== '') {
     header.Authorization = `Bearer ${token}`
@@ -217,9 +229,9 @@ function send(options: RequestOptions): Promise<RawResponse> {
       url: buildUrl(options.path),
       // 基础库类型未声明 PATCH，这里按字符串透传（后端 `PATCH /cart/items/{item_id}`）。
       method: method as WechatMiniprogram.RequestOption['method'],
-      data: options.data as WechatMiniprogram.RequestOption['data'],
+      data: (options.body === undefined ? options.data : options.body) as WechatMiniprogram.RequestOption['data'],
       header: buildHeader(options),
-      timeout: TIMEOUT_MS,
+      timeout: options.timeoutMs === undefined ? TIMEOUT_MS : options.timeoutMs,
       dataType: 'json',
       success: (res) => {
         resolve({
@@ -237,6 +249,55 @@ function send(options: RequestOptions): Promise<RawResponse> {
             request_id: '',
           }),
         )
+      },
+    })
+  })
+}
+
+/**
+ * 私有附件下载（`GET /files/{file_id}`）：走 `wx.downloadFile` 带会话令牌，返回本地临时路径。
+ *
+ * 仍是本模块唯一出口（页面不直接调 `wx.downloadFile`）；非 2xx 抛 `ApiError`（403 保留
+ * 「无权下载该附件」文案，页面内提示，不登出——与请求层会话口径一致）。
+ */
+export function downloadStoredFile(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const header: Record<string, string> = {}
+    const token = getToken()
+    if (token !== '') header.Authorization = `Bearer ${token}`
+    const acting = getActingCustomerId()
+    if (acting !== null) header['X-Acting-Customer-Id'] = String(acting)
+    wx.downloadFile({
+      url: buildUrl(path),
+      header,
+      success: (response) => {
+        if (
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          typeof response.tempFilePath === 'string' &&
+          response.tempFilePath !== ''
+        ) {
+          resolve(response.tempFilePath)
+          return
+        }
+        const status = response.statusCode
+        const message =
+          status === 403
+            ? '无权下载该附件'
+            : status === 404
+              ? '附件不存在'
+              : fallbackMessage(status)
+        reject(
+          new ApiError({
+            status,
+            code: status === 403 ? 'FORBIDDEN' : `HTTP_${status}`,
+            message,
+            request_id: '',
+          }),
+        )
+      },
+      fail: () => {
+        reject(new Error('附件下载失败，请稍后重试'))
       },
     })
   })
@@ -296,6 +357,28 @@ export function post<T>(path: string, data?: Record<string, unknown>, extra?: Re
     data,
     idempotencyKey: extra?.idempotencyKey,
     skipAuthRedirect: extra?.skipAuthRedirect,
+  })
+}
+
+/**
+ * 原始二进制上传（`POST /files`）：请求体是文件字节本身，`Content-Type` 必须是后端白名单里的
+ * MIME（`application/pdf` / `image/png` / `image/jpeg`），后端按魔数复核内容。
+ * 幂等键可选（同键同参重放首次结果，同键异参 409）。
+ */
+export function upload<T>(
+  path: string,
+  body: ArrayBuffer,
+  contentType: string,
+  extra?: RequestExtra,
+): Promise<T> {
+  return request<T>({
+    path,
+    method: 'POST',
+    body,
+    contentType,
+    idempotencyKey: extra?.idempotencyKey,
+    skipAuthRedirect: extra?.skipAuthRedirect,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
   })
 }
 

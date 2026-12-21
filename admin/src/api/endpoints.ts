@@ -4,9 +4,11 @@
 
 import { request } from './http'
 import type {
+  AdminCustomerQuery,
   AdminOrderQuery,
   CouponConfig,
   CustomerLevel,
+  CustomerSummary,
   MeResponse,
   OrderDetail,
   OrderSummary,
@@ -140,4 +142,9 @@ export function fetchLevels(): Promise<{ items: CustomerLevel[] }> {
   return request<{ items: CustomerLevel[] }>('GET', '/admin/customer-levels', {
     query: { active_only: true },
   })
+}
+
+/** 后台客户列表（`customer.view`；按本人客户范围自动收窄）。 */
+export function fetchAdminCustomers(query: AdminCustomerQuery): Promise<Paged<CustomerSummary>> {
+  return request<Paged<CustomerSummary>>('GET', '/admin/customers', { query: { ...query } })
 }
