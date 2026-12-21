@@ -21,6 +21,8 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
+
+use crate::csv::csv_text;
 use b2b_modules::{
     AuditEntry, AuditResult, CatalogFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
     InvoiceFacade, NewDocStatusLog, NewLedgerEntry, NewPurchaseOrder, NewPurchaseOrderItem,
@@ -3554,27 +3556,6 @@ fn export_page(page: i64, page_size: i64) -> Result<(i64, i64), AppError> {
         page_size
     };
     Ok((page, page_size))
-}
-
-/// CSV 文本字段转义：首字符 `= + - @` 前置 `'`，含逗号/引号/换行加引号。
-fn csv_text(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    if value.starts_with(['=', '+', '-', '@']) {
-        out.push('\'');
-    }
-    if value.contains([',', '"', '\n', '\r']) {
-        out.push('"');
-        for ch in value.chars() {
-            if ch == '"' {
-                out.push('"');
-            }
-            out.push(ch);
-        }
-        out.push('"');
-    } else {
-        out.push_str(value);
-    }
-    out
 }
 
 fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Value {

@@ -157,6 +157,36 @@ pub fn spawn_close_orders(state: &AppState, interval: Duration) -> Option<JoinHa
     }))
 }
 
+/// M5-04：导出任务 worker 循环（每 `interval` 回收超时 running 并认领处理 pending 导出任务）。
+///
+/// 可配环境变量（下限 1）：
+/// - `EXPORT_JOB_STALE_SECONDS`：`running` 任务 `processing_at` 超过该秒数视为崩溃/卡死并回收（默认 600）；
+/// - `EXPORT_JOB_MAX_ATTEMPTS`：单任务最大认领次数（达到上限后超时回收转 `failed`，默认 3）。
+pub fn spawn_export_jobs(state: &AppState, interval: Duration) -> Option<JoinHandle<()>> {
+    if !state.has_database() {
+        return None;
+    }
+    let stale_seconds = std::env::var("EXPORT_JOB_STALE_SECONDS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(b2b_workflows::EXPORT_STALE_SECONDS_DEFAULT);
+    let max_attempts = std::env::var("EXPORT_JOB_MAX_ATTEMPTS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<i32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(b2b_workflows::EXPORT_MAX_ATTEMPTS_DEFAULT);
+    let workflow = state
+        .report_workflow()
+        .with_export_policy(stale_seconds, max_attempts);
+    Some(tokio::spawn(async move {
+        loop {
+            b2b_workflows::run_export_jobs_once(&workflow, 5).await;
+            tokio::time::sleep(interval).await;
+        }
+    }))
+}
+
 /// 执行一次关单扫描，失败只记日志（下一轮会重试同一批订单）。
 pub async fn run_close_orders_once(workflow: &CloseOrdersWorkflow) {
     match workflow.run_once(50, None).await {

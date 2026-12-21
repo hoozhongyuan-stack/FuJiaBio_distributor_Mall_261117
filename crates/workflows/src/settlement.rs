@@ -28,6 +28,8 @@ use b2b_modules::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
+
+use crate::csv::csv_text;
 use tracing::warn;
 
 use crate::collection::{ensure_finance_permission, finance_scope_of, normalize_page, parse_date};
@@ -1625,27 +1627,6 @@ fn export_page(page: i64, page_size: i64) -> Result<(i64, i64), AppError> {
         page_size
     };
     Ok((page, page_size))
-}
-
-/// CSV 文本字段转义（评审 P3-2）：首字符 `= + - @` 前置 `'` 防注入，含逗号/引号/换行加引号。
-fn csv_text(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    if value.starts_with(['=', '+', '-', '@']) {
-        out.push('\'');
-    }
-    if value.contains([',', '"', '\n', '\r']) {
-        out.push('"');
-        for ch in value.chars() {
-            if ch == '"' {
-                out.push('"');
-            }
-            out.push(ch);
-        }
-        out.push('"');
-    } else {
-        out.push_str(value);
-    }
-    out
 }
 
 fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Value {

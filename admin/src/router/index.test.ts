@@ -91,4 +91,14 @@ describe('后台路由守卫', () => {
 
     expect(router.currentRoute.value.path).toBe('/settlement')
   })
+
+  it('经营报表页不设单一授权项（报表/导出逐页签由后端 403 判定）', async () => {
+    setToken('token-1')
+    session.permissions = ['export.execute']
+    const router = newRouter()
+    await router.push('/reports')
+    await router.isReady()
+
+    expect(router.currentRoute.value.path).toBe('/reports')
+  })
 })

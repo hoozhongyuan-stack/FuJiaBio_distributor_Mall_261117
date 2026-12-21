@@ -853,6 +853,134 @@ for (const path of M5_03_PATHS) {
   }
 }
 
+// ---------- 3i. M5-04 经营报表与异步导出 ----------
+const M5_04_PATHS = [
+  '/admin/reports/daily-orders',
+  '/admin/reports/daily-stock',
+  '/admin/reports/rebuild',
+  '/admin/reports/snapshots',
+  '/admin/export-jobs',
+  '/admin/export-jobs/{job_no}',
+  '/admin/export-jobs/{job_no}/retry',
+]
+for (const path of M5_04_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M5-04 报表/导出端点 ${path}（R10 契约先行）`)
+}
+{
+  const schemaFields = {
+    DailyOrderReportRow: [
+      'business_date',
+      'warehouse_id',
+      'warehouse_code',
+      'warehouse_name',
+      'order_count',
+      'gross_amount_cent',
+      'discount_cent',
+      'net_received_cent',
+      'refund_cent',
+      'sale_cost',
+      'gross_profit',
+      'rebuilt_at',
+    ],
+    DailyStockReportRow: [
+      'business_date',
+      'warehouse_id',
+      'warehouse_code',
+      'warehouse_name',
+      'in_qty',
+      'out_qty',
+      'net_qty',
+      'closing_qty',
+      'closing_cost_value',
+      'rebuilt_at',
+    ],
+    ReportRebuildResult: ['report_type', 'date_from', 'date_to', 'row_count', 'rebuilt_at'],
+    ReportSnapshot: [
+      'snapshot_id',
+      'report_type',
+      'period_start',
+      'period_end',
+      'warehouse_id',
+      'row_count',
+      'total_net_received_cent',
+      'total_sale_cost',
+      'total_gross_profit',
+      'payload',
+      'confirmed_by',
+      'created_at',
+    ],
+    ExportJobFilters: ['date_from', 'date_to', 'warehouse_id'],
+    ExportJob: [
+      'job_no',
+      'export_type',
+      'filters',
+      'status',
+      'file_id',
+      'row_count',
+      'error',
+      'attempts',
+      'created_at',
+      'started_at',
+      'finished_at',
+      'updated_at',
+    ],
+    ReportSnapshotList: ['items', 'page'],
+    ExportJobList: ['items', 'page'],
+  }
+  for (const [name, fields] of Object.entries(schemaFields)) {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    check(start >= 0, `契约缺少 M5-04 schema ${name}`)
+    if (start < 0) continue
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of fields) {
+      check(new RegExp(`^ {8}${field}:`, 'm').test(block), `M5-04 ${name} 缺少字段 ${field}`)
+    }
+  }
+  for (const marker of [
+    'report.view',
+    'report.manage',
+    'export.execute',
+    'report.rebuild',
+    'report.snapshot.confirm',
+    'export.job.create',
+    'export.job.retry',
+    'report.rebuilt',
+    'report.snapshot_confirmed',
+    'export.created',
+    'export.retried',
+    'export.reclaimed',
+    'export.failed',
+    'EXPORT_JOB_STALE_SECONDS',
+    'EXPORT_JOB_MAX_ATTEMPTS',
+    'processing_at',
+    'details[].field=warehouse_id',
+    'csv_text',
+    '公式注入',
+    'amount_delta',
+    'cost_visible',
+    '成本双条件',
+    'R12 全店',
+    '已确认期间不可变',
+    "visibility='private'",
+    'text/csv',
+    'numeric(28,8)',
+    'C27',
+    '10 万行',
+  ]) {
+    check(raw.includes(marker), `M5-04 契约缺少口径标记 ${marker}`)
+  }
+  check(
+    raw.includes('status: { type: string, enum: [pending, running, succeeded, failed] }'),
+    'M5-04 ExportJob.status 必须为 pending/running/succeeded/failed 闭集',
+  )
+  check(
+    raw.includes('report_type: { type: string, enum: [daily_orders, daily_stock] }'),
+    'M5-04 report_type/export_type 必须为 daily_orders/daily_stock 闭集',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -896,4 +1024,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，$ref 无悬空')

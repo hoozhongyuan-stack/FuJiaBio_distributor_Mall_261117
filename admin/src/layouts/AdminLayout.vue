@@ -30,6 +30,7 @@ const allNav: NavItem[] = [
   { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
   { path: '/marketing/decoration', label: '营销装修', permission: 'marketing.decorate' },
   { path: '/notifications/config', label: '通知设置', permission: 'notification.manage' },
+  { path: '/reports', label: '经营报表', permission: ['report.view', 'report.manage', 'export.execute'] },
   { path: '/aftersales', label: '售后与退款', permission: 'after_sale.view' },
   { path: '/invoices', label: '发票管理', permission: 'invoice.manage' },
   { path: '/purchase', label: '采购与供应商', permission: 'purchase.view' },

@@ -683,3 +683,114 @@ export interface NotificationResendResult {
   reason: string
   attempt_id: number
 }
+
+/** 报表/导出分页元信息（M5-04）。 */
+export interface ReportPageMeta {
+  page: number
+  page_size: number
+  total: number
+}
+
+/** 日订单经营报表行（M5-04；成本/毛利为 numeric(28,8) 字符串，缺条件为 null）。 */
+export interface DailyOrderReportRow {
+  business_date: string
+  warehouse_id: number
+  warehouse_code: string
+  warehouse_name: string
+  order_count: number
+  gross_amount_cent: number
+  discount_cent: number
+  net_received_cent: number
+  refund_cent: number
+  sale_cost: string | null
+  gross_profit: string | null
+  rebuilt_at: string
+}
+
+/** 日库存经营报表行（M5-04；期末成本为 numeric(28,8) 字符串，缺条件为 null）。 */
+export interface DailyStockReportRow {
+  business_date: string
+  warehouse_id: number
+  warehouse_code: string
+  warehouse_name: string
+  in_qty: number
+  out_qty: number
+  net_qty: number
+  closing_qty: number
+  closing_cost_value: string | null
+  rebuilt_at: string
+}
+
+/** 日订单报表分页（M5-04）。 */
+export interface DailyOrderReportList {
+  items: DailyOrderReportRow[]
+  page: ReportPageMeta
+  cost_visible: boolean
+}
+
+/** 日库存报表分页（M5-04）。 */
+export interface DailyStockReportList {
+  items: DailyStockReportRow[]
+  page: ReportPageMeta
+  cost_visible: boolean
+}
+
+/** 报表重建结果（M5-04）。 */
+export interface ReportRebuildResult {
+  report_type: 'daily_orders' | 'daily_stock'
+  date_from: string
+  date_to: string
+  row_count: number
+  rebuilt_at: string
+}
+
+/** 报表快照（M5-04；只追加，已确认期间不可变）。 */
+export interface ReportSnapshot {
+  snapshot_id: number
+  report_type: 'daily_orders' | 'daily_stock'
+  period_start: string
+  period_end: string
+  warehouse_id: number | null
+  row_count: number
+  total_net_received_cent: number
+  total_sale_cost: string | null
+  total_gross_profit: string | null
+  payload: Record<string, unknown>[]
+  confirmed_by: number | null
+  created_at: string
+}
+
+/** 报表快照分页（M5-04）。 */
+export interface ReportSnapshotList {
+  items: ReportSnapshot[]
+  page: ReportPageMeta
+}
+
+/** 导出筛选（M5-04；date_from/date_to 必填闭区间）。 */
+export interface ExportJobFilters {
+  date_from: string
+  date_to: string
+  warehouse_id?: number | null
+}
+
+/** 异步导出任务（M5-04；产物为私有文件，仅创建人 + export.execute 可下载）。 */
+export interface ExportJob {
+  job_no: string
+  export_type: 'daily_orders' | 'daily_stock'
+  filters: ExportJobFilters
+  status: 'pending' | 'running' | 'succeeded' | 'failed'
+  file_id: number | null
+  row_count: number
+  error: string | null
+  attempts: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  updated_at: string
+}
+
+/** 导出任务分页（M5-04）。 */
+export interface ExportJobList {
+  items: ExportJob[]
+  page: ReportPageMeta
+}

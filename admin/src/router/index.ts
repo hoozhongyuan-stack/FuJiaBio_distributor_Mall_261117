@@ -140,6 +140,13 @@ const routes = [
           meta: { permission: 'notification.manage' },
         },
         {
+          // M5-04：报表查询（report.view）、重算/快照（report.manage）与导出任务（export.execute）
+          // 三项授权相互独立，逐页签由后端 403 判定，路由不设单一授权项。
+          path: 'reports',
+          name: 'reports',
+          component: () => import('@/views/reports/ReportsView.vue'),
+        },
+        {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('@/views/ForbiddenView.vue'),

@@ -20,7 +20,7 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, auth, callbacks, cart, catalog, customer,
     delivery, documents, finance, fulfillment, health, invoice, marketing, notifications, orders,
-    payments, platform, purchase, quotes, refunds, sales, settlement, stock_ops,
+    payments, platform, purchase, quotes, refunds, reports, sales, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -363,6 +363,26 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/notifications/{notification_id}/resend",
             post(notifications::admin_notification_resend),
+        )
+        // M5-04：经营报表与异步导出（report.view / report.manage / export.execute）
+        .route("/admin/reports/daily-orders", get(reports::daily_orders))
+        .route("/admin/reports/daily-stock", get(reports::daily_stock))
+        .route("/admin/reports/rebuild", post(reports::rebuild))
+        .route(
+            "/admin/reports/snapshots",
+            get(reports::snapshots_list).post(reports::snapshots_confirm),
+        )
+        .route(
+            "/admin/export-jobs",
+            get(reports::export_jobs_list).post(reports::export_jobs_create),
+        )
+        .route(
+            "/admin/export-jobs/{job_no}",
+            get(reports::export_jobs_detail),
+        )
+        .route(
+            "/admin/export-jobs/{job_no}/retry",
+            post(reports::export_jobs_retry),
         )
         .route("/customers/me", get(customer::me))
         .route(
