@@ -59,6 +59,13 @@ pub struct CreateSettlementBody {
 #[derive(Debug, Deserialize)]
 pub struct PaySettlementBody {
     pub amount_cent: Option<i64>,
+    /// 付款方式闭集：`bank` / `cash` / `wechat` / `alipay` / `other`（M4-09 G2）。
+    pub method: String,
+    #[serde(default)]
+    pub account: String,
+    pub voucher_file_id: Option<i64>,
+    #[serde(default)]
+    pub note: String,
 }
 
 fn require_idempotency(headers: &HeaderMap, message: &str) -> Result<String, ApiError> {
@@ -330,6 +337,10 @@ pub async fn pay_commission(
     let request = PaySettlementRequest {
         settlement_no,
         amount_cent: body.amount_cent,
+        method: body.method,
+        account: body.account,
+        voucher_file_id: body.voucher_file_id,
+        note: body.note,
         idempotency_key,
         request_id: request_id::current(),
     };
@@ -354,6 +365,10 @@ pub async fn pay_delivery_fee(
     let request = PaySettlementRequest {
         settlement_no,
         amount_cent: body.amount_cent,
+        method: body.method,
+        account: body.account,
+        voucher_file_id: body.voucher_file_id,
+        note: body.note,
         idempotency_key,
         request_id: request_id::current(),
     };

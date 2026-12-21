@@ -1972,7 +1972,8 @@ async fn pending_print_and_outbound_cancel_wires_documents_and_reservations() {
     assert_eq!(status, StatusCode::CONFLICT, "已支付待出库应 409：{body}");
     assert_eq!(body["code"], "CANCELLATION_NOT_ALLOWED");
     assert_eq!(body["current_status"], "pending_outbound");
-    assert_eq!(body["allowed_actions"], json!(["refund"]));
+    // M4-09 复评 P1-1：已收款未出库订单的取消被拒必须指向能收口的动作。
+    assert_eq!(body["allowed_actions"], json!(["refund-and-close"]));
     assert_eq!(fx.order_row(&paid.order_no).await.0, "pending_outbound");
 
     // D) 已出库订单调 `/cancel`：409 CANCELLATION_NOT_ALLOWED，引导创建取消单。

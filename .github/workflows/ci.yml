@@ -276,6 +276,14 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0013_purchase_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_supplier_settlements_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0014_stock_ops_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_cash_ledger_and_settlement_payments_assert.sql
+
+      # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
+      - name: secure_ops 安全审计与范围端到端（真库，干净库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test secure_ops -- --nocapture
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
@@ -372,6 +380,28 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_04_refund_execution -- --nocapture
+
+      # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
+      # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。
+      - name: M4-09 门禁：上传落盘清理与授权项/限频/配额（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files-m409
+        run: |
+          mkdir -p /tmp/b2b-files-m409
+          cargo test -p b2b-app --test m4_09_upload_gates -- --nocapture
+
+      # M4-09 门禁 B1（真库）：G1 对账历史期间可复现、G2 结算付款记录、G3 台账接入与同事务回滚，
+      # 外加上传 413 / 幂等键 / rename 失败清理。
+      - name: M4-09 门禁：台账接入 / 对账可复现 / 结算付款记录（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files-m409f
+        run: |
+          mkdir -p /tmp/b2b-files-m409f
+          cargo test -p b2b-app --test m4_09_finance_gates -- --nocapture
 
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
@@ -569,7 +599,7 @@ jobs:
           cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql migrations/0013_*.sql migrations/0015_*.sql /tmp/migrations-0013/
           # 4h 只允许执行 0016：0014 留给下一步（4i）单独补应用
           cp migrations/000[1-9]_*.sql migrations/001[0-3]_*.sql migrations/0015_*.sql migrations/0016_*.sql /tmp/migrations-0016/
-          cp migrations/*.sql /tmp/migrations-0014/
+          cp migrations/000[1-9]_*.sql migrations/001[0-4]_*.sql migrations/0015_*.sql migrations/0016_*.sql /tmp/migrations-0014/
           out=$(MIGRATIONS_DIR=/tmp/migrations-0013 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[13\]'
@@ -596,8 +626,66 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16' ] || { echo "::error::版本表应为 1..16，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0014_upgrade_assert.sql
+          # 4j) 0016 → 0017：先种「0017 升级前夹具」（签收代收/部分交款/在线收款/退款/已付结算），
+          #     再只执行 0017，并跑 0017 升级断言（历史回填可追溯到源单据 + legacy 付款行）。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid) VALUES ('o_0017_up_staff'), ('o_0017_up_cust'), ('o_0017_up_courier');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'staff', 'UP0017S' FROM users WHERE openid = 'o_0017_up_staff'
+          UNION ALL SELECT id, 'customer', 'UP0017C' FROM users WHERE openid = 'o_0017_up_cust'
+          UNION ALL SELECT id, 'courier', 'UP0017K' FROM users WHERE openid = 'o_0017_up_courier';
+          INSERT INTO customer_levels (name) VALUES ('0017升级等级');
+          INSERT INTO customers (identity_id, level_id, company_name, contact_name, phone, status)
+          SELECT i.id, l.id, '0017升级公司', '升级', '13900000017', 'approved'
+            FROM identities i CROSS JOIN customer_levels l
+           WHERE i.code = 'UP0017C' AND l.name = '0017升级等级';
+          INSERT INTO couriers (identity_id, name, phone)
+          SELECT id, '0017升级配送员', '13900000019' FROM identities WHERE code = 'UP0017K';
+          INSERT INTO warehouses (code, name) VALUES ('UPW0017', '0017升级仓');
+          INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+          SELECT c.id, 'self', w.id, 52000, 52000, now() + interval '1 day'
+            FROM customers c CROSS JOIN warehouses w
+           WHERE c.company_name = '0017升级公司' AND w.code = 'UPW0017';
+          INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                              payment_method, status, goods_amount_cent, payable_cent, paid_cent,
+                              collected_cent, refunded_cent, receiver, receiver_phone, receiver_address, placed_at)
+          SELECT 'XS0017UP', q.id, q.customer_id, u.id, 'self', q.warehouse_id, 'cod', 'completed',
+                 52000, 52000, 0, 52000, 2000, '升级', '13900000017', '升级地址', now() - interval '3 days'
+            FROM quotes q JOIN users u ON u.openid = 'o_0017_up_cust'
+           WHERE q.warehouse_id = (SELECT id FROM warehouses WHERE code = 'UPW0017');
+          INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id, signed_at,
+                                      delivery_fee_cent, collected_cent)
+          SELECT 'PS0017UP', o.id, o.warehouse_id, 'completed', c.id, now() - interval '2 days', 3000, 52000
+            FROM orders o CROSS JOIN couriers c
+           WHERE o.order_no = 'XS0017UP' AND c.name = '0017升级配送员';
+          INSERT INTO cash_collections (task_id, receivable_cent, confirmed_cent, status, confirmed_at)
+          SELECT t.id, 52000, 30000, 'partial', now() - interval '1 day'
+            FROM delivery_tasks t WHERE t.task_no = 'PS0017UP';
+          INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no, transaction_id, paid_at)
+          SELECT 'ZF0017UP', o.id, 'wechat', 9000, 'succeeded', 'B2BZF0017UP', 'WX0017UP', now() - interval '2 days'
+            FROM orders o WHERE o.order_no = 'XS0017UP';
+          INSERT INTO refunds (refund_no, order_id, amount_cent, channel, status, out_refund_no, finished_at)
+          SELECT 'TK0017UP', o.id, 2000, 'wechat', 'succeeded', 'OR0017UP', now() - interval '1 day'
+            FROM orders o WHERE o.order_no = 'XS0017UP';
+          INSERT INTO commission_settlements (settlement_no, salesperson_id, period_start, period_end, status,
+                                              accrual_cent, paid_cent, closing_unpaid_cent, confirmed_by, confirmed_at, paid_at)
+          SELECT 'JS0017UP', i.id, DATE '2026-11-01', DATE '2026-11-30', 'paid', 5000, 3000, 2000,
+                 u.id, now() - interval '10 days', now() - interval '5 days'
+            FROM identities i CROSS JOIN users u
+           WHERE i.code = 'UP0017S' AND u.openid = 'o_0017_up_staff';
+          SQL
+          mkdir -p /tmp/migrations-0017
+          cp migrations/*.sql /tmp/migrations-0017/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0017 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[17\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17' ] || { echo "::error::版本表应为 1..17，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0014 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0017 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

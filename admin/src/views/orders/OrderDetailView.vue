@@ -16,12 +16,15 @@ import {
   fetchOrderDetail,
 } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
+import { REFUND_AND_CLOSE_ACTION } from '@/api/m4'
 import type { Courier, OrderDetail } from '@/api/types'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
 import { hasPermission, useSession } from '@/stores/session'
 import { canViewCost } from '@/utils/access'
+import { describeConflict } from '@/utils/errors'
+import type { ConflictInfo } from '@/utils/errors'
 import { formatCent } from '@/utils/money'
 import {
   channelLabel,
@@ -42,11 +45,24 @@ const loading = ref(false)
 const error = ref<ApiError | null>(null)
 const actionLoading = ref(false)
 
-/** 按钮渲染以接口返回的 `allowed_actions` 为准，前端不本地推断状态机。 */
-const allowed = computed(() => detail.value?.allowed_actions ?? [])
+/** 最近一次订单维度 409 的顶层状态与动作集（出库 / 取消 / 取消单被拒时由后端给出）。 */
+const conflict = ref<ConflictInfo | null>(null)
+/**
+ * 按钮渲染以接口返回的 `allowed_actions` 为准，前端不本地推断状态机；
+ * 订单维度 409 之后以后端顶层 `allowed_actions` 为准（被拒的动作不再渲染）。
+ */
+const allowed = computed(() => conflict.value?.allowedActions ?? detail.value?.allowed_actions ?? [])
 const canCancel = computed(() => hasPermission('order.edit') && allowed.value.includes('cancel'))
 const canCreateCancellation = computed(
   () => hasPermission('order.edit') && allowed.value.includes('create_cancellation'),
+)
+/**
+ * 「退款并关单」是否可点：`allowed_actions` 含该动作。
+ *
+ * M4-09 复评 P1-1：未出库订单发生任何退款后出库与取消都返回 409 并指向本动作。
+ */
+const canRefundAndClose = computed(
+  () => hasPermission('refund.execute') && allowed.value.includes(REFUND_AND_CLOSE_ACTION),
 )
 const canOutbound = computed(
   () => hasPermission('outbound.confirm') && allowed.value.includes('outbound'),
@@ -104,6 +120,18 @@ async function load(): Promise<void> {
   }
 }
 
+/**
+ * 409：只读顶层 `current_status` + `allowed_actions`，提示后刷新（不整页报错）。
+ *
+ * `orderDimension` 为真时把顶层动作集作为渲染依据（订单动作被拒后不再给无效入口）。
+ */
+async function handleConflict(caught: ApiError, orderDimension = true): Promise<void> {
+  const info = describeConflict(caught)
+  if (orderDimension) conflict.value = info
+  ElMessage.warning(`${info?.message ?? '状态已变更'}，已重新加载`)
+  await load()
+}
+
 async function onCancel(): Promise<void> {
   let reason = ''
   try {
@@ -117,12 +145,11 @@ async function onCancel(): Promise<void> {
   }
   try {
     detail.value = await cancelOrder(orderNo.value, reason, newIdempotencyKey('admin-cancel'))
+    conflict.value = null
     ElMessage.success('订单已取消')
   } catch (caught) {
     if (caught instanceof ApiError && caught.status === 409) {
-      // 409 只按顶层状态刷新界面，不整页报错（契约约定）。
-      ElMessage.warning(`状态已变为「${caught.currentStatus ?? '未知'}」，已重新加载`)
-      await load()
+      await handleConflict(caught)
       return
     }
     if (caught instanceof ApiError) {
@@ -133,11 +160,14 @@ async function onCancel(): Promise<void> {
   }
 }
 
-async function handleActionError(caught: unknown, fallback: string): Promise<void> {
+async function handleActionError(
+  caught: unknown,
+  fallback: string,
+  orderDimension = false,
+): Promise<void> {
   if (caught instanceof ApiError) {
     if (caught.status === 409) {
-      ElMessage.warning(`状态已变为「${caught.currentStatus ?? '未知'}」，已重新加载`)
-      await load()
+      await handleConflict(caught, orderDimension)
       return
     }
     if (caught.status === 422) {
@@ -149,6 +179,14 @@ async function handleActionError(caught: unknown, fallback: string): Promise<voi
     return
   }
   ElMessage.error(fallback)
+}
+
+/** 「退款并关单」在售后页收口：带订单号与动作上下文跳过去。 */
+function openRefundAndClose(): void {
+  void router.push({
+    name: 'aftersales',
+    query: { order_no: orderNo.value, action: REFUND_AND_CLOSE_ACTION },
+  })
 }
 
 function openPrint(): void {
@@ -168,10 +206,11 @@ async function onOutbound(): Promise<void> {
   actionLoading.value = true
   try {
     await confirmOutbound(orderNo.value, newIdempotencyKey('admin-outbound'))
+    conflict.value = null
     ElMessage.success('已确认出库')
     await load()
   } catch (caught) {
-    await handleActionError(caught, '确认出库失败')
+    await handleActionError(caught, '确认出库失败', true)
   } finally {
     actionLoading.value = false
   }
@@ -298,10 +337,11 @@ async function submitCreateCancellation(): Promise<void> {
       newIdempotencyKey('admin-cancellation'),
     )
     ElMessage.success('取消单与退货入库单已创建（订单主状态不变，待仓库验收）')
+    conflict.value = null
     cancelCreateVisible.value = false
     await load()
   } catch (caught) {
-    await handleActionError(caught, '创建取消单失败')
+    await handleActionError(caught, '创建取消单失败', true)
   } finally {
     actionLoading.value = false
   }
@@ -431,6 +471,15 @@ onMounted(load)
           <el-button v-if="canTransfer" type="warning" plain @click="openTransfer">强制转单</el-button>
           <el-button v-if="canCancel" type="danger" plain @click="onCancel">取消订单</el-button>
           <el-button
+            v-if="canRefundAndClose"
+            type="warning"
+            plain
+            data-test="refund-and-close"
+            @click="openRefundAndClose"
+          >
+            退款并关单
+          </el-button>
+          <el-button
             v-if="canCreateCancellation"
             type="danger"
             plain
@@ -439,7 +488,8 @@ onMounted(load)
             取消并退货入库
           </el-button>
           <span class="hint">
-            未出库只显示「取消订单」；已出库只显示「取消并退货入库」，两者按 allowed_actions 互斥渲染。
+            动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」；
+            未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。
           </span>
         </div>
       </el-card>

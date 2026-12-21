@@ -20,8 +20,14 @@ use chrono::{DateTime, Utc};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CashCollectionRecord {
     pub collection_id: i64,
+    /// 任务 id（台账关联单据用，不对外输出）。
+    pub task_id: i64,
     pub task_no: String,
+    pub order_id: i64,
     pub order_no: String,
+    pub customer_id: i64,
+    /// 配送员 id（台账主体用，不对外输出）。
+    pub courier_id: Option<i64>,
     pub courier_name: Option<String>,
     pub signed_at: Option<DateTime<Utc>>,
     pub receivable_cent: i64,
@@ -147,13 +153,13 @@ pub struct PaperReceiptFilter {
 
 /// 代收交款仓库端口（`cash_collections` 的唯一写出口）。
 pub trait CashCollectionRepository: Send + Sync + std::fmt::Debug {
-    /// 签收时创建 `pending` 代收行（`receivable_cent > 0` 才建）。
+    /// 签收时创建 `pending` 代收行（`receivable_cent > 0` 才建），返回代收行 id。
     fn create_pending<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         task_id: i64,
         receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>>;
+    ) -> BoxFuture<'a, Result<i64, AppError>>;
 
     /// 按任务号只读（不存在返回 `None`）。
     fn find_by_task_no<'a>(
@@ -271,13 +277,13 @@ impl FinanceLiteFacade {
         }
     }
 
-    /// 签收时创建 `pending` 代收行。
+    /// 签收时创建 `pending` 代收行，返回代收行 id（台账关联单据用）。
     pub async fn create_cash_collection(
         &self,
         tx: &mut dyn TransactionHandle,
         task_id: i64,
         receivable_cent: i64,
-    ) -> Result<(), AppError> {
+    ) -> Result<i64, AppError> {
         self.collections
             .create_pending(tx, task_id, receivable_cent)
             .await

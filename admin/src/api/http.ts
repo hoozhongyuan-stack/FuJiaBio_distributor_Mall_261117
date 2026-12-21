@@ -97,6 +97,21 @@ interface RequestOptions {
   idempotencyKey?: string
 }
 
+/** 原始字节请求（附件上传：请求体就是文件本身，不走 JSON）。 */
+interface RawRequestOptions {
+  query?: Record<string, unknown>
+  body: ArrayBuffer | Uint8Array | Blob
+  contentType: string
+  idempotencyKey?: string
+}
+
+/** 下载响应：二进制内容 + 响应头里的文件名。 */
+export interface DownloadedFile {
+  blob: Blob
+  contentType: string
+  fileName: string
+}
+
 function buildQuery(query: Record<string, unknown> | undefined): string {
   if (!query) return ''
   const params = new URLSearchParams()
@@ -108,46 +123,111 @@ function buildQuery(query: Record<string, unknown> | undefined): string {
   return text ? `?${text}` : ''
 }
 
+function buildHeaders(
+  contentType: string | null,
+  idempotencyKey: string | undefined,
+): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (contentType) headers['Content-Type'] = contentType
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  return headers
+}
+
+/** 401 只表示未登录或旧会话失效：清令牌回登录页，由布局重新拉会话。 */
+function handleUnauthorized(response: Response): void {
+  if (response.status !== 401) return
+  clearToken()
+  if (window.location.pathname !== '/login') {
+    window.location.assign('/login')
+  }
+}
+
+function parseJson(text: string): unknown {
+  if (!text) return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return null
+  }
+}
+
+function fileNameOf(response: Response, fallback: string): string {
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const match = /filename="?([^";]+)"?/i.exec(disposition)
+  return match?.[1] ?? fallback
+}
+
 /** 发请求；2xx 返回响应体，其余抛 [`ApiError`]。 */
 export async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const token = getToken()
-  if (token) headers.Authorization = `Bearer ${token}`
-  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey
-
   const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
     method,
-    headers,
+    headers: buildHeaders('application/json', options.idempotencyKey),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
 
   const requestId = response.headers.get('x-request-id') ?? ''
-  const text = await response.text()
-  let body: unknown = null
-  if (text) {
-    try {
-      body = JSON.parse(text) as unknown
-    } catch {
-      body = null
-    }
-  }
+  const body = parseJson(await response.text())
 
   if (response.ok) {
     return body as T
   }
 
-  // 401 只表示未登录或旧会话失效：清令牌回登录页，由布局重新拉会话。
-  if (response.status === 401) {
-    clearToken()
-    if (window.location.pathname !== '/login') {
-      window.location.assign('/login')
-    }
-  }
+  handleUnauthorized(response)
   throw toApiError(response.status, body, requestId)
+}
+
+/** 发原始字节请求（附件上传）；2xx 返回 JSON 响应体，其余抛 [`ApiError`]。 */
+export async function requestRaw<T>(
+  method: 'POST' | 'PUT',
+  path: string,
+  options: RawRequestOptions,
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
+    method,
+    headers: buildHeaders(options.contentType, options.idempotencyKey),
+    body: options.body as BodyInit,
+  })
+
+  const requestId = response.headers.get('x-request-id') ?? ''
+  const body = parseJson(await response.text())
+
+  if (response.ok) {
+    return body as T
+  }
+
+  handleUnauthorized(response)
+  throw toApiError(response.status, body, requestId)
+}
+
+/** 下载二进制响应（CSV 导出 / 私有附件）；非 2xx 抛 [`ApiError`]。 */
+export async function requestDownload(
+  path: string,
+  options: { query?: Record<string, unknown> } = {},
+): Promise<DownloadedFile> {
+  const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
+    method: 'GET',
+    headers: buildHeaders(null, undefined),
+  })
+
+  const requestId = response.headers.get('x-request-id') ?? ''
+  if (!response.ok) {
+    const body = parseJson(await response.text())
+    handleUnauthorized(response)
+    throw toApiError(response.status, body, requestId)
+  }
+
+  const blob = await response.blob()
+  return {
+    blob,
+    contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+    fileName: fileNameOf(response, 'download'),
+  }
 }
 
 /** 生成幂等键：同一业务动作的重试必须复用同一个值。 */

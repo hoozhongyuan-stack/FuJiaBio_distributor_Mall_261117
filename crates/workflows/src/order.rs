@@ -418,9 +418,10 @@ impl OrderWorkflow {
                 });
             }
             if order.paid_cent > 0 || self.payment.has_succeeded(&mut *tx, order.order_id).await? {
+                // 复评 P1-1：已收款订单取消必须指向能真正收口的动作，避免「取消被拒 → 只能退款 → 订单悬空」绕圈。
                 return Err(AppError::CancellationNotAllowed {
                     current_status: order.status.clone(),
-                    allowed_actions: vec!["refund".to_owned()],
+                    allowed_actions: vec!["refund-and-close".to_owned()],
                 });
             }
 

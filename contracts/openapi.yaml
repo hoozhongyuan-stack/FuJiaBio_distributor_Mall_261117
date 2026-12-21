@@ -717,6 +717,9 @@ paths:
         已出库订单禁止调用本接口，必须走 `POST /orders/{order_no}/cancellations`
         生成取消单与退货入库单（Q01 决策 2026-12-16）。
         取消成功后同事务释放锁库与券占用。
+        已收款（含已有成功支付单）的未出库订单调用本接口返回 409 `CANCELLATION_NOT_ALLOWED`，
+        顶层 `allowed_actions=['refund-and-close']`（M4-09 复评 P1-1：动作闭环，
+        由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭，避免绕圈）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1061,6 +1064,9 @@ paths:
       description: |
         扣减 `on_hand` 并解除对应锁定，生成唯一销售出库单，记录出库成本
         （按该仓当前移动加权平均成本，PRD §6.4）。重复确认不得再次影响库存。
+        R3（M4-09 定稿）：未出库订单发生**任何退款**即禁止出库，409 顶层
+        `current_status` + `allowed_actions=['refund-and-close']`（本系统不拆单，
+        由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4300,6 +4306,57 @@ paths:
         '409': { $ref: '#/components/responses/StateConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /orders/{order_no}/refund-and-close:
+    post:
+      tags: [after-sale, admin]
+      summary: 退款并关单（M4-09 R3；refund.execute；未出库订单补退剩余金额并整单关闭）
+      description: |
+        未出库订单发生任何退款后不得出库（`POST /orders/{order_no}/outbound` 返回 409，
+        顶层 `allowed_actions=['refund-and-close']`；已收款订单调 `/cancel` 同样指向本动作）。
+        本动作把剩余可退金额一次性**线下补退**并
+        **整单关闭**（释放预留、作废纸单/打印任务、取消配送任务），保证订单不悬空；
+        本系统**不拆单**，部分退款后剩余货物不单独发出。
+        线下退款三要素必填：退款人、收款方、凭证文件（本人上传）。
+      parameters:
+        - name: order_no
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refund_person, payee, voucher_file_id]
+              properties:
+                refund_person: { type: string }
+                payee: { type: string }
+                voucher_file_id: { type: integer, format: int64 }
+                offline_paid_date: { type: string, format: date }
+                remark: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: OK（订单已关闭；同键重放返回首次结果，不重复退款）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [order_no, status]
+                properties:
+                  order_no: { type: string }
+                  status: { type: string }
+                  closed_reason: { type: [string, 'null'] }
+                  refund_no: { type: [string, 'null'] }
+                  refunded_cent: { type: integer, format: int64 }
+                  order_refunded_cent: { type: integer, format: int64 }
+                  order_paid_cent: { type: integer, format: int64 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /admin/refunds:
     get:
       tags: [aftersale, finance]
@@ -4342,6 +4399,21 @@ paths:
     post:
       tags: [aftersale, finance, invoice]
       summary: 附件上传（C26 统一文件接口；类型/大小/魔数校验，固定 private，归属上传人）
+      description: |
+        员工（业务员/后台）需授权项 `file.upload`；客户与配送员自助上传（售后举证 / 签收凭证）不受此限。
+        限频：按身份固定窗口 60s 内 10 次，超限 429 `RATE_LIMITED`（带 `retry_after_seconds`）。
+        配额：按上传人 24h 内最多 200 个文件 / 200 MiB，超限 422。
+        落盘：先写临时文件 → 入库 → rename 到最终 key，任一步失败都清理磁盘文件；
+        上传前顺带清理历史孤儿（超过 1 小时的临时文件、无库行且超过 24 小时的落盘文件）。
+        幂等：可选 `Idempotency-Key`，同键同参重放首次结果（不重复落库/落盘），同键异参 409。
+        请求体超过 6 MiB 由路由 body limit 直接返回 413，不落库不落盘。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 8, maxLength: 64, pattern: '^[A-Za-z0-9._:-]+$' }
+          description: |
+            可选幂等键：同键同参返回首次响应；同键不同参返回 409 `IDEMPOTENCY_KEY_REUSED`。
       requestBody:
         required: true
         content:
@@ -4364,7 +4436,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FileUpload' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+        '413':
+          description: 请求体超过 6 MiB（路由 body limit），不落库不落盘
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /files/{file_id}:
     get:
@@ -4910,15 +4986,28 @@ paths:
           application/json:
             schema:
               type: object
+              required: [method]
               properties:
-                amount_cent: { type: integer, format: int64 }
+                amount_cent:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: 付款金额必须 > 0（≤ 0 或超过待付返回 422；待付 ≤ 0 不支持付款结清）
+                method: { type: string, enum: [bank, cash, wechat, alipay, other] }
+                account: { type: string, maxLength: 64 }
+                voucher_file_id: { type: integer, format: int64 }
+                note: { type: string }
       responses:
         '200':
-          description: OK
+          description: OK（含本次付款记录 payment；同键重放返回首次结果，不产生第二笔）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CommissionSettlement'
+                allOf:
+                  - $ref: '#/components/schemas/CommissionSettlement'
+                  - type: object
+                    properties:
+                      payment: { $ref: '#/components/schemas/SettlementPaymentResult' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
@@ -5115,15 +5204,28 @@ paths:
           application/json:
             schema:
               type: object
+              required: [method]
               properties:
-                amount_cent: { type: integer, format: int64 }
+                amount_cent:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: 付款金额必须 > 0（≤ 0 或超过待付返回 422；待付 ≤ 0 不支持付款结清）
+                method: { type: string, enum: [bank, cash, wechat, alipay, other] }
+                account: { type: string, maxLength: 64 }
+                voucher_file_id: { type: integer, format: int64 }
+                note: { type: string }
       responses:
         '200':
-          description: OK
+          description: OK（含本次付款记录 payment；同键重放返回首次结果，不产生第二笔）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeliveryFeeSettlement'
+                allOf:
+                  - $ref: '#/components/schemas/DeliveryFeeSettlement'
+                  - type: object
+                    properties:
+                      payment: { $ref: '#/components/schemas/SettlementPaymentResult' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/StateConflict' }
@@ -5158,7 +5260,7 @@ paths:
   /admin/reconciliations/customers:
     get:
       tags: [finance, admin]
-      summary: 客户净付款对账（M4，finance.reconcile）
+      summary: 客户净付款对账（M4，finance.reconcile；按资金台账期间汇总，历史期间可复现）
       parameters:
         - name: subject_id
           in: query
@@ -5188,12 +5290,13 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/ReconciliationCustomer' }
                   page: { $ref: '#/components/schemas/PageMeta' }
+                  ledger: { $ref: '#/components/schemas/LedgerCoverage' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/couriers:
     get:
       tags: [finance, admin]
-      summary: 配送员代收与待上交对账（M4，finance.reconcile）
+      summary: 配送员代收与待上交对账（M4，finance.reconcile；按资金台账期间汇总，历史期间可复现）
       parameters:
         - name: subject_id
           in: query
@@ -5223,6 +5326,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/ReconciliationCourier' }
                   page: { $ref: '#/components/schemas/PageMeta' }
+                  ledger: { $ref: '#/components/schemas/LedgerCoverage' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /admin/reconciliations/suppliers:
@@ -8810,6 +8914,10 @@ components:
         paid_cent: { type: integer, format: int64 }
         closing_unpaid_cent: { type: integer, format: int64 }
         items: { type: array, items: { type: object } }
+        payments:
+          type: array
+          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）
+          items: { $ref: '#/components/schemas/SettlementPayment' }
 
     DeliveryFeeSettlement:
       type: object
@@ -8826,6 +8934,49 @@ components:
         paid_cent: { type: integer, format: int64 }
         closing_unpaid_cent: { type: integer, format: int64 }
         items: { type: array, items: { type: object } }
+        payments:
+          type: array
+          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）
+          items: { $ref: '#/components/schemas/SettlementPayment' }
+
+    SettlementPayment:
+      type: object
+      required: [payment_no, amount_cent, method, paid_at]
+      properties:
+        payment_no: { type: string }
+        amount_cent: { type: integer, format: int64 }
+        method: { type: string, enum: [bank, cash, wechat, alipay, other, legacy] }
+        account: { type: string }
+        voucher_file_id: { type: [integer, 'null'], format: int64 }
+        paid_at: { type: string, format: date-time }
+        paid_by: { type: [integer, 'null'], format: int64 }
+        note: { type: string }
+
+    SettlementPaymentResult:
+      type: object
+      required: [payment_no, amount_cent, method, paid_at, duplicate_suspect]
+      properties:
+        payment_no: { type: string }
+        amount_cent: { type: integer, format: int64 }
+        method: { type: string, enum: [bank, cash, wechat, alipay, other] }
+        account: { type: string }
+        voucher_file_id: { type: [integer, 'null'], format: int64 }
+        paid_at: { type: string, format: date-time }
+        duplicate_suspect:
+          type: boolean
+          description: 同结算单 + 同方式 + 同金额 + 同业务日已有付款记录时为 true（提示人工复核，不阻断）
+
+    LedgerCoverage:
+      type: object
+      description: 台账覆盖起点（0017 迁移回填口径；对账响应如实说明历史可复现范围）
+      properties:
+        covered_from: { type: [string, 'null'], format: date-time }
+        backfilled_at: { type: [string, 'null'], format: date-time }
+        backfilled: { type: boolean }
+        period_covered:
+          type: boolean
+          description: 请求期间起点是否落在 covered_from 之后（true = 逐事件可复现；false = 含回填行或未指定期间）
+        note: { type: string }
 
     Supplier:
       type: object
@@ -9207,6 +9358,10 @@ components:
         collected_cent: { type: integer, format: int64 }
         remitted_cent: { type: integer, format: int64 }
         refund_offset_cent: { type: integer, format: int64 }
+        settlement_paid_cent:
+          type: integer
+          format: int64
+          description: 结算付款（平台付给配送员的费用；方向与代收相反，不抵减待上交）
         outstanding_cent: { type: integer, format: int64 }
 
     ReconciliationSupplier:

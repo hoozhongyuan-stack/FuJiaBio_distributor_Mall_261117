@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use b2b_core::{AppError, BoxFuture, IdentityId, TransactionHandle};
+use b2b_core::{AppError, BoxFuture, FundsTx, IdentityId, TransactionHandle};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 
@@ -60,6 +60,36 @@ pub struct SettlementItemRecord {
     pub qty_received_base: Option<i64>,
 }
 
+/// 结算付款记录（契约 `SettlementPayment`，M4-09 G2）。
+#[derive(Debug, Clone)]
+pub struct SettlementPaymentRecord {
+    pub payment_no: String,
+    pub amount_cent: i64,
+    pub method: String,
+    pub account: String,
+    pub voucher_file_id: Option<i64>,
+    pub paid_at: DateTime<Utc>,
+    pub paid_by: Option<i64>,
+    pub note: String,
+}
+
+/// 新建结算付款记录入参（只追加）。
+#[derive(Debug, Clone)]
+pub struct NewSettlementPayment<'a> {
+    pub payment_no: &'a str,
+    pub object_type: &'a str,
+    pub settlement_id: i64,
+    pub settlement_no: &'a str,
+    pub amount_cent: i64,
+    pub method: &'a str,
+    pub account: &'a str,
+    pub voucher_file_id: Option<i64>,
+    pub paid_at: DateTime<Utc>,
+    pub paid_by: Option<i64>,
+    pub idempotency_key: Option<&'a str>,
+    pub note: &'a str,
+}
+
 /// 提成结算单（契约 `CommissionSettlement`）。
 #[derive(Debug, Clone)]
 pub struct CommissionSettlementRecord {
@@ -75,6 +105,8 @@ pub struct CommissionSettlementRecord {
     pub paid_cent: i64,
     pub closing_unpaid_cent: i64,
     pub items: Vec<SettlementItemRecord>,
+    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）。
+    pub payments: Vec<SettlementPaymentRecord>,
 }
 
 /// 配送费结算单（契约 `DeliveryFeeSettlement`）。
@@ -92,6 +124,8 @@ pub struct DeliveryFeeSettlementRecord {
     pub paid_cent: i64,
     pub closing_unpaid_cent: i64,
     pub items: Vec<SettlementItemRecord>,
+    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）。
+    pub payments: Vec<SettlementPaymentRecord>,
 }
 
 /// 明细列表筛选（含四维数据范围）。
@@ -155,6 +189,8 @@ pub struct CourierReconciliationRow {
     pub collected_cent: i64,
     pub remitted_cent: i64,
     pub refund_offset_cent: i64,
+    /// 结算付款（平台付给配送员的费用；方向与代收相反，不抵减待上交）。
+    pub settlement_paid_cent: i64,
     pub outstanding_cent: i64,
 }
 
@@ -442,14 +478,20 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    fn mark_commission_paid<'a>(
+    /// 结算付款（**资金事务**，M4-09 G4）：外部已发生的付款的唯一账内凭证，
+    /// 只能经 `FundsTx` 写，普通事务句柄在类型上就写不了。
+    fn mark_commission_paid_in_funds<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
+        _tx: &'a mut FundsTx,
         _settlement_id: i64,
         _amount_cent: i64,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("settlement::mark_commission_paid")) })
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::mark_commission_paid_in_funds",
+            ))
+        })
     }
 
     fn mark_delivery_fee_confirmed<'a>(
@@ -466,16 +508,63 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    fn mark_delivery_fee_paid<'a>(
+    /// 配送费结算付款（**资金事务**，M4-09 G4）。
+    fn mark_delivery_fee_paid_in_funds<'a>(
         &'a self,
-        _tx: &'a mut dyn TransactionHandle,
+        _tx: &'a mut FundsTx,
         _settlement_id: i64,
         _amount_cent: i64,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
-                "settlement::mark_delivery_fee_paid",
+                "settlement::mark_delivery_fee_paid_in_funds",
+            ))
+        })
+    }
+
+    /// 追加结算付款记录（**资金事务**，M4-09 G2）：只能经 `FundsTx` 写。
+    fn insert_settlement_payment_in_funds<'a>(
+        &'a self,
+        _tx: &'a mut FundsTx,
+        _input: &'a NewSettlementPayment<'a>,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::insert_settlement_payment_in_funds",
+            ))
+        })
+    }
+
+    /// 某结算单的付款记录（按付款时间升序）。
+    fn list_settlement_payments<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _object_type: &'a str,
+        _settlement_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<SettlementPaymentRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::list_settlement_payments",
+            ))
+        })
+    }
+
+    /// 重复付款嫌疑：同一结算单、同一方式、同一金额、同一业务日（`[paid_from, paid_to)`）已有记录。
+    #[allow(clippy::too_many_arguments)]
+    fn has_duplicate_settlement_payment<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _object_type: &'a str,
+        _settlement_id: i64,
+        _method: &'a str,
+        _amount_cent: i64,
+        _paid_from: DateTime<Utc>,
+        _paid_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::has_duplicate_settlement_payment",
             ))
         })
     }
@@ -731,15 +820,16 @@ impl SettlementFacade {
             .await
     }
 
-    pub async fn mark_commission_paid(
+    /// 结算付款（**资金事务**，M4-09 G4）：只能经 `FundsTx` 写。
+    pub async fn mark_commission_paid_in_funds(
         &self,
-        tx: &mut dyn TransactionHandle,
+        tx: &mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> Result<bool, AppError> {
         self.repo
-            .mark_commission_paid(tx, settlement_id, amount_cent, now)
+            .mark_commission_paid_in_funds(tx, settlement_id, amount_cent, now)
             .await
     }
 
@@ -755,15 +845,64 @@ impl SettlementFacade {
             .await
     }
 
-    pub async fn mark_delivery_fee_paid(
+    /// 配送费结算付款（**资金事务**，M4-09 G4）：只能经 `FundsTx` 写。
+    pub async fn mark_delivery_fee_paid_in_funds(
         &self,
-        tx: &mut dyn TransactionHandle,
+        tx: &mut FundsTx,
         settlement_id: i64,
         amount_cent: i64,
         now: DateTime<Utc>,
     ) -> Result<bool, AppError> {
         self.repo
-            .mark_delivery_fee_paid(tx, settlement_id, amount_cent, now)
+            .mark_delivery_fee_paid_in_funds(tx, settlement_id, amount_cent, now)
+            .await
+    }
+
+    /// 追加结算付款记录（**资金事务**，M4-09 G2）：只能经 `FundsTx` 写。
+    pub async fn insert_settlement_payment_in_funds(
+        &self,
+        tx: &mut FundsTx,
+        input: &NewSettlementPayment<'_>,
+    ) -> Result<i64, AppError> {
+        self.repo
+            .insert_settlement_payment_in_funds(tx, input)
+            .await
+    }
+
+    /// 某结算单的付款记录。
+    pub async fn list_settlement_payments(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        object_type: &str,
+        settlement_id: i64,
+    ) -> Result<Vec<SettlementPaymentRecord>, AppError> {
+        self.repo
+            .list_settlement_payments(tx, object_type, settlement_id)
+            .await
+    }
+
+    /// 重复付款嫌疑（同结算单 + 同方式 + 同金额 + 同业务日）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn has_duplicate_settlement_payment(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        object_type: &str,
+        settlement_id: i64,
+        method: &str,
+        amount_cent: i64,
+        paid_from: DateTime<Utc>,
+        paid_to: DateTime<Utc>,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .has_duplicate_settlement_payment(
+                tx,
+                object_type,
+                settlement_id,
+                method,
+                amount_cent,
+                paid_from,
+                paid_to,
+            )
             .await
     }
 
@@ -857,6 +996,25 @@ fn settlement_item_json(item: &SettlementItemRecord) -> Value {
     })
 }
 
+/// 结算付款记录响应（契约 `SettlementPayment`）。
+#[must_use]
+pub fn settlement_payment_json(record: &SettlementPaymentRecord) -> Value {
+    json!({
+        "payment_no": record.payment_no,
+        "amount_cent": record.amount_cent,
+        "method": record.method,
+        "account": record.account,
+        "voucher_file_id": record.voucher_file_id,
+        "paid_at": record.paid_at,
+        "paid_by": record.paid_by,
+        "note": record.note,
+    })
+}
+
+fn settlement_payments_json(records: &[SettlementPaymentRecord]) -> Vec<Value> {
+    records.iter().map(settlement_payment_json).collect()
+}
+
 /// 提成结算单响应（契约 `CommissionSettlement`）。
 #[must_use]
 pub fn commission_settlement_json(record: &CommissionSettlementRecord) -> Value {
@@ -872,6 +1030,7 @@ pub fn commission_settlement_json(record: &CommissionSettlementRecord) -> Value 
         "paid_cent": record.paid_cent,
         "closing_unpaid_cent": record.closing_unpaid_cent,
         "items": record.items.iter().map(settlement_item_json).collect::<Vec<_>>(),
+        "payments": settlement_payments_json(&record.payments),
     })
 }
 
@@ -890,6 +1049,7 @@ pub fn delivery_fee_settlement_json(record: &DeliveryFeeSettlementRecord) -> Val
         "paid_cent": record.paid_cent,
         "closing_unpaid_cent": record.closing_unpaid_cent,
         "items": record.items.iter().map(settlement_item_json).collect::<Vec<_>>(),
+        "payments": settlement_payments_json(&record.payments),
     })
 }
 
@@ -915,6 +1075,7 @@ pub fn courier_reconciliation_json(record: &CourierReconciliationRow) -> Value {
         "collected_cent": record.collected_cent,
         "remitted_cent": record.remitted_cent,
         "refund_offset_cent": record.refund_offset_cent,
+        "settlement_paid_cent": record.settlement_paid_cent,
         "outstanding_cent": record.outstanding_cent,
     })
 }

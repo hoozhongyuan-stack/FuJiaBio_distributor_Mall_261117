@@ -5,11 +5,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { cancelOrder, fetchAdminOrders } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
+import { REFUND_AND_CLOSE_ACTION } from '@/api/m4'
 import type { OrderSummary } from '@/api/types'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
 import { hasPermission } from '@/stores/session'
+import { describeConflict } from '@/utils/errors'
 import { formatCent } from '@/utils/money'
 import { channelLabel, paymentMethodLabel } from '@/utils/status'
 import type { OrderFilters } from '@/views/orders/filters'
@@ -28,6 +30,33 @@ const loading = ref(false)
 const error = ref<ApiError | null>(null)
 
 const canCancel = hasPermission('order.edit')
+const canRefundAndClose = hasPermission('refund.execute')
+/** 最近一次 409 的顶层动作集（按订单号记）：出库 / 取消被拒时由后端给出。 */
+const conflictActions = ref<Record<string, string[]>>({})
+
+/**
+ * 行渲染动作集：该单最近一次 409 顶层 `allowed_actions` 优先（被拒的动作不再渲染），
+ * 否则用行内 `allowed_actions`；前端不本地推断状态机。
+ */
+function rowActions(row: OrderSummary): string[] {
+  return conflictActions.value[row.order_no] ?? row.allowed_actions ?? []
+}
+
+/**
+ * 「退款并关单」是否可点：动作集含该动作。
+ *
+ * M4-09 复评 P1-1：未出库订单发生任何退款后出库与取消都返回 409 并指向本动作。
+ */
+function rowRefundAndCloseEnabled(row: OrderSummary): boolean {
+  return canRefundAndClose && rowActions(row).includes(REFUND_AND_CLOSE_ACTION)
+}
+
+function openRefundAndClose(row: OrderSummary): void {
+  void router.push({
+    name: 'aftersales',
+    query: { order_no: row.order_no, action: REFUND_AND_CLOSE_ACTION },
+  })
+}
 
 /** 拉当前页；失败时保留旧数据并把错误交给页面渲染（不静默）。 */
 async function load(): Promise<void> {
@@ -84,7 +113,7 @@ async function copyRequestId(requestId: string): Promise<void> {
   }
 }
 
-/** 取消订单：必须带幂等键；409 只刷新当前页，不整页报错。 */
+/** 取消订单：必须带幂等键；409 读顶层 `current_status` + `allowed_actions` 后只刷新当前页。 */
 async function onCancel(row: OrderSummary): Promise<void> {
   let reason = ''
   try {
@@ -102,7 +131,12 @@ async function onCancel(row: OrderSummary): Promise<void> {
     await load()
   } catch (caught) {
     if (caught instanceof ApiError && caught.status === 409) {
-      ElMessage.warning(`状态已变为「${caught.currentStatus ?? '未知'}」，已刷新列表`)
+      const info = describeConflict(caught)
+      conflictActions.value = {
+        ...conflictActions.value,
+        [row.order_no]: info?.allowedActions ?? [],
+      }
+      ElMessage.warning(`${info?.message ?? '状态已变更'}，已刷新列表`)
       await load()
       return
     }
@@ -203,17 +237,28 @@ onMounted(async () => {
               <OrderStatusTag :status="row.customer_status" kind="customer" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="190" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
               <el-button
-                v-if="canCancel && (row.allowed_actions ?? []).includes('cancel')"
+                v-if="canCancel && rowActions(row).includes('cancel')"
                 link
                 type="danger"
                 size="small"
+                data-test="row-cancel"
                 @click.stop="onCancel(row)"
               >
                 取消
+              </el-button>
+              <el-button
+                v-if="rowRefundAndCloseEnabled(row)"
+                link
+                type="warning"
+                size="small"
+                data-test="row-refund-and-close"
+                @click.stop="openRefundAndClose(row)"
+              >
+                退款并关单
               </el-button>
             </template>
           </el-table-column>

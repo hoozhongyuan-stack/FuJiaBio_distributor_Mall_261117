@@ -81,6 +81,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/refunds/{refund_no}/query", post(refunds::query))
         .route("/refunds/{refund_no}/retry", post(refunds::retry))
         .route("/admin/refunds", get(refunds::admin_list))
+        // 退款并关单（M4-09 R3）：未出库订单补退剩余金额并整单关闭，幂等键必填
+        .route(
+            "/orders/{order_no}/refund-and-close",
+            post(refunds::refund_and_close),
+        )
         // 出库后取消（M3-09，幂等键必填）：创建、查询、撤销
         .route(
             "/orders/{order_no}/cancellations",

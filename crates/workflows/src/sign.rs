@@ -29,11 +29,11 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, OrderId, ShopTimeZone};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AuditEntry, AuditResult, CouponFacade, DeliveryFacade, DeliveryTaskRecord, FinanceLiteFacade,
-    IdempotencyOutcome, NewOutboxEvent, NewRecoveryItem, NewShortageInbound,
-    NewShortageInboundItem, NewSignItem, NewSignRecord, PlatformFacade, RecoveryProductRecord,
-    ReturnInboundFacade, SessionView, SignFacade, SignOrderLine, SignRecord, TradeFacade,
-    task_allowed_actions_for,
+    AuditEntry, AuditResult, CashLedgerFacade, CouponFacade, DIRECTION_IN, DeliveryFacade,
+    DeliveryTaskRecord, FinanceLiteFacade, IdempotencyOutcome, KIND_COLLECTED, NewCashLedgerEntry,
+    NewOutboxEvent, NewRecoveryItem, NewShortageInbound, NewShortageInboundItem, NewSignItem,
+    NewSignRecord, PlatformFacade, RecoveryProductRecord, ReturnInboundFacade, SUBJECT_COURIER,
+    SessionView, SignFacade, SignOrderLine, SignRecord, TradeFacade, task_allowed_actions_for,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -114,6 +114,8 @@ pub struct SignWorkflow {
     signs: Arc<SignFacade>,
     returns: Arc<ReturnInboundFacade>,
     finance: Arc<FinanceLiteFacade>,
+    /// M4-09 G3：签收代收同事务追加台账（`collected`）。
+    ledger: Arc<CashLedgerFacade>,
 }
 
 impl SignWorkflow {
@@ -130,6 +132,7 @@ impl SignWorkflow {
         signs: Arc<SignFacade>,
         returns: Arc<ReturnInboundFacade>,
         finance: Arc<FinanceLiteFacade>,
+        ledger: Arc<CashLedgerFacade>,
     ) -> Self {
         Self {
             uow,
@@ -142,6 +145,7 @@ impl SignWorkflow {
             signs,
             returns,
             finance,
+            ledger,
         }
     }
 
@@ -323,6 +327,15 @@ impl SignWorkflow {
                     allowed_actions: allowed_actions_for(&order.status),
                 });
             }
+            // R2（M4-04 复评门禁）：在途订单已全额退款（含 refund_only）时禁止签收——
+            // 钱已退、货不能再签；命中返回 409 顶层 `current_status` + 空 `allowed_actions`，
+            // 不落签收 / 代收 / 回收 / 券核销。
+            if crate::order::order_is_fully_refunded(&order) {
+                return Err(AppError::StateConflict {
+                    current_status: order.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
 
             let lines = self
                 .signs
@@ -441,8 +454,37 @@ impl SignWorkflow {
             };
 
             if actual_collected_cent > 0 {
-                self.finance
+                let collection_id = self
+                    .finance
                     .create_cash_collection(&mut *tx, task.task_id, actual_collected_cent)
+                    .await?;
+                // M4-09 G3：签收代收同事务追加台账（`collected`）；事件键按代收行唯一，
+                // 并发/重放签收不会二次追加（`ux_cle_collected_task` 兜底）。
+                let event_key = format!("collected:{collection_id}");
+                self.ledger
+                    .append(
+                        &mut *tx,
+                        &NewCashLedgerEntry {
+                            subject_type: SUBJECT_COURIER,
+                            courier_id: Some(courier.courier_id),
+                            customer_id: Some(order.customer_id.get()),
+                            salesperson_id: None,
+                            order_id: Some(order.order_id.get()),
+                            task_id: Some(task.task_id),
+                            warehouse_id: Some(order.warehouse_id.get()),
+                            business_date,
+                            occurred_at: now,
+                            kind: KIND_COLLECTED,
+                            direction: DIRECTION_IN,
+                            amount_cent: actual_collected_cent,
+                            source_type: "cash_collection",
+                            source_id: Some(collection_id),
+                            source_no: Some(&task.task_no),
+                            event_key: Some(&event_key),
+                            note: "",
+                            created_by: Some(session.session.user_id.get()),
+                        },
+                    )
                     .await?;
             }
 

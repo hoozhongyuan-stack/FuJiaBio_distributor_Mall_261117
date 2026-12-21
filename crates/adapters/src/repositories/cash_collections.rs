@@ -28,21 +28,21 @@ impl CashCollectionRepository for PgCashCollections {
         tx: &'a mut dyn TransactionHandle,
         task_id: i64,
         receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            sqlx::query(
+            sqlx::query_scalar(
                 r#"
                 INSERT INTO cash_collections (task_id, receivable_cent, status)
                 VALUES ($1, $2, 'pending')
+                RETURNING id
                 "#,
             )
             .bind(task_id)
             .bind(receivable_cent)
-            .execute(&mut **tx)
+            .fetch_one(&mut **tx)
             .await
-            .map_err(map_sqlx_error)?;
-            Ok(())
+            .map_err(map_sqlx_error)
         })
     }
 
@@ -275,7 +275,8 @@ impl CashCollectionRepository for PgCashCollections {
 
 /// 代收交款投影（含任务/订单/配送员展示字段）。
 const COLLECTION_SELECT: &str = r#"
-SELECT c.id AS collection_id, t.task_no, o.order_no, co.name AS courier_name,
+SELECT c.id AS collection_id, t.id AS task_id, t.task_no, o.id AS order_id, o.order_no,
+       o.customer_id, t.courier_id, co.name AS courier_name,
        t.signed_at, c.receivable_cent, c.confirmed_cent, c.status,
        t.warehouse_id, cu.salesperson_id AS customer_salesperson_id
   FROM cash_collections c
@@ -288,8 +289,14 @@ SELECT c.id AS collection_id, t.task_no, o.order_no, co.name AS courier_name,
 fn collection_record(row: &sqlx::postgres::PgRow) -> Result<CashCollectionRecord, AppError> {
     Ok(CashCollectionRecord {
         collection_id: row.try_get("collection_id").map_err(map_sqlx_error)?,
+        task_id: row.try_get("task_id").map_err(map_sqlx_error)?,
         task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
+        order_id: row.try_get("order_id").map_err(map_sqlx_error)?,
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+        customer_id: row.try_get("customer_id").map_err(map_sqlx_error)?,
+        courier_id: row
+            .try_get::<Option<i64>, _>("courier_id")
+            .map_err(map_sqlx_error)?,
         courier_name: row.try_get("courier_name").map_err(map_sqlx_error)?,
         signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
         receivable_cent: row.try_get("receivable_cent").map_err(map_sqlx_error)?,

@@ -2192,3 +2192,1126 @@ async fn p2_2_pending_online_refund_query_converges_to_succeeded() {
     assert_eq!(fx.line_finance(order.order_item_id).await, (2, 9600));
     assert_eq!(fx.after_sale_status(&after_sale_no).await, "closed");
 }
+
+// ---------------------------------------------------------------------------
+// M4-09 门禁 R1 / R2 / R3（M4-04 复评遗留，M4-09 前必须闭合）
+// ---------------------------------------------------------------------------
+
+/// 查单阻塞型网关：进入 `query_refund` 时放行 `entered`，等待 `release` 后返回脚本化结果。
+/// 用于稳定复现「首次事务已占位、渠道查单/回填尚未完成」的跨事务幂等窗口（R1）。
+#[derive(Debug)]
+struct QueryBlockingGateway {
+    inner: LocalGateway,
+    entered: Arc<Semaphore>,
+    release: Arc<Semaphore>,
+    result: ChannelRefundResult,
+}
+
+impl QueryBlockingGateway {
+    fn new(inner: LocalGateway, result: ChannelRefundResult) -> Self {
+        Self {
+            inner,
+            entered: Arc::new(Semaphore::new(0)),
+            release: Arc::new(Semaphore::new(0)),
+            result,
+        }
+    }
+}
+
+impl PaymentGateway for QueryBlockingGateway {
+    fn channel(&self) -> &'static str {
+        "wechat"
+    }
+
+    fn adapter(&self) -> &'static str {
+        "query-blocking"
+    }
+
+    fn ensure_ready(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn merchant(&self) -> (&str, &str) {
+        ("LOCALMCHID", "LOCALAPPID")
+    }
+
+    fn prepay<'a>(
+        &'a self,
+        request: &'a PrepayRequest,
+    ) -> BoxFuture<'a, Result<PrepayParams, AppError>> {
+        self.inner.prepay(request)
+    }
+
+    fn query<'a>(
+        &'a self,
+        out_trade_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelQueryResult, AppError>> {
+        self.inner.query(out_trade_no)
+    }
+
+    fn verify_and_decrypt<'a>(
+        &'a self,
+        headers: &'a ChannelNotificationHeaders,
+        raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelNotification, AppError>> {
+        self.inner.verify_and_decrypt(headers, raw_body)
+    }
+
+    fn refund<'a>(
+        &'a self,
+        request: &'a RefundRequest,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        self.inner.refund(request)
+    }
+
+    fn query_refund<'a>(
+        &'a self,
+        _out_refund_no: &'a str,
+    ) -> BoxFuture<'a, Result<ChannelRefundResult, AppError>> {
+        Box::pin(async move {
+            self.entered.add_permits(1);
+            let _permit = self
+                .release
+                .acquire()
+                .await
+                .map_err(|_| AppError::Internal("查单阻塞网关信号关闭".to_owned()))?;
+            Ok(self.result.clone())
+        })
+    }
+
+    fn verify_refund_notification<'a>(
+        &'a self,
+        headers: &'a ChannelNotificationHeaders,
+        raw_body: &'a [u8],
+    ) -> BoxFuture<'a, Result<ChannelRefundNotification, AppError>> {
+        self.inner.verify_refund_notification(headers, raw_body)
+    }
+}
+
+/// 种一张指定状态的在线退款单（售后置 `refunding`），返回退款单号。
+async fn seed_online_refund(
+    fx: &Fixture,
+    order: &SeededOrder,
+    after_sale_no: &str,
+    status: &str,
+    suffix: &str,
+) -> String {
+    let after_sale_id: i64 =
+        sqlx::query_scalar("SELECT id FROM after_sales WHERE after_sale_no = $1")
+            .bind(after_sale_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读售后 id");
+    sqlx::query("UPDATE after_sales SET status = 'refunding' WHERE id = $1")
+        .bind(after_sale_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置售后 refunding");
+    let refund_no = format!("TK2026{}{suffix}", fx.tag);
+    sqlx::query(
+        "INSERT INTO refunds
+           (refund_no, order_id, after_sale_id, amount_cent, channel, status,
+            out_refund_no, attempt_no, initiated_by, remark)
+         VALUES ($1, $2, $3, 9600, 'wechat', $4, $5, 1, $6, 'R1 门禁用例')",
+    )
+    .bind(&refund_no)
+    .bind(order.order_id)
+    .bind(after_sale_id)
+    .bind(status)
+    .bind(format!("B2B{refund_no}"))
+    .bind(fx.finance_user_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种在线退款单");
+    refund_no
+}
+
+/// 种配送员（用户 + `courier` 身份 + 档案 + 会话），返回（档案 id，会话 token）。
+async fn add_courier(pool: &PgPool, tag: &str) -> (i64, String) {
+    let token = format!("m4-04-{tag}-courier");
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_04_courier_{tag}"))
+        .fetch_one(pool)
+        .await
+        .expect("种配送员用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'courier', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("PS04{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种配送员身份");
+    let courier_id: i64 = sqlx::query_scalar(
+        "INSERT INTO couriers (identity_id, name, phone) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(identity_id)
+    .bind(format!("R2 配送员{tag}"))
+    .bind(format!("137{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种配送员档案");
+    sqlx::query(
+        "INSERT INTO sessions
+           (user_id, token_hash, channel, active_identity_id, auth_version, expires_at)
+         VALUES ($1, $2, 'mini', $3, 1, now() + interval '1 day')",
+    )
+    .bind(user_id)
+    .bind(session_token_hash(&token))
+    .bind(identity_id)
+    .execute(pool)
+    .await
+    .expect("种配送员会话");
+    (courier_id, token)
+}
+
+/// R1：同键并发查单——跨事务窗口内第二个请求必须 200（回读当前退款单），不得 500。
+#[tokio::test]
+async fn r1_query_same_key_in_flight_returns_200_not_500() {
+    let tag = format!("m404r1a{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let expected = format!("WXRF-R1A-{tag}");
+    let blocking = Arc::new(QueryBlockingGateway::new(
+        LocalGateway::new(LocalGatewayConfig::development_default()),
+        ChannelRefundResult {
+            state: ChannelRefundState::Success,
+            channel_refund_id: Some(expected.clone()),
+            fail_reason: None,
+        },
+    ));
+    let router = b2b_app::build_router(
+        fx.state
+            .clone()
+            .with_payment_gateway(Arc::clone(&blocking) as Arc<dyn PaymentGateway>),
+    );
+    let finance = staff_login(&router, &format!("m4_04_fin_{tag}")).await;
+    let (order, _) = fx
+        .seed_order("r1a", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    let after_sale_no = fx.seed_after_sale(&order, "r1a", RETURN_PENDING).await;
+    let refund_no = seed_online_refund(&fx, &order, &after_sale_no, "unknown", "r1a").await;
+    let uri = format!("/api/v1/refunds/{refund_no}/query");
+    let key = format!("query-r1a-{tag}");
+
+    let first_router = router.clone();
+    let first_token = finance.clone();
+    let first_uri = uri.clone();
+    let first_key = key.clone();
+    let first = tokio::spawn(async move {
+        post(
+            &first_router,
+            &first_uri,
+            &first_token,
+            &first_key,
+            json!({}),
+        )
+        .await
+    });
+    let _entered = blocking
+        .entered
+        .acquire()
+        .await
+        .expect("等待首个查单进入渠道");
+
+    let (status, duplicate) = post(&router, &uri, &finance, &key, json!({})).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "同键窗口内必须 200（回读当前退款单），不得 500：{duplicate}"
+    );
+    assert_eq!(duplicate["refund_no"], refund_no.as_str());
+
+    blocking.release.add_permits(1);
+    let (status, first_resp) = first.await.expect("首个查单任务");
+    assert_eq!(status, StatusCode::OK, "首个查单应 200：{first_resp}");
+    assert_eq!(first_resp["status"], "succeeded");
+    assert_eq!(first_resp["refund_id"], expected.as_str());
+    assert_eq!(fx.order_finance(order.order_id).await.1, 9600);
+    assert_eq!(fx.refund_count(order.order_id).await, 1);
+}
+
+/// R1：不同键并发查单——败者读到 `succeeded` 时幂等收敛 200，不得 409，且只入账一次。
+#[tokio::test]
+async fn r1_query_different_keys_converge_to_200() {
+    let tag = format!("m404r1b{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let expected = format!("WXRF-R1B-{tag}");
+    let blocking = Arc::new(QueryBlockingGateway::new(
+        LocalGateway::new(LocalGatewayConfig::development_default()),
+        ChannelRefundResult {
+            state: ChannelRefundState::Success,
+            channel_refund_id: Some(expected.clone()),
+            fail_reason: None,
+        },
+    ));
+    let router = b2b_app::build_router(
+        fx.state
+            .clone()
+            .with_payment_gateway(Arc::clone(&blocking) as Arc<dyn PaymentGateway>),
+    );
+    let finance = staff_login(&router, &format!("m4_04_fin_{tag}")).await;
+    let (order, _) = fx
+        .seed_order("r1b", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    let after_sale_no = fx.seed_after_sale(&order, "r1b", RETURN_PENDING).await;
+    let refund_no = seed_online_refund(&fx, &order, &after_sale_no, "processing", "r1b").await;
+    let uri = format!("/api/v1/refunds/{refund_no}/query");
+
+    let first_router = router.clone();
+    let first_token = finance.clone();
+    let first_uri = uri.clone();
+    let first_key = format!("query-r1b-1-{tag}");
+    let first = tokio::spawn(async move {
+        post(
+            &first_router,
+            &first_uri,
+            &first_token,
+            &first_key,
+            json!({}),
+        )
+        .await
+    });
+    let _entered = blocking
+        .entered
+        .acquire()
+        .await
+        .expect("等待首个查单进入渠道");
+    let second_router = router.clone();
+    let second_token = finance.clone();
+    let second_uri = uri.clone();
+    let second_key = format!("query-r1b-2-{tag}");
+    let second = tokio::spawn(async move {
+        post(
+            &second_router,
+            &second_uri,
+            &second_token,
+            &second_key,
+            json!({}),
+        )
+        .await
+    });
+    let _entered = blocking
+        .entered
+        .acquire()
+        .await
+        .expect("等待第二个查单进入渠道");
+    blocking.release.add_permits(2);
+
+    let (first_status, first_resp) = first.await.expect("首个查单任务");
+    let (second_status, second_resp) = second.await.expect("第二个查单任务");
+    assert_eq!(first_status, StatusCode::OK, "首个查单应 200：{first_resp}");
+    assert_eq!(
+        second_status,
+        StatusCode::OK,
+        "不同键并发败者必须幂等收敛 200，不得 409：{second_resp}"
+    );
+    assert_eq!(first_resp["status"], "succeeded");
+    assert_eq!(second_resp["status"], "succeeded");
+    assert_eq!(fx.order_finance(order.order_id).await.1, 9600, "只入账一次");
+    assert_eq!(fx.line_finance(order.order_item_id).await, (2, 9600));
+    assert_eq!(fx.refund_count(order.order_id).await, 1);
+    assert_eq!(fx.after_sale_status(&after_sale_no).await, "closed");
+}
+
+/// R2：在途（`delivering`）订单全额 `refund_only` 退款后，签收必须 409，不得落签收/代收。
+#[tokio::test]
+async fn r2_sign_after_full_refund_only_is_rejected_with_409() {
+    let tag = format!("m404r2{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("r2", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'delivering' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单配送中");
+    let (courier_id, courier_token) = add_courier(&fx.pool, &tag).await;
+    let task_no = format!("PS2026{tag}r2");
+    sqlx::query(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id, started_at)
+         VALUES ($1, $2, $3, 'delivering', $4, now())",
+    )
+    .bind(&task_no)
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(courier_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种配送任务");
+
+    let after_sale_no = fx
+        .seed_after_sale(
+            &order,
+            "r2",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 10,
+                refund_cent: 48_000,
+            },
+        )
+        .await;
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+        &fx.finance,
+        &format!("refund-r2-{tag}"),
+        json!({"remark": "R2 在途全额仅退款"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "R2 发起退款失败：{created}");
+    let out_refund_no = created["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("cb-r2-{tag}"),
+        &out_refund_no,
+        48_000,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "R2 回调失败：{cb}");
+
+    // D-05 只收口未出库四态：在途订单仍是 delivering，但钱已全额退回。
+    let (order_status, refunded, paid) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "delivering");
+    assert_eq!(refunded, 48_000);
+    assert_eq!(paid, 48_000);
+
+    let (status, sign) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/sign"),
+        &courier_token,
+        &format!("sign-r2-{tag}"),
+        json!({
+            "signer_name": "R2 签收人",
+            "items": [{"order_item_id": order.order_item_id, "qty_received": 10}],
+            "actual_collected_cent": 0,
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "已全额退款的在途订单不得签收：{sign}"
+    );
+    assert_eq!(sign["code"], "STATE_CONFLICT");
+    assert_eq!(sign["current_status"], "delivering");
+    assert_eq!(sign["allowed_actions"], json!([]));
+
+    let sign_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sign_records sr
+           JOIN delivery_tasks t ON t.id = sr.task_id
+          WHERE t.task_no = $1",
+    )
+    .bind(&task_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读签收记录数");
+    assert_eq!(sign_count, 0, "不得落签收记录");
+    let collection_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM cash_collections c
+           JOIN delivery_tasks t ON t.id = c.task_id
+          WHERE t.task_no = $1",
+    )
+    .bind(&task_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读代收行数");
+    assert_eq!(collection_count, 0, "不得落代收行");
+    let task_status: String =
+        sqlx::query_scalar("SELECT status FROM delivery_tasks WHERE task_no = $1")
+            .bind(&task_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读任务状态");
+    assert_eq!(task_status, "delivering");
+}
+
+/// R3：未出库订单部分退款后，确认出库必须 409（已退款行不得随单发出），库存/预留不动。
+#[tokio::test]
+async fn r3_partial_refund_blocks_outbound_confirm() {
+    let tag = format!("m404r3{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("r3", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    let after_sale_no = fx
+        .seed_after_sale(
+            &order,
+            "r3",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 2,
+                refund_cent: 9_600,
+            },
+        )
+        .await;
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+        &fx.finance,
+        &format!("refund-r3-{tag}"),
+        json!({"remark": "R3 未出库部分退款"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "R3 发起退款失败：{created}");
+    let out_refund_no = created["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("cb-r3-{tag}"),
+        &out_refund_no,
+        9_600,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "R3 回调失败：{cb}");
+
+    let (order_status, refunded, _) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "pending_outbound", "部分退款不得关单");
+    assert_eq!(refunded, 9_600);
+
+    let (status, outbound) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/outbound", order.order_no),
+        &fx.ops,
+        &format!("outbound-r3-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "未出库部分退款后不得确认出库：{outbound}"
+    );
+    assert_eq!(outbound["code"], "STATE_CONFLICT");
+    assert_eq!(outbound["current_status"], "pending_outbound");
+    // R3 定稿口径（复评 P1-1）：未出库发生任何退款即禁止出库，409 顶层带 allowed_actions=['refund-and-close']。
+    assert_eq!(outbound["allowed_actions"], json!(["refund-and-close"]));
+
+    let outbound_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbounds WHERE order_id = $1")
+            .bind(order.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读出库单数");
+    assert_eq!(outbound_count, 0, "不得生成出库单");
+    let reservation_status: String =
+        sqlx::query_scalar("SELECT status FROM reservations WHERE order_id = $1 AND sku_id = $2")
+            .bind(order.order_id)
+            .bind(fx.sku_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预留状态");
+    assert_eq!(reservation_status, "active", "预留不得被消耗");
+    let balance: (i64, i64) = sqlx::query_as(
+        "SELECT on_hand, reserved FROM stock_balances WHERE warehouse_id = $1 AND sku_id = $2",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读余额");
+    assert_eq!(balance, (2400, 120), "库存不得被扣减");
+}
+
+/// R2（M4-09）：`pending_delivery` 订单全额退款后，**开始配送**必须 409（钱已退、货不能再送）。
+#[tokio::test]
+async fn r2_pending_delivery_full_refund_blocks_start() {
+    let tag = format!("m404r2b{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("r2b", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'pending_delivery' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待配送");
+    let (courier_id, courier_token) = add_courier(&fx.pool, &tag).await;
+    let task_no = format!("PS2026{tag}r2b");
+    sqlx::query(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id)
+         VALUES ($1, $2, $3, 'pending_delivery', $4)",
+    )
+    .bind(&task_no)
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(courier_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种配送任务");
+    // 全额退款事实（守卫只看订单的已付/已退）：直接落账。
+    sqlx::query("UPDATE orders SET refunded_cent = paid_cent WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置全额退款");
+
+    let (status, started) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        &courier_token,
+        &format!("start-r2b-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "全额退款后不得开始配送：{started}"
+    );
+    assert_eq!(started["code"], "STATE_CONFLICT");
+    assert_eq!(started["current_status"], "pending_delivery");
+    assert_eq!(started["allowed_actions"], json!([]));
+
+    let task_status: String =
+        sqlx::query_scalar("SELECT status FROM delivery_tasks WHERE task_no = $1")
+            .bind(&task_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读任务状态");
+    assert_eq!(task_status, "pending_delivery", "任务状态不得变化");
+}
+
+/// R2（M4-09）：在途全额退款后，拒收退回与异常重派都必须 409，且不改任务状态。
+#[tokio::test]
+async fn r2_reject_and_retry_blocked_after_full_refund() {
+    let tag = format!("m404r2c{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("r2c", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'delivering' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单在途");
+    let (courier_id, courier_token) = add_courier(&fx.pool, &tag).await;
+    let task_no = format!("PS2026{tag}r2c");
+    sqlx::query(
+        "INSERT INTO delivery_tasks
+           (task_no, order_id, warehouse_id, status, courier_id, started_at)
+         VALUES ($1, $2, $3, 'delivering', $4, now())",
+    )
+    .bind(&task_no)
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(courier_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种在途任务");
+    sqlx::query("UPDATE orders SET refunded_cent = paid_cent WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置全额退款");
+
+    for (index, action) in ["retry", "return"].iter().enumerate() {
+        let (status, body) = post(
+            &fx.router,
+            &format!("/api/v1/delivery-tasks/{task_no}/reject"),
+            &courier_token,
+            &format!("reject-r2c-{tag}-{index}"),
+            json!({"reason": "R2 全额退款后拒收", "action": action}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "{action} 必须 409（钱已退、货不能再处理）：{body}"
+        );
+        assert_eq!(body["code"], "STATE_CONFLICT");
+        assert_eq!(body["current_status"], "delivering");
+        assert_eq!(body["allowed_actions"], json!([]));
+    }
+
+    let task_status: String =
+        sqlx::query_scalar("SELECT status FROM delivery_tasks WHERE task_no = $1")
+            .bind(&task_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读任务状态");
+    assert_eq!(task_status, "delivering", "任务状态不得变化");
+    let inbound_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM return_inbounds r JOIN orders o ON o.id = r.order_id WHERE o.id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读退货入库单数");
+    assert_eq!(inbound_count, 0, "不得生成退货入库单");
+}
+
+/// R3（M4-09）：部分退款 → 出库 409（`allowed_actions=['cancel']`）→ 退款并关单 → 终态。
+#[tokio::test]
+async fn r3_refund_and_close_reaches_terminal_state() {
+    let tag = format!("m404r3b{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("r3b", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    // 1) 部分退款（真实退款链路）。
+    let after_sale_no = fx
+        .seed_after_sale(
+            &order,
+            "r3b",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 2,
+                refund_cent: 9_600,
+            },
+        )
+        .await;
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+        &fx.finance,
+        &format!("refund-r3b-{tag}"),
+        json!({"remark": "R3 部分退款"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "R3 发起退款失败：{created}");
+    let out_refund_no = created["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("cb-r3b-{tag}"),
+        &out_refund_no,
+        9_600,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "R3 回调失败：{cb}");
+
+    // 2) 出库 409，allowed_actions=['cancel']。
+    let (status, outbound) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/outbound", order.order_no),
+        &fx.ops,
+        &format!("outbound-r3b-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "部分退款后不得出库：{outbound}"
+    );
+    assert_eq!(outbound["allowed_actions"], json!(["refund-and-close"]));
+
+    // 3) 退款并关单：补退剩余 38 400 并整单关闭。
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 1024, $2, $3) RETURNING id",
+    )
+    .bind(format!("upload/test/{tag}.pdf"))
+    .bind(format!("{tag}sha256"))
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种退款凭证文件");
+
+    let body = json!({
+        "refund_person": "财务 D",
+        "payee": "客户甲",
+        "voucher_file_id": file_id,
+        "remark": "R3 退款并关单",
+    });
+    let (status, closed) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-{tag}"),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退款并关单失败：{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["refunded_cent"], 38_400);
+    let refund_no = closed["refund_no"].as_str().expect("退款单号").to_owned();
+
+    let (order_status, refunded, paid) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "closed", "订单必须进入终态");
+    assert_eq!(refunded, paid, "剩余金额必须补退完");
+
+    let reservation_status: String =
+        sqlx::query_scalar("SELECT status FROM reservations WHERE order_id = $1 AND sku_id = $2")
+            .bind(order.order_id)
+            .bind(fx.sku_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读预留状态");
+    assert_ne!(reservation_status, "active", "预留必须释放");
+    let reserved: i64 = sqlx::query_scalar(
+        "SELECT reserved FROM stock_balances WHERE warehouse_id = $1 AND sku_id = $2",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读锁定库存");
+    assert_eq!(reserved, 0, "锁定库存必须归零");
+
+    // 台账：退款成功同事务追加 refund_offset（可追溯到退款单）。
+    let ledger_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM cash_ledger_entries
+          WHERE source_type = 'refund' AND source_no = $1 AND kind = 'refund_offset'
+            AND amount_cent = -38400",
+    )
+    .bind(&refund_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读台账行");
+    assert_eq!(ledger_rows, 1, "退款必须同事务追加一条台账行");
+
+    // 4) 同键重放返回首次结果，不产生第二笔退款。
+    let (status, replay) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-{tag}"),
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键重放必须 200：{replay}");
+    assert_eq!(replay["refund_no"], refund_no.as_str());
+    assert_eq!(fx.refund_count(order.order_id).await, 2, "不得重复退款");
+}
+
+/// 复评 P1-1：已支付订单调 `/cancel` 必须拒绝并指向 `refund-and-close`，
+/// 随后「退款并关单」一次收口（避免「取消被拒 → 只能退款 → 订单悬空」绕圈）。
+#[tokio::test]
+async fn p1_paid_order_cancel_points_to_refund_and_close() {
+    let tag = format!("m404p1c{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (order, _) = fx
+        .seed_order("p1c", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    // 1) 客户取消 → 409，allowed_actions 指向 refund-and-close。
+    let (status, cancelled) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/cancel", order.order_no),
+        &fx.customer_token,
+        &format!("cancel-p1c-{tag}"),
+        json!({"reason": "P1-1 已支付单取消"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "已支付单不得直接取消：{cancelled}"
+    );
+    assert_eq!(cancelled["code"], "CANCELLATION_NOT_ALLOWED");
+    assert_eq!(cancelled["allowed_actions"], json!(["refund-and-close"]));
+
+    let (order_status, _, _) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "pending_outbound", "取消被拒后订单不得变动");
+
+    // 2) 退款并关单一次收口。
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 1024, $2, $3) RETURNING id",
+    )
+    .bind(format!("upload/test/p1c-{tag}.pdf"))
+    .bind(format!("p1csha{tag}"))
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种退款凭证文件");
+
+    let (status, closed) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-p1c-{tag}"),
+        json!({
+            "refund_person": "财务 D",
+            "payee": "客户甲",
+            "voucher_file_id": file_id,
+            "remark": "P1-1 取消被拒后关单",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退款并关单失败：{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["refunded_cent"], 48_000);
+
+    let (order_status, refunded, paid) = fx.order_finance(order.order_id).await;
+    assert_eq!(order_status, "closed");
+    assert_eq!(refunded, paid);
+}
+
+/// 复评 P2：退款并关单必须直接断言券回退、纸单/版本/打印任务作废、配送任务取消。
+#[tokio::test]
+async fn p2_refund_and_close_restores_coupon_and_voids_documents_and_task() {
+    let tag = format!("m404p2d{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    // 带券订单：商品 48 000 − 券 4 800 = 实付 43 200。
+    let (order, coupon_instance) = fx
+        .seed_order("p2d", "online", 48_000, 4_800, 43_200, 0, true)
+        .await;
+    let coupon_instance = coupon_instance.expect("应种券实例");
+    sqlx::query("UPDATE orders SET status = 'pending_outbound' WHERE id = $1")
+        .bind(order.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置订单待出库");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 2400, 120, 7800)",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种库存余额");
+    sqlx::query(
+        "INSERT INTO reservations (order_id, warehouse_id, sku_id, qty, status)
+         VALUES ($1, $2, $3, 120, 'active')",
+    )
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.sku_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种预留");
+
+    // 送货单 + 有效版本 + 待打任务 + 待分配配送任务。
+    let note_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_notes (note_no, order_id, status) VALUES ($1, $2, 'active') RETURNING id",
+    )
+    .bind(format!("SH2026{tag}"))
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种送货单");
+    let version_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_note_versions (note_id, version_no, status)
+         VALUES ($1, 1, 'active') RETURNING id",
+    )
+    .bind(note_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种送货单版本");
+    let print_job_id: i64 = sqlx::query_scalar(
+        "INSERT INTO print_jobs (note_version_id, status, pages) VALUES ($1, 'pending', 2) RETURNING id",
+    )
+    .bind(version_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种打印任务");
+    let task_no = format!("PS2026{tag}p2d");
+    let task_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no)
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种配送任务");
+
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 1024, $2, $3) RETURNING id",
+    )
+    .bind(format!("upload/test/p2d-{tag}.pdf"))
+    .bind(format!("p2dsha{tag}"))
+    .bind(fx.finance_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种退款凭证文件");
+
+    let (status, closed) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/refund-and-close", order.order_no),
+        &fx.finance,
+        &format!("rac-p2d-{tag}"),
+        json!({
+            "refund_person": "财务 D",
+            "payee": "客户甲",
+            "voucher_file_id": file_id,
+            "remark": "P2 退款并关单资产收口",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退款并关单失败：{closed}");
+    assert_eq!(closed["status"], "closed");
+    assert_eq!(closed["refunded_cent"], 43_200);
+
+    // 券回退：实例不再 used、used_order_id 清空；订单券 restored_cent 累加。
+    let (coupon_status, used_order): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, used_order_id FROM coupon_instances WHERE id = $1")
+            .bind(coupon_instance)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读券实例");
+    assert_ne!(coupon_status, "used", "券必须回退");
+    assert!(used_order.is_none(), "used_order_id 必须清空");
+    let restored: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(restored_cent, 0) FROM order_coupons WHERE order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读订单券回退额");
+    assert_eq!(restored, 4_800, "券回退额必须等于抵扣额");
+
+    // 纸单 / 版本 / 打印任务作废。
+    let note_status: String = sqlx::query_scalar("SELECT status FROM delivery_notes WHERE id = $1")
+        .bind(note_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读送货单");
+    assert_eq!(note_status, "void", "送货单必须作废");
+    let version_status: String =
+        sqlx::query_scalar("SELECT status FROM delivery_note_versions WHERE id = $1")
+            .bind(version_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读版本");
+    assert_eq!(version_status, "void", "版本必须作废");
+    let print_status: String = sqlx::query_scalar("SELECT status FROM print_jobs WHERE id = $1")
+        .bind(print_job_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读打印任务");
+    assert_eq!(print_status, "void", "打印任务必须作废");
+
+    // 配送任务取消。
+    let task_status: String = sqlx::query_scalar("SELECT status FROM delivery_tasks WHERE id = $1")
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读配送任务");
+    assert_eq!(task_status, "cancelled", "配送任务必须取消");
+
+    // 台账：退款成功同事务追加 refund_offset。
+    let ledger_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM cash_ledger_entries
+          WHERE source_type = 'refund' AND kind = 'refund_offset' AND amount_cent = -43200
+            AND order_id = $1",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读台账行");
+    assert_eq!(ledger_rows, 1);
+}

@@ -12,7 +12,8 @@ const { state, groupName } = useSession()
 interface NavItem {
   path: string
   label: string
-  permission: string
+  /** 进入该页面所需的授权项；数组表示「任一满足即可」，逐页签仍由后端 403 判定。 */
+  permission: string | string[]
 }
 
 /** 导航按 `GET /auth/me` 的 permissions 渲染；未授权页面直接 403，不做「隐藏但可直达」。 */
@@ -27,10 +28,24 @@ const allNav: NavItem[] = [
   { path: '/finance/paper-receipts', label: '纸质回单', permission: 'receipt.confirm' },
   { path: '/products/recovery', label: '回收商品', permission: 'catalog.edit' },
   { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
-  { path: '/aftersales', label: '售后审核', permission: 'order.view' },
+  { path: '/aftersales', label: '售后与退款', permission: 'after_sale.view' },
+  { path: '/invoices', label: '发票管理', permission: 'invoice.manage' },
+  { path: '/purchase', label: '采购与供应商', permission: 'purchase.view' },
+  { path: '/stock-ops', label: '库存作业', permission: 'stock.operate' },
+  {
+    path: '/settlement',
+    label: '结算与对账',
+    permission: ['commission.settle', 'delivery_fee.settle', 'finance.reconcile'],
+  },
 ]
 
-const navItems = computed(() => allNav.filter((item) => hasPermission(item.permission)))
+function navVisible(item: NavItem): boolean {
+  return Array.isArray(item.permission)
+    ? item.permission.some((code) => hasPermission(code))
+    : hasPermission(item.permission)
+}
+
+const navItems = computed(() => allNav.filter(navVisible))
 
 const activePath = computed(() => {
   if (route.path === '/orders') {

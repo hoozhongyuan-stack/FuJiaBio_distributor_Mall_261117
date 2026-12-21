@@ -3008,3 +3008,278 @@ async fn b2_concurrent_settlement_confirm_and_receipt_confirm_stay_consistent() 
         assert_eq!(ledger_total, stored_closing + 36000);
     }
 }
+
+/// 种一张私有附件（可指定上传人与归属），返回附件 id。
+async fn seed_attachment(
+    pool: &PgPool,
+    storage_key: &str,
+    created_by: Option<i64>,
+    owner: Option<(&str, i64)>,
+) -> i64 {
+    let owner_type = owner.map(|(kind, _)| kind.to_owned());
+    let owner_id = owner.map(|(_, id)| id);
+    sqlx::query_scalar(
+        "INSERT INTO files
+           (storage_key, visibility, mime, size_bytes, sha256, created_by, owner_type, owner_id)
+         VALUES ($1, 'private', 'application/pdf', 128, $2, $3, $4, $5)
+         RETURNING id",
+    )
+    .bind(storage_key)
+    .bind("e".repeat(64))
+    .bind(created_by)
+    .bind(owner_type)
+    .bind(owner_id)
+    .fetch_one(pool)
+    .await
+    .expect("种附件")
+}
+
+/// 建采购退货单（可带证据附件）。
+async fn create_return_with_file(
+    fx: &Fixture,
+    key: &str,
+    receipt_no: &str,
+    receipt_item_id: i64,
+    file_id: Option<i64>,
+) -> (StatusCode, Value) {
+    call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/purchase-returns",
+        &fx.buyer,
+        Some(key),
+        Some(json!({
+            "receipt_no": receipt_no,
+            "reason": "P2-3 附件守卫",
+            "evidence_file_id": file_id,
+            "items": [{"receipt_item_id": receipt_item_id, "qty_base": 12}],
+        })),
+    )
+    .await
+}
+
+/// 按登录名读员工用户 id。
+async fn staff_user_id(pool: &PgPool, login_name: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT u.id FROM users u
+           JOIN identities i ON i.user_id = u.id
+           JOIN staff_credentials sc ON sc.identity_id = i.id
+          WHERE sc.login_name = $1",
+    )
+    .bind(login_name)
+    .fetch_one(pool)
+    .await
+    .expect("读员工用户 id")
+}
+
+/// P2-3（M4-09 门禁）：采购退货证据 / 供应商付款凭证附件归属校验——
+/// 文件必须存在、私有、未被其它单据占用，且必须是本人上传；建单后归属到本单据。
+#[tokio::test]
+async fn p2_3_attachment_ownership_guard() {
+    let tag = format!("m407p23{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let buyer_user_id: i64 = staff_user_id(&fx.pool, &format!("m4_07_buyer_{tag}")).await;
+    let other_user_id: i64 = staff_user_id(&fx.pool, &format!("m4_07_view_{tag}")).await;
+
+    // 准备一张已确认入库单，供退货用。
+    let (_, created) = create_po(&fx, &fx.buyer, &format!("po-{tag}"), 10, 3600).await;
+    let po_no = created["po_no"].as_str().expect("单号").to_owned();
+    let po_item_id = created["items"][0]["id"].as_i64().expect("明细 id");
+    submit_po(&fx, &fx.buyer, &format!("sub-{tag}"), &po_no).await;
+    let (_, receipt) = create_receipt(
+        &fx,
+        &fx.buyer,
+        &format!("r1-{tag}"),
+        &po_no,
+        po_item_id,
+        120,
+    )
+    .await;
+    let receipt_no = receipt["receipt_no"].as_str().expect("入库单号").to_owned();
+    let receipt_item_id = receipt["items"][0]["id"].as_i64().expect("入库明细 id");
+    let (status, confirmed) = confirm_doc(
+        &fx,
+        &fx.buyer,
+        &format!("r1c-{tag}"),
+        &format!("/api/v1/admin/purchase-receipts/{receipt_no}/confirm"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "确认入库失败：{confirmed}");
+
+    // 1) 文件不存在 → 422，且不建单。
+    let (status, body) = create_return_with_file(
+        &fx,
+        &format!("ret-missing-{tag}"),
+        &receipt_no,
+        receipt_item_id,
+        Some(9_999_999),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "不存在的附件应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    let returns_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM purchase_returns
+          WHERE receipt_id = (SELECT id FROM purchase_receipts WHERE receipt_no = $1)",
+    )
+    .bind(&receipt_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读退货单数");
+    assert_eq!(returns_count, 0, "校验失败不得建单");
+
+    // 2) 他人上传的私有附件 → 403。
+    let other_file = seed_attachment(
+        &fx.pool,
+        &format!("m4-07-p23/{tag}/other.pdf"),
+        Some(other_user_id),
+        None,
+    )
+    .await;
+    let (status, body) = create_return_with_file(
+        &fx,
+        &format!("ret-other-{tag}"),
+        &receipt_no,
+        receipt_item_id,
+        Some(other_file),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "他人附件应 403：{body}");
+
+    // 3) 已被其它单据占用的附件 → 422。
+    let occupied = seed_attachment(
+        &fx.pool,
+        &format!("m4-07-p23/{tag}/occupied.pdf"),
+        Some(buyer_user_id),
+        Some(("invoice", 1)),
+    )
+    .await;
+    let (status, body) = create_return_with_file(
+        &fx,
+        &format!("ret-occupied-{tag}"),
+        &receipt_no,
+        receipt_item_id,
+        Some(occupied),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "已占用附件应 422：{body}"
+    );
+
+    // 4) 本人上传的私有附件 → 201，且归属到本退货单。
+    let own_file = seed_attachment(
+        &fx.pool,
+        &format!("m4-07-p23/{tag}/own.pdf"),
+        Some(buyer_user_id),
+        None,
+    )
+    .await;
+    let (status, body) = create_return_with_file(
+        &fx,
+        &format!("ret-own-{tag}"),
+        &receipt_no,
+        receipt_item_id,
+        Some(own_file),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "本人附件应 201：{body}");
+    let return_id: i64 = sqlx::query_scalar("SELECT id FROM purchase_returns WHERE return_no = $1")
+        .bind(body["return_no"].as_str().expect("退货单号"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读退货单 id");
+    let owner: (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT owner_type, owner_id FROM files WHERE id = $1")
+            .bind(own_file)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读附件归属");
+    assert_eq!(
+        owner,
+        (Some("purchase_return".to_owned()), Some(return_id)),
+        "附件必须归属到本退货单"
+    );
+
+    // 5) 同一附件不得被第二张单据复用 → 422。
+    let (status, body) = create_return_with_file(
+        &fx,
+        &format!("ret-reuse-{tag}"),
+        &receipt_no,
+        receipt_item_id,
+        Some(own_file),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "复用应 422：{body}"
+    );
+
+    // 6) 供应商付款凭证同口径：他人附件 403、本人附件 201 并归属。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("pay-other-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 10_000,
+            "method": "bank",
+            "voucher_file_id": other_file,
+            "note": "P2-3",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "他人凭证应 403：{body}");
+
+    let voucher = seed_attachment(
+        &fx.pool,
+        &format!("m4-07-p23/{tag}/voucher.pdf"),
+        Some(buyer_user_id),
+        None,
+    )
+    .await;
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/supplier-payments",
+        &fx.buyer,
+        Some(&format!("pay-own-{tag}")),
+        Some(json!({
+            "supplier_id": fx.supplier_id,
+            "kind": "payment",
+            "amount_cent": 10_000,
+            "method": "bank",
+            "voucher_file_id": voucher,
+            "note": "P2-3",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "本人凭证应 201：{body}");
+    let payment_id: i64 =
+        sqlx::query_scalar("SELECT id FROM supplier_payments WHERE payment_no = $1")
+            .bind(body["payment_no"].as_str().expect("付款单号"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读付款单 id");
+    let owner: (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT owner_type, owner_id FROM files WHERE id = $1")
+            .bind(voucher)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读凭证归属");
+    assert_eq!(
+        owner,
+        (Some("supplier_payment".to_owned()), Some(payment_id)),
+        "凭证必须归属到本付款单"
+    );
+}

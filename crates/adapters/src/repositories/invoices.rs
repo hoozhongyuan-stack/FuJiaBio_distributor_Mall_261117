@@ -723,7 +723,7 @@ impl InvoiceRepository for PgInvoices {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
-                "SELECT id, storage_key, mime, visibility, owner_type, owner_id
+                "SELECT id, storage_key, mime, visibility, owner_type, owner_id, created_by
                    FROM files WHERE id = $1",
             )
             .bind(file_id)
@@ -738,6 +738,7 @@ impl InvoiceRepository for PgInvoices {
                     visibility: row.try_get("visibility").map_err(map_sqlx_error)?,
                     owner_type: row.try_get("owner_type").map_err(map_sqlx_error)?,
                     owner_id: row.try_get("owner_id").map_err(map_sqlx_error)?,
+                    created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
                 })
             })
             .transpose()
@@ -869,6 +870,95 @@ impl InvoiceRepository for PgInvoices {
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM invoices WHERE order_id = $1)")
                     .bind(order_id.get())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(exists)
+        })
+    }
+
+    fn claim_file_for_owner<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        file_id: i64,
+        owner_type: &'a str,
+        owner_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // M4-07 P2-3：与发票认领同口径——只认领私有且未被任何单据占用的文件，
+            // 已被占用（owner_id 非空）或已被其它单据类型占位的一律 0 行。
+            let affected = sqlx::query(
+                "UPDATE files
+                    SET owner_type = $2, owner_id = $3
+                  WHERE id = $1
+                    AND visibility = 'private'
+                    AND owner_id IS NULL
+                    AND (owner_type IS NULL OR owner_type = $2)",
+            )
+            .bind(file_id)
+            .bind(owner_type)
+            .bind(owner_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected == 1)
+        })
+    }
+
+    fn upload_usage<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        created_by: i64,
+        since: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<(i64, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row: (i64, i64) = sqlx::query_as(
+                "SELECT count(*)::bigint, COALESCE(sum(size_bytes), 0)::bigint
+                   FROM files
+                  WHERE created_by = $1 AND created_at >= $2",
+            )
+            .bind(created_by)
+            .bind(since)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(row)
+        })
+    }
+
+    fn lock_upload_quota<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        created_by: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 事务级咨询锁：命名空间 0x6232_6200（上传配额），键 = 上传人 id；
+            // 事务结束自动释放，与停用身份锁（0x6232_6200_0000_0001）不冲突。
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(1663002624, (($1::bigint) % 2147483647)::integer)",
+            )
+            .bind(created_by)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
+    fn storage_key_exists<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM files WHERE storage_key = $1)")
+                    .bind(storage_key)
                     .fetch_one(&mut **tx)
                     .await
                     .map_err(map_sqlx_error)?;

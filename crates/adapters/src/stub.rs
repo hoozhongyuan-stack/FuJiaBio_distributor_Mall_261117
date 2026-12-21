@@ -554,6 +554,8 @@ impl b2b_modules::InvoiceRepository for StubRepositories {}
 
 impl b2b_modules::SettlementRepository for StubRepositories {}
 
+impl b2b_modules::CashLedgerRepository for StubRepositories {}
+
 impl b2b_modules::PurchaseRepository for StubRepositories {}
 
 impl RefundRepository for StubRepositories {
@@ -672,7 +674,7 @@ impl CashCollectionRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _task_id: i64,
         _receivable_cent: i64,
-    ) -> BoxFuture<'a, Result<(), AppError>> {
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("finance::create_cash_collection")) })
     }
 

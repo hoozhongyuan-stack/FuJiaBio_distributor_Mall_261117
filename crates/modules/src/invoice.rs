@@ -154,6 +154,8 @@ pub struct FileBasicRecord {
     pub visibility: String,
     pub owner_type: Option<String>,
     pub owner_id: Option<i64>,
+    /// 上传人（`files.created_by`）；用于「不得引用他人私有附件」判定。
+    pub created_by: Option<i64>,
 }
 
 /// 附件鉴权所需的资源主体事实（D-M4-12）。
@@ -400,6 +402,47 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         _file_id: i64,
     ) -> BoxFuture<'a, Result<Option<FileAuthRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("invoice::find_file_for_auth")) })
+    }
+
+    /// 通用附件认领（M4-07 P2-3）：按 `owner_type` 归属到指定单据，
+    /// 已被任何单据占用（`owner_id` 非空）或非私有文件一律认领失败。
+    fn claim_file_for_owner<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _file_id: i64,
+        _owner_type: &'a str,
+        _owner_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::claim_file_for_owner")) })
+    }
+
+    /// 上传配额统计（M4-05 P2-R2）：某上传人自 `since` 起的条数与字节数。
+    fn upload_usage<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _created_by: i64,
+        _since: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<(i64, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::upload_usage")) })
+    }
+
+    /// 上传配额串行化（M4-09）：对上传人加事务级咨询锁，先于配额读取，
+    /// 避免并发上传同时读到「还剩 1 个」后双双写入造成超额。
+    fn lock_upload_quota<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _created_by: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::lock_upload_quota")) })
+    }
+
+    /// 存储键是否已有库行（M4-05 P2-R1 孤儿文件清理用）。
+    fn storage_key_exists<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("invoice::storage_key_exists")) })
     }
 
     fn has_invoice_for_order<'a>(
@@ -664,6 +707,47 @@ impl InvoiceFacade {
         file_id: i64,
     ) -> Result<Option<FileAuthRecord>, AppError> {
         self.repo.find_file_for_auth(tx, file_id).await
+    }
+
+    /// 通用附件认领（M4-07 P2-3）：`owner_type` + `owner_id` 条件更新，0 行即已被占用。
+    pub async fn claim_file_for_owner(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        file_id: i64,
+        owner_type: &str,
+        owner_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo
+            .claim_file_for_owner(tx, file_id, owner_type, owner_id)
+            .await
+    }
+
+    /// 上传配额统计（M4-05 P2-R2）。
+    pub async fn upload_usage(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        created_by: i64,
+        since: DateTime<Utc>,
+    ) -> Result<(i64, i64), AppError> {
+        self.repo.upload_usage(tx, created_by, since).await
+    }
+
+    /// 上传配额串行化：对上传人加事务级咨询锁（AGENTS.md R3 登记）。
+    pub async fn lock_upload_quota(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        created_by: i64,
+    ) -> Result<(), AppError> {
+        self.repo.lock_upload_quota(tx, created_by).await
+    }
+
+    /// 存储键是否已有库行（M4-05 P2-R1 孤儿文件清理用）。
+    pub async fn storage_key_exists(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        storage_key: &str,
+    ) -> Result<bool, AppError> {
+        self.repo.storage_key_exists(tx, storage_key).await
     }
 
     pub async fn has_invoice_for_order(

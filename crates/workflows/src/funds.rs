@@ -15,17 +15,23 @@
 
 use b2b_core::ports::{ChannelRefundNotification, UnitOfWork};
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, ChannelNotification, FieldError, FundsTx, PaymentId, UserId};
+use b2b_core::{
+    AppError, ChannelNotification, FieldError, FundsTx, PaymentId, ShopTimeZone, UserId,
+};
 use b2b_modules::payment::{NewNotification, NotificationResult, PaymentRecord};
 use b2b_modules::{
-    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CouponFacade, DeliveryFacade,
-    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, InventoryFacade, InvoiceFacade,
-    NewDocStatusLog, NewLedgerEntry, NewOutboxEvent, NewRefundNotification, PaymentFacade,
+    AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CashLedgerFacade, CouponFacade,
+    DIRECTION_IN, DIRECTION_OUT, DeliveryFacade, DocumentFacade, FinanceLiteFacade,
+    IdempotencyOutcome, InventoryFacade, InvoiceFacade, KIND_PAYMENT, KIND_REFUND_OFFSET,
+    KIND_REMITTED, KIND_SETTLEMENT_PAID, NewCashLedgerEntry, NewDocStatusLog, NewLedgerEntry,
+    NewOutboxEvent, NewRefundNotification, NewRefundRecord, NewSettlementPayment, PaymentFacade,
     PlatformFacade, PurchaseFacade, RefundExecutionFacade, RefundLineSettlement, RefundRecord,
-    SessionView, TradeFacade, after_sale_allowed_actions, refund_allowed_actions,
+    SUBJECT_COURIER, SUBJECT_CUSTOMER, SUBJECT_SALESPERSON, SessionView, SettlementFacade,
+    TradeFacade, after_sale_allowed_actions, commission_settlement_json,
+    delivery_fee_settlement_json, refund_allowed_actions, settlement_allowed_actions,
     supplier_payment_allowed_actions, supplier_payment_json_with_hints,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::json;
 use tracing::warn;
 
@@ -38,6 +44,9 @@ pub(crate) struct FundsDeps<'a> {
     pub trade: &'a TradeFacade,
     pub coupons: &'a CouponFacade,
     pub platform: &'a PlatformFacade,
+    /// M4-09 G3：在线收款同事务追加台账。
+    pub ledger: &'a CashLedgerFacade,
+    pub shop_tz: ShopTimeZone,
 }
 
 /// 代收交款资金用例依赖（M3-10）。
@@ -45,6 +54,9 @@ pub(crate) struct FundsDeps<'a> {
 pub(crate) struct CollectionDeps<'a> {
     pub finance: &'a FinanceLiteFacade,
     pub platform: &'a PlatformFacade,
+    /// M4-09 G3：交款确认同事务追加台账（`remitted`）。
+    pub ledger: &'a CashLedgerFacade,
+    pub shop_tz: ShopTimeZone,
 }
 
 /// 退款资金用例依赖（M4-04）。
@@ -63,6 +75,11 @@ pub(crate) struct RefundFundsDeps<'a> {
     pub delivery: &'a DeliveryFacade,
     /// U139：退款归档时核对订单是否已开票，标记售后 `invoice_check_required=true`。
     pub invoices: &'a InvoiceFacade,
+    /// M4-09 G3：退款成功同事务追加台账（`refund_offset`）。
+    pub ledger: &'a CashLedgerFacade,
+    /// 退款凭证文件校验（存在性 + 上传人）。
+    pub finance: &'a FinanceLiteFacade,
+    pub shop_tz: ShopTimeZone,
 }
 
 /// 登记代收交款（M3-10，D-M3-06：必须走 `begin_funds()`）。
@@ -186,6 +203,37 @@ pub(crate) async fn confirm_collection(
             .find_collection_by_task_no(tx.handle(), task_no)
             .await?
             .ok_or_else(|| AppError::Internal("代收行更新后读不到".to_owned()))?;
+
+        // M4-09 G3：交款确认同事务追加台账（`remitted`，负金额）；事件键含幂等键，
+        // 重复确认由幂等占位与唯一索引双重兜底，不会二次追加。
+        if amount_cent > 0 {
+            let event_key = format!("collection:{}:{}", record.collection_id, idempotency_key);
+            deps.ledger
+                .append_in_funds(
+                    &mut tx,
+                    &NewCashLedgerEntry {
+                        subject_type: SUBJECT_COURIER,
+                        courier_id: record.courier_id,
+                        customer_id: Some(record.customer_id),
+                        salesperson_id: None,
+                        order_id: Some(record.order_id),
+                        task_id: Some(record.task_id),
+                        warehouse_id: Some(record.warehouse_id),
+                        business_date: deps.shop_tz.business_date(now),
+                        occurred_at: now,
+                        kind: KIND_REMITTED,
+                        direction: DIRECTION_OUT,
+                        amount_cent: -amount_cent,
+                        source_type: "cash_collection",
+                        source_id: Some(record.collection_id),
+                        source_no: Some(&record.task_no),
+                        event_key: Some(&event_key),
+                        note: "",
+                        created_by: Some(session.session.user_id.get()),
+                    },
+                )
+                .await?;
+        }
 
         let mut audit = AuditEntry::ok(
             "collection.confirmed",
@@ -454,6 +502,37 @@ async fn settle(
         .consume_in_funds(&mut *tx, order.order_id, now)
         .await?;
 
+    // M4-09 G3：在线收款同事务追加台账（主体=客户；事件键按支付单号唯一）。
+    if record.amount_cent > 0 {
+        let occurred_at = paid_at.unwrap_or(now);
+        let event_key = format!("payment:{}", record.payment_no);
+        deps.ledger
+            .append_in_funds(
+                tx,
+                &NewCashLedgerEntry {
+                    subject_type: SUBJECT_CUSTOMER,
+                    courier_id: None,
+                    customer_id: Some(order.customer_id.get()),
+                    salesperson_id: None,
+                    order_id: Some(order.order_id.get()),
+                    task_id: None,
+                    warehouse_id: Some(order.warehouse_id.get()),
+                    business_date: deps.shop_tz.business_date(occurred_at),
+                    occurred_at,
+                    kind: KIND_PAYMENT,
+                    direction: DIRECTION_IN,
+                    amount_cent: record.amount_cent,
+                    source_type: "payment",
+                    source_id: Some(record.payment_id.get()),
+                    source_no: Some(&record.payment_no),
+                    event_key: Some(&event_key),
+                    note: "",
+                    created_by: operator_user_id.map(|id| id.get()),
+                },
+            )
+            .await?;
+    }
+
     let dedupe_key = format!("payment:{}:succeeded", record.payment_id.get());
     deps.platform
         .enqueue_event(
@@ -633,6 +712,49 @@ async fn settle_refund_success_in_tx(
                 "退款金额超过订单可退金额（并发）",
             )],
         });
+    }
+
+    // M4-09 G3：退款成功同事务追加台账（`refund_offset`）；COD 已代收的订单同时挂配送员
+    // （抵扣待上交），其余只挂客户主体。事件键按退款单号唯一，回调重放不会二次追加。
+    {
+        let task = deps
+            .delivery
+            .find_task_by_order(tx.handle(), &order.order_no)
+            .await?;
+        let (task_id, courier_id) = match &task {
+            Some(task) if task.collected_cent > 0 => (Some(task.task_id), task.courier_id),
+            _ => (None, None),
+        };
+        let event_key = format!("refund:{}", refund.refund_no);
+        deps.ledger
+            .append_in_funds(
+                tx,
+                &NewCashLedgerEntry {
+                    subject_type: if courier_id.is_some() {
+                        SUBJECT_COURIER
+                    } else {
+                        SUBJECT_CUSTOMER
+                    },
+                    courier_id,
+                    customer_id: Some(order.customer_id.get()),
+                    salesperson_id: None,
+                    order_id: Some(order.order_id.get()),
+                    task_id,
+                    warehouse_id: Some(order.warehouse_id.get()),
+                    business_date: deps.shop_tz.business_date(now),
+                    occurred_at: now,
+                    kind: KIND_REFUND_OFFSET,
+                    direction: DIRECTION_OUT,
+                    amount_cent: -refund.amount_cent,
+                    source_type: "refund",
+                    source_id: Some(refund.refund_id),
+                    source_no: Some(&refund.refund_no),
+                    event_key: Some(&event_key),
+                    note: "",
+                    created_by: operator_user_id,
+                },
+            )
+            .await?;
     }
 
     let coupon_outcome = deps
@@ -1293,6 +1415,643 @@ pub(crate) async fn confirm_supplier_payment(
         Err(err) => {
             if let Err(rollback_err) = tx.rollback().await {
                 warn!(error = %rollback_err, "供应商付款确认失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+/// 结算付款资金用例依赖（M4-09 G2/G4）。
+#[derive(Clone, Copy)]
+pub(crate) struct SettlementFundsDeps<'a> {
+    pub settlements: &'a SettlementFacade,
+    pub platform: &'a PlatformFacade,
+    /// 付款凭证文件校验（存在性 + 上传人）。
+    pub finance: &'a FinanceLiteFacade,
+    /// M4-09 G3：结算付款同事务追加台账（`settlement_paid`）。
+    pub ledger: &'a CashLedgerFacade,
+    pub shop_tz: ShopTimeZone,
+}
+
+/// 结算付款记录取号前缀（`settlement_payments.payment_no`）。
+pub(crate) const SETTLEMENT_PAYMENT_PREFIX: &str = "JF";
+
+/// 结算付款（M4-06 U155 / M4-09 G2+G4）：**必须走资金事务**——结算付款是外部已发生的
+/// 资金动作，`synchronous_commit=off` 下普通事务可能「钱已付、单回 confirmed」。
+///
+/// 同一资金事务内：幂等占位 → 结算单（`FOR UPDATE`）→ 四维范围 → 状态/金额/方式校验 →
+/// 取号 → 条件更新累加 `paid_cent` → 追加 `settlement_payments`（方式/账户/凭证/幂等键）→
+/// 追加台账 `settlement_paid` → 审计 → 幂等响应。
+/// 锁序（AGENTS.md R3，M4-06 登记）：结算单（`FOR UPDATE`）→ 取号 → 付款记录 → 审计。
+/// 返回 `(replayed, response)`；同键重放返回首次结果，不产生第二笔付款。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pay_settlement(
+    uow: &dyn UnitOfWork,
+    deps: SettlementFundsDeps<'_>,
+    session: &SessionView,
+    kind: crate::settlement::Kind,
+    settlement_no: &str,
+    amount_cent: Option<i64>,
+    method: &str,
+    account: &str,
+    voucher_file_id: Option<i64>,
+    note: &str,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({
+            "settlement_no": settlement_no,
+            "action": "pay",
+            "amount_cent": amount_cent,
+            "method": method,
+            "account": account,
+            "voucher_file_id": voucher_file_id,
+        }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                kind.pay_scope(),
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        // G2：付款方式闭集 + 凭证文件存在性/上传人校验（他人凭证 403）。
+        if !matches!(method, "bank" | "cash" | "wechat" | "alipay" | "other") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "method",
+                "付款方式只能是 bank / cash / wechat / alipay / other",
+            )]));
+        }
+        if account.chars().count() > 64 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "account",
+                "付款账户不超过 64 个字符",
+            )]));
+        }
+        if let Some(file_id) = voucher_file_id {
+            let file = deps
+                .finance
+                .find_voucher_file(tx.handle(), file_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::Validation(vec![FieldError::new(
+                        "voucher_file_id",
+                        format!("付款凭证文件 {file_id} 不存在"),
+                    )])
+                })?;
+            if file
+                .created_by
+                .is_some_and(|owner| owner != session.session.user_id.get())
+            {
+                return Err(AppError::Forbidden);
+            }
+        }
+
+        let (settlement_id, subject_id, period_end, status, closing) = match kind {
+            crate::settlement::Kind::Commission => {
+                let record = deps
+                    .settlements
+                    .lock_commission_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                (
+                    record.settlement_id,
+                    record.salesperson_id.get(),
+                    record.period_end,
+                    record.status,
+                    record.closing_unpaid_cent,
+                )
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                let record = deps
+                    .settlements
+                    .lock_delivery_fee_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                (
+                    record.settlement_id,
+                    record.courier_id,
+                    record.period_end,
+                    record.status,
+                    record.closing_unpaid_cent,
+                )
+            }
+        };
+        crate::settlement::ensure_settlement_subject_scope(
+            session,
+            deps.shop_tz,
+            kind,
+            subject_id,
+            period_end,
+            now,
+        )?;
+        if status != "confirmed" {
+            // 已付款/未确认都不允许再登记付款：重复付款不生成第二笔（U155）。
+            let allowed_actions = settlement_allowed_actions(&status);
+            return Err(AppError::StateConflict {
+                current_status: status,
+                allowed_actions,
+            });
+        }
+        // 复评 P2：付款金额必须 > 0（接口 422 + 库层 CHECK `amount_cent > 0` 同步）；
+        // 负向/零待付不支持付款结清（结转下期抵扣由人工处理，审计留痕）。
+        let amount = match amount_cent {
+            Some(value) => value,
+            None if closing > 0 => closing,
+            None => 0,
+        };
+        if closing <= 0 {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "amount_cent",
+                format!("待付为 {closing} 分（负向或已结清），不支持付款结清，请人工结转"),
+            )]));
+        }
+        if amount <= 0 || amount > closing {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "amount_cent",
+                format!("付款金额必须大于 0 且不超过待付 {closing} 分"),
+            )]));
+        }
+
+        // G2：重复付款提示——同结算单 + 同方式 + 同金额 + 同业务日已有记录时，
+        // 不阻断（部分付款合法），但响应与审计标记 `duplicate_suspect=true` 供人工复核。
+        let business_date = deps.shop_tz.business_date(now);
+        let day_from = deps
+            .shop_tz
+            .business_day_start_utc(business_date)
+            .ok_or_else(|| AppError::Internal("业务日换算失败".to_owned()))?;
+        let day_to = deps
+            .shop_tz
+            .business_day_start_utc(
+                business_date
+                    .succ_opt()
+                    .ok_or_else(|| AppError::Internal("业务日换算失败".to_owned()))?,
+            )
+            .ok_or_else(|| AppError::Internal("业务日换算失败".to_owned()))?;
+        let duplicate_suspect = deps
+            .settlements
+            .has_duplicate_settlement_payment(
+                tx.handle(),
+                kind.object_type(),
+                settlement_id,
+                method,
+                amount,
+                day_from,
+                day_to,
+            )
+            .await?;
+
+        let payment_no = deps
+            .platform
+            .next_document_no(tx.handle(), SETTLEMENT_PAYMENT_PREFIX, business_date)
+            .await?
+            .as_str()
+            .to_owned();
+
+        let updated = match kind {
+            crate::settlement::Kind::Commission => {
+                deps.settlements
+                    .mark_commission_paid_in_funds(&mut tx, settlement_id, amount, now)
+                    .await?
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                deps.settlements
+                    .mark_delivery_fee_paid_in_funds(&mut tx, settlement_id, amount, now)
+                    .await?
+            }
+        };
+        if !updated {
+            return Err(AppError::StateConflict {
+                current_status: "confirmed".to_owned(),
+                allowed_actions: vec!["pay_settlement".to_owned()],
+            });
+        }
+
+        deps.settlements
+            .insert_settlement_payment_in_funds(
+                &mut tx,
+                &NewSettlementPayment {
+                    payment_no: &payment_no,
+                    object_type: kind.object_type(),
+                    settlement_id,
+                    settlement_no,
+                    amount_cent: amount,
+                    method,
+                    account,
+                    voucher_file_id,
+                    paid_at: now,
+                    paid_by: Some(session.session.user_id.get()),
+                    idempotency_key: Some(idempotency_key),
+                    note,
+                },
+            )
+            .await?;
+
+        // G3：结算付款同事务追加台账（`settlement_paid`，负金额；主体=结算对象）。
+        {
+            let event_key = format!("settlement_payment:{payment_no}");
+            let (subject_type, courier_id, salesperson_id) = match kind {
+                crate::settlement::Kind::Commission => {
+                    (SUBJECT_SALESPERSON, None, Some(subject_id))
+                }
+                crate::settlement::Kind::DeliveryFee => (SUBJECT_COURIER, Some(subject_id), None),
+            };
+            deps.ledger
+                .append_in_funds(
+                    &mut tx,
+                    &NewCashLedgerEntry {
+                        subject_type,
+                        courier_id,
+                        customer_id: None,
+                        salesperson_id,
+                        order_id: None,
+                        task_id: None,
+                        warehouse_id: None,
+                        business_date,
+                        occurred_at: now,
+                        kind: KIND_SETTLEMENT_PAID,
+                        direction: DIRECTION_OUT,
+                        amount_cent: -amount,
+                        source_type: kind.object_type(),
+                        source_id: Some(settlement_id),
+                        source_no: Some(settlement_no),
+                        event_key: Some(&event_key),
+                        note,
+                        created_by: Some(session.session.user_id.get()),
+                    },
+                )
+                .await?;
+        }
+
+        let mut response = match kind {
+            crate::settlement::Kind::Commission => {
+                let record = deps
+                    .settlements
+                    .find_commission_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                commission_settlement_json(&record)
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                let record = deps
+                    .settlements
+                    .find_delivery_fee_by_no(tx.handle(), settlement_no)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                delivery_fee_settlement_json(&record)
+            }
+        };
+        response["payment"] = json!({
+            "payment_no": payment_no,
+            "amount_cent": amount,
+            "method": method,
+            "account": account,
+            "voucher_file_id": voucher_file_id,
+            "paid_at": now,
+            "duplicate_suspect": duplicate_suspect,
+        });
+
+        let mut audit = AuditEntry::ok("settlement.paid", kind.object_type(), Some(settlement_id));
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "settlement_no": settlement_no,
+            "amount_cent": amount,
+            "closing_before_cent": closing,
+            "payment_no": payment_no,
+            "method": method,
+            "account": account,
+            "voucher_file_id": voucher_file_id,
+            "duplicate_suspect": duplicate_suspect,
+        }));
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &audit).await?;
+
+        if duplicate_suspect {
+            let mut marker = AuditEntry::ok(
+                "settlement.payment_duplicate_suspect",
+                kind.object_type(),
+                Some(settlement_id),
+            );
+            marker.actor_user_id = Some(session.session.user_id);
+            marker.actor_identity = audit.actor_identity.clone();
+            marker.after_data = Some(json!({
+                "settlement_no": settlement_no,
+                "payment_no": payment_no,
+                "amount_cent": amount,
+                "method": method,
+            }));
+            marker.result = AuditResult::Ok;
+            marker.request_id = request_id.map(str::to_owned);
+            deps.platform.append_audit(tx.handle(), &marker).await?;
+        }
+
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                kind.pay_scope(),
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "结算付款失败后回滚也失败");
+            }
+            Err(err)
+        }
+    }
+}
+
+/// 「退款并关单」（M4-09 R3 出口）：未出库订单发生任何退款后不得出库，本动作把**剩余可退
+/// 金额一次性补退**（线下）并**整单关闭**（释放预留、作废纸单/打印任务、取消配送任务），
+/// 保证订单不悬空。全程一个资金事务：幂等占位 → 订单（`FOR UPDATE`）→ 四维范围 → 状态校验
+/// → 取号 → 退款单（INSERT）→ 退款成功入账（含台账 `refund_offset`）→ 整单关闭 → 审计。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn refund_and_close_order(
+    uow: &dyn UnitOfWork,
+    deps: RefundFundsDeps<'_>,
+    session: &SessionView,
+    order_no: &str,
+    refund_person: &str,
+    payee: &str,
+    voucher_file_id: i64,
+    offline_paid_date: Option<NaiveDate>,
+    remark: &str,
+    idempotency_key: &str,
+    now: DateTime<Utc>,
+    request_id: Option<&str>,
+) -> Result<(bool, serde_json::Value), AppError> {
+    let mut tx = uow.begin_funds().await?;
+    let result = async {
+        let hash = quote_version_hash(&json!({
+            "order_no": order_no,
+            "action": "refund_and_close",
+            "refund_person": refund_person,
+            "payee": payee,
+            "voucher_file_id": voucher_file_id,
+            "offline_paid_date": offline_paid_date.map(|date| date.format("%Y-%m-%d").to_string()),
+            "remark": remark,
+        }));
+        match deps
+            .platform
+            .claim_idempotency(
+                tx.handle(),
+                session.session.identity_id,
+                crate::refund::REFUND_AND_CLOSE_SCOPE,
+                idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        // 线下退款三要素（与 U134 同口径）。
+        let mut errors = Vec::new();
+        if refund_person.trim().is_empty() {
+            errors.push(FieldError::new("refund_person", "线下退款必须填写退款人"));
+        }
+        if payee.trim().is_empty() {
+            errors.push(FieldError::new("payee", "线下退款必须填写收款方"));
+        }
+        if voucher_file_id <= 0 {
+            errors.push(FieldError::new(
+                "voucher_file_id",
+                "线下退款必须上传凭证文件",
+            ));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        let file = deps
+            .finance
+            .find_voucher_file(tx.handle(), voucher_file_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::Validation(vec![FieldError::new(
+                    "voucher_file_id",
+                    format!("退款凭证文件 {voucher_file_id} 不存在"),
+                )])
+            })?;
+        if file
+            .created_by
+            .is_some_and(|owner| owner != session.session.user_id.get())
+        {
+            return Err(AppError::Forbidden);
+        }
+
+        let order = deps
+            .trade
+            .lock_order_by_no(tx.handle(), order_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        crate::collection::ensure_finance_scope(
+            session,
+            "refund.execute",
+            order.warehouse_id.get(),
+            order.customer_salesperson_id,
+            Some(order.placed_at),
+            now,
+        )?;
+        // 只允许未出库（待付款已收款 / 待打印 / 待出库）；其余状态返回真实可执行动作。
+        if !matches!(
+            order.status.as_str(),
+            "pending_payment" | "pending_print" | "pending_outbound"
+        ) {
+            return Err(AppError::StateConflict {
+                current_status: order.status.clone(),
+                allowed_actions: b2b_modules::trade::allowed_actions_for(&order.status),
+            });
+        }
+
+        let basis = if order.payment_method == "cod" {
+            order.collected_cent
+        } else {
+            order.paid_cent
+        };
+        let remaining = (basis - order.refunded_cent).max(0);
+
+        let mut refund_no: Option<String> = None;
+        if remaining > 0 {
+            let no = deps
+                .platform
+                .next_document_no(
+                    tx.handle(),
+                    crate::return_accept::REFUND_PREFIX,
+                    deps.shop_tz.business_date(now),
+                )
+                .await?
+                .as_str()
+                .to_owned();
+            let out_refund_no = format!("B2B{no}");
+            let record = deps
+                .refunds
+                .create(
+                    tx.handle(),
+                    &NewRefundRecord {
+                        refund_no: no.clone(),
+                        out_refund_no,
+                        order_id: order.order_id,
+                        after_sale_id: None,
+                        amount_cent: remaining,
+                        channel: "offline".to_owned(),
+                        attempt_no: 1,
+                        previous_refund_id: None,
+                        initiated_by: Some(session.session.user_id.get()),
+                        refund_person: Some(refund_person.trim().to_owned()),
+                        payee: Some(payee.trim().to_owned()),
+                        voucher_file_id: Some(voucher_file_id),
+                        offline_paid_date,
+                        remark: remark.trim().to_owned(),
+                    },
+                )
+                .await?;
+            let (fresh, _) = settle_refund_success_in_tx(
+                &mut tx,
+                &deps,
+                &record,
+                None,
+                Some(session.session.user_id.get()),
+                Some(session.session.user_id.get()),
+                now,
+                request_id,
+            )
+            .await?;
+            refund_no = Some(fresh.refund_no);
+        }
+
+        // 整单关闭（与 D-05 同口径）：全额退款已由入账流程关闭，这里兜底剩余场景
+        // （如已退满但订单仍未关闭），保证订单不悬空。
+        let current = deps
+            .trade
+            .lock_order_by_id(tx.handle(), order.order_id)
+            .await?
+            .ok_or_else(|| AppError::Internal("退款并关单后读不到订单".to_owned()))?;
+        let mut closed_reason: Option<&'static str> = None;
+        if matches!(
+            current.status.as_str(),
+            "pending_print" | "pending_outbound"
+        ) {
+            let affected = deps
+                .trade
+                .close_refunded_before_outbound(
+                    tx.handle(),
+                    order.order_id,
+                    &current.status,
+                    "refund_and_close",
+                    Some(session.session.user_id),
+                    request_id,
+                )
+                .await?;
+            if affected != 1 {
+                return Err(AppError::StateConflict {
+                    current_status: current.status.clone(),
+                    allowed_actions: Vec::new(),
+                });
+            }
+            deps.inventory.release(tx.handle(), order.order_id).await?;
+            deps.documents
+                .void_note_for_order(tx.handle(), &order.order_no, "refund_and_close")
+                .await?;
+            deps.delivery
+                .cancel_for_order(tx.handle(), &order.order_no, "refund_and_close")
+                .await?;
+            closed_reason = Some("refund_and_close");
+        } else if current.status == "closed" {
+            // 全额退款入账时已由 D-05 收口（closed_reason=refunded_before_outbound）。
+            closed_reason = Some("refunded_before_outbound");
+        } else if current.status == "cancelled" {
+            closed_reason = Some("cancelled");
+        }
+
+        let response = json!({
+            "order_no": order.order_no,
+            "status": if closed_reason.is_some() { "closed" } else { current.status.as_str() },
+            "closed_reason": closed_reason,
+            "refund_no": refund_no,
+            "refunded_cent": remaining,
+            "order_refunded_cent": current.refunded_cent,
+            "order_paid_cent": current.paid_cent,
+        });
+
+        let mut audit = AuditEntry::ok(
+            "order.refund_and_close",
+            "order",
+            Some(order.order_id.get()),
+        );
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "order_no": order.order_no,
+            "refund_no": refund_no,
+            "refunded_cent": remaining,
+            "status": response["status"],
+            "closed_reason": closed_reason,
+        }));
+        audit.result = AuditResult::Ok;
+        audit.request_id = request_id.map(str::to_owned);
+        deps.platform.append_audit(tx.handle(), &audit).await?;
+
+        deps.platform
+            .save_idempotent_response(
+                tx.handle(),
+                session.session.identity_id,
+                crate::refund::REFUND_AND_CLOSE_SCOPE,
+                idempotency_key,
+                200,
+                &response,
+            )
+            .await?;
+        Ok((false, response))
+    }
+    .await;
+
+    match result {
+        Ok((replayed, response)) => {
+            tx.commit().await?;
+            Ok((replayed, response))
+        }
+        Err(err) => {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "退款并关单失败后回滚也失败");
             }
             Err(err)
         }

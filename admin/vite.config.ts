@@ -1,5 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
@@ -19,5 +19,10 @@ export default defineConfig({
         changeOrigin: true,
       },
     },
+  },
+  test: {
+    // 组件测试要真实挂载 `.vue`（@vue/test-utils），需要 DOM 环境。
+    environment: 'happy-dom',
+    setupFiles: ['./src/test/setup.ts'],
   },
 })
