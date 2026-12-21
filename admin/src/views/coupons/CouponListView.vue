@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -11,10 +11,11 @@ import {
   fetchCouponBatches,
   fetchCoupons,
   fetchLevels,
+  previewCouponBatch,
   withdrawCouponBatch,
 } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
-import type { CouponBatch, CouponConfig, CustomerLevel } from '@/api/types'
+import type { CouponBatch, CouponBatchPreview, CouponConfig, CustomerLevel } from '@/api/types'
 import { hasPermission } from '@/stores/session'
 import { formatCent, yuanToFen } from '@/utils/money'
 import { couponKindLabel, couponStatusLabel } from '@/utils/status'
@@ -56,6 +57,8 @@ const batchDialogVisible = ref(false)
 const batchSubmitting = ref(false)
 const batchForm = reactive<CouponBatchForm>(emptyCouponBatchForm())
 const batchSubmitKey = ref('')
+const batchPreview = ref<CouponBatchPreview | null>(null)
+const batchPreviewLoading = ref(false)
 const withdrawKeys = reactive<Record<string, string>>({})
 
 const dialogVisible = ref(false)
@@ -287,7 +290,59 @@ async function loadBatches(): Promise<void> {
 function openBatchDialog(): void {
   Object.assign(batchForm, emptyCouponBatchForm())
   batchSubmitKey.value = ''
+  batchPreview.value = null
   batchDialogVisible.value = true
+}
+
+// 表单变更即失效旧预览，避免用过期命中数据确认发放。
+watch(
+  batchForm,
+  () => {
+    batchPreview.value = null
+  },
+  { deep: true, flush: 'sync' },
+)
+
+function showBatchError(caught: ApiError, statusForRefresh = true): void {
+  if (caught.status === 409) {
+    ElMessage.warning(
+      `当前状态「${caught.currentStatus ?? '未知'}」，可执行：${
+        caught.allowedActions.join('、') || '无'
+      }`,
+    )
+    if (statusForRefresh) {
+      void Promise.all([load(), loadBatches()])
+    }
+    return
+  }
+  if (caught.status === 422) {
+    const first = caught.details[0]
+    ElMessage.error(first ? `${first.field}：${first.reason}` : caught.message)
+    return
+  }
+  ElMessage.error(`${caught.message}（${caught.code}）`)
+}
+
+async function previewBatch(): Promise<void> {
+  const { payload, issues } = buildCouponBatchPayload(batchForm)
+  if (!payload) {
+    const first = issues[0]
+    ElMessage.warning(first ? `${first.field}：${first.reason}` : '请检查发放表单')
+    return
+  }
+  batchPreviewLoading.value = true
+  batchPreview.value = null
+  try {
+    batchPreview.value = await previewCouponBatch(payload as unknown as Record<string, unknown>)
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      showBatchError(caught)
+      return
+    }
+    throw caught
+  } finally {
+    batchPreviewLoading.value = false
+  }
 }
 
 async function submitBatch(): Promise<void> {
@@ -295,6 +350,16 @@ async function submitBatch(): Promise<void> {
   if (!payload) {
     const first = issues[0]
     ElMessage.warning(first ? `${first.field}：${first.reason}` : '请检查发放表单')
+    return
+  }
+  if (!batchPreview.value) {
+    ElMessage.warning('请先点击「预览命中」核对命中/跳过/预计券量与余量，再确认发放')
+    return
+  }
+  if (!batchPreview.value.sufficient) {
+    ElMessage.warning(
+      `批次余量不足：需整批预扣 ${batchPreview.value.required_qty}，当前余量 ${batchPreview.value.remaining_qty}，缺口 ${batchPreview.value.shortage_qty}`,
+    )
     return
   }
   batchSubmitting.value = true
@@ -740,10 +805,41 @@ onMounted(async () => {
             非 approved、等级不在券适用等级内或已达每人限领（不含已作废）的客户计入失败名额；发放时按目标人数整批预扣可发余量，撤回只回补失败名额。
           </span>
         </el-form-item>
+        <el-form-item label="发放预览">
+          <div class="preview-box">
+            <el-button size="small" :loading="batchPreviewLoading" @click="previewBatch">
+              预览命中
+            </el-button>
+            <span class="hint">先只读预览（不写库、不占名额），余量足够后才可确认发放。</span>
+            <template v-if="batchPreview">
+              <div class="preview-line" data-testid="batch-preview">
+                命中人数 {{ batchPreview.target_count }} ｜ 预计发券量
+                {{ batchPreview.expected_issue_count }} ｜ 跳过 {{ batchPreview.skip_total_count }}
+                （非 approved {{ batchPreview.skip_status_count }} / 等级不符或未设等级
+                {{ batchPreview.skip_level_count }} / 已达限领 {{ batchPreview.skip_limit_count }}）
+              </div>
+              <div class="preview-line" data-testid="batch-preview-quota">
+                当前余量 {{ batchPreview.remaining_qty }} ｜ 整批预扣需 {{ batchPreview.required_qty }} ｜
+                {{
+                  batchPreview.sufficient
+                    ? '余量足够'
+                    : `余量不足（缺口 ${batchPreview.shortage_qty}）`
+                }}
+              </div>
+            </template>
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="batchDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="batchSubmitting" @click="submitBatch">确认发放</el-button>
+        <el-button
+          type="primary"
+          :loading="batchSubmitting"
+          :disabled="!batchPreview || !batchPreview.sufficient || batchPreviewLoading"
+          @click="submitBatch"
+        >
+          确认发放
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -765,6 +861,17 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   font-size: 12px;
+}
+
+.preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.preview-line {
+  font-size: 13px;
 }
 
 .pager {

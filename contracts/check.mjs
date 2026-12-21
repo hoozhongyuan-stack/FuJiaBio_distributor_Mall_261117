@@ -571,6 +571,7 @@ for (const path of M4_PATHS) {
 // ---------- 3e. M5 增长与经营（M5-00 定向发放批次）：路径 + 台账字段 ----------
 const M5_PATHS = [
   '/admin/coupon-batches',
+  '/admin/coupon-batches/preview',
   '/admin/coupon-batches/{batch_no}',
   '/coupon-batches/{batch_no}/withdraw',
 ]
@@ -619,6 +620,34 @@ for (const path of M5_PATHS) {
   ]) {
     check(raw.includes(marker), `M5 批次契约缺少口径标记 ${marker}`)
   }
+  const previewStart = raw.indexOf('\n    CouponBatchPreview:\n')
+  check(previewStart >= 0, '契约缺少 M5 schema CouponBatchPreview')
+  if (previewStart >= 0) {
+    const rest = raw.slice(previewStart)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of [
+      'coupon_id',
+      'target_type',
+      'target_count',
+      'expected_issue_count',
+      'skip_status_count',
+      'skip_level_count',
+      'skip_limit_count',
+      'skip_total_count',
+      'remaining_qty',
+      'required_qty',
+      'sufficient',
+      'shortage_qty',
+    ]) {
+      check(new RegExp(`^ {8}${field}:`, 'm').test(block), `CouponBatchPreview 缺少字段 ${field}`)
+    }
+  }
+  check(raw.includes('\n  /admin/coupon-batches/preview:\n'), '缺少 M5-00b 只读预览端点')
+  check(
+    raw.includes('不占名额') && raw.includes('status <> \'void\'') && raw.includes('CouponBatchPreview'),
+    'M5-00b 契约缺少只读/void 不计限领口径标记',
+  )
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
@@ -664,4 +693,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，$ref 无悬空')

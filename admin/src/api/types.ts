@@ -471,6 +471,22 @@ export interface CouponBatch {
   withdrawn_at: string | null
 }
 
+/** 定向发放只读预览（`CouponBatchPreview`，M5-00b / U211）。 */
+export interface CouponBatchPreview {
+  coupon_id: number
+  target_type: 'customers' | 'level' | 'group'
+  target_count: number
+  expected_issue_count: number
+  skip_status_count: number
+  skip_level_count: number
+  skip_limit_count: number
+  skip_total_count: number
+  remaining_qty: number
+  required_qty: number
+  sufficient: boolean
+  shortage_qty: number
+}
+
 /** `GET /admin/customer-levels` 响应项。 */
 export interface CustomerLevel {
   level_id: number

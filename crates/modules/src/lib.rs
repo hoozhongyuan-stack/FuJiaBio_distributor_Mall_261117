@@ -110,8 +110,8 @@ pub use invoice::{
     invoice_title_json,
 };
 pub use marketing::{
-    ClaimedCoupon, CouponBatchView, CouponConfigView, CouponFacade, CouponFacts,
-    CouponQuoteContext, CouponRefundFact, CouponRepository, CouponRestoreOutcome,
+    ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
+    CouponFacts, CouponQuoteContext, CouponRefundFact, CouponRepository, CouponRestoreOutcome,
     CouponRestoreSkip, CouponableLine, MyCouponView, NewCouponBatch, NewCouponConfig,
     OccupiedCoupon, OrderCouponDraft, coupon_status_actions, order_coupon_drafts,
     validate_coupon_config,

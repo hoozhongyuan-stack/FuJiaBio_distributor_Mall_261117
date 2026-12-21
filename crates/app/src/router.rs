@@ -248,6 +248,10 @@ pub fn build_router(state: AppState) -> Router {
             get(marketing::admin_batch_list).post(marketing::admin_batch_create),
         )
         .route(
+            "/admin/coupon-batches/preview",
+            post(marketing::admin_batch_preview),
+        )
+        .route(
             "/admin/coupon-batches/{batch_no}",
             get(marketing::admin_batch_detail),
         )

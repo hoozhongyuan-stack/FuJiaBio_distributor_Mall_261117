@@ -7,6 +7,7 @@ import type {
   AdminCustomerQuery,
   AdminOrderQuery,
   CouponBatch,
+  CouponBatchPreview,
   CouponConfig,
   CustomerLevel,
   CustomerSummary,
@@ -146,6 +147,13 @@ export function fetchCouponBatches(query: {
   page_size?: number
 }): Promise<Paged<CouponBatch>> {
   return request<Paged<CouponBatch>>('GET', '/admin/coupon-batches', { query })
+}
+
+/** 只读预览定向发放命中/跳过/预计发券量与余量是否足够（`marketing.edit`，不占名额）。 */
+export function previewCouponBatch(
+  body: Record<string, unknown>,
+): Promise<CouponBatchPreview> {
+  return request<CouponBatchPreview>('POST', '/admin/coupon-batches/preview', { body })
 }
 
 /** 创建定向发放批次并立即发放（`marketing.edit`，必须带幂等键）。 */
