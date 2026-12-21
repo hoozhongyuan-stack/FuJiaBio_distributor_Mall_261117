@@ -950,6 +950,7 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.coupons),
             Arc::clone(&self.platform),
+            Arc::clone(&self.invoices),
             Arc::clone(&self.clock),
             self.shop_tz,
         )

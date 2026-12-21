@@ -146,6 +146,10 @@ Page({
     wx.navigateTo({ url: '/pages/coupon/list/index' })
   },
 
+  goMarketing() {
+    wx.navigateTo({ url: '/pages/marketing/home/index' })
+  },
+
   goAfterSales() {
     wx.navigateTo({ url: '/packages/aftersale/pages/home/index' })
   },

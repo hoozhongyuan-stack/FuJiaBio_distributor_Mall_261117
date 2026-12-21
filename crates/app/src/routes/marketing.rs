@@ -5,9 +5,9 @@
 //! 领券是产生单据的 POST，契约要求 `Idempotency-Key`（同键同参返回首次券实例）。
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use b2b_core::{AppError, FieldError};
 use b2b_modules::{
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::ApiError;
+use crate::request_id;
 use crate::routes::admin::{customer_target, require_permission};
 use crate::routes::customer::require_customer_profile;
 use crate::routes::extract::AuthedSession;
@@ -794,4 +795,170 @@ pub async fn admin_popup_ads_status(
     Json(body): Json<SlotStatusBody>,
 ) -> Result<Json<Value>, ApiError> {
     slot_status_inner(&state, &view, DecorationSlotKind::PopupAd, slot_id, body).await
+}
+
+// ---------------------------------------------------------------------------
+// M5-02：营销素材（公开文件上传 / CRUD）与小程序公开展示
+// ---------------------------------------------------------------------------
+
+/// 素材上传请求体上限：恰好允许 5 MiB（>5 MiB 由路由层直接 413）。
+pub const MATERIAL_UPLOAD_BODY_LIMIT: usize = 5 * 1024 * 1024;
+
+/// 素材列表查询（契约 `GET /admin/materials`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminMaterialQuery {
+    pub kind: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 素材上传查询参数（契约 `POST /admin/materials`；请求体为文件原始字节）。
+#[derive(Debug, Deserialize)]
+pub struct CreateMaterialQuery {
+    pub name: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+/// 素材更新请求（契约 `PUT /admin/materials/{material_id}`）。
+#[derive(Debug, Deserialize)]
+pub struct UpdateMaterialBody {
+    pub name: String,
+    pub kind: String,
+}
+
+/// `GET /api/v1/admin/materials`
+pub async fn admin_materials_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminMaterialQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .list_materials(
+            query.kind.as_deref(),
+            query.page.unwrap_or(1),
+            query.page_size.unwrap_or(20),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/materials`（原始字节上传公开素材；`visibility='public'`）
+pub async fn admin_materials_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<CreateMaterialQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "Idempotency-Key",
+            "上传素材必须携带 Idempotency-Key",
+        )]))
+    })?;
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let kind = query.kind.as_deref().unwrap_or("image");
+    let request_id = request_id::current();
+    let (payload, replayed) = state
+        .marketing_workflow()
+        .create_material(
+            Some(&view),
+            &query.name,
+            kind,
+            content_type.as_deref(),
+            &body,
+            &idempotency_key,
+            request_id.as_deref(),
+        )
+        .await
+        .map_err(ApiError)?;
+    let status = if replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(payload)))
+}
+
+/// `GET /api/v1/admin/materials/{material_id}`
+pub async fn admin_materials_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(material_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let body = state
+        .marketing_workflow()
+        .material_detail(material_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `PUT /api/v1/admin/materials/{material_id}`
+pub async fn admin_materials_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(material_id): Path<i64>,
+    Json(body): Json<UpdateMaterialBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    let updated = state
+        .marketing_workflow()
+        .update_material(Some(&view), material_id, &body.name, &body.kind)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `DELETE /api/v1/admin/materials/{material_id}`
+pub async fn admin_materials_delete(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(material_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    state
+        .marketing_workflow()
+        .delete_material(Some(&view), material_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/v1/home-layout`（客户会话：已启用运营位 + 已发布微页面摘要）
+pub async fn public_home_layout(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let _customer_id = require_customer_profile(&state, &view).await?;
+    let body = state
+        .marketing_workflow()
+        .public_home_layout()
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/pages/{slug}`（客户会话：仅已发布版本 + 清洗后的组件；草稿/下线 404）
+pub async fn public_page(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let _customer_id = require_customer_profile(&state, &view).await?;
+    let body = state
+        .marketing_workflow()
+        .public_page(&slug)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
 }

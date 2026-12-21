@@ -3,7 +3,7 @@ import ElementPlus, { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
-import type { DecorationSlot, PageItem } from '@/api/types'
+import type { DecorationSlot, Material, PageItem, PageRollbackResult } from '@/api/types'
 
 import DecorationView from './DecorationView.vue'
 
@@ -27,17 +27,28 @@ vi.mock('@/api/endpoints', () => ({
   createSlot: vi.fn(),
   updateSlot: vi.fn(),
   changeSlotStatus: vi.fn(),
+  fetchMaterials: vi.fn(),
+  fetchMaterialPreview: vi.fn(),
+  uploadMaterial: vi.fn(),
+  fetchMaterial: vi.fn(),
+  updateMaterial: vi.fn(),
+  deleteMaterial: vi.fn(),
 }))
 
 import {
   changeSlotStatus,
   createPage,
+  createSlot,
+  deleteMaterial,
+  fetchMaterialPreview,
+  fetchMaterials,
   fetchPages,
   fetchSlots,
   offlinePage,
   publishPage,
   rollbackPage,
   savePageDraft,
+  uploadMaterial,
 } from '@/api/endpoints'
 
 const mockedFetchPages = vi.mocked(fetchPages)
@@ -48,6 +59,11 @@ const mockedRollbackPage = vi.mocked(rollbackPage)
 const mockedOfflinePage = vi.mocked(offlinePage)
 const mockedFetchSlots = vi.mocked(fetchSlots)
 const mockedChangeSlotStatus = vi.mocked(changeSlotStatus)
+const mockedFetchMaterials = vi.mocked(fetchMaterials)
+const mockedFetchMaterialPreview = vi.mocked(fetchMaterialPreview)
+const mockedCreateSlot = vi.mocked(createSlot)
+const mockedUploadMaterial = vi.mocked(uploadMaterial)
+const mockedDeleteMaterial = vi.mocked(deleteMaterial)
 const mockedMessage = vi.mocked(ElMessage, true)
 
 function apiError(
@@ -120,6 +136,22 @@ function slot(overrides: Partial<DecorationSlot> = {}): DecorationSlot {
   }
 }
 
+function material(overrides: Partial<Material> = {}): Material {
+  return {
+    material_id: 3,
+    file_id: 77,
+    name: '首页Banner',
+    kind: 'image',
+    visibility: 'public',
+    mime: 'image/png',
+    size_bytes: 2048,
+    sha256: 'a'.repeat(64),
+    created_by: 1,
+    created_at: '2026-12-21T00:00:00Z',
+    ...overrides,
+  }
+}
+
 function paged<T>(items: T[]) {
   return { items, page: { page: 1, page_size: 50, total: items.length } }
 }
@@ -144,6 +176,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     vi.clearAllMocks()
     mockedFetchPages.mockResolvedValue(paged([page()]))
     mockedFetchSlots.mockResolvedValue(paged([slot()]))
+    mockedFetchMaterials.mockResolvedValue(paged([material()]))
+    mockedFetchMaterialPreview.mockResolvedValue('blob:preview-77')
   })
 
   it('加载并渲染微页面列表', async () => {
@@ -291,9 +325,11 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
       ],
     })
     mockedFetchPages.mockResolvedValueOnce(paged([withHistory]))
-    mockedRollbackPage.mockResolvedValueOnce(
-      page({ status: 'published', latest_version_no: 3, published_version_id: 33 }),
-    )
+    const rolled: PageRollbackResult = {
+      ...page({ status: 'published', latest_version_no: 3, published_version_id: 33 }),
+      superseded_draft_version_ids: [],
+    }
+    mockedRollbackPage.mockResolvedValueOnce(rolled)
     const wrapper = mountView()
     await flushPromises()
 
@@ -371,6 +407,202 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(mockedCreatePage).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('slug：页面 slug 已存在')
     expect(mockedMessage.error).toHaveBeenCalled()
+  })
+
+  it('回滚提示：响应包含被归档的遗留草稿版本号', async () => {
+    const withDraft = page({
+      status: 'published',
+      published_version_id: 32,
+      latest_version_no: 3,
+      versions: [
+        {
+          version_id: 32,
+          page_id: 9,
+          version_no: 2,
+          status: 'published',
+          title: '会员日 v2',
+          remark: '',
+          published_at: '2026-12-21T00:00:00Z',
+          created_at: '2026-12-21T00:00:00Z',
+          components: [],
+        },
+        {
+          version_id: 31,
+          page_id: 9,
+          version_no: 1,
+          status: 'archived',
+          title: '会员日 v1',
+          remark: '',
+          published_at: '2026-12-20T00:00:00Z',
+          created_at: '2026-12-20T00:00:00Z',
+          components: [],
+        },
+        {
+          version_id: 39,
+          page_id: 9,
+          version_no: 3,
+          status: 'draft',
+          title: '回滚前草稿',
+          remark: '',
+          published_at: null,
+          created_at: '2026-12-21T00:00:00Z',
+          components: [],
+        },
+      ],
+    })
+    mockedFetchPages.mockResolvedValueOnce(paged([withDraft]))
+    const rolled: PageRollbackResult = {
+      ...withDraft,
+      latest_version_no: 4,
+      published_version_id: 40,
+      superseded_draft_version_ids: [39],
+      versions: [
+        ...withDraft.versions.map((version) =>
+          version.version_id === 39 ? { ...version, status: 'archived' as const } : version,
+        ),
+        {
+          version_id: 40,
+          page_id: 9,
+          version_no: 4,
+          status: 'published',
+          title: '会员日 v1',
+          remark: '',
+          published_at: '2026-12-21T00:00:00Z',
+          created_at: '2026-12-21T00:00:00Z',
+          components: [],
+        },
+      ],
+    }
+    mockedRollbackPage.mockResolvedValueOnce(rolled)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '编辑/版本').trigger('click')
+    await flushPromises()
+    const rollback = wrapper
+      .findAll('button')
+      .find((item) => item.text().includes('回滚到此版本') && item.attributes('disabled') === undefined)
+    if (!rollback) throw new Error('找不到可用的回滚按钮')
+    await rollback.trigger('click')
+    await flushPromises()
+
+    expect(mockedMessage.success).toHaveBeenCalledWith(
+      '已回滚到 v1 并生成新版本（已归档草稿版本：v3）',
+    )
+  })
+
+  it('素材库：切换页签并上传公开素材', async () => {
+    mockedUploadMaterial.mockResolvedValueOnce(material({ material_id: 4, file_id: 78, name: '新素材' }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '素材库').trigger('click')
+    await flushPromises()
+    expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('首页Banner')
+
+    const input = wrapper.find('input[type="file"]')
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'new-asset.png', {
+      type: 'image/png',
+    })
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
+    await buttonByText(wrapper, '上传素材').trigger('click')
+    await flushPromises()
+
+    expect(mockedUploadMaterial).toHaveBeenCalledTimes(1)
+    const [uploaded, name, kind, key] = mockedUploadMaterial.mock.calls[0] ?? []
+    expect((uploaded as File).name).toBe('new-asset.png')
+    expect((uploaded as File).type).toBe('image/png')
+    expect(name).toBe('new-asset')
+    expect(kind).toBe('image')
+    expect((key ?? '').length).toBeGreaterThan(0)
+    expect(wrapper.text()).toContain('新素材')
+    expect(mockedMessage.success).toHaveBeenCalledWith('素材已上传')
+  })
+
+  it('删除素材 422：展示 details[].field=material_id 引用原因', async () => {
+    mockedDeleteMaterial.mockRejectedValueOnce(
+      apiError(422, 'VALIDATION_FAILED', '参数校验失败', {
+        details: [{ field: 'material_id', reason: '素材仍被运营位或页面组件引用，请先解除引用后再删除' }],
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '素材库').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '删除').trigger('click')
+    await flushPromises()
+
+    expect(mockedDeleteMaterial).toHaveBeenCalledWith(3)
+    expect(wrapper.text()).toContain('material_id：素材仍被运营位或页面组件引用')
+    expect(mockedMessage.error).toHaveBeenCalled()
+  })
+
+  it('素材选择器：Banner 图片字段按类型筛选素材、缩略预览、选中回填并提交', async () => {
+    mockedCreateSlot.mockResolvedValueOnce(slot({ id: 9, title: '新Banner', image_file_id: 77 }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, 'Banner').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '新建Banner').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '从素材库选择').trigger('click')
+    await flushPromises()
+
+    expect(mockedFetchMaterials).toHaveBeenCalledWith({ kind: 'image', page: 1, page_size: 50 })
+    expect(mockedFetchMaterialPreview).toHaveBeenCalledWith(77)
+    expect(wrapper.text()).toContain('首页Banner')
+    const thumb = wrapper.find('img[alt="素材缩略图"]')
+    expect(thumb.exists()).toBe(true)
+    expect(thumb.attributes('src')).toBe('blob:preview-77')
+
+    await buttonByText(wrapper, '选用').trigger('click')
+    await flushPromises()
+    const imageInput = wrapper.find('input[placeholder="可留空；从素材库选择或手填公开文件 id"]')
+    expect((imageInput.element as HTMLInputElement).value).toBe('77')
+    expect(wrapper.find('img[alt="图片预览"]').attributes('src')).toBe('blob:preview-77')
+
+    await wrapper.find('input[placeholder="运营位标题"]').setValue('新Banner')
+    await buttonByText(wrapper, '保存').trigger('click')
+    await flushPromises()
+    expect(mockedCreateSlot).toHaveBeenCalledTimes(1)
+    expect(mockedCreateSlot.mock.calls[0]?.[0]).toBe('banners')
+    expect(mockedCreateSlot.mock.calls[0]?.[1].image_file_id).toBe(77)
+  })
+
+  it('素材选择器：微页面从素材库插入图片组件（无需手抄 file_id）并随保存草稿提交', async () => {
+    mockedSavePageDraft.mockResolvedValueOnce(page())
+    const wrapper = mountView()
+    await flushPromises()
+
+    await buttonByText(wrapper, '编辑/版本').trigger('click')
+    await flushPromises()
+    await buttonByText(wrapper, '从素材库插入图片组件').trigger('click')
+    await flushPromises()
+    expect(mockedFetchMaterials).toHaveBeenCalledWith({ kind: 'image', page: 1, page_size: 50 })
+    await buttonByText(wrapper, '选用').trigger('click')
+    await flushPromises()
+
+    const textarea = wrapper.find('textarea')
+    const components = JSON.parse((textarea.element as HTMLTextAreaElement).value) as Array<{
+      component_type: string
+      sort_no: number
+      config: { file_id?: number }
+      ref_ids: number[]
+    }>
+    const image = components.find((item) => item.component_type === 'image')
+    expect(image).toBeTruthy()
+    expect(image?.config.file_id).toBe(77)
+    expect(image?.ref_ids).toEqual([77])
+
+    await buttonByText(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+    expect(mockedSavePageDraft).toHaveBeenCalledTimes(1)
+    const savedComponents = mockedSavePageDraft.mock.calls[0]?.[1].components ?? []
+    expect(savedComponents.some((item) => item.component_type === 'image' && item.config?.file_id === 77)).toBe(true)
   })
 
   it('运营位上下线 409：提示当前状态并刷新列表', async () => {

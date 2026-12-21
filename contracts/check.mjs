@@ -732,6 +732,62 @@ for (const path of M5_DECORATION_PATHS) {
   )
 }
 
+// ---------- 3g. M5-02 营销素材与小程序公开展示 ----------
+const M5_02_PATHS = [
+  '/admin/materials',
+  '/admin/materials/{material_id}',
+  '/home-layout',
+  '/pages/{slug}',
+]
+for (const path of M5_02_PATHS) {
+  check(raw.includes(`\n  ${path}:\n`), `缺少 M5-02 端点 ${path}（R10 契约先行）`)
+}
+{
+  const schemaFields = {
+    Material: [
+      'material_id',
+      'file_id',
+      'name',
+      'kind',
+      'visibility',
+      'mime',
+      'size_bytes',
+      'sha256',
+      'created_by',
+      'created_at',
+    ],
+    HomeLayout: ['banners', 'nav_items', 'popup_ads', 'pages'],
+    PublishedPage: ['page_id', 'slug', 'title', 'version_id', 'version_no', 'published_at', 'components'],
+    PublishedComponent: ['component_type', 'sort_no', 'title', 'config', 'ref_ids'],
+    PageRollbackResult: ['superseded_draft_version_ids'],
+  }
+  for (const [name, fields] of Object.entries(schemaFields)) {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    check(start >= 0, `契约缺少 M5-02 schema ${name}`)
+    if (start < 0) continue
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of fields) {
+      check(new RegExp(`^ +${field}:`, 'm').test(block), `M5-02 ${name} 缺少字段 ${field}`)
+    }
+  }
+  for (const marker of [
+    'material.create',
+    'material.created',
+    'material.updated',
+    'material.deleted',
+    "visibility='public'",
+    '公开营销素材',
+    'sanitize 契约',
+    '纯文本',
+    'pg_column_size(config)',
+    'superseded_draft_version_ids',
+  ]) {
+    check(raw.includes(marker), `M5-02 契约缺少口径标记 ${marker}`)
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -775,4 +831,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，$ref 无悬空')

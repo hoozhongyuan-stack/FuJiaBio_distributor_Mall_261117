@@ -4199,11 +4199,11 @@ paths:
                 version_id: { type: integer, format: int64 }
       responses:
         '200':
-          description: 已回滚（或幂等重放）
+          description: 已回滚（或幂等重放）；`superseded_draft_version_ids` 为被归档的遗留草稿版本 id 列表
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/PageRollbackResult'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -4782,6 +4782,254 @@ paths:
           $ref: '#/components/responses/StateConflict'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+
+  /admin/materials:
+    get:
+      tags: [admin, marketing]
+      summary: 营销素材列表（M5-02；marketing.decorate，R12 全店）
+      description: |
+        素材为公开营销文件登记（`materials` 关联 `files`，仅 `visibility='public'`）；`kind` 可筛 `image` / `file`；
+        按创建时间倒序；权限 `marketing.decorate`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - name: kind
+          in: query
+          schema: { type: string, enum: [image, file] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 素材列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Material'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 上传公开营销素材并登记（M5-02；U200）
+      description: |
+        请求体为文件原始字节（非 multipart），`Content-Type` 声明类型并做魔数与大小校验：
+        `image` 素材仅允许 `image/png`、`image/jpeg`；`file` 素材额外允许 `application/pdf`；
+        单文件上限 **5 MiB**（恰好 5 MiB 可入；**请求体 > 5 MiB 由路由层直接返回 413**；用例层另保留 422 兜底）；
+        沿用 `file.upload` 限频（60s 10 次）与 24h 配额（200 个 / 200 MiB）。
+        服务端写入 `files.visibility='public'` 与 `materials` 登记（`file_id` 唯一、归属上传人），返回 `Material`；
+        产物可被 M5-01 运营位/组件引用。`Idempotency-Key` 必填（`material.create`，按 actor 隔离；同键同参重放首次 200，
+        同键异参 409；成功首次 201）。写审计 `material.created`（含 file_id/name/kind/mime/size/sha256/visibility=public）。
+        权限 `marketing.decorate`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [image, file], default: image }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+          image/jpeg:
+            schema: { type: string, format: binary }
+          application/pdf:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 幂等重放（同键同参返回首次素材）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+        '201':
+          description: 已上传并登记（visibility=public）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          description: 名称/类型/Content-Type/文件大小/魔数/配额校验失败（`details[].field` 定位）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 请求体超过 5 MiB 上限（路由层 DefaultBodyLimit 直接拒绝）
+        '429':
+          description: 上传限频（file.upload 60s 10 次）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/materials/{material_id}:
+    get:
+      tags: [admin, marketing]
+      summary: 素材详情（M5-02；marketing.decorate）
+      security:
+        - pcSession: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 素材详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 更新素材名称/类型（M5-02）
+      description: 仅改名称与类型；`kind=image` 要求文件为图片（否则 422 `kind`）；写审计 `material.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                kind: { type: string, enum: [image, file] }
+      responses:
+        '200':
+          description: 更新后的素材
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [admin, marketing]
+      summary: 删除素材（M5-02；被引用时 422）
+      description: |
+        仍被运营位（Banner/导航/弹窗 `image_file_id`）或页面组件（`config.file_id`/`config.image_file_id`/`image` 组件
+        `ref_ids`）引用时 422 `details[].field=material_id`，要求先解除引用；成功时同事务删除 `materials` 与未归属的
+        `visibility='public'` 文件记录，提交后清理磁盘文件；写审计 `material.deleted`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: 已删除
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /home-layout:
+    get:
+      tags: [customer, marketing]
+      summary: 小程序首页已发布配置（M5-02；U201）
+      description: |
+        客户会话读取（未登录 401、非客户/无档案 403）。仅返回全店已启用且在生效时间窗内的运营位
+        （`status='enabled'` 且 `start_at <= now < end_at`，按 `sort_no,id` 升序；图片仅 `visibility='public'` 否则 null），
+        以及已发布微页面摘要（`pages.status='published'` 且存在 `published` 版本）；停用/未到时间/已过期/草稿不返回。
+        公共内容为 R12 全店只读，无仓库维度。
+      security:
+        - miniSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 首页配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeLayout'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pages/{slug}:
+    get:
+      tags: [customer, marketing]
+      summary: 小程序读取已发布微页面（M5-02；U201）
+      description: |
+        客户会话读取（未登录 401、非客户/无档案 403）。仅当 `pages.status='published'` 且存在 `published` 版本时返回
+        该版本与组件；草稿/下线/归档/不存在一律 404（不泄露草稿存在性；小程序降级默认页）。
+        **渲染 sanitize 契约**：服务端在返回前按组件类型白名单清洗 `config`：
+        `rich_text`/`notice` 仅保留 `text` 且按纯文本处理（移除 HTML 标签与控制字符，最多 2000 字符；小程序以纯文本节点渲染，不解析 HTML）；
+        `banner` 仅保留公开文件引用（`file_id`/`image_file_id`）与 `link_type`/`link_ref`；
+        `image` 仅保留公开文件引用与 `alt`，`ref_ids` 过滤为非公开文件后仅剩公开文件 id；
+        `product_grid`/`category_grid`/`coupon_grid` 仅保留 `columns`（1–6）；未知键不返回。
+        组件内任何 `file_id`/`image_file_id` 若已转为 private 或不存在则从输出移除（嵌套 config 同样递归过滤）；
+        页面 `title`/组件 `title` 与 `/home-layout` 的页面摘要标题按纯文本清洗（移除 HTML 标签与控制字符）。
+      security:
+        - miniSession: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, example: 'member-day' }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 已发布微页面
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /admin/coupon-batches:
     get:
@@ -5463,7 +5711,11 @@ paths:
   /files/{file_id}:
     get:
       tags: [aftersale, finance, invoice]
-      summary: 私有附件鉴权下载（M4，发票/售后举证，R12；public 附件同样按主体鉴权）
+      summary: 附件鉴权下载（M4 私有附件按资源主体鉴权；M5-02 公开营销素材任意已认证主体可读）
+      description: |
+        鉴权规则：私有附件（发票/售后举证等）按对应资源主体与四维范围判定，未识别主体 fail-closed 403；
+        **公开营销素材**（`visibility='public'` 且未绑定单据主体，由 `/admin/materials` 上传）任意已认证主体可读
+        （仍要求登录会话，不匿名；匿名 401）。公开文件转 private 后立即按私有规则 fail-closed。
       parameters:
         - name: file_id
           in: path
@@ -8884,7 +9136,7 @@ components:
           enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
         sort_no: { type: integer, minimum: 1, description: 版本内唯一 }
         title: { type: string, maxLength: 100 }
-        config: { type: object, description: '组件配置 JSON 对象，序列化后 ≤ 64 KiB' }
+        config: { type: object, description: '组件配置 JSON 对象；64 KiB 上限按库层同表达式 pg_column_size(config) <= 65536 校验（适配器在事务内同表达式 422；边界 65536 可入、65537 拒绝）；任意层级 file_id/image_file_id/ref_ids 视为公开文件引用，写入按 FOR KEY SHARE 校验公开文件（422 定位嵌套路径），读取/删除扫描递归处理' }
         ref_ids:
           type: array
           maxItems: 100
@@ -8942,6 +9194,86 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PageVersion'
+
+    PageRollbackResult:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [superseded_draft_version_ids]
+          properties:
+            superseded_draft_version_ids:
+              type: array
+              items: { type: integer, format: int64 }
+              description: 回滚时被归档（superseded）的遗留草稿版本 id 列表（无则空数组）
+
+    Material:
+      type: object
+      description: 公开营销素材（M5-02；materials 关联 files，visibility=public）
+      required: [material_id, file_id, name, kind, visibility, mime, size_bytes, sha256, created_by, created_at]
+      properties:
+        material_id: { type: integer, format: int64 }
+        file_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { type: string, enum: [image, file] }
+        visibility: { type: string, enum: [public] }
+        mime: { type: string, enum: [image/png, image/jpeg, application/pdf] }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        created_by: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+
+    HomeLayout:
+      type: object
+      description: 小程序首页已发布配置（M5-02；U201）
+      required: [banners, nav_items, popup_ads, pages]
+      properties:
+        banners:
+          type: array
+          items: { $ref: '#/components/schemas/DecorationSlot' }
+        nav_items:
+          type: array
+          items: { $ref: '#/components/schemas/DecorationSlot' }
+        popup_ads:
+          type: array
+          items: { $ref: '#/components/schemas/DecorationSlot' }
+        pages:
+          type: array
+          items:
+            type: object
+            required: [slug, title]
+            properties:
+              slug: { type: string }
+              title: { type: string }
+
+    PublishedComponent:
+      type: object
+      description: 公开渲染组件（M5-02；config 已按组件类型白名单清洗，文本为纯文本）
+      required: [component_type, sort_no, title, config, ref_ids]
+      properties:
+        component_type:
+          type: string
+          enum: [banner, notice, product_grid, category_grid, coupon_grid, rich_text, image]
+        sort_no: { type: integer }
+        title: { type: string }
+        config: { type: object }
+        ref_ids:
+          type: array
+          items: { type: integer, format: int64 }
+
+    PublishedPage:
+      type: object
+      description: 小程序读取的已发布微页面（M5-02；仅 published 版本与清洗后的启用组件）
+      required: [page_id, slug, title, version_id, version_no, published_at, components]
+      properties:
+        page_id: { type: integer, format: int64 }
+        slug: { type: string }
+        title: { type: string }
+        version_id: { type: integer, format: int64 }
+        version_no: { type: integer }
+        published_at: { type: [string, 'null'], format: date-time }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/PublishedComponent' }
 
     DecorationSlot:
       type: object

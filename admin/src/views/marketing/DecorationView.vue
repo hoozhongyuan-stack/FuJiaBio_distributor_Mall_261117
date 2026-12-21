@@ -6,17 +6,22 @@ import {
   changeSlotStatus,
   createPage,
   createSlot,
+  deleteMaterial,
+  fetchMaterialPreview,
+  fetchMaterials,
   fetchPages,
   fetchSlots,
   offlinePage,
   publishPage,
   rollbackPage,
   savePageDraft,
+  updateMaterial,
   updateSlot,
+  uploadMaterial,
 } from '@/api/endpoints'
 import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
-import type { DecorationSlot, PageItem, PageVersion } from '@/api/types'
+import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
 
 import {
   LINK_TYPES,
@@ -28,14 +33,17 @@ import {
   describeApiError as describeError,
   editableVersion,
   nextSlotStatus,
+  appendImageComponent,
+  materialSizeText,
   pageStatusLabel,
   parseComponentsJson,
+  rollbackSuccessMessage,
   slotStatusLabel,
   versionStatusLabel,
 } from './decoration'
 
 interface TabItem {
-  key: 'pages' | SlotResource
+  key: 'pages' | SlotResource | 'materials'
   label: string
 }
 
@@ -44,9 +52,10 @@ const tabs: TabItem[] = [
   { key: 'banners', label: 'Banner' },
   { key: 'nav-items', label: '导航' },
   { key: 'popup-ads', label: '弹窗广告' },
+  { key: 'materials', label: '素材库' },
 ]
 
-const activeTab = ref<'pages' | SlotResource>('pages')
+const activeTab = ref<'pages' | SlotResource | 'materials'>('pages')
 const forbidden = ref(false)
 const errorMessage = ref('')
 
@@ -198,7 +207,7 @@ async function offlinePageAction(page: PageItem): Promise<void> {
 
 async function rollbackPageAction(page: PageItem, version: PageVersion): Promise<void> {
   try {
-    const saved = await rollbackPage(
+    const saved: PageRollbackResult = await rollbackPage(
       page.page_id,
       version.version_id,
       newIdempotencyKey('page-rollback'),
@@ -210,7 +219,7 @@ async function rollbackPageAction(page: PageItem, version: PageVersion): Promise
     pageForm.remark = current?.remark ?? ''
     pageForm.componentsJson = current ? componentsToJson(current.components) : pageForm.componentsJson
     errorMessage.value = ''
-    ElMessage.success(`已回滚到 v${version.version_no} 并生成新版本`)
+    ElMessage.success(rollbackSuccessMessage(saved, version.version_no))
   } catch (caught) {
     const view = showError(caught)
     if (view.conflict) {
@@ -226,11 +235,11 @@ const slotsTotal = ref(0)
 const slotsLoading = ref(false)
 
 function slotResource(): SlotResource {
-  return activeTab.value === 'pages' ? 'banners' : activeTab.value
+  return activeTab.value === 'pages' || activeTab.value === 'materials' ? 'banners' : activeTab.value
 }
 
 async function loadSlots(): Promise<void> {
-  if (activeTab.value === 'pages') return
+  if (activeTab.value === 'pages' || activeTab.value === 'materials') return
   slotsLoading.value = true
   try {
     const res = await fetchSlots(slotResource(), { page: 1, page_size: 50 })
@@ -249,8 +258,119 @@ async function switchTab(tab: TabItem): Promise<void> {
   errorMessage.value = ''
   if (tab.key === 'pages') {
     await loadPages()
+  } else if (tab.key === 'materials') {
+    await loadMaterials()
   } else {
     await loadSlots()
+  }
+}
+
+// ------------------------------ 素材库（M5-02） ------------------------------
+const materials = ref<Material[]>([])
+const materialsTotal = ref(0)
+const materialsLoading = ref(false)
+const materialFile = ref<File | null>(null)
+const materialName = ref('')
+const materialKind = ref<'image' | 'file'>('image')
+const materialUploading = ref(false)
+const materialDialogVisible = ref(false)
+const materialEditing = ref<Material | null>(null)
+const materialEditError = ref('')
+const materialEditForm = reactive({ name: '', kind: 'image' as 'image' | 'file' })
+
+async function loadMaterials(): Promise<void> {
+  materialsLoading.value = true
+  try {
+    const res = await fetchMaterials({ page: 1, page_size: 50 })
+    materials.value = res.items
+    materialsTotal.value = res.page.total
+    forbidden.value = false
+  } catch (caught) {
+    showError(caught)
+  } finally {
+    materialsLoading.value = false
+  }
+}
+
+function onMaterialFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  materialFile.value = input.files?.[0] ?? null
+  if (materialFile.value && materialName.value.trim() === '') {
+    materialName.value = materialFile.value.name.replace(/\.[^.]+$/, '')
+  }
+}
+
+async function uploadMaterialAction(): Promise<void> {
+  if (!materialFile.value) {
+    ElMessage.warning('请选择要上传的素材文件')
+    return
+  }
+  if (materialName.value.trim() === '') {
+    ElMessage.warning('请填写素材名称')
+    return
+  }
+  materialUploading.value = true
+  try {
+    const saved = await uploadMaterial(
+      materialFile.value,
+      materialName.value.trim(),
+      materialKind.value,
+      newIdempotencyKey('material'),
+    )
+    const index = materials.value.findIndex((item) => item.material_id === saved.material_id)
+    if (index >= 0) {
+      materials.value.splice(index, 1, saved)
+    } else {
+      materials.value.unshift(saved)
+      materialsTotal.value += 1
+    }
+    materialFile.value = null
+    materialName.value = ''
+    errorMessage.value = ''
+    ElMessage.success('素材已上传')
+  } catch (caught) {
+    showError(caught)
+  } finally {
+    materialUploading.value = false
+  }
+}
+
+function openEditMaterial(item: Material): void {
+  materialEditing.value = item
+  materialEditError.value = ''
+  materialEditForm.name = item.name
+  materialEditForm.kind = item.kind
+  materialDialogVisible.value = true
+}
+
+async function saveMaterialEdit(): Promise<void> {
+  if (!materialEditing.value) return
+  try {
+    const saved = await updateMaterial(materialEditing.value.material_id, {
+      name: materialEditForm.name,
+      kind: materialEditForm.kind,
+    })
+    const index = materials.value.findIndex((item) => item.material_id === saved.material_id)
+    if (index >= 0) materials.value.splice(index, 1, saved)
+    errorMessage.value = ''
+    ElMessage.success('素材已更新')
+    materialDialogVisible.value = false
+  } catch (caught) {
+    const view = describeError(caught)
+    materialEditError.value = view.message
+    ElMessage.error(view.message)
+  }
+}
+
+async function deleteMaterialAction(item: Material): Promise<void> {
+  try {
+    await deleteMaterial(item.material_id)
+    materials.value = materials.value.filter((row) => row.material_id !== item.material_id)
+    materialsTotal.value = Math.max(0, materialsTotal.value - 1)
+    errorMessage.value = ''
+    ElMessage.success('素材已删除')
+  } catch (caught) {
+    showError(caught)
   }
 }
 
@@ -278,6 +398,67 @@ const slotForm = reactive({
   start_at: '',
   end_at: '',
 })
+const slotPreviewUrl = ref('')
+
+// 素材选择器（按类型筛选 image + 缩略预览 + 选中回填）
+const pickerVisible = ref(false)
+const pickerTarget = ref<'slot' | 'pageImage' | null>(null)
+const pickerLoading = ref(false)
+const pickerError = ref('')
+const pickerMaterials = ref<Array<Material & { preview_url: string }>>([])
+
+async function openMaterialPicker(target: 'slot' | 'pageImage'): Promise<void> {
+  pickerTarget.value = target
+  pickerVisible.value = true
+  pickerLoading.value = true
+  pickerError.value = ''
+  try {
+    const res = await fetchMaterials({ kind: 'image', page: 1, page_size: 50 })
+    pickerMaterials.value = await Promise.all(
+      res.items.map(async (item) => {
+        let previewUrl = ''
+        try {
+          previewUrl = await fetchMaterialPreview(item.file_id)
+        } catch {
+          previewUrl = ''
+        }
+        return { ...item, preview_url: previewUrl }
+      }),
+    )
+  } catch (caught) {
+    const view = describeError(caught)
+    pickerError.value = view.message
+    ElMessage.error(view.message)
+    pickerMaterials.value = []
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+function chooseMaterial(item: Material & { preview_url: string }): void {
+  if (pickerTarget.value === 'slot') {
+    slotForm.image_file_id = String(item.file_id)
+    slotPreviewUrl.value = item.preview_url
+  } else if (pickerTarget.value === 'pageImage') {
+    try {
+      pageForm.componentsJson = appendImageComponent(pageForm.componentsJson, {
+        file_id: item.file_id,
+        name: item.name,
+      })
+      pageDialogError.value = ''
+      ElMessage.success(`已插入图片组件：${item.name}`)
+    } catch (caught) {
+      pageDialogError.value =
+        caught instanceof Error ? caught.message : '组件 JSON 无法解析，无法插入图片组件'
+    }
+  }
+  pickerVisible.value = false
+}
+
+function clearSlotImage(): void {
+  slotForm.image_file_id = ''
+  slotPreviewUrl.value = ''
+}
 
 function openCreateSlot(): void {
   slotEditing.value = null
@@ -290,6 +471,7 @@ function openCreateSlot(): void {
   slotForm.status = 'disabled'
   slotForm.start_at = ''
   slotForm.end_at = ''
+  slotPreviewUrl.value = ''
   slotDialogVisible.value = true
 }
 
@@ -304,6 +486,15 @@ function openEditSlot(slot: DecorationSlot): void {
   slotForm.status = slot.status
   slotForm.start_at = slot.start_at ?? ''
   slotForm.end_at = slot.end_at ?? ''
+  slotPreviewUrl.value = ''
+  if (slot.image_file_id !== null) {
+    const fileId = slot.image_file_id
+    void fetchMaterialPreview(fileId)
+      .then((url) => {
+        if (slotEditing.value?.image_file_id === fileId) slotPreviewUrl.value = url
+      })
+      .catch(() => {})
+  }
   slotDialogVisible.value = true
 }
 
@@ -455,6 +646,60 @@ onMounted(() => {
       </el-card>
     </template>
 
+    <template v-else-if="activeTab === 'materials'">
+      <el-card shadow="never">
+        <template #header>
+          <div class="card-header">
+            <span>素材库（共 {{ materialsTotal }} 个；仅公开文件可被装修引用）</span>
+            <div class="tools">
+              <el-button @click="loadMaterials">刷新</el-button>
+            </div>
+          </div>
+        </template>
+
+        <div class="material-upload">
+          <input
+            type="file"
+            accept="image/png,image/jpeg,application/pdf"
+            class="material-file-input"
+            @change="onMaterialFileChange"
+          />
+          <el-input v-model="materialName" placeholder="素材名称" style="width: 220px" maxlength="100" />
+          <el-select v-model="materialKind" style="width: 120px">
+            <el-option label="图片" value="image" />
+            <el-option label="文件" value="file" />
+          </el-select>
+          <el-button type="primary" :loading="materialUploading" @click="uploadMaterialAction">
+            上传素材
+          </el-button>
+        </div>
+
+        <el-skeleton v-if="materialsLoading" :rows="4" animated />
+        <el-empty v-else-if="materials.length === 0" description="还没有素材" />
+        <el-table v-else :data="materials" border stripe row-key="material_id">
+          <el-table-column prop="material_id" label="ID" width="70" />
+          <el-table-column prop="name" label="名称" min-width="160" />
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">{{ row.kind === 'image' ? '图片' : '文件' }}</template>
+          </el-table-column>
+          <el-table-column prop="file_id" label="文件 ID" width="90" />
+          <el-table-column prop="mime" label="MIME" width="130" />
+          <el-table-column label="大小" width="100">
+            <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
+          </el-table-column>
+          <el-table-column label="可见性" width="90">
+            <template #default="{ row }">{{ row.visibility }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openEditMaterial(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click="deleteMaterialAction(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+    </template>
+
     <template v-else>
       <el-card shadow="never">
         <template #header>
@@ -509,6 +754,10 @@ onMounted(() => {
         <el-form-item label="备注">
           <el-input v-model="pageForm.remark" maxlength="500" placeholder="备注（可选）" />
         </el-form-item>
+        <el-form-item label="图片组件">
+          <el-button size="small" @click="openMaterialPicker('pageImage')">从素材库插入图片组件</el-button>
+          <span class="hint">选择图片素材后自动追加到下方组件 JSON，无需手抄 file_id</span>
+        </el-form-item>
         <el-form-item label="组件 JSON">
           <el-input v-model="pageForm.componentsJson" type="textarea" :rows="10" />
         </el-form-item>
@@ -560,7 +809,17 @@ onMounted(() => {
           <el-input v-model="slotForm.title" maxlength="100" show-word-limit placeholder="运营位标题" />
         </el-form-item>
         <el-form-item label="图片文件 ID">
-          <el-input v-model="slotForm.image_file_id" placeholder="可留空；文件须先经上传接口获得" />
+          <div class="image-field">
+            <el-input
+              v-model="slotForm.image_file_id"
+              placeholder="可留空；从素材库选择或手填公开文件 id"
+            />
+            <el-button size="small" @click="openMaterialPicker('slot')">从素材库选择</el-button>
+            <el-button v-if="slotForm.image_file_id" size="small" @click="clearSlotImage">
+              清空
+            </el-button>
+          </div>
+          <img v-if="slotPreviewUrl" :src="slotPreviewUrl" class="slot-preview" alt="图片预览" />
         </el-form-item>
         <el-form-item label="链接类型">
           <el-select v-model="slotForm.link_type" style="width: 100%">
@@ -591,6 +850,51 @@ onMounted(() => {
         <el-button type="primary" :loading="slotSaving" @click="saveSlot">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="materialDialogVisible" title="编辑素材" width="520px">
+      <el-alert v-if="materialEditError" type="error" :closable="false" :title="materialEditError" />
+      <el-form label-width="90px">
+        <el-form-item label="名称">
+          <el-input v-model="materialEditForm.name" maxlength="100" placeholder="素材名称" />
+        </el-form-item>
+        <el-form-item label="类型">
+          <el-select v-model="materialEditForm.kind" style="width: 100%">
+            <el-option label="图片" value="image" />
+            <el-option label="文件" value="file" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="materialDialogVisible = false">关闭</el-button>
+        <el-button type="primary" @click="saveMaterialEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="pickerVisible" title="选择图片素材" width="660px">
+      <el-alert v-if="pickerError" type="error" :closable="false" :title="pickerError" />
+      <el-skeleton v-if="pickerLoading" :rows="3" animated />
+      <el-empty
+        v-else-if="pickerMaterials.length === 0"
+        description="素材库暂无图片素材，请先在「素材库」页签上传"
+      />
+      <div v-else class="picker-grid">
+        <div v-for="item in pickerMaterials" :key="item.material_id" class="picker-item">
+          <img
+            v-if="item.preview_url"
+            :src="item.preview_url"
+            class="picker-thumb"
+            alt="素材缩略图"
+          />
+          <div v-else class="picker-thumb placeholder">无预览</div>
+          <div class="picker-name">{{ item.name }}</div>
+          <div class="muted">#{{ item.file_id }} · {{ materialSizeText(item.size_bytes) }}</div>
+          <el-button type="primary" size="small" @click="chooseMaterial(item)">选用</el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="pickerVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -616,5 +920,71 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.material-upload {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.image-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.slot-preview {
+  display: block;
+  max-width: 220px;
+  max-height: 120px;
+  margin-top: 8px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+}
+
+.hint {
+  margin-left: 8px;
+  color: #8a919f;
+  font-size: 12px;
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.picker-thumb {
+  width: 100%;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f5f6f8;
+}
+
+.picker-thumb.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.picker-name {
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

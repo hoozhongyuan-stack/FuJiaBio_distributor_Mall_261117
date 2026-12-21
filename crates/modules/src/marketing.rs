@@ -389,6 +389,62 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
 
+    /// 素材登记（M5-02；`file_id` 唯一，仅公开文件）。
+    fn create_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        file_id: i64,
+        name: &'a str,
+        kind: &'a str,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<MaterialView, AppError>>;
+    /// 素材列表（`kind` 可空；按创建时间倒序）。
+    fn list_materials<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: Option<&'a str>,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<MaterialView>, i64), AppError>>;
+    fn find_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>>;
+    fn update_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+        name: &'a str,
+        kind: &'a str,
+    ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>>;
+    /// 删除素材（被运营位或组件引用时 422；返回素材视图 + 存储键供磁盘清理）。
+    fn delete_material<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(MaterialView, String)>, AppError>>;
+
+    /// 小程序首页：启用且处于生效时间窗内的运营位（图片按公开文件过滤）。
+    fn list_public_slots<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<DecorationSlotView>, AppError>>;
+    /// 小程序首页：已发布微页面摘要。
+    fn list_published_pages<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<PublishedPageSummary>, AppError>>;
+    /// 小程序微页面：按 slug 读取已发布版本与清洗后的组件（草稿/下线/归档不返回）。
+    fn find_published_page<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        slug: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PublishedPageView>, AppError>>;
+
     /// 创建批次并逐客户发放（锁序：取号在用例层 → `coupons` → 批次 → 实例）。
     fn issue_batch<'a>(
         &'a self,
@@ -577,6 +633,40 @@ pub struct DecorationSlotView {
     pub end_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// 营销素材视图（`materials` 关联 `files`，M5-02；仅公开文件可登记）。
+#[derive(Debug, Clone)]
+pub struct MaterialView {
+    pub material_id: i64,
+    pub file_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub visibility: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub created_by: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 小程序首页可见的已发布微页面摘要（M5-02）。
+#[derive(Debug, Clone)]
+pub struct PublishedPageSummary {
+    pub slug: String,
+    pub title: String,
+}
+
+/// 小程序读取的已发布微页面（仅 published 版本与清洗后的组件，M5-02）。
+#[derive(Debug, Clone)]
+pub struct PublishedPageView {
+    pub page_id: i64,
+    pub slug: String,
+    pub title: String,
+    pub version_id: i64,
+    pub version_no: i32,
+    pub published_at: Option<DateTime<Utc>>,
+    pub components: Vec<PageComponentView>,
 }
 
 /// 后台券配置视图（与契约 `Coupon` 一一对应）。
@@ -1274,6 +1364,73 @@ impl CouponFacade {
             .set_slot_status(tx, kind, slot_id, status, now)
             .await
     }
+
+    pub async fn create_material(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        file_id: i64,
+        name: &str,
+        kind: &str,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<MaterialView, AppError> {
+        self.repo
+            .create_material(tx, file_id, name, kind, created_by, now)
+            .await
+    }
+    pub async fn list_materials(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<MaterialView>, i64), AppError> {
+        self.repo.list_materials(tx, kind, page, page_size).await
+    }
+    pub async fn find_material(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> Result<Option<MaterialView>, AppError> {
+        self.repo.find_material(tx, material_id).await
+    }
+    pub async fn update_material(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        material_id: i64,
+        name: &str,
+        kind: &str,
+    ) -> Result<Option<MaterialView>, AppError> {
+        self.repo.update_material(tx, material_id, name, kind).await
+    }
+    pub async fn delete_material(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        material_id: i64,
+    ) -> Result<Option<(MaterialView, String)>, AppError> {
+        self.repo.delete_material(tx, material_id).await
+    }
+    pub async fn list_public_slots(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        kind: DecorationSlotKind,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<DecorationSlotView>, AppError> {
+        self.repo.list_public_slots(tx, kind, now).await
+    }
+    pub async fn list_published_pages(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Vec<PublishedPageSummary>, AppError> {
+        self.repo.list_published_pages(tx).await
+    }
+    pub async fn find_published_page(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        slug: &str,
+    ) -> Result<Option<PublishedPageView>, AppError> {
+        self.repo.find_published_page(tx, slug).await
+    }
 }
 
 fn validate_decoration_page(input: &DecorationPageInput) -> Result<(), AppError> {
@@ -1357,12 +1514,6 @@ pub fn validate_page_save(
                 index,
                 format!("components[{index}].config"),
                 "组件 config 必须为 JSON 对象",
-            ));
-        } else if serde_json::to_string(&component.config).is_ok_and(|text| text.len() > 65_536) {
-            errors.push(FieldError::at(
-                index,
-                format!("components[{index}].config"),
-                "组件 config 序列化后不超过 64 KiB",
             ));
         }
         if component.ref_ids.len() > 100 {

@@ -4,6 +4,7 @@ import { ApiError } from '@/api/http'
 import type { PageComponent } from '@/api/types'
 
 import {
+  appendImageComponent,
   canOfflinePage,
   canPublishPage,
   canRollbackVersion,
@@ -11,8 +12,10 @@ import {
   describeApiError,
   editableVersion,
   nextSlotStatus,
+  materialSizeText,
   pageStatusLabel,
   parseComponentsJson,
+  rollbackSuccessMessage,
   slotStatusLabel,
   versionStatusLabel,
 } from './decoration'
@@ -128,5 +131,73 @@ describe('营销装修页面纯逻辑（M5-01）', () => {
   it('上下线目标状态互为反转', () => {
     expect(nextSlotStatus('enabled')).toBe('disabled')
     expect(nextSlotStatus('disabled')).toBe('enabled')
+  })
+
+  it('回滚成功提示显式列出被归档草稿版本', () => {
+    const base = {
+      page_id: 1,
+      slug: 'home',
+      title: '首页',
+      status: 'published' as const,
+      latest_version_no: 4,
+      published_version_id: 4,
+      created_at: '2026-12-21T00:00:00Z',
+      updated_at: '2026-12-21T00:00:00Z',
+      versions: [
+        {
+          version_id: 3,
+          page_id: 1,
+          version_no: 3,
+          status: 'archived' as const,
+          title: '草稿',
+          remark: '',
+          published_at: null,
+          created_at: '2026-12-21T00:00:00Z',
+          components: [],
+        },
+        {
+          version_id: 4,
+          page_id: 1,
+          version_no: 4,
+          status: 'published' as const,
+          title: '历史',
+          remark: '',
+          published_at: '2026-12-21T00:00:00Z',
+          created_at: '2026-12-21T00:00:00Z',
+          components: [],
+        },
+      ],
+    }
+    expect(rollbackSuccessMessage({ ...base, superseded_draft_version_ids: [3] }, 1)).toBe(
+      '已回滚到 v1 并生成新版本（已归档草稿版本：v3）',
+    )
+    expect(rollbackSuccessMessage({ ...base, superseded_draft_version_ids: [] }, 1)).toBe(
+      '已回滚到 v1 并生成新版本',
+    )
+  })
+
+  it('从素材库插入图片组件：追加组件 JSON 并递增排序', () => {
+    const next = appendImageComponent(
+      '[{"component_type":"notice","sort_no":2,"title":"公告","config":{},"ref_ids":[]}]',
+      { file_id: 77, name: 'Banner图' },
+    )
+    const list = JSON.parse(next) as Array<Record<string, unknown>>
+    expect(list).toHaveLength(2)
+    expect(list[1]).toEqual({
+      component_type: 'image',
+      sort_no: 3,
+      title: 'Banner图',
+      config: { file_id: 77 },
+      ref_ids: [77],
+    })
+    expect(() => appendImageComponent('not-json', { file_id: 1, name: 'x' })).toThrow(
+      '组件配置不是合法 JSON',
+    )
+  })
+
+  it('素材大小展示', () => {
+    expect(materialSizeText(512)).toBe('512 B')
+    expect(materialSizeText(2048)).toBe('2.0 KB')
+    expect(materialSizeText(2 * 1024 * 1024)).toBe('2.0 MB')
   })
 })
