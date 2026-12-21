@@ -383,7 +383,18 @@ jobs:
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app --test m4_04_refund_execution -- --nocapture
+        run: cargo test -p b2b-app --test m4_04_refund_execution -- --include-ignored --nocapture
+
+      # M4-11 验收片（真库）：U135/U137/U185 已在上一步随 m4_04 的 --include-ignored 执行；
+      # 本步骤单列 U188/U189/U190（fail-closed：用例内缺 B2B_TEST_DATABASE_URL 直接 panic）。
+      - name: M4-11 验收片：账实/迁移矩阵/越权矩阵（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_11_acceptance -- --include-ignored --nocapture
 
       # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
       # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。

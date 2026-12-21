@@ -43,6 +43,7 @@ struct Fixture {
     customer_token: String,
     sku_id: i64,
     box_unit_id: i64,
+    courier_id: i64,
     /// refund.execute，全部仓库。
     finance: String,
     finance_user_id: i64,
@@ -287,6 +288,14 @@ impl Fixture {
             .expect("读退款单数")
     }
 
+    async fn after_sale_count(&self, order_id: i64) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM after_sales WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&self.pool)
+            .await
+            .expect("读售后单数")
+    }
+
     async fn after_sale_status(&self, after_sale_no: &str) -> String {
         sqlx::query_scalar("SELECT status FROM after_sales WHERE after_sale_no = $1")
             .bind(after_sale_no)
@@ -364,6 +373,29 @@ async fn post(
     body: Value,
 ) -> (StatusCode, Value) {
     post_with_idem(router, uri, token, Some(key), body).await
+}
+
+async fn post_with_idem_headers(
+    router: &Router,
+    uri: &str,
+    token: &str,
+    key: &str,
+    body: Value,
+    extra: &[(&str, String)],
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("idempotency-key", key);
+    for (name, value) in extra {
+        builder = builder.header(*name, value.as_str());
+    }
+    let request = builder
+        .body(Body::from(body.to_string()))
+        .expect("构造请求");
+    send(router, request).await
 }
 
 async fn get(router: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
@@ -540,6 +572,28 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     .await
     .expect("种箱");
     let (customer_id, customer_token) = seed_customer(&pool, tag).await;
+    let courier_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+            .bind(format!("m4_04_fixcourier_{tag}"))
+            .fetch_one(&pool)
+            .await
+            .expect("种配送员用户");
+    let courier_identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'courier', $2) RETURNING id",
+    )
+    .bind(courier_user_id)
+    .bind(format!("M4FX04{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种配送员身份");
+    let courier_id: i64 = sqlx::query_scalar(
+        "INSERT INTO couriers (identity_id, name, phone) VALUES ($1, 'M4退款配送员', $2) RETURNING id",
+    )
+    .bind(courier_identity_id)
+    .bind(format!("139{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种配送员档案");
 
     let (finance_login, finance_user_id) = add_staff(
         &pool,
@@ -609,12 +663,22 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         customer_token,
         sku_id,
         box_unit_id,
+        courier_id,
         finance,
         finance_user_id,
         restricted,
         no_perm,
         ops,
     })
+}
+
+/// 验收补片（U135/U137/U185）的 fail-closed 夹具：缺 `B2B_TEST_DATABASE_URL` 显式失败。
+async fn fixture_required(tag: &str) -> Fixture {
+    match std::env::var("B2B_TEST_DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => {}
+        _ => panic!("M4-11 验收用例必须设置 B2B_TEST_DATABASE_URL（不得静默跳过）"),
+    }
+    fixture(tag).await.expect("连接测试库失败")
 }
 
 /// 构造一条本地网关可验签的退款回调。
@@ -3449,4 +3513,727 @@ async fn m4_10_after_sale_detail_carries_refund_summary_and_list_filters_by_orde
     assert_eq!(status, StatusCode::OK);
     assert_eq!(none["page"]["total"], 0);
     assert_eq!(none["items"].as_array().map(Vec::len), Some(0));
+}
+
+// ---------------------------------------------------------------------------
+// M4-11 验收补片：U135 累计退款与尾差 / U137 多券反序回退 / U185 跨用户幂等隔离
+// ---------------------------------------------------------------------------
+
+/// 给订单挂一张已核销券（用于 U137 多券反序回退用例）。
+async fn seed_coupon_on_order(
+    fx: &Fixture,
+    order: &SeededOrder,
+    suffix: &str,
+    discount_cent: i64,
+    sort_no: i32,
+) -> i64 {
+    let coupon_id: i64 = sqlx::query_scalar(
+        "INSERT INTO coupons
+           (name, kind, face_cent, threshold_cent, total_qty, remaining_qty, issued_qty,
+            per_user_limit, valid_from, valid_to, status)
+         VALUES ($1, 'no_threshold', $2, 0, 10, 9, 1, 1,
+                 now() - interval '1 day', now() + interval '10 days', 'active')
+         RETURNING id",
+    )
+    .bind(format!("M4退款券{}{suffix}", fx.tag))
+    .bind(discount_cent)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种多券配置");
+    let instance_id: i64 = sqlx::query_scalar(
+        "INSERT INTO coupon_instances
+           (coupon_id, customer_id, status, source, claimed_at, expires_at,
+            used_order_id, used_at)
+         VALUES ($1, $2, 'used', 'self', now() - interval '1 day',
+                 now() + interval '10 days', $3, now())
+         RETURNING id",
+    )
+    .bind(coupon_id)
+    .bind(fx.customer_id)
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种多券实例");
+    sqlx::query(
+        "INSERT INTO order_coupons
+           (order_id, coupon_instance_id, coupon_id, face_cent, discount_cent, sort_no)
+         VALUES ($1, $2, $3, $4, $4, $5)",
+    )
+    .bind(order.order_id)
+    .bind(instance_id)
+    .bind(coupon_id)
+    .bind(discount_cent)
+    .bind(sort_no)
+    .execute(&fx.pool)
+    .await
+    .expect("种多券分摊");
+    instance_id
+}
+
+/// U135：两笔累计退款（46.67 + 93.33 = 140.00）结清行净额与尾差；占用后再次申请被拒。
+#[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
+async fn u135_cumulative_refunds_settle_tail_and_reject_over_balance() {
+    let tag = format!("m411u135{}", run_suffix());
+    let fx = fixture_required(&tag).await;
+    // 行净额 140.00 元（10 箱），在线实付 140.00 元。
+    let (order, _) = fx
+        .seed_order("u135", "online", 14_000, 0, 14_000, 0, false)
+        .await;
+    sqlx::query(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id, signed_at)
+         VALUES ($1, $2, $3, 'completed', $4, now())",
+    )
+    .bind(format!("PS2026{tag}u135"))
+    .bind(order.order_id)
+    .bind(fx.warehouse_id)
+    .bind(fx.courier_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种签收任务");
+    let (flow_login, _) = add_staff(
+        &fx.pool,
+        &tag,
+        "u135flow",
+        vec![
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+            "after_sale.receive".to_owned(),
+            "refund.execute".to_owned(),
+            "order.view".to_owned(),
+        ],
+        true,
+        Vec::new(),
+    )
+    .await;
+    let flow = staff_login(&fx.router, &flow_login).await;
+
+    // 第一笔：3 箱 / 46.67 元（直接落 refund_pending 夹具，审核/收货主链由 U127–U131 覆盖）。
+    let first_no = fx
+        .seed_after_sale(
+            &order,
+            "u135a",
+            SeededRefundInput {
+                kind: "return_refund",
+                status: "refund_pending",
+                mismatch: false,
+                received_qty: 3,
+                restock_qty: 3,
+                damage_qty: 0,
+                qty: 3,
+                refund_cent: 4_667,
+            },
+        )
+        .await;
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{first_no}/refund"),
+        &flow,
+        &format!("u135-r1-{tag}"),
+        json!({"remark": "第一笔 46.67"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "第一笔退款发起失败：{created}");
+    assert_eq!(created["amount_cent"], 4_667);
+    let first_out = created["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("u135-cb1-{tag}"),
+        &first_out,
+        4_667,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "第一笔回调失败：{cb}");
+    assert_eq!(
+        fx.order_finance(order.order_id).await,
+        ("completed".to_owned(), 4_667, 14_000)
+    );
+    assert_eq!(fx.line_finance(order.order_item_id).await, (3, 4_667));
+
+    // 累计金额上限：剩余可退 93.33，申请 93.34 → 422 AFTER_SALE_AMOUNT_EXCEEDS。
+    let create_uri = format!("/api/v1/orders/{}/after-sales", order.order_no);
+    let (status, over) = post(
+        &fx.router,
+        &create_uri,
+        &fx.customer_token,
+        &format!("u135-over-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "累计金额超额",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 9_334}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "累计超额应 422：{over}"
+    );
+    assert_eq!(over["code"], "AFTER_SALE_AMOUNT_EXCEEDS");
+    assert!(
+        over["details"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["field"] == "items[0].refund_cent")),
+        "details 应指出 items[0].refund_cent：{over}"
+    );
+
+    // 第二笔：剩余 7 箱 / 93.33 元，走真实提交与审核（审核通过即占用剩余可退量与金额）。
+    let (status, second) = post(
+        &fx.router,
+        &create_uri,
+        &fx.customer_token,
+        &format!("u135-create2-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "尾差结清",
+            "items": [{"order_item_id": order.order_item_id, "qty": 7, "refund_cent": 9_333}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "第二笔提交失败：{second}");
+    assert_eq!(second["status"], "pending_review");
+    let second_no = second["after_sale_no"]
+        .as_str()
+        .expect("第二笔单号")
+        .to_owned();
+    let (status, reviewed) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{second_no}/review"),
+        &flow,
+        &format!("u135-review2-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "第二笔审核失败：{reviewed}");
+    assert_eq!(reviewed["status"], "awaiting_goods");
+
+    // 第二次占用剩余量后再次申请：可申请数量 = 0，直接 422 且不落库。
+    let (status, third) = post(
+        &fx.router,
+        &create_uri,
+        &fx.customer_token,
+        &format!("u135-create3-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "占用后再申请",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 1}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "占用后再次申请应 422：{third}"
+    );
+    assert_eq!(third["code"], "AFTER_SALE_QTY_EXCEEDS");
+    assert_eq!(
+        fx.after_sale_count(order.order_id).await,
+        2,
+        "被拒申请不得落库"
+    );
+
+    // 第二笔进入 refund_pending（收货主链由 U131/U133 覆盖）后完成退款 93.33。
+    sqlx::query(
+        "UPDATE after_sales
+            SET status = 'refund_pending', warehouse_id = $2, received_by = $3,
+                received_at = now(), received_mismatch = false
+          WHERE after_sale_no = $1",
+    )
+    .bind(&second_no)
+    .bind(fx.warehouse_id)
+    .bind(fx.finance_user_id)
+    .execute(&fx.pool)
+    .await
+    .expect("置第二笔待退款");
+    sqlx::query(
+        "UPDATE after_sale_items
+            SET received_qty = qty, restock_qty = qty, damage_qty = 0,
+                restock_unit_cost = COALESCE(restock_unit_cost, 0), restock_value = COALESCE(restock_value, 0)
+          WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = $1)",
+    )
+    .bind(&second_no)
+    .execute(&fx.pool)
+    .await
+    .expect("补第二笔实收");
+    let (status, created2) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{second_no}/refund"),
+        &flow,
+        &format!("u135-r2-{tag}"),
+        json!({"remark": "第二笔 93.33 结清尾差"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "第二笔退款发起失败：{created2}");
+    assert_eq!(created2["amount_cent"], 9_333);
+    let second_out = created2["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("u135-cb2-{tag}"),
+        &second_out,
+        9_333,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "第二笔回调失败：{cb}");
+
+    // 累计退款 = 行净额 140.00：订单/行/退款单三处一致，净收款归零。
+    assert_eq!(
+        fx.order_finance(order.order_id).await,
+        ("completed".to_owned(), 14_000, 14_000)
+    );
+    assert_eq!(fx.line_finance(order.order_item_id).await, (10, 14_000));
+    let succeeded_sum: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_cent), 0)::bigint FROM refunds
+          WHERE order_id = $1 AND status = 'succeeded'",
+    )
+    .bind(order.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读成功退款合计");
+    assert_eq!(succeeded_sum, 14_000, "两笔 46.67 + 93.33 = 140.00 结清");
+    assert_eq!(fx.after_sale_status(&first_no).await, "closed");
+    assert_eq!(fx.after_sale_status(&second_no).await, "closed");
+    assert_eq!(14_000 - succeeded_sum, 0, "净收款归零");
+
+    // 结清后再次申请：可退量/可退额均为 0 → 422。
+    let (status, after_all) = post(
+        &fx.router,
+        &create_uri,
+        &fx.customer_token,
+        &format!("u135-create4-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "结清后再申请",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 1}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "结清后再次申请应 422：{after_all}"
+    );
+    assert_eq!(fx.after_sale_count(order.order_id).await, 2);
+}
+
+/// U137：多券整单退款按 sort_no 降序反序退回，Σ 回退额 = 总优惠；部分退款尾差落在最低 sort_no。
+#[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
+async fn u137_multi_coupon_full_refund_restores_reverse_order_and_tail() {
+    let tag = format!("m411u137{}", run_suffix());
+    let fx = fixture_required(&tag).await;
+
+    // 场景 A：整单退款（480.00），两张券 12.00 + 28.00 = 40.00，按 sort_no 反序全部退回。
+    let (order_a, _) = fx
+        .seed_order("u137a", "online", 52_000, 4_000, 48_000, 0, false)
+        .await;
+    let coupon_a1 = seed_coupon_on_order(&fx, &order_a, "c1", 1_200, 1).await;
+    let coupon_a2 = seed_coupon_on_order(&fx, &order_a, "c2", 2_800, 2).await;
+    let after_a = fx
+        .seed_after_sale(
+            &order_a,
+            "u137a",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 10,
+                refund_cent: 48_000,
+            },
+        )
+        .await;
+    // 退款前：券仍绑定本单（used），未使用前回退额为 0。
+    let before: Vec<i64> = sqlx::query_scalar(
+        "SELECT restored_cent FROM order_coupons WHERE order_id = $1 ORDER BY sort_no",
+    )
+    .bind(order_a.order_id)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("读退款前回退额");
+    assert_eq!(before, vec![0, 0], "退款成功前券回退额必须为 0");
+    let statuses_before: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM coupon_instances WHERE id = ANY($1)")
+            .bind(vec![coupon_a1, coupon_a2])
+            .fetch_all(&fx.pool)
+            .await
+            .expect("读退款前券实例");
+    assert!(statuses_before.iter().all(|status| status == "used"));
+
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_a}/refund"),
+        &fx.finance,
+        &format!("u137-refund-a-{tag}"),
+        json!({"remark": "U137 整单退款"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "整单退款发起失败：{created}");
+    let out_a = created["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("u137-cb-a-{tag}"),
+        &out_a,
+        48_000,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "整单退款回调失败：{cb}");
+
+    let restored: Vec<(i32, i64)> = sqlx::query_as(
+        "SELECT sort_no, restored_cent FROM order_coupons WHERE order_id = $1 ORDER BY sort_no",
+    )
+    .bind(order_a.order_id)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("读整单回退");
+    assert_eq!(
+        restored,
+        vec![(1, 1_200), (2, 2_800)],
+        "每张券按自身分摊额全额回退"
+    );
+    assert_eq!(
+        restored.iter().map(|(_, cent)| *cent).sum::<i64>(),
+        4_000,
+        "Σ 回退额 = 总优惠 40.00"
+    );
+    let instances: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT status, used_order_id, occupied_order_id FROM coupon_instances WHERE id = ANY($1)",
+    )
+    .bind(vec![coupon_a1, coupon_a2])
+    .fetch_all(&fx.pool)
+    .await
+    .expect("读整单券实例");
+    for row in &instances {
+        assert_eq!(
+            row,
+            &("available".to_owned(), None, None),
+            "整单回退恢复 available 并清归属"
+        );
+    }
+    let audit_restored: i64 = sqlx::query_scalar(
+        "SELECT (after_data->>'coupon_restored_cent')::bigint FROM audit_logs
+          WHERE action = 'refund.succeeded'
+            AND object_id = (SELECT id FROM refunds WHERE refund_no = $1)",
+    )
+    .bind(created["refund_no"].as_str().expect("退款单号"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读退款审计回退额");
+    assert_eq!(audit_restored, 4_000);
+
+    // 场景 B：部分退款 1.00/3.00，两券各 0.50；按 sort_no 降序计算，尾差 -1 落在最低 sort_no。
+    // target = round(100 × 100 / 300) = 33；每券 round(50 × 100 / 300) = 17，Σ=34 → 最低 sort_no 减 1：
+    // sort_no=1（最低）得 16，sort_no=2（最高）得 17 —— 直接观测「反序 + 尾差归最后一张」。
+    let (order_b, _) = fx
+        .seed_order("u137b", "online", 400, 100, 300, 0, false)
+        .await;
+    let coupon_b1 = seed_coupon_on_order(&fx, &order_b, "b1", 50, 1).await;
+    let coupon_b2 = seed_coupon_on_order(&fx, &order_b, "b2", 50, 2).await;
+    let after_b = fx
+        .seed_after_sale(
+            &order_b,
+            "u137b",
+            SeededRefundInput {
+                kind: "refund_only",
+                status: "approved",
+                mismatch: false,
+                received_qty: 0,
+                restock_qty: 0,
+                damage_qty: 0,
+                qty: 10,
+                refund_cent: 100,
+            },
+        )
+        .await;
+    let (status, created_b) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_b}/refund"),
+        &fx.finance,
+        &format!("u137-refund-b-{tag}"),
+        json!({"remark": "U137 部分退款尾差"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "部分退款发起失败：{created_b}");
+    let out_b = created_b["out_refund_no"]
+        .as_str()
+        .expect("渠道单号")
+        .to_owned();
+    let (headers, raw) = signed_refund_callback(
+        &fx.gateway,
+        &format!("u137-cb-b-{tag}"),
+        &out_b,
+        100,
+        "SUCCESS",
+    );
+    let (status, cb) = post_refund_callback(&fx.router, &headers, raw).await;
+    assert_eq!(status, StatusCode::OK, "部分退款回调失败：{cb}");
+    let restored_b: Vec<(i32, i64)> = sqlx::query_as(
+        "SELECT sort_no, restored_cent FROM order_coupons WHERE order_id = $1 ORDER BY sort_no",
+    )
+    .bind(order_b.order_id)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("读部分回退");
+    assert_eq!(
+        restored_b,
+        vec![(1, 16), (2, 17)],
+        "尾差归最低 sort_no：16 + 17 = 33 = round(100×100/300)"
+    );
+    assert_eq!(restored_b.iter().map(|(_, cent)| *cent).sum::<i64>(), 33);
+    // 部分回退后实例仍按回退计划恢复 available（上限由 restored_cent ≤ discount 约束）。
+    let statuses_b: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM coupon_instances WHERE id = ANY($1)")
+            .bind(vec![coupon_b1, coupon_b2])
+            .fetch_all(&fx.pool)
+            .await
+            .expect("读部分回退券实例");
+    assert!(statuses_b.iter().all(|status| status == "available"));
+    let _ = fx.order_finance(order_b.order_id).await;
+    let _ = fx.line_finance(order_b.order_item_id).await;
+}
+
+/// U185：幂等键按 `(scope, key, actor_identity_id)` 隔离——跨用户同键不重放，各自成功。
+#[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
+async fn u185_same_key_across_users_does_not_replay_other_actor() {
+    let tag = format!("m411u185{}", run_suffix());
+    let fx = fixture_required(&tag).await;
+    // 两个客服（不同 identity）与两个财务（不同 identity）。
+    let (flow1_login, _) = add_staff(
+        &fx.pool,
+        &tag,
+        "u185a",
+        vec![
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+            "after_sale.receive".to_owned(),
+            "order.view".to_owned(),
+        ],
+        true,
+        Vec::new(),
+    )
+    .await;
+    let (flow2_login, _) = add_staff(
+        &fx.pool,
+        &tag,
+        "u185b",
+        vec![
+            "after_sale.view".to_owned(),
+            "after_sale.manage".to_owned(),
+            "after_sale.receive".to_owned(),
+            "order.view".to_owned(),
+        ],
+        true,
+        Vec::new(),
+    )
+    .await;
+    let (fin2_login, _) = add_staff(
+        &fx.pool,
+        &tag,
+        "u185fin2",
+        vec!["refund.execute".to_owned(), "order.view".to_owned()],
+        true,
+        Vec::new(),
+    )
+    .await;
+    let flow1 = staff_login(&fx.router, &flow1_login).await;
+    let flow2 = staff_login(&fx.router, &flow2_login).await;
+    let fin2 = staff_login(&fx.router, &fin2_login).await;
+
+    let (order1, _) = fx
+        .seed_order("u185a", "online", 14_000, 0, 14_000, 0, false)
+        .await;
+    let (order2, _) = fx
+        .seed_order("u185b", "online", 14_000, 0, 14_000, 0, false)
+        .await;
+    for (suffix, order) in [("a", &order1), ("b", &order2)] {
+        sqlx::query(
+            "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id, signed_at)
+             VALUES ($1, $2, $3, 'completed', $4, now())",
+        )
+        .bind(format!("PS2026{tag}u185{suffix}"))
+        .bind(order.order_id)
+        .bind(fx.warehouse_id)
+        .bind(fx.courier_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种签收任务");
+    }
+    let acting = [("x-acting-customer-id", fx.customer_id.to_string())];
+
+    // 1) 售后提交：客服 1 同键同参重放 200 / 同键异参 409；客服 2 用同一键提交另一单 → 201 新单号。
+    let create_key = format!("u185-create-{tag}");
+    let body1 = json!({
+        "kind": "return_refund",
+        "reason": "跨用户幂等",
+        "items": [{"order_item_id": order1.order_item_id, "qty": 2, "refund_cent": 2_800}]
+    });
+    let (status, first) = post_with_idem_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order1.order_no),
+        &flow1,
+        &create_key,
+        body1.clone(),
+        &acting,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "客服 1 提交失败：{first}");
+    let no1 = first["after_sale_no"].as_str().expect("单号").to_owned();
+    let (status, replay) = post_with_idem_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order1.order_no),
+        &flow1,
+        &create_key,
+        body1.clone(),
+        &acting,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同用户同键同参应重放：{replay}");
+    assert_eq!(replay["after_sale_no"], no1.as_str());
+    let (status, conflict) = post_with_idem_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order1.order_no),
+        &flow1,
+        &create_key,
+        json!({
+            "kind": "return_refund",
+            "reason": "同键异参",
+            "items": [{"order_item_id": order1.order_item_id, "qty": 2, "refund_cent": 2_800}]
+        }),
+        &acting,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "同用户同键异参应 409：{conflict}"
+    );
+    assert_eq!(conflict["code"], "IDEMPOTENCY_KEY_REUSED");
+
+    let body2 = json!({
+        "kind": "return_refund",
+        "reason": "跨用户幂等",
+        "items": [{"order_item_id": order2.order_item_id, "qty": 2, "refund_cent": 2_800}]
+    });
+    let (status, second) = post_with_idem_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order2.order_no),
+        &flow2,
+        &create_key,
+        body2,
+        &acting,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "不同用户复用同键不得重放他人响应，应各自成功：{second}"
+    );
+    let no2 = second["after_sale_no"].as_str().expect("单号").to_owned();
+    assert_ne!(no1, no2, "跨用户同键必须产生各自的新售后单");
+    assert_eq!(second["order_no"], order2.order_no.as_str());
+    assert_eq!(fx.after_sale_count(order1.order_id).await, 1);
+    assert_eq!(fx.after_sale_count(order2.order_id).await, 1);
+
+    // 2) 退款发起：财务 1 与财务 2 用同一键分别对两单发起退款 → 各自 200 且退款单号不同。
+    for no in [&no1, &no2] {
+        sqlx::query(
+            "UPDATE after_sales
+                SET status = 'refund_pending', warehouse_id = $2, received_by = $3,
+                    received_at = now(), received_mismatch = false
+              WHERE after_sale_no = $1",
+        )
+        .bind(no)
+        .bind(fx.warehouse_id)
+        .bind(fx.finance_user_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置待退款");
+        sqlx::query(
+            "UPDATE after_sale_items
+                SET received_qty = qty, restock_qty = qty, damage_qty = 0,
+                    restock_unit_cost = COALESCE(restock_unit_cost, 0), restock_value = COALESCE(restock_value, 0)
+              WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = $1)",
+        )
+        .bind(no)
+        .execute(&fx.pool)
+        .await
+        .expect("补实收");
+    }
+    let refund_key = format!("u185-refund-{tag}");
+    let refund_body = json!({"remark": "跨用户幂等退款"});
+    let (status, r1) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{no1}/refund"),
+        &fx.finance,
+        &refund_key,
+        refund_body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "财务 1 发起退款失败：{r1}");
+    let refund_no1 = r1["refund_no"].as_str().expect("退款单号").to_owned();
+    let out_no1 = r1["out_refund_no"].as_str().expect("渠道单号").to_owned();
+    let (status, r2) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{no2}/refund"),
+        &fin2,
+        &refund_key,
+        refund_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "不同财务复用同键不得重放他人退款响应：{r2}"
+    );
+    let refund_no2 = r2["refund_no"].as_str().expect("退款单号").to_owned();
+    let out_no2 = r2["out_refund_no"].as_str().expect("渠道单号").to_owned();
+    assert_ne!(refund_no1, refund_no2, "跨用户同键必须生成各自退款单");
+    assert_ne!(out_no1, out_no2, "渠道退款单号必须各不相同");
+    assert_eq!(r2["order_no"], order2.order_no.as_str());
+    assert_eq!(fx.refund_count(order1.order_id).await, 1);
+    assert_eq!(fx.refund_count(order2.order_id).await, 1);
+    assert_eq!(fx.after_sale_status(&no1).await, "refunding");
+    assert_eq!(fx.after_sale_status(&no2).await, "refunding");
+
+    // 同用户同键同参重放首次响应；同用户同键异参 409。
+    let (status, replay_r1) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{no1}/refund"),
+        &fx.finance,
+        &refund_key,
+        refund_body.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "财务 1 同键重放应 200：{replay_r1}");
+    assert_eq!(replay_r1["refund_no"], refund_no1.as_str());
+    let (status, conflict_r) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{no1}/refund"),
+        &fx.finance,
+        &refund_key,
+        json!({"remark": "换了备注"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "同用户同键异参应 409：{conflict_r}"
+    );
+    assert_eq!(conflict_r["code"], "IDEMPOTENCY_KEY_REUSED");
+    assert_eq!(fx.refund_count(order1.order_id).await, 1);
+    assert_eq!(fx.refund_count(order2.order_id).await, 1);
 }
