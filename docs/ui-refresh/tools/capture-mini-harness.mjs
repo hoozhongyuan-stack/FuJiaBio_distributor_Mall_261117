@@ -25,7 +25,7 @@ const PAGES = [
   { name: 'mini-s2-cart', size: '1240,940' },
   { name: 'mini-s2-checkout', size: '1240,1180' },
   { name: 'mini-s2-result', size: '1240,940' },
-  { name: 'mini-s2-order-list', size: '1240,940' },
+  { name: 'mini-s2-order-list', size: '1240,1180' },
   { name: 'mini-foundation-harness', size: '1240,1180' },
   { name: 'mini-s2-compare-index', size: '820,900' },
   { name: 'mini-s2-compare-cart', size: '820,900' },

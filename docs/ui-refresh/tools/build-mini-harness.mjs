@@ -250,7 +250,7 @@ const indexHtml = pageHtml({
     {
       title: '首页 · 已登录（身份卡 + shortcuts 宫格）',
       html: indexContent,
-      note: '与左侧骨架同构，内容出现时身份卡与宫格位置不位移',
+      note: '与左侧骨架同构，内容出现时身份卡与宫格位置不位移；onShow 有 loaded 缓存时静默刷新不闪骨架',
     },
   ],
 })
@@ -496,7 +496,7 @@ const resultSkeleton = `<div class="page">
 
 const resultContent = `<div class="page">
   <div class="card result-head" data-measure="result.content.head">
-    <div class="result-status status-tone--to-ship" data-measure="result.status">待发货</div>
+    <div class="result-status tag--status status-tone--to-ship" data-measure="result.status">待发货</div>
     <div class="result-amount num" data-measure="result.amount">¥128.00</div>
     <div class="result-label">应付金额</div>
   </div>
@@ -522,9 +522,9 @@ const resultHtml = pageHtml({
       note: 'loading 期间显示结果头 + 4 字段行 + 操作占位；8s 超时切 E6',
     },
     {
-      title: '下单结果 · 内容态（与骨架同构）',
+      title: '下单结果 · 内容态（与骨架同构；order 已存在时 loading 不盖回骨架）',
       html: resultContent,
-      note: '实际来源 .result-head（深色品牌渐变）；金额 56rpx 白字；状态标签走全局 .status-tone--*',
+      note: '实际来源 .result-head（深色品牌渐变）；金额 56rpx 白字；状态胶囊 = .tag--status + 全局 .status-tone--*',
     },
   ],
 })
@@ -566,7 +566,7 @@ function orderRealCell([tone, text, no, amount], measure = '') {
   return `<div class="cell order-cell"${measure ? ` data-measure="${measure}"` : ''}>
     <div class="row">
       <div class="order-no mono num">${no}</div>
-      <div class="order-status status-tone--${tone}" data-measure="orderlist.status.${tone}">${text}</div>
+      <div class="order-status tag--status status-tone--${tone}" data-measure="orderlist.status.${tone}">${text}</div>
     </div>
     <div class="muted order-meta">甲便利店 · 深圳仓 · 客户下单</div>
     <div class="row order-foot">
@@ -622,13 +622,25 @@ const orderListHtml = pageHtml({
         <div class="card">
           <div class="row" style="flex-wrap:wrap;gap:8px">
             ${statusCases
-              .map(([tone, text]) => `<div class="order-status status-tone--${tone}" data-measure="orderlist.status.${tone}">${text}</div>`)
+              .map(([tone, text]) => `<div class="order-status tag--status status-tone--${tone}" data-measure="orderlist.status.${tone}">${text}</div>`)
               .join('')}
           </div>
         </div>
         ${orderRealCell(statusCases[0], 'orderlist.content.cell')}
       </div>`,
-      note: '待付款 solid / 待发货 soft / 配送中 solid / 已完成 soft / 已取消 muted / 异常 outline；全局 .status-tone--* 提供语义色',
+      note: '待付款 solid / 待发货 soft / 配送中 solid / 已完成 soft / 已取消 muted / 异常 outline；胶囊需显式 .tag--status',
+    },
+    {
+      title: 'S3 页面状态文字（无 tag--status，不受胶囊波及）',
+      html: `<div class="page-plain list-page">
+        <div class="card">
+          <div class="row">
+            <div class="status status-tone--to-ship" data-measure="s3.status.text" style="font-size:17px;font-weight:700">待发货</div>
+            <div class="after-sale-status status-tone--completed" data-measure="s3.aftersale.text" style="font-size:13px">售后已完成</div>
+          </div>
+        </div>
+      </div>`,
+      note: 'order/detail、aftersale/home、aftersale/detail 只带 status-tone--*：仅文字色，背景透明 / 无内边距 / 无描边',
     },
   ],
 })

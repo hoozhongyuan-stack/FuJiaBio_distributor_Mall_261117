@@ -2,7 +2,7 @@
   <!-- 加载骨架：无头图 DETAIL 同构（结果头 + 4 字段行 + 操作占位） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
-    wx:if="{{loading}}"
+    wx:if="{{loading && !order}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
     <view class="card result-head result-head-skeleton">
@@ -27,7 +27,7 @@
   </view>
 
   <!-- 8s 超时 / 加载失败：E6 -->
-  <view class="empty" wx:elif="{{timedOut || loadError}}">
+  <view class="empty" wx:elif="{{!order && (timedOut || loadError)}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
@@ -38,7 +38,7 @@
 
   <block wx:elif="{{order}}">
     <view class="card result-head">
-      <view class="result-status status-tone--{{statusTone}}">{{statusText}}</view>
+      <view class="result-status tag--status status-tone--{{statusTone}}">{{statusText}}</view>
       <view class="result-amount num">¥{{payableText}}</view>
       <view class="result-label">应付金额</view>
     </view>

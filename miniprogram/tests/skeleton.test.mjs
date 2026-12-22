@@ -161,6 +161,25 @@ test('S2 五页已接入 .skeleton-host* 与 skeletonGateFor（骨架时序）',
   }
 })
 
+test('状态胶囊仅显式 .tag--status：S2 订单列表/结果页启用，S3 三页不被波及', () => {
+  const appWxss = fs.readFileSync(path.join(ROOT, 'miniprogram/app.wxss'), 'utf8')
+  assert.ok(appWxss.includes('.tag--status {'))
+  assert.ok(appWxss.includes('.tag--status.status-tone--pending-payment'))
+  const read = (rel) => fs.readFileSync(path.join(ROOT, 'miniprogram', rel), 'utf8')
+  assert.ok(read('pages/order/list/index.wxml').includes('tag--status'))
+  assert.ok(read('pages/order/result/index.wxml').includes('tag--status'))
+  for (const rel of ['pages/order/detail/index.wxml', 'packages/aftersale/pages/home/index.wxml', 'packages/aftersale/pages/detail/index.wxml']) {
+    assert.ok(!read(rel).includes('tag--status'), `${rel} 不应被胶囊样式波及`)
+  }
+})
+
+test('结果页 loading 不覆盖已有订单；首页有缓存内容时静默刷新', () => {
+  const resultWxml = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/order/result/index.wxml'), 'utf8')
+  assert.ok(resultWxml.includes("wx:if=\"{{loading && !order}}\""))
+  const indexTs = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/index/index.ts'), 'utf8')
+  assert.ok(indexTs.includes('firstLoad = !this.data.loaded'))
+})
+
 test('骨架时序常量与 tokens.wxss 的 --skeleton-min-show / --skeleton-max-show 对齐', () => {
   const { SKELETON_MIN_SHOW_MS, SKELETON_MAX_SHOW_MS, SKELETON_WEAK_NETWORK_MS } = loadSkeletonModule()
   const tokens = fs.readFileSync(path.join(ROOT, 'miniprogram/styles/tokens.wxss'), 'utf8')

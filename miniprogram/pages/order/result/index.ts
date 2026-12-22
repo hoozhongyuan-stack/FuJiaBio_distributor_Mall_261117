@@ -77,6 +77,7 @@ Page({
   },
 
   async load() {
+    const showSkeleton = this.data.order === null
     const gate = skeletonGateFor(
       this as unknown as SkeletonHostPage,
       () => {
@@ -86,18 +87,31 @@ Page({
         this.setData({ loading: false })
       },
     )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
     this.setData({ loading: true, timedOut: false, skeletonSlow: false, loadError: '', requestId: '' })
-    gate.start()
     try {
       const order = await fetchOrder(this.data.orderNo)
-      if (gate.isTimedOut()) return
+      if (showSkeleton && gate.isTimedOut()) return
       this.applyOrder(order)
-      gate.finish()
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false })
+      }
     } catch (error) {
-      if (gate.isTimedOut()) return
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loadError: view.message, requestId: view.request_id })
-      gate.finish()
+      if (showSkeleton) {
+        this.setData({ loadError: view.message, requestId: view.request_id })
+        gate.finish()
+      } else {
+        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      }
     }
   },
 

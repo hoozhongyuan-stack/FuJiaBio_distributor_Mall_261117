@@ -304,50 +304,70 @@ page {
   color: var(--color-text-warning);
 }
 
-/* 订单/售后状态标签：全局六语义基类（色 + 文案；solid/soft/muted/outline 四强度） */
-.status-tone--pending-payment,
-.status-tone--to-ship,
-.status-tone--delivering,
-.status-tone--completed,
-.status-tone--cancelled,
+/* 订单/售后状态文字：六语义色（仅文字色，色 + 文案，不单独承载信息） */
+.status-tone--pending-payment {
+  color: var(--color-status-pending-payment-bg);
+}
+
+.status-tone--to-ship {
+  color: var(--color-status-to-ship-fg);
+}
+
+.status-tone--delivering {
+  color: var(--color-status-delivering-bg);
+}
+
+.status-tone--completed {
+  color: var(--color-status-completed-fg);
+}
+
+.status-tone--cancelled {
+  color: var(--color-status-cancelled-fg);
+}
+
 .status-tone--exception {
+  color: var(--color-status-exception-fg);
+}
+
+/* 状态胶囊：仅显式加 .tag--status 的页面/组件生效（S2 订单列表/结果页） */
+.tag--status {
   display: inline-block;
   padding: 4rpx 14rpx;
   border: 1rpx solid transparent;
   border-radius: var(--radius-tag);
 }
 
-.status-tone--pending-payment {
+.tag--status.status-tone--pending-payment {
   background: var(--color-status-pending-payment-bg);
   color: var(--color-status-pending-payment-fg);
   border-color: var(--color-status-pending-payment-border);
 }
 
-.status-tone--to-ship {
+.tag--status.status-tone--to-ship {
   background: var(--color-status-to-ship-bg);
   color: var(--color-status-to-ship-fg);
   border-color: var(--color-status-to-ship-border);
 }
 
-.status-tone--delivering {
+.tag--status.status-tone--delivering {
   background: var(--color-status-delivering-bg);
   color: var(--color-status-delivering-fg);
   border-color: var(--color-status-delivering-border);
 }
 
-.status-tone--completed {
+.tag--status.status-tone--completed {
   background: var(--color-status-completed-bg);
   color: var(--color-status-completed-fg);
   border-color: var(--color-status-completed-border);
 }
 
-.status-tone--cancelled {
+.tag--status.status-tone--cancelled {
   background: var(--color-status-cancelled-bg);
   color: var(--color-status-cancelled-fg);
   border-color: var(--color-status-cancelled-border);
 }
 
-.status-tone--exception {
+.tag--status.status-tone--exception {
   background: var(--color-status-exception-bg);
   color: var(--color-status-exception-fg);
   border-color: var(--color-status-exception-border);

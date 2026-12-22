@@ -41,6 +41,7 @@ Page({
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
+    loaded: false,
   },
 
   onShow() {
@@ -67,6 +68,7 @@ Page({
         timedOut: false,
         skeletonSlow: false,
         skeletonState: 'done',
+        loaded: true,
         loggedIn: false,
         identityCode: '',
         identityText: '',
@@ -78,12 +80,19 @@ Page({
       return
     }
 
-    this.setData({ checking: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
-    gate.start()
+    // 有缓存内容（loaded=true）的 onShow 静默刷新，不闪骨架；最短 300ms 只约束首次真实加载
+    const firstLoad = !this.data.loaded
+    if (firstLoad) {
+      this.setData({ checking: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+      gate.start()
+    } else {
+      this.setData({ timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+    }
     try {
       const me = await fetchMe()
-      if (gate.isTimedOut()) return
+      if (firstLoad && gate.isTimedOut()) return
       this.setData({
+        loaded: true,
         loggedIn: true,
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
@@ -92,16 +101,17 @@ Page({
         isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
       })
-      gate.finish()
+      if (firstLoad) gate.finish()
     } catch (error) {
-      if (gate.isTimedOut()) return
+      if (firstLoad && gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({
+        loaded: true,
         loggedIn: false,
         errorMessage: view.message,
         requestId: view.request_id,
       })
-      gate.finish()
+      if (firstLoad) gate.finish()
     }
   },
 
@@ -126,6 +136,7 @@ Page({
       const me = await fetchMeAfterLogin(phone)
       this.setData({
         checking: false,
+        loaded: true,
         loggingIn: false,
         loggedIn: true,
         phone: '',
@@ -148,6 +159,7 @@ Page({
     clearToken()
     clearActingScope()
     this.setData({
+      loaded: true,
       loggedIn: false,
       identityCode: '',
       identityText: '',

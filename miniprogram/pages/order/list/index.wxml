@@ -65,7 +65,7 @@
     >
       <view class="row">
         <view class="order-no mono num">{{item.order_no}}</view>
-        <view class="order-status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+        <view class="order-status tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
       </view>
       <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
       <view class="row order-foot">
