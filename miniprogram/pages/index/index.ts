@@ -6,6 +6,7 @@
  */
 
 import { fetchMe, miniLogin } from '../../utils/api'
+import { DEV_MOCK_NOTICE, isDevMockEnabled } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
 import { describeError } from '../../utils/request'
@@ -31,9 +32,12 @@ Page({
     actingCompany: '',
     errorMessage: '',
     requestId: '',
+    devMock: false,
+    devMockNotice: DEV_MOCK_NOTICE,
   },
 
   onShow() {
+    this.setData({ devMock: isDevMockEnabled() })
     void this.refresh()
   },
 
