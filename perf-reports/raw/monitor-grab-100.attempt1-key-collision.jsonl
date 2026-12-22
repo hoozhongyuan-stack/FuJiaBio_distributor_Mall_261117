@@ -1,0 +1,2 @@
+{"ts": "2026-12-22T01:22:56Z", "elapsed_s": 0.0, "label": "grab-100", "app_rss_mb": 98.0, "app_threads": 5, "db": {"total": 25, "active": 1, "idle": 9, "idle_in_tx": 15, "waiting_lock": 0}, "load1": 1.9, "load5": 1.04, "mem_available_mb": 8549}
+{"ts": "2026-12-22T01:22:57Z", "elapsed_s": 0.69, "label": "grab-100", "app_cpu_pct": 214.8, "app_rss_mb": 99.7, "app_threads": 5, "db": {"total": 25, "active": 1, "idle": 11, "idle_in_tx": 13, "waiting_lock": 0}, "load1": 1.9, "load5": 1.04, "mem_available_mb": 8531}

@@ -1,0 +1,47 @@
+{
+  "scenario": "print-view",
+  "write_scenario": false,
+  "fixture_reuse": "cyclic",
+  "tier": "200",
+  "concurrency": 200,
+  "duration_seconds": 900,
+  "duration_ms": 900096,
+  "fixtures_total": 4,
+  "fixtures_used": 1326797,
+  "fixtures_exhausted": false,
+  "total_requests": 1326797,
+  "requests_per_second": 1474.06,
+  "success_2xx": 1326797,
+  "success_rate": 1,
+  "business_rejected_409_422": 0,
+  "business_reject_rate": 0,
+  "unexpected_errors": 0,
+  "unexpected_error_rate": 0,
+  "deadlock_40p01": 0,
+  "status_counts": {
+    "200": 1326797
+  },
+  "latency_ms_2xx": {
+    "count": 1326797,
+    "p50": 133.21,
+    "p95": 168.66,
+    "p99": 185.2,
+    "max": 1326.55
+  },
+  "latency_ms_all": {
+    "count": 1326797,
+    "p50": 133.21,
+    "p95": 168.66,
+    "p99": 185.2,
+    "max": 1326.55
+  },
+  "thresholds": {
+    "p95_limit_ms_2xx": 300,
+    "min_success_rate": 0.99,
+    "max_business_reject_rate": 0.01,
+    "error_rate_limit": 0.001
+  },
+  "passed": true,
+  "fail_reasons": [],
+  "generated_at": "2026-12-22T02:10:10.270Z"
+}

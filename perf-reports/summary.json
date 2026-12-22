@@ -1,0 +1,1645 @@
+{
+  "meta": {
+    "generated_at": "2026-12-22T02:11:37Z",
+    "baseline_commit": "e25103e2a58aa286c9bec12e425b41b39a744f5a",
+    "baseline_ref": "main@e25103e",
+    "environment": {
+      "kind": "local rehearsal only (loopback, fresh database; not production, not test3, no real payment, no real customer data)",
+      "database": "PostgreSQL 17.12 local cluster",
+      "service_binary": "target/debug/b2b-app (development profile)",
+      "db_max_connections": 24,
+      "host_cpu_count": 5,
+      "host_memory_note": "9.8 GiB total, ~8.5 GiB available during runs",
+      "load_generator": "Node.js v22.23.4 single process on the same host",
+      "fixture_manifest": "perf-reports/raw/fixtures-manifest.json",
+      "thresholds_modified": false
+    }
+  },
+  "overall": {
+    "full_section_5_10_matrix_15min_3tiers_completed": false,
+    "b1_closed": false,
+    "print_view_full_15m_passed": true,
+    "write_smoke_all_passed": false,
+    "u107_100_grab_passed": true,
+    "conclusion": "未完成 §5.10 全量分档压测，B1 仍为未闭环上线前门禁。只读 print-view 完成 50/100/200×15min 三档实测；写场景受一次性夹具量与单机 225 分钟全矩阵时长限制，仅执行短时烟测并如实记录失败（含夹具耗尽、batch-print 连接池饥饿、outbound 200 并发 P95 超阈）。U107 100 并发抢单单列数据达标。"
+  },
+  "print_view_full_15m": {
+    "description": "Read-only print-view via official scripts/perf/m3_tiers.js, 50/100/200 concurrency × 900s each, cyclic fixtures.",
+    "m3_tiers_summary_json": "print-view-15m/summary.json",
+    "m3_tiers_summary_md": "print-view-15m/summary.md",
+    "raw_log": "perf-reports/raw/print-view-15m.log",
+    "monitor_log": "perf-reports/raw/monitor-print-view-15m.jsonl",
+    "passed": true,
+    "results": [
+      {
+        "report_path": "print-view-15m/print-view-50.json",
+        "scenario": "print-view",
+        "write_scenario": false,
+        "fixture_reuse": "cyclic",
+        "tier": "50",
+        "concurrency": 50,
+        "duration_seconds_requested": 900,
+        "duration_ms_actual": 900019,
+        "fixtures_total": 4,
+        "fixtures_used": 1315103,
+        "fixtures_exhausted": false,
+        "total_requests": 1315103,
+        "requests_per_second": 1461.19,
+        "success_2xx": 1315103,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1315103
+        },
+        "latency_ms_2xx": {
+          "count": 1315103,
+          "p50": 32.77,
+          "p95": 57.63,
+          "p99": 66.62,
+          "max": 99.24
+        },
+        "latency_ms_all": {
+          "count": 1315103,
+          "p50": 32.77,
+          "p95": 57.63,
+          "p99": 66.62,
+          "max": 99.24
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 300,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": true,
+        "fail_reasons": [],
+        "generated_at": "2026-12-22T01:40:07.063Z",
+        "monitor": {
+          "samples": 278,
+          "first_ts": "2026-12-22T01:25:08Z",
+          "last_ts": "2026-12-22T01:40:06Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 254.94,
+            "max": 265.9
+          },
+          "app_rss_mb": {
+            "max": 145.0,
+            "last": 144.4
+          },
+          "db_connections_total": {
+            "max": 26,
+            "avg": 25.01,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 1.67
+          },
+          "db_idle": {
+            "max": 24,
+            "avg": 9.89
+          },
+          "db_idle_in_transaction": {
+            "max": 19,
+            "avg": 13.44
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 10.62,
+            "avg": 7.96
+          },
+          "host_mem_available_mb_min": 8250
+        }
+      },
+      {
+        "report_path": "print-view-15m/print-view-100.json",
+        "scenario": "print-view",
+        "write_scenario": false,
+        "fixture_reuse": "cyclic",
+        "tier": "100",
+        "concurrency": 100,
+        "duration_seconds_requested": 900,
+        "duration_ms_actual": 900043,
+        "fixtures_total": 4,
+        "fixtures_used": 1314540,
+        "fixtures_exhausted": false,
+        "total_requests": 1314540,
+        "requests_per_second": 1460.53,
+        "success_2xx": 1314540,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1314540
+        },
+        "latency_ms_2xx": {
+          "count": 1314540,
+          "p50": 68.4,
+          "p95": 92.36,
+          "p99": 102.72,
+          "max": 311.82
+        },
+        "latency_ms_all": {
+          "count": 1314540,
+          "p50": 68.4,
+          "p95": 92.36,
+          "p99": 102.72,
+          "max": 311.82
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 300,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": true,
+        "fail_reasons": [],
+        "generated_at": "2026-12-22T01:55:08.656Z",
+        "monitor": {
+          "samples": 278,
+          "first_ts": "2026-12-22T01:40:09Z",
+          "last_ts": "2026-12-22T01:55:08Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 254.08,
+            "max": 267.2
+          },
+          "app_rss_mb": {
+            "max": 144.5,
+            "last": 100.0
+          },
+          "db_connections_total": {
+            "max": 26,
+            "avg": 25.02,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 1.65
+          },
+          "db_idle": {
+            "max": 24,
+            "avg": 9.75
+          },
+          "db_idle_in_transaction": {
+            "max": 20,
+            "avg": 13.6
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 12.68,
+            "avg": 8.99
+          },
+          "host_mem_available_mb_min": 8297
+        }
+      },
+      {
+        "report_path": "print-view-15m/print-view-200.json",
+        "scenario": "print-view",
+        "write_scenario": false,
+        "fixture_reuse": "cyclic",
+        "tier": "200",
+        "concurrency": 200,
+        "duration_seconds_requested": 900,
+        "duration_ms_actual": 900096,
+        "fixtures_total": 4,
+        "fixtures_used": 1326797,
+        "fixtures_exhausted": false,
+        "total_requests": 1326797,
+        "requests_per_second": 1474.06,
+        "success_2xx": 1326797,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1326797
+        },
+        "latency_ms_2xx": {
+          "count": 1326797,
+          "p50": 133.21,
+          "p95": 168.66,
+          "p99": 185.2,
+          "max": 1326.55
+        },
+        "latency_ms_all": {
+          "count": 1326797,
+          "p50": 133.21,
+          "p95": 168.66,
+          "p99": 185.2,
+          "max": 1326.55
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 300,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": true,
+        "fail_reasons": [],
+        "generated_at": "2026-12-22T02:10:10.270Z",
+        "monitor": {
+          "samples": 277,
+          "first_ts": "2026-12-22T01:55:11Z",
+          "last_ts": "2026-12-22T02:10:08Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 254.69,
+            "max": 264.5
+          },
+          "app_rss_mb": {
+            "max": 178.2,
+            "last": 156.7
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 1.59
+          },
+          "db_idle": {
+            "max": 18,
+            "avg": 9.73
+          },
+          "db_idle_in_transaction": {
+            "max": 21,
+            "avg": 13.68
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 12.31,
+            "avg": 8.38
+          },
+          "host_mem_available_mb_min": 8342
+        }
+      }
+    ]
+  },
+  "write_smoke_limited": {
+    "description": "Short write-scenario smoke runs (requested 30s, fixtures one-shot per tier). NOT full 15-minute tier evidence and NOT a capacity pass.",
+    "note": "每档独立夹具前缀；耗尽即失败并如实保留。实际运行时间随夹具耗尽提前结束。",
+    "raw_commands_log": "perf-reports/raw/write-smoke.log",
+    "all_passed": false,
+    "results": [
+      {
+        "report_path": "runs/outbound-50.json",
+        "scenario": "outbound",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "50",
+        "concurrency": 50,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 10547,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 189.63,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 255.21,
+          "p95": 445.04,
+          "p99": 578.87,
+          "max": 922.43
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 255.21,
+          "p95": 445.04,
+          "p99": 578.87,
+          "max": 922.43
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:22:32.387Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 17,
+          "first_ts": "2026-12-22T01:22:21Z",
+          "last_ts": "2026-12-22T01:22:31Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 80.88,
+            "max": 86.0
+          },
+          "app_rss_mb": {
+            "max": 78.9,
+            "last": 78.4
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 25,
+            "avg": 23.76
+          },
+          "db_idle": {
+            "max": 1,
+            "avg": 0.29
+          },
+          "db_idle_in_transaction": {
+            "max": 2,
+            "avg": 0.94
+          },
+          "db_waiting_lock": {
+            "max": 23,
+            "avg": 22.41
+          },
+          "host_load1": {
+            "max": 0.57,
+            "avg": 0.43
+          },
+          "host_mem_available_mb_min": 8609
+        }
+      },
+      {
+        "report_path": "runs/outbound-100.json",
+        "scenario": "outbound",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "100",
+        "concurrency": 100,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 10454,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 191.31,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 505.85,
+          "p95": 710.35,
+          "p99": 814.56,
+          "max": 988.1
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 505.85,
+          "p95": 710.35,
+          "p99": 814.56,
+          "max": 988.1
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:22:43.093Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 17,
+          "first_ts": "2026-12-22T01:22:32Z",
+          "last_ts": "2026-12-22T01:22:42Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 82.81,
+            "max": 96.2
+          },
+          "app_rss_mb": {
+            "max": 79.6,
+            "last": 79.5
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 25,
+            "avg": 24.12
+          },
+          "db_idle": {
+            "max": 1,
+            "avg": 0.12
+          },
+          "db_idle_in_transaction": {
+            "max": 1,
+            "avg": 0.76
+          },
+          "db_waiting_lock": {
+            "max": 23,
+            "avg": 22.76
+          },
+          "host_load1": {
+            "max": 0.94,
+            "avg": 0.81
+          },
+          "host_mem_available_mb_min": 8597
+        }
+      },
+      {
+        "report_path": "runs/outbound-200.json",
+        "scenario": "outbound",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "200",
+        "concurrency": 200,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 9644,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 207.38,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 922.17,
+          "p95": 1164.37,
+          "p99": 2004.57,
+          "max": 2245.13
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 922.17,
+          "p95": 1164.37,
+          "p99": 2004.57,
+          "max": 2245.13
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "2xx P95 1164.37ms > 800ms",
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:22:53.030Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 16,
+          "first_ts": "2026-12-22T01:22:43Z",
+          "last_ts": "2026-12-22T01:22:52Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 88.36,
+            "max": 101.1
+          },
+          "app_rss_mb": {
+            "max": 118.4,
+            "last": 118.4
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 25,
+            "avg": 23.88
+          },
+          "db_idle": {
+            "max": 2,
+            "avg": 0.19
+          },
+          "db_idle_in_transaction": {
+            "max": 2,
+            "avg": 0.94
+          },
+          "db_waiting_lock": {
+            "max": 23,
+            "avg": 22.38
+          },
+          "host_load1": {
+            "max": 1.11,
+            "avg": 1.06
+          },
+          "host_mem_available_mb_min": 8563
+        }
+      },
+      {
+        "report_path": "runs/grab-50.json",
+        "scenario": "grab",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "50",
+        "concurrency": 50,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 3255,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 614.44,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 78.38,
+          "p95": 115.66,
+          "p99": 146.26,
+          "max": 216.79
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 78.38,
+          "p95": 115.66,
+          "p99": 146.26,
+          "max": 216.79
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 500,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:22:56.530Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 4,
+          "first_ts": "2026-12-22T01:22:53Z",
+          "last_ts": "2026-12-22T01:22:55Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 191.23,
+            "max": 191.6
+          },
+          "app_rss_mb": {
+            "max": 98.8,
+            "last": 98.6
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 2.5
+          },
+          "db_idle": {
+            "max": 7,
+            "avg": 6.25
+          },
+          "db_idle_in_transaction": {
+            "max": 19,
+            "avg": 16.25
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 1.9,
+            "avg": 1.68
+          },
+          "host_mem_available_mb_min": 8533
+        }
+      },
+      {
+        "report_path": "runs/grab-100.json",
+        "scenario": "grab",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "100",
+        "concurrency": 100,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 4022,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 497.27,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 162.88,
+          "p95": 401.36,
+          "p99": 498.43,
+          "max": 514.4
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 162.88,
+          "p95": 401.36,
+          "p99": 498.43,
+          "max": 514.4
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 500,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:53.539Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 6,
+          "first_ts": "2026-12-22T01:23:49Z",
+          "last_ts": "2026-12-22T01:23:53Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 152.4,
+            "max": 203.1
+          },
+          "app_rss_mb": {
+            "max": 142.8,
+            "last": 142.2
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 25,
+            "avg": 6.17
+          },
+          "db_idle": {
+            "max": 9,
+            "avg": 4.83
+          },
+          "db_idle_in_transaction": {
+            "max": 21,
+            "avg": 14.0
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 1.23,
+            "avg": 1.23
+          },
+          "host_mem_available_mb_min": 8502
+        }
+      },
+      {
+        "report_path": "runs/grab-200.json",
+        "scenario": "grab",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "200",
+        "concurrency": 200,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 3314,
+        "fixtures_total": 2000,
+        "fixtures_used": 2000,
+        "fixtures_exhausted": true,
+        "total_requests": 2000,
+        "requests_per_second": 603.5,
+        "success_2xx": 2000,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 2000
+        },
+        "latency_ms_2xx": {
+          "count": 2000,
+          "p50": 290.61,
+          "p95": 364.36,
+          "p99": 1451.11,
+          "max": 1521.14
+        },
+        "latency_ms_all": {
+          "count": 2000,
+          "p50": 290.61,
+          "p95": 364.36,
+          "p99": 1451.11,
+          "max": 1521.14
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 500,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:57.213Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 5,
+          "first_ts": "2026-12-22T01:23:53Z",
+          "last_ts": "2026-12-22T01:23:56Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 194.75,
+            "max": 206.6
+          },
+          "app_rss_mb": {
+            "max": 142.9,
+            "last": 142.9
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 3,
+            "avg": 1.8
+          },
+          "db_idle": {
+            "max": 8,
+            "avg": 4.4
+          },
+          "db_idle_in_transaction": {
+            "max": 21,
+            "avg": 18.8
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 1.13,
+            "avg": 1.13
+          },
+          "host_mem_available_mb_min": 8474
+        }
+      },
+      {
+        "report_path": "runs/sign-50.json",
+        "scenario": "sign",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "50",
+        "concurrency": 50,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 2893,
+        "fixtures_total": 1500,
+        "fixtures_used": 1500,
+        "fixtures_exhausted": true,
+        "total_requests": 1500,
+        "requests_per_second": 518.49,
+        "success_2xx": 1500,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1500
+        },
+        "latency_ms_2xx": {
+          "count": 1500,
+          "p50": 93.21,
+          "p95": 130.69,
+          "p99": 180.45,
+          "max": 219.38
+        },
+        "latency_ms_all": {
+          "count": 1500,
+          "p50": 93.21,
+          "p95": 130.69,
+          "p99": 180.45,
+          "max": 219.38
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:03.203Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 4,
+          "first_ts": "2026-12-22T01:23:00Z",
+          "last_ts": "2026-12-22T01:23:02Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 198.17,
+            "max": 205.8
+          },
+          "app_rss_mb": {
+            "max": 128.1,
+            "last": 127.9
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 3,
+            "avg": 2.25
+          },
+          "db_idle": {
+            "max": 9,
+            "avg": 6.5
+          },
+          "db_idle_in_transaction": {
+            "max": 18,
+            "avg": 16.25
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.23,
+            "avg": 2.23
+          },
+          "host_mem_available_mb_min": 8476
+        }
+      },
+      {
+        "report_path": "runs/sign-100.json",
+        "scenario": "sign",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "100",
+        "concurrency": 100,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 3357,
+        "fixtures_total": 1500,
+        "fixtures_used": 1500,
+        "fixtures_exhausted": true,
+        "total_requests": 1500,
+        "requests_per_second": 446.83,
+        "success_2xx": 1500,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1500
+        },
+        "latency_ms_2xx": {
+          "count": 1500,
+          "p50": 213.19,
+          "p95": 283.89,
+          "p99": 317.79,
+          "max": 354.77
+        },
+        "latency_ms_all": {
+          "count": 1500,
+          "p50": 213.19,
+          "p95": 283.89,
+          "p99": 317.79,
+          "max": 354.77
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:24:20.479Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 5,
+          "first_ts": "2026-12-22T01:24:17Z",
+          "last_ts": "2026-12-22T01:24:20Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 188.35,
+            "max": 196.7
+          },
+          "app_rss_mb": {
+            "max": 145.8,
+            "last": 145.8
+          },
+          "db_connections_total": {
+            "max": 26,
+            "avg": 25.4,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 5,
+            "avg": 3.2
+          },
+          "db_idle": {
+            "max": 8,
+            "avg": 4.0
+          },
+          "db_idle_in_transaction": {
+            "max": 20,
+            "avg": 17.8
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.24,
+            "avg": 1.42
+          },
+          "host_mem_available_mb_min": 8453
+        }
+      },
+      {
+        "report_path": "runs/sign-200.json",
+        "scenario": "sign",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "200",
+        "concurrency": 200,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 2977,
+        "fixtures_total": 1500,
+        "fixtures_used": 1500,
+        "fixtures_exhausted": true,
+        "total_requests": 1500,
+        "requests_per_second": 503.86,
+        "success_2xx": 1500,
+        "success_rate": 1,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 0,
+        "unexpected_error_rate": 0,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 1500
+        },
+        "latency_ms_2xx": {
+          "count": 1500,
+          "p50": 335.88,
+          "p95": 435.36,
+          "p99": 1487.71,
+          "max": 1542.83
+        },
+        "latency_ms_all": {
+          "count": 1500,
+          "p50": 335.88,
+          "p95": 435.36,
+          "p99": 1487.71,
+          "max": 1542.83
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 800,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:24:23.906Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 4,
+          "first_ts": "2026-12-22T01:24:21Z",
+          "last_ts": "2026-12-22T01:24:23Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 206.7,
+            "max": 209.1
+          },
+          "app_rss_mb": {
+            "max": 143.3,
+            "last": 143.2
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 25.0,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 2.5
+          },
+          "db_idle": {
+            "max": 11,
+            "avg": 7.0
+          },
+          "db_idle_in_transaction": {
+            "max": 18,
+            "avg": 15.5
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.24,
+            "avg": 2.24
+          },
+          "host_mem_available_mb_min": 8475
+        }
+      },
+      {
+        "report_path": "runs/batch-print-50.json",
+        "scenario": "batch-print",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "50",
+        "concurrency": 50,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 6207,
+        "fixtures_total": 100,
+        "fixtures_used": 100,
+        "fixtures_exhausted": true,
+        "total_requests": 100,
+        "requests_per_second": 16.11,
+        "success_2xx": 67,
+        "success_rate": 0.67,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 33,
+        "unexpected_error_rate": 0.33,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 67,
+          "500": 33
+        },
+        "latency_ms_2xx": {
+          "count": 67,
+          "p50": 3067.96,
+          "p95": 3108.47,
+          "p99": 3133.94,
+          "max": 3133.94
+        },
+        "latency_ms_all": {
+          "count": 100,
+          "p50": 3067.8,
+          "p95": 3104.52,
+          "p99": 3119.18,
+          "max": 3133.94
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 3000,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "成功率 67.00% < 99.00%",
+          "非预期错误率 33.0000% >= 0.10%",
+          "2xx P95 3108.47ms > 3000ms",
+          "写场景夹具耗尽（100/100），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:12.458Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 11,
+          "first_ts": "2026-12-22T01:23:06Z",
+          "last_ts": "2026-12-22T01:23:12Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 4.49,
+            "max": 33.5
+          },
+          "app_rss_mb": {
+            "max": 143.0,
+            "last": 142.4
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 24.91,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 4,
+            "avg": 1.27
+          },
+          "db_idle": {
+            "max": 5,
+            "avg": 0.45
+          },
+          "db_idle_in_transaction": {
+            "max": 24,
+            "avg": 23.18
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.61,
+            "avg": 2.48
+          },
+          "host_mem_available_mb_min": 8493
+        }
+      },
+      {
+        "report_path": "runs/batch-print-100.json",
+        "scenario": "batch-print",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "100",
+        "concurrency": 100,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 6214,
+        "fixtures_total": 100,
+        "fixtures_used": 100,
+        "fixtures_exhausted": true,
+        "total_requests": 100,
+        "requests_per_second": 16.09,
+        "success_2xx": 89,
+        "success_rate": 0.89,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 11,
+        "unexpected_error_rate": 0.11,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 89,
+          "500": 11
+        },
+        "latency_ms_2xx": {
+          "count": 89,
+          "p50": 3114.9,
+          "p95": 6157.02,
+          "p99": 6160.06,
+          "max": 6160.06
+        },
+        "latency_ms_all": {
+          "count": 100,
+          "p50": 3112.32,
+          "p95": 6156.71,
+          "p99": 6158.1,
+          "max": 6160.06
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 3000,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "成功率 89.00% < 99.00%",
+          "非预期错误率 11.0000% >= 0.10%",
+          "2xx P95 6157.02ms > 3000ms",
+          "写场景夹具耗尽（100/100），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:18.899Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 11,
+          "first_ts": "2026-12-22T01:23:12Z",
+          "last_ts": "2026-12-22T01:23:18Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 5.8,
+            "max": 41.1
+          },
+          "app_rss_mb": {
+            "max": 142.8,
+            "last": 142.0
+          },
+          "db_connections_total": {
+            "max": 26,
+            "avg": 25.09,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 1,
+            "avg": 1.0
+          },
+          "db_idle": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "db_idle_in_transaction": {
+            "max": 24,
+            "avg": 24.0
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.4,
+            "avg": 2.24
+          },
+          "host_mem_available_mb_min": 8508
+        }
+      },
+      {
+        "report_path": "runs/batch-print-200.json",
+        "scenario": "batch-print",
+        "write_scenario": true,
+        "fixture_reuse": "none (one-shot)",
+        "tier": "200",
+        "concurrency": 200,
+        "duration_seconds_requested": 30,
+        "duration_ms_actual": 3297,
+        "fixtures_total": 100,
+        "fixtures_used": 100,
+        "fixtures_exhausted": true,
+        "total_requests": 100,
+        "requests_per_second": 30.33,
+        "success_2xx": 73,
+        "success_rate": 0.73,
+        "business_rejected_409_422": 0,
+        "business_reject_rate": 0,
+        "unexpected_errors": 27,
+        "unexpected_error_rate": 0.27,
+        "deadlock_40p01": 0,
+        "status_counts": {
+          "200": 73,
+          "500": 27
+        },
+        "latency_ms_2xx": {
+          "count": 73,
+          "p50": 3136.05,
+          "p95": 3227.74,
+          "p99": 3231.63,
+          "max": 3231.63
+        },
+        "latency_ms_all": {
+          "count": 100,
+          "p50": 3126.53,
+          "p95": 3226.97,
+          "p99": 3229.49,
+          "max": 3231.63
+        },
+        "thresholds": {
+          "p95_limit_ms_2xx": 3000,
+          "min_success_rate": 0.99,
+          "max_business_reject_rate": 0.01,
+          "error_rate_limit": 0.001
+        },
+        "passed": false,
+        "fail_reasons": [
+          "成功率 73.00% < 99.00%",
+          "非预期错误率 27.0000% >= 0.10%",
+          "2xx P95 3227.74ms > 3000ms",
+          "写场景夹具耗尽（100/100），需为该档准备足够独立夹具后再跑满 30s"
+        ],
+        "generated_at": "2026-12-22T01:23:22.486Z",
+        "run_type": "smoke_limited_not_full_15min",
+        "monitor": {
+          "samples": 6,
+          "first_ts": "2026-12-22T01:23:19Z",
+          "last_ts": "2026-12-22T01:23:22Z",
+          "app_cpu_pct_one_core_100": {
+            "avg": 7.34,
+            "max": 36.7
+          },
+          "app_rss_mb": {
+            "max": 142.8,
+            "last": 142.8
+          },
+          "db_connections_total": {
+            "max": 25,
+            "avg": 24.5,
+            "note": "includes the monitor's own psql connection; app pool max is 24"
+          },
+          "db_active": {
+            "max": 1,
+            "avg": 1.0
+          },
+          "db_idle": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "db_idle_in_transaction": {
+            "max": 24,
+            "avg": 23.5
+          },
+          "db_waiting_lock": {
+            "max": 0,
+            "avg": 0.0
+          },
+          "host_load1": {
+            "max": 2.03,
+            "avg": 2.03
+          },
+          "host_mem_available_mb_min": 8549
+        }
+      }
+    ]
+  },
+  "u107_100_concurrent_grab": {
+    "scenario": "u107-concurrent-grab",
+    "note": "100 concurrent couriers grab the same task; 2xx (single winner) latency and 409 queue latency are reported separately; 409 is a business rejection, not a 2xx service latency sample.",
+    "base_url": "http://127.0.0.1:8080",
+    "generated_at": "2026-12-22T01:22:03.983Z",
+    "warmups": {
+      "pool_warmup_100": {
+        "status_counts": {
+          "200": 100
+        },
+        "wall_ms": 1047.45
+      },
+      "grab_warmup_100": {
+        "task_no": "PS2026PFUWPF1222",
+        "status_counts": {
+          "200": 1,
+          "409": 99
+        },
+        "wall_ms": 151.13
+      }
+    },
+    "measured_rounds": [
+      {
+        "round": 1,
+        "task_no": "PS2026PFUPF12221",
+        "concurrency": 100,
+        "wall_ms": 104.59,
+        "status_counts": {
+          "200": 1,
+          "409": 99
+        },
+        "success_count": 1,
+        "conflict_count": 99,
+        "unexpected_count": 0,
+        "success_request_latency_ms": 44.52,
+        "conflict_409_latency_ms": {
+          "count": 99,
+          "p50": 79.71,
+          "p95": 98.39,
+          "p99": 103.71,
+          "max": 103.71,
+          "min": 45.89
+        },
+        "all_latency_ms": {
+          "count": 100,
+          "p50": 79.34,
+          "p95": 96.73,
+          "p99": 103.37,
+          "max": 103.71,
+          "min": 44.52
+        },
+        "conflict_409_body_shape_ok": true,
+        "gates": {
+          "single_success": true,
+          "success_request_latency_le_500ms": true,
+          "conflict_409_p95_le_500ms": true,
+          "unexpected_zero": true
+        },
+        "passed": true
+      },
+      {
+        "round": 2,
+        "task_no": "PS2026PFUPF12222",
+        "concurrency": 100,
+        "wall_ms": 91.3,
+        "status_counts": {
+          "200": 1,
+          "409": 99
+        },
+        "success_count": 1,
+        "conflict_count": 99,
+        "unexpected_count": 0,
+        "success_request_latency_ms": 51.65,
+        "conflict_409_latency_ms": {
+          "count": 99,
+          "p50": 65.99,
+          "p95": 83.81,
+          "p99": 90.15,
+          "max": 90.15,
+          "min": 49.08
+        },
+        "all_latency_ms": {
+          "count": 100,
+          "p50": 65.64,
+          "p95": 83.54,
+          "p99": 89.52,
+          "max": 90.15,
+          "min": 49.08
+        },
+        "conflict_409_body_shape_ok": true,
+        "gates": {
+          "single_success": true,
+          "success_request_latency_le_500ms": true,
+          "conflict_409_p95_le_500ms": true,
+          "unexpected_zero": true
+        },
+        "passed": true
+      },
+      {
+        "round": 3,
+        "task_no": "PS2026PFUPF12223",
+        "concurrency": 100,
+        "wall_ms": 82.8,
+        "status_counts": {
+          "200": 1,
+          "409": 99
+        },
+        "success_count": 1,
+        "conflict_count": 99,
+        "unexpected_count": 0,
+        "success_request_latency_ms": 40.71,
+        "conflict_409_latency_ms": {
+          "count": 99,
+          "p50": 59.37,
+          "p95": 77.39,
+          "p99": 81.59,
+          "max": 81.59,
+          "min": 41.24
+        },
+        "all_latency_ms": {
+          "count": 100,
+          "p50": 58.99,
+          "p95": 77.37,
+          "p99": 79.42,
+          "max": 81.59,
+          "min": 40.71
+        },
+        "conflict_409_body_shape_ok": true,
+        "gates": {
+          "single_success": true,
+          "success_request_latency_le_500ms": true,
+          "conflict_409_p95_le_500ms": true,
+          "unexpected_zero": true
+        },
+        "passed": true
+      }
+    ],
+    "passed": true,
+    "elapsed_ms": 1482
+  },
+  "preserved_harness_attempts": [
+    {
+      "file": "runs/grab-100.attempt1-key-collision.json",
+      "scenario": "grab",
+      "tier": "100",
+      "status_counts": {
+        "409": 2000
+      },
+      "total_requests": 2000,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "业务拒绝率 100.00% > 1.00%",
+        "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "同 actor 跨档复用幂等键 perf-grab/perf-sign-<seq> 导致 409 IDEMPOTENCY_KEY_REUSED；改用每档独立配送员 actor 后重跑"
+    },
+    {
+      "file": "runs/grab-200.attempt1-key-collision.json",
+      "scenario": "grab",
+      "tier": "200",
+      "status_counts": {
+        "409": 2000
+      },
+      "total_requests": 2000,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "业务拒绝率 100.00% > 1.00%",
+        "写场景夹具耗尽（2000/2000），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "同 actor 跨档复用幂等键 perf-grab/perf-sign-<seq> 导致 409 IDEMPOTENCY_KEY_REUSED；改用每档独立配送员 actor 后重跑"
+    },
+    {
+      "file": "runs/sign-100.attempt1-key-collision.json",
+      "scenario": "sign",
+      "tier": "100",
+      "status_counts": {
+        "409": 1500
+      },
+      "total_requests": 1500,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "业务拒绝率 100.00% > 1.00%",
+        "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "同 actor 跨档复用幂等键 perf-grab/perf-sign-<seq> 导致 409 IDEMPOTENCY_KEY_REUSED；改用每档独立配送员 actor 后重跑"
+    },
+    {
+      "file": "runs/sign-100.attempt2-403-nonowner.json",
+      "scenario": "sign",
+      "tier": "100",
+      "status_counts": {
+        "403": 1500
+      },
+      "total_requests": 1500,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "非预期错误率 100.0000% >= 0.10%",
+        "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "签收任务仍绑定原配送员、请求 token 为另一配送员导致 403 非责任人；将对应档任务改绑到匹配 actor 后重跑（不改生产代码）"
+    },
+    {
+      "file": "runs/sign-200.attempt1-key-collision.json",
+      "scenario": "sign",
+      "tier": "200",
+      "status_counts": {
+        "409": 1500
+      },
+      "total_requests": 1500,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "业务拒绝率 100.00% > 1.00%",
+        "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "同 actor 跨档复用幂等键 perf-grab/perf-sign-<seq> 导致 409 IDEMPOTENCY_KEY_REUSED；改用每档独立配送员 actor 后重跑"
+    },
+    {
+      "file": "runs/sign-200.attempt2-403-nonowner.json",
+      "scenario": "sign",
+      "tier": "200",
+      "status_counts": {
+        "403": 1500
+      },
+      "total_requests": 1500,
+      "fail_reasons": [
+        "2xx 成功样本为 0",
+        "成功率 0.00% < 99.00%",
+        "非预期错误率 100.0000% >= 0.10%",
+        "写场景夹具耗尽（1500/1500），需为该档准备足够独立夹具后再跑满 30s"
+      ],
+      "note": "签收任务仍绑定原配送员、请求 token 为另一配送员导致 403 非责任人；将对应档任务改绑到匹配 actor 后重跑（不改生产代码）"
+    }
+  ],
+  "gaps": [
+    "§5.10 写场景 outbound/grab/sign/batch-print 未完成 50/100/200×15min；仅短时烟测，不能作为容量结论。",
+    "单机 5 vCPU 上同一主机同时运行 Node 压测器、Rust 服务与 PostgreSQL，且压测器单进程吞吐约 1.4k rps，不能代表独立压测机/预发拓扑。",
+    "写场景一次性夹具需求：按实测吞吐估计 15 分钟需每档数十万至百万级独立订单/任务/送货单，本次演练库仅准备 2000/2000/1500/100 每档并很快耗尽。",
+    "test3 演练环境入口与凭据未在本任务环境中提供；未部署生产、未接真钱、未使用真实客户数据。",
+    "batch-print 在 50/100/200 并发下出现 500（sqlx pool_timed_out 3s）与 P95 >3s：观测到 24 个应用连接处于 idle in transaction，batch 外层幂等占位事务与内层 batch_one 事务同时占用连接，形成连接池饥饿；属于生产实现/容量风险，本次未改生产代码。",
+    "outbound 200 并发短测 2xx P95 1164.37ms > 800ms，且监控显示 stock_balances 单行锁等待（waiting_lock 峰值 23）；同仓同 SKU 串行化是容量风险，需部署环境全量复测确认。",
+    "无真实独立压测客户端与外部监控/APM；CPU/内存为 /proc 采样、DB 连接为 pg_stat_activity 采样（含监控自身 1 条连接）。"
+  ]
+}

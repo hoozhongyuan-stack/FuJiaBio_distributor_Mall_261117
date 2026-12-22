@@ -1,0 +1,2 @@
+{"ts": "2026-12-22T01:22:02Z", "elapsed_s": 0.0, "label": "u107-100", "app_rss_mb": 70.3, "app_threads": 5, "db": {"total": 24, "active": 4, "idle": 12, "idle_in_tx": 8, "waiting_lock": 0}, "load1": 0.54, "load5": 0.78, "mem_available_mb": 8790}
+{"ts": "2026-12-22T01:22:03Z", "elapsed_s": 0.72, "label": "u107-100", "app_cpu_pct": 208.1, "app_rss_mb": 78.6, "app_threads": 5, "db": {"total": 25, "active": 1, "idle": 24, "idle_in_tx": 0, "waiting_lock": 0}, "load1": 0.54, "load5": 0.78, "mem_available_mb": 8687}

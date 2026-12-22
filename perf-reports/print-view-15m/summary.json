@@ -1,0 +1,74 @@
+{
+  "generated_at": "2026-12-22T02:10:10.305Z",
+  "base_url": "http://127.0.0.1:8080",
+  "duration_seconds": 900,
+  "tiers": [
+    50,
+    100,
+    200
+  ],
+  "scenarios": [
+    "print-view"
+  ],
+  "passed": true,
+  "failed_combinations": 0,
+  "results": [
+    {
+      "scenario": "print-view",
+      "write_scenario": false,
+      "concurrency": 50,
+      "duration_seconds": 900,
+      "exit_code": 0,
+      "passed": true,
+      "p95_2xx_ms": 57.63,
+      "p99_2xx_ms": 66.62,
+      "success_rate": 1,
+      "business_reject_rate": 0,
+      "unexpected_error_rate": 0,
+      "deadlock_40p01": 0,
+      "total_requests": 1315103,
+      "fixtures_total": 4,
+      "fixtures_exhausted": false,
+      "fail_reasons": [],
+      "report": "perf-reports/print-view-15m/print-view-50.json"
+    },
+    {
+      "scenario": "print-view",
+      "write_scenario": false,
+      "concurrency": 100,
+      "duration_seconds": 900,
+      "exit_code": 0,
+      "passed": true,
+      "p95_2xx_ms": 92.36,
+      "p99_2xx_ms": 102.72,
+      "success_rate": 1,
+      "business_reject_rate": 0,
+      "unexpected_error_rate": 0,
+      "deadlock_40p01": 0,
+      "total_requests": 1314540,
+      "fixtures_total": 4,
+      "fixtures_exhausted": false,
+      "fail_reasons": [],
+      "report": "perf-reports/print-view-15m/print-view-100.json"
+    },
+    {
+      "scenario": "print-view",
+      "write_scenario": false,
+      "concurrency": 200,
+      "duration_seconds": 900,
+      "exit_code": 0,
+      "passed": true,
+      "p95_2xx_ms": 168.66,
+      "p99_2xx_ms": 185.2,
+      "success_rate": 1,
+      "business_reject_rate": 0,
+      "unexpected_error_rate": 0,
+      "deadlock_40p01": 0,
+      "total_requests": 1326797,
+      "fixtures_total": 4,
+      "fixtures_exhausted": false,
+      "fail_reasons": [],
+      "report": "perf-reports/print-view-15m/print-view-200.json"
+    }
+  ]
+}

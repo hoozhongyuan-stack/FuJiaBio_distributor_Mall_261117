@@ -1,0 +1,53 @@
+{
+  "scenario": "batch-print",
+  "write_scenario": true,
+  "fixture_reuse": "none (one-shot)",
+  "tier": "100",
+  "concurrency": 100,
+  "duration_seconds": 30,
+  "duration_ms": 6214,
+  "fixtures_total": 100,
+  "fixtures_used": 100,
+  "fixtures_exhausted": true,
+  "total_requests": 100,
+  "requests_per_second": 16.09,
+  "success_2xx": 89,
+  "success_rate": 0.89,
+  "business_rejected_409_422": 0,
+  "business_reject_rate": 0,
+  "unexpected_errors": 11,
+  "unexpected_error_rate": 0.11,
+  "deadlock_40p01": 0,
+  "status_counts": {
+    "200": 89,
+    "500": 11
+  },
+  "latency_ms_2xx": {
+    "count": 89,
+    "p50": 3114.9,
+    "p95": 6157.02,
+    "p99": 6160.06,
+    "max": 6160.06
+  },
+  "latency_ms_all": {
+    "count": 100,
+    "p50": 3112.32,
+    "p95": 6156.71,
+    "p99": 6158.1,
+    "max": 6160.06
+  },
+  "thresholds": {
+    "p95_limit_ms_2xx": 3000,
+    "min_success_rate": 0.99,
+    "max_business_reject_rate": 0.01,
+    "error_rate_limit": 0.001
+  },
+  "passed": false,
+  "fail_reasons": [
+    "成功率 89.00% < 99.00%",
+    "非预期错误率 11.0000% >= 0.10%",
+    "2xx P95 6157.02ms > 3000ms",
+    "写场景夹具耗尽（100/100），需为该档准备足够独立夹具后再跑满 30s"
+  ],
+  "generated_at": "2026-12-22T01:23:18.899Z"
+}

@@ -1,0 +1,140 @@
+{
+  "scenario": "u107-concurrent-grab",
+  "note": "100 concurrent couriers grab the same task; 2xx (single winner) latency and 409 queue latency are reported separately; 409 is a business rejection, not a 2xx service latency sample.",
+  "base_url": "http://127.0.0.1:8080",
+  "generated_at": "2026-12-22T01:22:03.983Z",
+  "warmups": {
+    "pool_warmup_100": {
+      "status_counts": {
+        "200": 100
+      },
+      "wall_ms": 1047.45
+    },
+    "grab_warmup_100": {
+      "task_no": "PS2026PFUWPF1222",
+      "status_counts": {
+        "200": 1,
+        "409": 99
+      },
+      "wall_ms": 151.13
+    }
+  },
+  "measured_rounds": [
+    {
+      "round": 1,
+      "task_no": "PS2026PFUPF12221",
+      "concurrency": 100,
+      "wall_ms": 104.59,
+      "status_counts": {
+        "200": 1,
+        "409": 99
+      },
+      "success_count": 1,
+      "conflict_count": 99,
+      "unexpected_count": 0,
+      "success_request_latency_ms": 44.52,
+      "conflict_409_latency_ms": {
+        "count": 99,
+        "p50": 79.71,
+        "p95": 98.39,
+        "p99": 103.71,
+        "max": 103.71,
+        "min": 45.89
+      },
+      "all_latency_ms": {
+        "count": 100,
+        "p50": 79.34,
+        "p95": 96.73,
+        "p99": 103.37,
+        "max": 103.71,
+        "min": 44.52
+      },
+      "conflict_409_body_shape_ok": true,
+      "gates": {
+        "single_success": true,
+        "success_request_latency_le_500ms": true,
+        "conflict_409_p95_le_500ms": true,
+        "unexpected_zero": true
+      },
+      "passed": true
+    },
+    {
+      "round": 2,
+      "task_no": "PS2026PFUPF12222",
+      "concurrency": 100,
+      "wall_ms": 91.3,
+      "status_counts": {
+        "200": 1,
+        "409": 99
+      },
+      "success_count": 1,
+      "conflict_count": 99,
+      "unexpected_count": 0,
+      "success_request_latency_ms": 51.65,
+      "conflict_409_latency_ms": {
+        "count": 99,
+        "p50": 65.99,
+        "p95": 83.81,
+        "p99": 90.15,
+        "max": 90.15,
+        "min": 49.08
+      },
+      "all_latency_ms": {
+        "count": 100,
+        "p50": 65.64,
+        "p95": 83.54,
+        "p99": 89.52,
+        "max": 90.15,
+        "min": 49.08
+      },
+      "conflict_409_body_shape_ok": true,
+      "gates": {
+        "single_success": true,
+        "success_request_latency_le_500ms": true,
+        "conflict_409_p95_le_500ms": true,
+        "unexpected_zero": true
+      },
+      "passed": true
+    },
+    {
+      "round": 3,
+      "task_no": "PS2026PFUPF12223",
+      "concurrency": 100,
+      "wall_ms": 82.8,
+      "status_counts": {
+        "200": 1,
+        "409": 99
+      },
+      "success_count": 1,
+      "conflict_count": 99,
+      "unexpected_count": 0,
+      "success_request_latency_ms": 40.71,
+      "conflict_409_latency_ms": {
+        "count": 99,
+        "p50": 59.37,
+        "p95": 77.39,
+        "p99": 81.59,
+        "max": 81.59,
+        "min": 41.24
+      },
+      "all_latency_ms": {
+        "count": 100,
+        "p50": 58.99,
+        "p95": 77.37,
+        "p99": 79.42,
+        "max": 81.59,
+        "min": 40.71
+      },
+      "conflict_409_body_shape_ok": true,
+      "gates": {
+        "single_success": true,
+        "success_request_latency_le_500ms": true,
+        "conflict_409_p95_le_500ms": true,
+        "unexpected_zero": true
+      },
+      "passed": true
+    }
+  ],
+  "passed": true,
+  "elapsed_ms": 1482
+}

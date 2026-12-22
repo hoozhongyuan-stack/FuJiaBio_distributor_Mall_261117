@@ -1,0 +1,45 @@
+{
+  "tag": "PF1222",
+  "warehouse_id": 1,
+  "sku_id": 1,
+  "sku_unit_id": 1,
+  "customer_id": 1,
+  "staff_login_name": "pf_rehearsal_staff",
+  "courier_count_for_u107": 100,
+  "tiers": [
+    50,
+    100,
+    200
+  ],
+  "counts": {
+    "print-view": 4,
+    "outbound": {
+      "50": 2000,
+      "100": 2000,
+      "200": 2000
+    },
+    "grab": {
+      "50": 2000,
+      "100": 2000,
+      "200": 2000
+    },
+    "sign": {
+      "50": 1500,
+      "100": 1500,
+      "200": 1500
+    },
+    "batch-print": {
+      "50": 100,
+      "100": 100,
+      "200": 100
+    }
+  },
+  "disjoint_prefixes": [
+    "XS2026PFPPF1222",
+    "XS2026PFOPF1222",
+    "XS2026PFGPF1222",
+    "XS2026PFSPF1222",
+    "XS2026PFBPF1222",
+    "XS2026PFUPF1222"
+  ]
+}
