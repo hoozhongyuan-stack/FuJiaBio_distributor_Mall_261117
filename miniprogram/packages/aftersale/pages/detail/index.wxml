@@ -15,7 +15,7 @@
   <block wx:if="{{detail}}">
     <view class="card">
       <view class="row">
-        <view class="status">{{detail.status_text}}</view>
+        <view class="status status-tone--{{detail.status_tone}}">{{detail.status_text}}</view>
         <view class="muted">{{detail.kind_text}} · {{detail.initiator_text}}</view>
       </view>
       <view class="row-line">

@@ -1,25 +1,28 @@
+@import "./styles/tokens.wxss";
+
 page {
-  background: #f5f6f8;
-  color: #1f2329;
-  font-size: 28rpx;
-  font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  background: var(--color-bg-page);
+  color: var(--color-text-primary);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-family: var(--font-family-base);
 }
 
 /* 页面主体：底部预留固定操作条的高度，避免内容被遮住 */
 .page {
-  padding: 24rpx 24rpx 180rpx;
+  padding: var(--layout-page-gutter) var(--layout-page-gutter) 180rpx;
   box-sizing: border-box;
 }
 
 .page-plain {
-  padding: 24rpx;
+  padding: var(--layout-page-gutter);
 }
 
 .card {
-  background: #ffffff;
-  border-radius: 16rpx;
-  padding: 24rpx;
-  margin-bottom: 20rpx;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: var(--layout-card-padding);
+  margin-bottom: var(--layout-section-gap);
 }
 
 .card-tight {
@@ -27,9 +30,10 @@ page {
 }
 
 .card-title {
-  font-size: 30rpx;
-  font-weight: 600;
-  margin-bottom: 16rpx;
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-section-title-weight);
+  line-height: var(--font-section-title-line-height);
+  margin-bottom: var(--space-2);
 }
 
 .row {
@@ -41,7 +45,7 @@ page {
 .row-gap {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--space-2);
 }
 
 .row-line {
@@ -57,28 +61,35 @@ page {
 }
 
 .muted {
-  color: #8a919f;
-  font-size: 24rpx;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 26rpx;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .strong {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
+/* 价格色：仅 ≥40rpx/600 的金额与应付总额使用；C9 的列表价改主文本色由列表页局部覆写 */
 .price {
-  color: #d4380d;
-  font-weight: 600;
+  color: var(--color-text-price);
+  font-weight: var(--font-weight-semibold);
+}
+
+.price.total {
+  color: var(--color-text-price);
 }
 
 .divider {
   height: 1rpx;
-  background: #eef1f6;
-  margin: 16rpx 0;
+  background: var(--color-border-hairline);
+  margin: var(--space-2) 0;
 }
 
 /* 按钮 */
@@ -86,146 +97,164 @@ page {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 84rpx;
-  border-radius: 42rpx;
-  font-size: 30rpx;
+  height: var(--layout-button-height);
+  border-radius: var(--radius-button);
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
   padding: 0 36rpx;
   box-sizing: border-box;
 }
 
 .btn-primary {
-  background: #1677ff;
-  color: #ffffff;
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
 }
 
 .btn-plain {
-  background: #ffffff;
-  border: 1rpx solid #d9dde5;
-  color: #1f2329;
+  background: var(--color-action-secondary-bg);
+  color: var(--color-action-secondary-text);
 }
 
+/* 小程序破坏性操作只用文字按钮 + 二次确认，不使用危险底色 */
 .btn-danger {
-  background: #ffffff;
-  border: 1rpx solid #ffbb96;
-  color: #d4380d;
+  background: transparent;
+  border: none;
+  color: var(--color-text-danger);
 }
 
 .btn-small {
-  height: 56rpx;
-  border-radius: 28rpx;
-  font-size: 24rpx;
+  height: var(--layout-button-height-sm);
+  border-radius: var(--radius-button);
+  font-size: var(--font-caption-size);
   padding: 0 24rpx;
 }
 
-.btn-disabled {
-  opacity: 0.45;
+/* 禁用态用显式灰度，不使用 opacity；双类提高特异性，压过页面级 .stepper-btn 等单类样式 */
+.btn-disabled.btn-disabled {
+  background: var(--color-action-disabled-bg);
+  border-color: var(--color-action-disabled-bg);
+  color: var(--color-action-disabled-text);
+  opacity: 1;
 }
 
 /* 表单 */
 .input {
-  background: #f5f6f8;
-  border-radius: 12rpx;
+  background: var(--color-bg-inset);
+  border: 1rpx solid var(--color-border-default);
+  border-radius: var(--radius-input);
   padding: 20rpx 24rpx;
-  font-size: 28rpx;
+  box-sizing: border-box;
+  font-size: var(--font-body-size);
+  color: var(--color-text-primary);
 }
 
 .textarea {
   width: 100%;
   min-height: 120rpx;
-  background: #f5f6f8;
-  border-radius: 12rpx;
+  background: var(--color-bg-inset);
+  border: 1rpx solid var(--color-border-default);
+  border-radius: var(--radius-input);
   padding: 16rpx 20rpx;
   box-sizing: border-box;
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  color: var(--color-text-primary);
 }
 
 /* 列表 */
 .cell {
-  background: #ffffff;
-  border-radius: 16rpx;
-  padding: 24rpx;
-  margin-bottom: 16rpx;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: var(--layout-card-padding);
+  margin-bottom: var(--space-2);
 }
 
-/* 空态 */
-.empty {
-  text-align: center;
-  padding: 100rpx 48rpx;
-  color: #8a919f;
-  font-size: 26rpx;
-}
-
+/* 空态：.empty 基础容器在 styles/tokens.wxss；这里保留页面在用的旧类名 */
 .empty-icon {
-  width: 160rpx;
-  height: 160rpx;
-  margin: 0 auto 24rpx;
+  width: var(--empty-icon-size);
+  height: var(--empty-icon-size);
+  margin: 0 auto var(--empty-gap-icon-title);
   border-radius: 80rpx;
-  background: #e9edf4;
+  background: var(--color-bg-inset);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 64rpx;
-  color: #b6bdc9;
+  color: var(--empty-icon-color);
 }
 
 .empty-action {
-  margin-top: 32rpx;
+  margin-top: var(--empty-gap-desc-action);
   display: flex;
   justify-content: center;
 }
 
-/* 加载骨架 */
+/* 加载骨架（旧写法保留到 S2–S4 逐页收敛到 .skeleton 基类） */
 .skeleton-line {
-  height: 28rpx;
-  border-radius: 8rpx;
-  background: #e9edf4;
+  height: var(--skeleton-text-height);
+  border-radius: var(--skeleton-radius-text);
+  background: var(--skeleton-base);
   margin-bottom: 20rpx;
+  animation: ds-skeleton-breathe var(--skeleton-duration) var(--skeleton-easing) infinite alternate;
 }
 
 .skeleton-line.short {
   width: 40%;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line {
+    animation: none;
+    opacity: var(--skeleton-static-opacity);
+  }
+}
+
+.reduce-motion .skeleton-line {
+  animation: none;
+  opacity: var(--skeleton-static-opacity);
+}
+
 /* 错误条 */
 .error-box {
-  background: #fff2f0;
-  border-radius: 12rpx;
+  background: var(--color-bg-danger-soft);
+  border-radius: var(--radius-input);
   padding: 20rpx 24rpx;
-  color: #c4341c;
-  font-size: 26rpx;
-  margin-bottom: 20rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-secondary-size);
+  margin-bottom: var(--space-3);
   word-break: break-all;
 }
 
 .error-actions {
   margin-top: 12rpx;
   display: flex;
-  gap: 24rpx;
-  font-size: 24rpx;
-  color: #1677ff;
+  gap: var(--space-3);
+  font-size: var(--font-caption-size);
+  color: var(--color-text-link);
 }
 
-/* Tab 页签 */
-.tabs {
+/* Tab 页签：胶囊 + 选中 brand-50；用 .tabs--pill 限定作用域，避免泄漏到售后等自带页签样式的页面 */
+.tabs--pill {
   display: flex;
-  background: #ffffff;
-  border-radius: 16rpx;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  margin-bottom: 20rpx;
+  margin-bottom: var(--layout-section-gap);
 }
 
-.tab {
+.tabs--pill .tab {
   flex: 1;
   text-align: center;
   padding: 22rpx 0;
-  font-size: 27rpx;
-  color: #5c6472;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-secondary);
 }
 
-.tab-active {
-  color: #1677ff;
-  font-weight: 600;
-  box-shadow: inset 0 -4rpx 0 #1677ff;
+.tabs--pill .tab-active {
+  color: var(--color-brand-500);
+  font-weight: var(--font-weight-medium);
+  background: var(--color-bg-selected);
 }
 
 /* 底部固定操作条 */
@@ -234,12 +263,14 @@ page {
   left: 0;
   right: 0;
   bottom: 0;
-  background: #ffffff;
+  min-height: var(--layout-sticky-bar-height);
+  box-sizing: border-box;
+  background: var(--color-bg-card);
   padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-shadow: 0 -2rpx 16rpx rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-sticky-bar);
   z-index: 10;
 }
 
@@ -251,18 +282,44 @@ page {
 .tag {
   display: inline-block;
   padding: 4rpx 14rpx;
-  border-radius: 8rpx;
-  background: #eef3ff;
-  color: #1677ff;
-  font-size: 22rpx;
+  border-radius: var(--radius-tag);
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
 }
 
 .tag-grey {
-  background: #f0f2f5;
-  color: #8a919f;
+  background: var(--color-status-cancelled-bg);
+  color: var(--color-status-cancelled-fg);
 }
 
 .tag-warn {
-  background: #fff4e6;
-  color: #d46b08;
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
+}
+
+/* 订单/售后状态文字：六语义色（色 + 文案，色不单独承载信息） */
+.status-tone--pending-payment {
+  color: var(--color-status-pending-payment-bg);
+}
+
+.status-tone--to-ship {
+  color: var(--color-status-to-ship-fg);
+}
+
+.status-tone--delivering {
+  color: var(--color-status-delivering-bg);
+}
+
+.status-tone--completed {
+  color: var(--color-status-completed-fg);
+}
+
+.status-tone--cancelled {
+  color: var(--color-status-cancelled-fg);
+}
+
+.status-tone--exception {
+  color: var(--color-status-exception-fg);
 }

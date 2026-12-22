@@ -7,6 +7,7 @@
 import { Cart, fetchCart, removeCartItem, updateCartItem } from '../../utils/api'
 import { CartRowView, summarizeCart } from '../../utils/cart'
 import { DatasetEvent } from '../../utils/events'
+import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
 
 interface RowDataset {
@@ -29,9 +30,11 @@ Page({
     priceVisible: true,
     updatingItemId: 0,
     actingCustomerId: 0,
+    reduceMotion: false,
   },
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     void this.load()
   },
 

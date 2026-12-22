@@ -11,3 +11,8 @@
   margin-top: 8rpx;
   line-height: 1.5;
 }
+
+/* C9：列表价用主文本色 */
+.task-cell .price {
+  color: var(--color-text-primary);
+}

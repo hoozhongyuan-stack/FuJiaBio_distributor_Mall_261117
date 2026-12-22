@@ -1,12 +1,12 @@
 .empty-inline {
-  color: #8a919f;
+  color: var(--color-text-tertiary);
   font-size: 26rpx;
   padding: 12rpx 0;
 }
 
 .incoming-row {
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f2f4f8;
+  border-bottom: 1rpx solid var(--color-border-hairline);
 }
 
 .incoming-row:last-child {
@@ -23,7 +23,7 @@
 }
 
 .picker-value {
-  color: #1677ff;
+  color: var(--color-text-link);
 }
 
 .reason-input {

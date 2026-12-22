@@ -15,6 +15,7 @@ import {
   afterSaleKindText,
   afterSaleRefundTotalCent,
   afterSaleStatusText,
+  afterSaleStatusTone,
 } from '../../../../utils/aftersale'
 import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
@@ -34,6 +35,7 @@ interface RowView {
   order_no: string
   kind_text: string
   status_text: string
+  status_tone: string
   created_text: string
   refund_total_text: string
   items_text: string
@@ -74,6 +76,7 @@ function toRow(afterSale: AfterSale): RowView {
     order_no: afterSale.order_no,
     kind_text: afterSaleKindText(afterSale.kind),
     status_text: afterSaleStatusText(afterSale.status),
+    status_tone: afterSaleStatusTone(afterSale.status),
     created_text: formatDateTime(afterSale.created_at),
     refund_total_text: fenToYuan(afterSaleRefundTotalCent(afterSale)),
     items_text:

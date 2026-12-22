@@ -8,6 +8,7 @@
 import { createPayment, fetchOrder, Order } from '../../../utils/api'
 import {
   customerStatusText,
+  customerStatusTone,
   formatDateTime,
   paymentMethodText,
   paymentStatusText,
@@ -25,6 +26,7 @@ type ResultData = {
   requestId: string
   errorMessage: string
   statusText: string
+  statusTone: string
   customerStatusText: string
   payableText: string
   paidText: string
@@ -45,6 +47,7 @@ Page({
     requestId: '',
     errorMessage: '',
     statusText: '',
+    statusTone: 'exception',
     customerStatusText: '',
     payableText: '—',
     paidText: '—',
@@ -82,6 +85,7 @@ Page({
     this.setData({
       order,
       statusText: customerStatusText(order.customer_status),
+      statusTone: customerStatusTone(order.customer_status),
       customerStatusText: customerStatusText(order.customer_status),
       payableText: fenTextOrDash(order.payable_cent),
       paidText: fenTextOrDash(order.paid_cent),

@@ -44,7 +44,7 @@
   >
     <view class="row">
       <view class="after-sale-no">{{item.after_sale_no}}</view>
-      <view class="after-sale-status">{{item.status_text}}</view>
+      <view class="after-sale-status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
     </view>
     <view class="muted after-sale-meta">订单 {{item.order_no}} · {{item.kind_text}}</view>
     <view class="after-sale-items">{{item.items_text}}</view>

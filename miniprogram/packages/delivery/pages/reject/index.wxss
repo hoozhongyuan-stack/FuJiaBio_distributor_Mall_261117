@@ -1,13 +1,13 @@
 .action-item {
   padding: 18rpx 20rpx;
   border-radius: 12rpx;
-  border: 1rpx solid #e5e8ef;
+  border: 1rpx solid var(--color-border-default);
   margin-bottom: 16rpx;
 }
 
 .action-active {
-  border-color: #1677ff;
-  background: #f0f6ff;
+  border-color: var(--color-brand-500);
+  background: var(--color-bg-selected);
 }
 
 .submit-btn {

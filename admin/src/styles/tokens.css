@@ -1,0 +1,1016 @@
+/* ============================================================================
+   B2B 订货系统 · 设计 Token（CSS 变量）  v1.0.0  2026-12-17
+   事实基线：proto-style.md（两端原型样式扫描）+ PRD-V1.3 §7.2 §8.3 §10.4
+   ----------------------------------------------------------------------------
+   用法
+     后台：<body data-platform="admin">  或任意子树 .ds-admin
+     小程序 / H5 预览：<body data-platform="wxapp">  或 .ds-wxapp
+     WXSS 落地时，wxapp 作用域的 px 值请 ×2 写作 rpx
+     （--font-body-size: 14px  →  28rpx）
+
+   规则
+     1. 只引用语义变量（--color-text-primary、--color-status-*-bg、--font-body），
+        禁止业务样式里写十六进制，也禁止引用原始色阶（--color-pc-neutral-600、--color-wx-*）。
+     2. 两端原始色阶不同名（--color-pc-* / --color-wx-*），跨端复用请走语义变量。
+     3. 换主题色只改 --color-brand-50…900。
+     4. 阴影只给浮层；卡片用边框（后台）或底色（小程序），二者不叠加。
+   ============================================================================ */
+
+
+/* ------------------------------------------------------------
+   :root —— 全局变量 + PC 默认映射
+   后台页面可直接使用；未声明 data-platform 的页面按 PC 处理。
+   ------------------------------------------------------------ */
+:root {
+
+  /* ---- 品牌色阶：共享；换主题色只改这 10 个值 ---- */
+  --color-brand-50: #F0F4FC;
+  --color-brand-100: #DFE7F9;
+  --color-brand-200: #BACDF5;
+  --color-brand-300: #89A9EE;
+  --color-brand-400: #4D81EF;
+  --color-brand-500: #2463EB;
+  --color-brand-600: #1351D5;
+  --color-brand-700: #1546B0;
+  --color-brand-800: #10378B;
+  --color-brand-900: #0C2967;
+
+  /* ---- PC 中性阶：冷灰，与小程序不共用 ---- */
+  --color-pc-neutral-0: #FFFFFF;
+  --color-pc-neutral-25: #FAFBFD;
+  --color-pc-neutral-50: #F4F6FA;
+  --color-pc-neutral-100: #EDF0F5;
+  --color-pc-neutral-200: #E7EBF2;
+  --color-pc-neutral-300: #DCE2EC;
+  --color-pc-neutral-400: #A9B3C2;
+  --color-pc-neutral-500: #67738C;
+  --color-pc-neutral-600: #55637A;
+  --color-pc-neutral-700: #3D4A60;
+  --color-pc-neutral-800: #1A2940;
+  --color-pc-neutral-900: #0F1B2D;
+
+  /* ---- 语义色阶：固定，不随主题色变化 ---- */
+  --color-pc-success-50: #E5F9F2;
+  --color-pc-success-100: #C2EFE2;
+  --color-pc-success-500: #008662;
+  --color-pc-success-600: #00714F;
+  --color-pc-success-700: #005C40;
+  --color-pc-warning-50: #FFF5E5;
+  --color-pc-warning-100: #FAE3C0;
+  --color-pc-warning-500: #AD5C06;
+  --color-pc-warning-600: #934D05;
+  --color-pc-warning-700: #783F04;
+  --color-pc-danger-50: #FFF0F0;
+  --color-pc-danger-100: #FBD9DC;
+  --color-pc-danger-500: #C0324A;
+  --color-pc-danger-600: #A52740;
+  --color-pc-danger-700: #86203A;
+  --color-pc-info-50: #EAF2FB;
+  --color-pc-info-100: #D1E3F7;
+  --color-pc-info-500: #1D6FC0;
+  --color-pc-info-600: #175A9C;
+  --color-pc-info-700: #124A80;
+
+  /* ---- 文本：页面只引用本组 ---- */
+  --color-text-primary: #1A2940;
+  --color-text-secondary: #55637A;
+  --color-text-tertiary: #67738C;
+  --color-text-disabled: #A9B3C2;
+  --color-text-inverse: #FFFFFF;
+  --color-text-link: #1546B0;
+  --color-text-link-hover: #10378B;
+  --color-text-danger: #C0324A;
+  --color-text-success: #008662;
+  --color-text-warning: #934D05;
+
+  /* ---- 背景分层 ---- */
+  --color-bg-page: #F4F6FA;
+  --color-bg-container: #FFFFFF;
+  --color-bg-header: #FAFBFD;
+  --color-bg-subtle: #F4F6FA;
+  --color-bg-hover: #F4F6FA;
+  --color-bg-selected: #F0F4FC;
+  --color-bg-disabled: #EDF0F5;
+  --color-bg-mask: rgba(20, 37, 68, 0.40);
+  --color-bg-nav: #FFFFFF;
+  --color-bg-nav-hover: #F4F6FA;
+  --color-bg-nav-active: #F0F4FC;
+  --color-bg-notice: rgba(21, 41, 69, 0.92);
+
+  /* ---- 边框与分隔 ---- */
+  --color-border-default: #E7EBF2;
+  --color-border-subtle: #EDF0F5;
+  --color-border-strong: #DCE2EC;
+  --color-border-focus: #2463EB;
+  --color-border-danger: #C0324A;
+  --color-border-disabled: #E7EBF2;
+
+  /* ---- 按钮与操作 ---- */
+  --color-action-primary-bg: #2463EB;
+  --color-action-primary-bg-hover: #1351D5;
+  --color-action-primary-bg-active: #1546B0;
+  --color-action-primary-text: #FFFFFF;
+  --color-action-primary-bg-disabled: #E7EBF2;
+  --color-action-primary-text-disabled: #A9B3C2;
+  --color-action-secondary-bg: #FFFFFF;
+  --color-action-secondary-bg-hover: #F0F4FC;
+  --color-action-secondary-border: #DCE2EC;
+  --color-action-secondary-text: #3D4A60;
+  --color-action-danger-bg: #C0324A;
+  --color-action-danger-bg-hover: #A52740;
+  --color-action-danger-text: #FFFFFF;
+  --color-action-disabled-bg: #EDF0F5;
+  --color-action-disabled-text: #A9B3C2;
+  --color-action-disabled-border: #E7EBF2;
+
+  /* ---- 表格 ---- */
+  --color-table-header-bg: #FAFBFD;
+  --color-table-header-text: #55637A;
+  --color-table-row-bg: #FFFFFF;
+  --color-table-row-hover: #FAFBFD;
+  --color-table-row-selected: #F0F4FC;
+  --color-table-divider: #EDF0F5;
+  --color-table-border: #E7EBF2;
+
+  /* ---- 业务状态：客户侧五态 + 异常，映射见规范 04 ---- */
+  --color-status-pending-payment-bg: #AD5C06;
+  --color-status-pending-payment-fg: #FFFFFF;
+  --color-status-pending-payment-border: #AD5C06;
+  --color-status-to-ship-bg: #EAF2FB;
+  --color-status-to-ship-fg: #124A80;
+  --color-status-to-ship-border: #D1E3F7;
+  --color-status-delivering-bg: #1D6FC0;
+  --color-status-delivering-fg: #FFFFFF;
+  --color-status-delivering-border: #1D6FC0;
+  --color-status-completed-bg: #E5F9F2;
+  --color-status-completed-fg: #005C40;
+  --color-status-completed-border: #C2EFE2;
+  --color-status-cancelled-bg: #EDF0F5;
+  --color-status-cancelled-fg: #55637A;
+  --color-status-cancelled-border: #EDF0F5;
+  --color-status-exception-bg: #FFFFFF;
+  --color-status-exception-fg: #A52740;
+  --color-status-exception-border: #C0324A;
+
+  /* ---- 售后状态：复用 info / success 既有档位，不新增色相 ---- */
+  --color-status-after-sales-processing-bg: #EAF2FB;
+  --color-status-after-sales-processing-fg: #124A80;
+  --color-status-after-sales-processing-border: #D1E3F7;
+  --color-status-after-sales-awaiting-return-bg: #FFFFFF;
+  --color-status-after-sales-awaiting-return-fg: #124A80;
+  --color-status-after-sales-awaiting-return-border: #1D6FC0;
+  --color-status-after-sales-completed-bg: #E5F9F2;
+  --color-status-after-sales-completed-fg: #005C40;
+  --color-status-after-sales-completed-border: #C2EFE2;
+
+  /* ---- 图表色板：序列 5 档 + 状态色仅用于状态图形 + 中性网格 ---- */
+  --color-chart-series-1: #2463EB;
+  --color-chart-series-2: #4D81EF;
+  --color-chart-series-3: #1546B0;
+  --color-chart-series-4: #89A9EE;
+  --color-chart-series-5: #10378B;
+  --color-chart-series-dark-1: #89A9EE;
+  --color-chart-series-dark-2: #BACDF5;
+  --color-chart-series-dark-3: #4D81EF;
+  --color-chart-series-dark-4: #DFE7F9;
+  --color-chart-series-dark-5: #2463EB;
+  --color-chart-grid: #EDF0F5;
+  --color-chart-axis: #DCE2EC;
+  --color-chart-label: #67738C;
+  --color-chart-plot-bg: #FFFFFF;
+  --color-chart-tooltip-bg: #0F1B2D;
+  --color-chart-tooltip-text: #FFFFFF;
+  --color-chart-status-completed: #008662;
+  --color-chart-status-cancelled: #A9B3C2;
+  --color-chart-status-delivering: #1D6FC0;
+  --color-chart-status-pending: #AD5C06;
+  --color-chart-status-exception: #C0324A;
+
+  /* ---- 图表规则 ---- */
+  --chart-max-series: 5;
+  --chart-min-contrast-mark: 3;
+  --chart-min-contrast-label: 4.5;
+
+  /* ---- 排版阶梯 ---- */
+  --font-display: 600 20px/28px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-display-size: 20px;
+  --font-display-line-height: 28px;
+  --font-display-weight: 600;
+  --font-heading: 600 16px/24px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-heading-size: 16px;
+  --font-heading-line-height: 24px;
+  --font-heading-weight: 600;
+  --font-subheading: 600 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-subheading-size: 14px;
+  --font-subheading-line-height: 22px;
+  --font-subheading-weight: 600;
+  --font-body: 400 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-size: 14px;
+  --font-body-line-height: 22px;
+  --font-body-weight: 400;
+  --font-body-strong: 500 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-strong-size: 14px;
+  --font-body-strong-line-height: 22px;
+  --font-body-strong-weight: 500;
+  --font-table: 400 13px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-table-size: 13px;
+  --font-table-line-height: 20px;
+  --font-table-weight: 400;
+  --font-table-header: 500 13px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-table-header-size: 13px;
+  --font-table-header-line-height: 20px;
+  --font-table-header-weight: 500;
+  --font-caption: 400 12px/18px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-caption-size: 12px;
+  --font-caption-line-height: 18px;
+  --font-caption-weight: 400;
+  --font-metric: 600 24px/32px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-metric-size: 24px;
+  --font-metric-line-height: 32px;
+  --font-metric-weight: 600;
+  --font-money: 600 16px/24px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-money-size: 16px;
+  --font-money-line-height: 24px;
+  --font-money-weight: 600;
+  --font-mono: 400 12px/18px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono-size: 12px;
+  --font-mono-line-height: 18px;
+  --font-mono-weight: 400;
+
+  /* ---- 字体与字重 ---- */
+  --font-family-base: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-family-mono: "SF Mono", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, "PingFang SC", monospace;
+  --font-family-numeric: Arial, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* ---- 间距刻度：4 基准，两端共用；小程序 rpx = px × 2 ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- 圆角 ---- */
+  --radius-tag: 4px;
+  --radius-button: 8px;
+  --radius-input: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 14px;
+  --radius-pill: 999px;
+
+  /* ---- 表格密度 ---- */
+  --table-row-height: 44px;
+  --table-row-height-dense: 36px;
+  --table-row-height-relaxed: 56px;
+  --table-header-height: 40px;
+  --table-cell-padding-x: 12px;
+  --table-cell-padding-x-edge: 20px;
+  --table-cell-padding-y: 12px;
+  --table-cell-padding-y-dense: 8px;
+  --table-font-size: 13px;
+  --table-zebra-enabled: False;
+  --table-pagination-height: 56px;
+  --table-bulk-bar-height: 48px;
+  --table-toolbar-height: 64px;
+  --table-sticky-header: True;
+
+  /* ---- 阴影 ---- */
+  --shadow-none: none;
+  --shadow-card-hover: 0 6px 18px rgba(48, 75, 130, 0.06);
+  --shadow-seg-selected: 0 1px 4px rgba(18, 52, 86, 0.10);
+  --shadow-popover: 0 4px 12px rgba(16, 63, 129, 0.06);
+  --shadow-dropdown: 0 6px 18px rgba(48, 75, 130, 0.10);
+  --shadow-modal: 0 15px 70px rgba(19, 37, 68, 0.18);
+  --shadow-drawer: -8px 0 24px rgba(19, 37, 68, 0.12);
+  --shadow-sticky: 0 1px 0 rgba(20, 26, 36, 0.06);
+  --shadow-focus-ring: 0 0 0 3px rgba(36, 99, 235, 0.18);
+
+  /* ---- 控件尺寸 ---- */
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 36px;
+  --control-padding-x: 12px;
+  --control-gap: 12px;
+  --control-icon-size: 16px;
+
+  /* ---- 布局骨架 ---- */
+  --layout-page-gutter: 24px;
+  --layout-card-padding: 20px;
+  --layout-section-gap: 24px;
+  --layout-sidebar-width: 200px;
+  --layout-topbar-height: 64px;
+  --layout-grid-gap: 16px;
+
+
+  /* ---- 打印（mm / pt，与屏幕 token 隔离，不引用 --color-*）：241 连续纸 8 行 / A4 三联 18 行 ---- */
+  --print-fanfold-width: 241mm;
+  --print-fanfold-height: 140mm;
+  --print-fanfold-margin-x: 7mm;
+  --print-fanfold-margin-y: 5mm;
+  --print-fanfold-rows: 8;
+  --print-fanfold-row-height: 5.5mm;
+  --print-fanfold-fixed-height: 74.5mm;
+  --print-a4-width: 210mm;
+  --print-a4-height: 297mm;
+  --print-a4-margin-x: 12mm;
+  --print-a4-margin-y: 10mm;
+  --print-a4-rows: 18;
+  --print-a4-row-height: 7mm;
+  --print-a4-fixed-height: 96mm;
+  --print-font-family: SimSun, "宋体", "Songti SC", serif;
+  --print-shop-size: 15pt;
+  --print-copy-tag-size: 10.5pt;
+  --print-body-size: 8.5pt;
+  --print-table-size: 8.5pt;
+  --print-table-head-size: 8pt;
+  --print-note-size: 7pt;
+  --print-sum-value-size: 10.5pt;
+  --print-title-line: 17.5pt;
+  --print-body-line: 14.5pt;
+  --print-table-line: 8.9pt;
+  --print-amount-align: right;
+  --print-quantity-align: right;
+  --print-text-align: left;
+  --print-number-format: #,##0.00;
+  --print-qty-format: #,##0.###;
+  --print-table-border: 0.6pt solid #000000;
+  --print-sum-border: 0.8pt solid #000000;
+  --print-page-break: per-order;
+  --print-sets-per-print: 3;
+  --print-color-mode: mono;
+  --print-signature-on: customer-copy;
+  /* ---- 主题色可换范围：只作用于 brand.*，每套仅给 seed ---- */
+  --theme-seed-blue: #2463EB;
+  --theme-seed-cyan: #0E7490;
+  --theme-seed-green: #137A5C;
+  --theme-seed-purple: #5B3FA8;
+  --theme-applies-to: brand.50-900;
+  --theme-forbidden-hues: red, orange, yellow (H 0-60);
+  --theme-ramp-rule: 500=seed; 50-400 L=96.5/92.5/84.5/73.5/62; 600-900 = seedL-7.5/-14.5/-22.5/-30.5; H fixed; S falls as L rises;
+  --theme-min-contrast-primary: 4.5;
+  --theme-min-contrast-tint: 4.5;
+
+  /* ---- 空数据态：七个场景共用一套尺寸，只换文案与图标（图标尺寸、间距、文字层级） ---- */
+  --empty-icon-size: 72px;
+  --empty-icon-size-inline: 40px;
+  --empty-icon-stroke: 1.5px;
+  --empty-icon-color: #A9B3C2;
+  --empty-title-size: 16px;
+  --empty-title-line: 24px;
+  --empty-title-weight: 600;
+  --empty-desc-size: 13px;
+  --empty-desc-line: 20px;
+  --empty-desc-max-width: 420px;
+  --empty-gap-icon-title: 16px;
+  --empty-gap-title-desc: 8px;
+  --empty-gap-desc-action: 20px;
+  --empty-padding-y: 56px;
+  --empty-padding-x: 24px;
+  --empty-action-height: 32px;
+  --empty-action-min-width: 96px;
+  --empty-min-height: 320px;
+}
+
+/* ------------------------------------------------------------
+   PC 管理后台作用域（显式声明，便于同页对比与切换）
+   ------------------------------------------------------------ */
+[data-platform="admin"],
+.ds-admin {
+
+  /* ---- 品牌色阶：共享；换主题色只改这 10 个值 ---- */
+  --color-brand-50: #F0F4FC;
+  --color-brand-100: #DFE7F9;
+  --color-brand-200: #BACDF5;
+  --color-brand-300: #89A9EE;
+  --color-brand-400: #4D81EF;
+  --color-brand-500: #2463EB;
+  --color-brand-600: #1351D5;
+  --color-brand-700: #1546B0;
+  --color-brand-800: #10378B;
+  --color-brand-900: #0C2967;
+
+  /* ---- PC 中性阶：冷灰，与小程序不共用 ---- */
+  --color-pc-neutral-0: #FFFFFF;
+  --color-pc-neutral-25: #FAFBFD;
+  --color-pc-neutral-50: #F4F6FA;
+  --color-pc-neutral-100: #EDF0F5;
+  --color-pc-neutral-200: #E7EBF2;
+  --color-pc-neutral-300: #DCE2EC;
+  --color-pc-neutral-400: #A9B3C2;
+  --color-pc-neutral-500: #67738C;
+  --color-pc-neutral-600: #55637A;
+  --color-pc-neutral-700: #3D4A60;
+  --color-pc-neutral-800: #1A2940;
+  --color-pc-neutral-900: #0F1B2D;
+
+  /* ---- 语义色阶：固定，不随主题色变化 ---- */
+  --color-pc-success-50: #E5F9F2;
+  --color-pc-success-100: #C2EFE2;
+  --color-pc-success-500: #008662;
+  --color-pc-success-600: #00714F;
+  --color-pc-success-700: #005C40;
+  --color-pc-warning-50: #FFF5E5;
+  --color-pc-warning-100: #FAE3C0;
+  --color-pc-warning-500: #AD5C06;
+  --color-pc-warning-600: #934D05;
+  --color-pc-warning-700: #783F04;
+  --color-pc-danger-50: #FFF0F0;
+  --color-pc-danger-100: #FBD9DC;
+  --color-pc-danger-500: #C0324A;
+  --color-pc-danger-600: #A52740;
+  --color-pc-danger-700: #86203A;
+  --color-pc-info-50: #EAF2FB;
+  --color-pc-info-100: #D1E3F7;
+  --color-pc-info-500: #1D6FC0;
+  --color-pc-info-600: #175A9C;
+  --color-pc-info-700: #124A80;
+
+  /* ---- 文本：页面只引用本组 ---- */
+  --color-text-primary: #1A2940;
+  --color-text-secondary: #55637A;
+  --color-text-tertiary: #67738C;
+  --color-text-disabled: #A9B3C2;
+  --color-text-inverse: #FFFFFF;
+  --color-text-link: #1546B0;
+  --color-text-link-hover: #10378B;
+  --color-text-danger: #C0324A;
+  --color-text-success: #008662;
+  --color-text-warning: #934D05;
+
+  /* ---- 背景分层 ---- */
+  --color-bg-page: #F4F6FA;
+  --color-bg-container: #FFFFFF;
+  --color-bg-header: #FAFBFD;
+  --color-bg-subtle: #F4F6FA;
+  --color-bg-hover: #F4F6FA;
+  --color-bg-selected: #F0F4FC;
+  --color-bg-disabled: #EDF0F5;
+  --color-bg-mask: rgba(20, 37, 68, 0.40);
+  --color-bg-nav: #FFFFFF;
+  --color-bg-nav-hover: #F4F6FA;
+  --color-bg-nav-active: #F0F4FC;
+  --color-bg-notice: rgba(21, 41, 69, 0.92);
+
+  /* ---- 边框与分隔 ---- */
+  --color-border-default: #E7EBF2;
+  --color-border-subtle: #EDF0F5;
+  --color-border-strong: #DCE2EC;
+  --color-border-focus: #2463EB;
+  --color-border-danger: #C0324A;
+  --color-border-disabled: #E7EBF2;
+
+  /* ---- 按钮与操作 ---- */
+  --color-action-primary-bg: #2463EB;
+  --color-action-primary-bg-hover: #1351D5;
+  --color-action-primary-bg-active: #1546B0;
+  --color-action-primary-text: #FFFFFF;
+  --color-action-primary-bg-disabled: #E7EBF2;
+  --color-action-primary-text-disabled: #A9B3C2;
+  --color-action-secondary-bg: #FFFFFF;
+  --color-action-secondary-bg-hover: #F0F4FC;
+  --color-action-secondary-border: #DCE2EC;
+  --color-action-secondary-text: #3D4A60;
+  --color-action-danger-bg: #C0324A;
+  --color-action-danger-bg-hover: #A52740;
+  --color-action-danger-text: #FFFFFF;
+  --color-action-disabled-bg: #EDF0F5;
+  --color-action-disabled-text: #A9B3C2;
+  --color-action-disabled-border: #E7EBF2;
+
+  /* ---- 表格 ---- */
+  --color-table-header-bg: #FAFBFD;
+  --color-table-header-text: #55637A;
+  --color-table-row-bg: #FFFFFF;
+  --color-table-row-hover: #FAFBFD;
+  --color-table-row-selected: #F0F4FC;
+  --color-table-divider: #EDF0F5;
+  --color-table-border: #E7EBF2;
+
+  /* ---- 业务状态：客户侧五态 + 异常，映射见规范 04 ---- */
+  --color-status-pending-payment-bg: #AD5C06;
+  --color-status-pending-payment-fg: #FFFFFF;
+  --color-status-pending-payment-border: #AD5C06;
+  --color-status-to-ship-bg: #EAF2FB;
+  --color-status-to-ship-fg: #124A80;
+  --color-status-to-ship-border: #D1E3F7;
+  --color-status-delivering-bg: #1D6FC0;
+  --color-status-delivering-fg: #FFFFFF;
+  --color-status-delivering-border: #1D6FC0;
+  --color-status-completed-bg: #E5F9F2;
+  --color-status-completed-fg: #005C40;
+  --color-status-completed-border: #C2EFE2;
+  --color-status-cancelled-bg: #EDF0F5;
+  --color-status-cancelled-fg: #55637A;
+  --color-status-cancelled-border: #EDF0F5;
+  --color-status-exception-bg: #FFFFFF;
+  --color-status-exception-fg: #A52740;
+  --color-status-exception-border: #C0324A;
+
+  /* ---- 售后状态：复用 info / success 既有档位，不新增色相 ---- */
+  --color-status-after-sales-processing-bg: #EAF2FB;
+  --color-status-after-sales-processing-fg: #124A80;
+  --color-status-after-sales-processing-border: #D1E3F7;
+  --color-status-after-sales-awaiting-return-bg: #FFFFFF;
+  --color-status-after-sales-awaiting-return-fg: #124A80;
+  --color-status-after-sales-awaiting-return-border: #1D6FC0;
+  --color-status-after-sales-completed-bg: #E5F9F2;
+  --color-status-after-sales-completed-fg: #005C40;
+  --color-status-after-sales-completed-border: #C2EFE2;
+
+  /* ---- 图表色板：序列 5 档 + 状态色仅用于状态图形 + 中性网格 ---- */
+  --color-chart-series-1: #2463EB;
+  --color-chart-series-2: #4D81EF;
+  --color-chart-series-3: #1546B0;
+  --color-chart-series-4: #89A9EE;
+  --color-chart-series-5: #10378B;
+  --color-chart-series-dark-1: #89A9EE;
+  --color-chart-series-dark-2: #BACDF5;
+  --color-chart-series-dark-3: #4D81EF;
+  --color-chart-series-dark-4: #DFE7F9;
+  --color-chart-series-dark-5: #2463EB;
+  --color-chart-grid: #EDF0F5;
+  --color-chart-axis: #DCE2EC;
+  --color-chart-label: #67738C;
+  --color-chart-plot-bg: #FFFFFF;
+  --color-chart-tooltip-bg: #0F1B2D;
+  --color-chart-tooltip-text: #FFFFFF;
+  --color-chart-status-completed: #008662;
+  --color-chart-status-cancelled: #A9B3C2;
+  --color-chart-status-delivering: #1D6FC0;
+  --color-chart-status-pending: #AD5C06;
+  --color-chart-status-exception: #C0324A;
+
+  /* ---- 图表规则 ---- */
+  --chart-max-series: 5;
+  --chart-min-contrast-mark: 3;
+  --chart-min-contrast-label: 4.5;
+
+  /* ---- 排版阶梯 ---- */
+  --font-display: 600 20px/28px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-display-size: 20px;
+  --font-display-line-height: 28px;
+  --font-display-weight: 600;
+  --font-heading: 600 16px/24px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-heading-size: 16px;
+  --font-heading-line-height: 24px;
+  --font-heading-weight: 600;
+  --font-subheading: 600 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-subheading-size: 14px;
+  --font-subheading-line-height: 22px;
+  --font-subheading-weight: 600;
+  --font-body: 400 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-size: 14px;
+  --font-body-line-height: 22px;
+  --font-body-weight: 400;
+  --font-body-strong: 500 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-strong-size: 14px;
+  --font-body-strong-line-height: 22px;
+  --font-body-strong-weight: 500;
+  --font-table: 400 13px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-table-size: 13px;
+  --font-table-line-height: 20px;
+  --font-table-weight: 400;
+  --font-table-header: 500 13px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-table-header-size: 13px;
+  --font-table-header-line-height: 20px;
+  --font-table-header-weight: 500;
+  --font-caption: 400 12px/18px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-caption-size: 12px;
+  --font-caption-line-height: 18px;
+  --font-caption-weight: 400;
+  --font-metric: 600 24px/32px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-metric-size: 24px;
+  --font-metric-line-height: 32px;
+  --font-metric-weight: 600;
+  --font-money: 600 16px/24px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-money-size: 16px;
+  --font-money-line-height: 24px;
+  --font-money-weight: 600;
+  --font-mono: 400 12px/18px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono-size: 12px;
+  --font-mono-line-height: 18px;
+  --font-mono-weight: 400;
+
+  /* ---- 字体与字重 ---- */
+  --font-family-base: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-family-mono: "SF Mono", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, "PingFang SC", monospace;
+  --font-family-numeric: Arial, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* ---- 间距刻度：4 基准，两端共用；小程序 rpx = px × 2 ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- 圆角 ---- */
+  --radius-tag: 4px;
+  --radius-button: 8px;
+  --radius-input: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 14px;
+  --radius-pill: 999px;
+
+  /* ---- 表格密度 ---- */
+  --table-row-height: 44px;
+  --table-row-height-dense: 36px;
+  --table-row-height-relaxed: 56px;
+  --table-header-height: 40px;
+  --table-cell-padding-x: 12px;
+  --table-cell-padding-x-edge: 20px;
+  --table-cell-padding-y: 12px;
+  --table-cell-padding-y-dense: 8px;
+  --table-font-size: 13px;
+  --table-zebra-enabled: False;
+  --table-pagination-height: 56px;
+  --table-bulk-bar-height: 48px;
+  --table-toolbar-height: 64px;
+  --table-sticky-header: True;
+
+  /* ---- 阴影 ---- */
+  --shadow-none: none;
+  --shadow-card-hover: 0 6px 18px rgba(48, 75, 130, 0.06);
+  --shadow-seg-selected: 0 1px 4px rgba(18, 52, 86, 0.10);
+  --shadow-popover: 0 4px 12px rgba(16, 63, 129, 0.06);
+  --shadow-dropdown: 0 6px 18px rgba(48, 75, 130, 0.10);
+  --shadow-modal: 0 15px 70px rgba(19, 37, 68, 0.18);
+  --shadow-drawer: -8px 0 24px rgba(19, 37, 68, 0.12);
+  --shadow-sticky: 0 1px 0 rgba(20, 26, 36, 0.06);
+  --shadow-focus-ring: 0 0 0 3px rgba(36, 99, 235, 0.18);
+
+  /* ---- 控件尺寸 ---- */
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 36px;
+  --control-padding-x: 12px;
+  --control-gap: 12px;
+  --control-icon-size: 16px;
+
+  /* ---- 布局骨架 ---- */
+  --layout-page-gutter: 24px;
+  --layout-card-padding: 20px;
+  --layout-section-gap: 24px;
+  --layout-sidebar-width: 200px;
+  --layout-topbar-height: 64px;
+  --layout-grid-gap: 16px;
+
+  /* ---- 空数据态：七个场景共用一套尺寸，只换文案与图标（图标尺寸、间距、文字层级） ---- */
+  --empty-icon-size: 72px;
+  --empty-icon-size-inline: 40px;
+  --empty-icon-stroke: 1.5px;
+  --empty-icon-color: #A9B3C2;
+  --empty-title-size: 16px;
+  --empty-title-line: 24px;
+  --empty-title-weight: 600;
+  --empty-desc-size: 13px;
+  --empty-desc-line: 20px;
+  --empty-desc-max-width: 420px;
+  --empty-gap-icon-title: 16px;
+  --empty-gap-title-desc: 8px;
+  --empty-gap-desc-action: 20px;
+  --empty-padding-y: 56px;
+  --empty-padding-x: 24px;
+  --empty-action-height: 32px;
+  --empty-action-min-width: 96px;
+  --empty-min-height: 320px;
+}
+
+/* ------------------------------------------------------------
+   微信小程序作用域
+   同名语义变量在此覆盖：色阶独立、字号更大、圆角更圆、密度更松。
+   ------------------------------------------------------------ */
+[data-platform="wxapp"],
+.ds-wxapp {
+
+  /* ---- 品牌色阶：共享；换主题色只改这 10 个值 ---- */
+  --color-brand-50: #F0F4FC;
+  --color-brand-100: #DFE7F9;
+  --color-brand-200: #BACDF5;
+  --color-brand-300: #89A9EE;
+  --color-brand-400: #4D81EF;
+  --color-brand-500: #2463EB;
+  --color-brand-600: #1351D5;
+  --color-brand-700: #1546B0;
+  --color-brand-800: #10378B;
+  --color-brand-900: #0C2967;
+
+  /* ---- 小程序中性阶：独立取值，与 PC 不共用 ---- */
+  --color-wx-neutral-0: #FFFFFF;
+  --color-wx-neutral-25: #F8F9FB;
+  --color-wx-neutral-50: #F3F6FC;
+  --color-wx-neutral-100: #EDF1F7;
+  --color-wx-neutral-200: #E8EDF4;
+  --color-wx-neutral-300: #DDE4EF;
+  --color-wx-neutral-400: #9AA6B8;
+  --color-wx-neutral-500: #5E6C85;
+  --color-wx-neutral-600: #4A5668;
+  --color-wx-neutral-700: #333D4D;
+  --color-wx-neutral-800: #122342;
+  --color-wx-neutral-900: #0A1729;
+
+  /* ---- 语义色阶：固定，不随主题色变化 ---- */
+  --color-wx-success-50: #E5F9F2;
+  --color-wx-success-100: #C2EFE2;
+  --color-wx-success-500: #00866A;
+  --color-wx-success-600: #00705A;
+  --color-wx-warning-50: #FFF5E5;
+  --color-wx-warning-100: #FAE3C0;
+  --color-wx-warning-500: #AD5C06;
+  --color-wx-warning-600: #934D05;
+  --color-wx-danger-50: #FFF0F0;
+  --color-wx-danger-100: #FBD9DC;
+  --color-wx-danger-500: #C0324A;
+  --color-wx-danger-600: #A52740;
+  --color-wx-info-50: #EAF2FB;
+  --color-wx-info-100: #D1E3F7;
+  --color-wx-info-500: #1D6FC0;
+  --color-wx-info-600: #175A9C;
+
+  /* ---- 文本：页面只引用本组 ---- */
+  --color-text-primary: #122342;
+  --color-text-secondary: #4A5668;
+  --color-text-tertiary: #5E6C85;
+  --color-text-disabled: #9AA6B8;
+  --color-text-inverse: #FFFFFF;
+  --color-text-link: #1546B0;
+  --color-text-price: #EC572C;
+  --color-text-danger: #C0324A;
+
+  /* ---- 背景分层 ---- */
+  --color-bg-page: #F3F6FC;
+  --color-bg-card: #FFFFFF;
+  --color-bg-inset: #F8F9FB;
+  --color-bg-hover: #F8F9FB;
+  --color-bg-selected: #F0F4FC;
+  --color-bg-nav-bar: #FFFFFF;
+  --color-bg-tab-bar: #FFFFFF;
+  --color-bg-mask: rgba(12, 32, 56, 0.33);
+  --color-bg-toast: rgba(16, 30, 53, 0.91);
+  --color-bg-disabled: #E8EDF4;
+
+  /* ---- 边框与分隔 ---- */
+  --color-border-hairline: #EDF1F7;
+  --color-border-default: #E8EDF4;
+  --color-border-strong: #DDE4EF;
+  --color-border-focus: #2463EB;
+  --color-border-danger: #C0324A;
+
+  /* ---- 按钮与操作 ---- */
+  --color-action-primary-bg: #2463EB;
+  --color-action-primary-bg-pressed: #1351D5;
+  --color-action-primary-text: #FFFFFF;
+  --color-action-primary-bg-disabled: #E8EDF4;
+  --color-action-primary-text-disabled: #9AA6B8;
+  --color-action-secondary-bg: #F0F4FC;
+  --color-action-secondary-bg-pressed: #DFE7F9;
+  --color-action-secondary-text: #1546B0;
+  --color-action-text-text: #1546B0;
+  --color-action-disabled-bg: #E8EDF4;
+  --color-action-disabled-text: #9AA6B8;
+
+  /* ---- 业务状态：客户侧五态 + 异常，映射见规范 04 ---- */
+  --color-status-pending-payment-bg: #AD5C06;
+  --color-status-pending-payment-fg: #FFFFFF;
+  --color-status-pending-payment-border: #AD5C06;
+  --color-status-to-ship-bg: #EAF2FB;
+  --color-status-to-ship-fg: #175A9C;
+  --color-status-to-ship-border: #D1E3F7;
+  --color-status-delivering-bg: #1D6FC0;
+  --color-status-delivering-fg: #FFFFFF;
+  --color-status-delivering-border: #1D6FC0;
+  --color-status-completed-bg: #E5F9F2;
+  --color-status-completed-fg: #00705A;
+  --color-status-completed-border: #C2EFE2;
+  --color-status-cancelled-bg: #EDF1F7;
+  --color-status-cancelled-fg: #4A5668;
+  --color-status-cancelled-border: #EDF1F7;
+  --color-status-exception-bg: #FFFFFF;
+  --color-status-exception-fg: #A52740;
+  --color-status-exception-border: #C0324A;
+
+  /* ---- 售后状态：复用 info / success 既有档位，不新增色相 ---- */
+  --color-status-after-sales-processing-bg: #EAF2FB;
+  --color-status-after-sales-processing-fg: #175A9C;
+  --color-status-after-sales-processing-border: #D1E3F7;
+  --color-status-after-sales-awaiting-return-bg: #FFFFFF;
+  --color-status-after-sales-awaiting-return-fg: #175A9C;
+  --color-status-after-sales-awaiting-return-border: #1D6FC0;
+  --color-status-after-sales-completed-bg: #E5F9F2;
+  --color-status-after-sales-completed-fg: #00705A;
+  --color-status-after-sales-completed-border: #C2EFE2;
+
+  /* ---- 业绩/配送视图衍生色：原型运行期注入样式的最小收敛 ---- */
+  --color-workbench-hero-from: #10378B;
+  --color-workbench-hero-to: #1351D5;
+  --color-workbench-hero-text: #FFFFFF;
+  --color-workbench-hero-text-muted: #DFE7F9;
+  --color-workbench-hero-border: rgba(255, 255, 255, 0.25);
+  --color-workbench-progress-track: #EAF2FB;
+  --color-workbench-progress-fill: #1D6FC0;
+
+  /* ---- 图表色板：序列 5 档 + 状态色仅用于状态图形 + 中性网格 ---- */
+  --color-chart-series-1: #2463EB;
+  --color-chart-series-2: #4D81EF;
+  --color-chart-series-3: #1546B0;
+  --color-chart-series-4: #89A9EE;
+  --color-chart-series-5: #10378B;
+  --color-chart-series-dark-1: #89A9EE;
+  --color-chart-series-dark-2: #BACDF5;
+  --color-chart-series-dark-3: #4D81EF;
+  --color-chart-series-dark-4: #DFE7F9;
+  --color-chart-series-dark-5: #2463EB;
+  --color-chart-grid: #EDF1F7;
+  --color-chart-axis: #DDE4EF;
+  --color-chart-label: #5E6C85;
+  --color-chart-plot-bg: #FFFFFF;
+  --color-chart-tooltip-bg: #0A1729;
+  --color-chart-tooltip-text: #FFFFFF;
+  --color-chart-status-completed: #00866A;
+  --color-chart-status-cancelled: #9AA6B8;
+  --color-chart-status-delivering: #1D6FC0;
+  --color-chart-status-pending: #AD5C06;
+  --color-chart-status-exception: #C0324A;
+
+  /* ---- 图表规则 ---- */
+  --chart-max-series: 5;
+  --chart-min-contrast-mark: 3;
+  --chart-min-contrast-label: 4.5;
+
+  /* ---- 排版阶梯 ---- */
+  --font-page-title: 600 18px/26px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-page-title-size: 18px;
+  --font-page-title-line-height: 26px;
+  --font-page-title-weight: 600;
+  --font-section-title: 600 16px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-section-title-size: 16px;
+  --font-section-title-line-height: 22px;
+  --font-section-title-weight: 600;
+  --font-body: 400 14px/21px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-size: 14px;
+  --font-body-line-height: 21px;
+  --font-body-weight: 400;
+  --font-body-strong: 500 14px/21px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-body-strong-size: 14px;
+  --font-body-strong-line-height: 21px;
+  --font-body-strong-weight: 500;
+  --font-secondary: 400 13px/19px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-secondary-size: 13px;
+  --font-secondary-line-height: 19px;
+  --font-secondary-weight: 400;
+  --font-caption: 400 12px/17px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-caption-size: 12px;
+  --font-caption-line-height: 17px;
+  --font-caption-weight: 400;
+  --font-micro: 400 11px/16px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-micro-size: 11px;
+  --font-micro-line-height: 16px;
+  --font-micro-weight: 400;
+  --font-price: 600 20px/26px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-price-size: 20px;
+  --font-price-line-height: 26px;
+  --font-price-weight: 600;
+  --font-price-lg: 600 28px/32px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-price-lg-size: 28px;
+  --font-price-lg-line-height: 32px;
+  --font-price-lg-weight: 600;
+  --font-metric: 600 28px/36px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-metric-size: 28px;
+  --font-metric-line-height: 36px;
+  --font-metric-weight: 600;
+
+  /* ---- 字体与字重 ---- */
+  --font-family-base: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-family-mono: "SF Mono", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, "PingFang SC", monospace;
+  --font-family-numeric: Arial, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* ---- 圆角 ---- */
+  --radius-tag: 4px;
+  --radius-button: 999px;
+  --radius-input: 12px;
+  --radius-card: 16px;
+  --radius-sheet: 24px;
+  --radius-pill: 999px;
+
+  /* ---- 阴影 ---- */
+  --shadow-none: none;
+  --shadow-sticky-bar: 0 -2px 10px rgba(40, 77, 129, 0.03);
+  --shadow-popup: 0 -15px 35px rgba(0, 25, 58, 0.04);
+  --shadow-dialog: 0 15px 70px rgba(19, 37, 68, 0.18);
+  --shadow-toast: 0 8px 32px rgba(16, 30, 53, 0.12);
+  --shadow-focus: inset 0 0 0 1px var(--color-border-focus);
+
+  /* ---- 布局骨架 ---- */
+  --layout-page-gutter: 12px;
+  --layout-card-padding: 15px;
+  --layout-section-gap: 12px;
+  --layout-list-row-height: 46px;
+  --layout-nav-bar-height: 44px;
+  --layout-tab-bar-height: 50px;
+  --layout-tap-target-min: 44px;
+  --layout-button-height: 40px;
+  --layout-button-height-sm: 33px;
+  --layout-sticky-bar-height: 56px;
+  --layout-thumb-size: 72px;
+
+  /* ---- 骨架屏：仅首屏使用；呼吸式透明度，禁止扫光 ---- */
+  --skeleton-base: #E9EEF7;
+  --skeleton-highlight: #F5F8FC;
+  --skeleton-opacity-min: 0.55;
+  --skeleton-opacity-max: 1;
+  --skeleton-static-opacity: 1;
+  --skeleton-duration: 1100ms;
+  --skeleton-easing: cubic-bezier(0.4, 0, 0.6, 1);
+  --skeleton-radius-text: 4px;
+  --skeleton-radius-block: 12px;
+  --skeleton-text-height: 14px;
+  --skeleton-text-height-sm: 12px;
+  --skeleton-text-gap: 6px;
+  --skeleton-row-height: 76px;
+  --skeleton-thumb-size: 72px;
+  --skeleton-block-height: 120px;
+  --skeleton-detail-hero-height: 240px;
+  --skeleton-padding: 15px;
+
+  /* ---- 空数据态：七个场景共用一套尺寸，只换文案与图标（图标尺寸、间距、文字层级） ---- */
+  --empty-icon-size: 80px;
+  --empty-icon-size-inline: 56px;
+  --empty-icon-stroke: 1.5px;
+  --empty-icon-color: #9AA6B8;
+  --empty-title-size: 15px;
+  --empty-title-line: 22px;
+  --empty-title-weight: 500;
+  --empty-desc-size: 13px;
+  --empty-desc-line: 19px;
+  --empty-desc-max-width: 260px;
+  --empty-gap-icon-title: 16px;
+  --empty-gap-title-desc: 6px;
+  --empty-gap-desc-action: 16px;
+  --empty-padding-y: 60px;
+  --empty-padding-x: 24px;
+  --empty-action-height: 32px;
+  --empty-action-min-width: 120px;
+  --empty-min-height: 240px;
+}
+
+/* ------------------------------------------------------------
+   唯一允许的原子类：数字等宽
+   金额、数量、单号、统计数字必须加 class="num"，否则列对不齐。
+   原型 PC 是 body 全局 tabular-nums、小程序只有 .price 有，
+   本规范改为按需加类，避免等宽字宽影响中文混排。
+   ------------------------------------------------------------ */
+.num,
+[data-numeric] {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+.mono {
+  font-family: var(--font-family-mono);
+}
+
+/* ------------------------------------------------------------
+   骨架屏基类（唯一形态定义，页面不要各写一套）
+   <view class="skeleton" style="width:60%"></view>
+   <view class="skeleton skeleton--block" style="height:240rpx"></view>
+   只动 opacity：走合成层，低端机不重绘；不要用 background 做扫光。
+   ------------------------------------------------------------ */
+.skeleton {
+  background: var(--skeleton-base);
+  border-radius: var(--skeleton-radius-text);
+  animation: ds-skeleton-breathe var(--skeleton-duration) var(--skeleton-easing) infinite alternate;
+}
+
+.skeleton--block {
+  border-radius: var(--skeleton-radius-block);
+}
+
+@keyframes ds-skeleton-breathe {
+  from { opacity: var(--skeleton-opacity-min); }
+  to   { opacity: var(--skeleton-opacity-max); }
+}
+
+/* 系统开启“减弱动态效果”：静止在标准灰度，不闪烁 */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    opacity: var(--skeleton-static-opacity);
+  }
+}

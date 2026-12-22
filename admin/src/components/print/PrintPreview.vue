@@ -49,7 +49,7 @@ const isLastPage = computed(() => props.view.page_no >= props.view.page_total)
         <span>收货人：{{ view.receiver }} {{ view.receiver_phone }}</span>
         <span>地址：{{ view.receiver_address }}</span>
       </div>
-      <el-table :data="view.lines" border size="small">
+      <el-table :data="view.lines" border size="small" class="preview-table">
         <el-table-column prop="product_name" label="商品" min-width="140" />
         <el-table-column prop="spec_text" label="规格" width="100" />
         <el-table-column prop="packing_text" label="包装" width="100" />

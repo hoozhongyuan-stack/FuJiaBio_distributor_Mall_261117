@@ -1,5 +1,5 @@
 <view class="page-plain">
-  <view class="tabs">
+  <view class="tabs tabs--pill">
     <view
       class="tab {{activeTab === item.key ? 'tab-active' : ''}}"
       wx:for="{{tabs}}"

@@ -1,7 +1,7 @@
-.notify-item { padding: 16rpx 0; border-bottom: 1rpx solid #eef0f3; }
+.notify-item { padding: 16rpx 0; border-bottom: 1rpx solid var(--color-border-hairline); }
 .notify-item:last-child { border-bottom: none; }
 .notify-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .notify-title { font-size: 28rpx; font-weight: 600; }
-.notify-body { margin-top: 8rpx; font-size: 26rpx; color: #4b5563; line-height: 1.5; }
+.notify-body { margin-top: 8rpx; font-size: 26rpx; color: var(--color-text-secondary); line-height: 1.5; }
 .pref-item { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 0; }
 .pref-label { font-size: 28rpx; }

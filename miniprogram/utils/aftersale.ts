@@ -74,6 +74,27 @@ export function afterSaleStatusText(status: string): string {
   return pick(STATUS_TEXT, status)
 }
 
+/** 售后状态 → 六语义色 class 后缀（处理中 / 待收货与处理中同档，成功 / 异常 / 已取消）。 */
+export function afterSaleStatusTone(status: string): string {
+  switch (status) {
+    case 'pending_review':
+    case 'approved':
+    case 'awaiting_goods':
+    case 'refund_pending':
+    case 'refunding':
+      return 'to-ship'
+    case 'refunded':
+      return 'completed'
+    case 'rejected':
+      return 'exception'
+    case 'cancelled':
+    case 'closed':
+      return 'cancelled'
+    default:
+      return 'exception'
+  }
+}
+
 export function afterSaleKindText(kind: string): string {
   return pick(KIND_TEXT, kind)
 }

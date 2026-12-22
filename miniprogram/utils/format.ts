@@ -90,6 +90,34 @@ export function customerStatusText(status: string): string {
   return pick(CUSTOMER_STATUS_TEXT, status)
 }
 
+/**
+ * 订单状态 → 六语义色 class 后缀（色 + 文案，色不单独承载信息）。
+ * 见规范 §1.5：待付款 / 待发货 / 配送中 / 已完成 / 已取消 / 异常。
+ */
+export function customerStatusTone(status: string): string {
+  switch (status) {
+    case 'pending_payment':
+      return 'pending-payment'
+    case 'pending_shipment':
+    case 'pending_print':
+    case 'pending_outbound':
+      return 'to-ship'
+    case 'shipping':
+    case 'pending_assign':
+    case 'pending_grab':
+    case 'pending_delivery':
+    case 'delivering':
+      return 'delivering'
+    case 'completed':
+      return 'completed'
+    case 'cancelled':
+    case 'closed':
+      return 'cancelled'
+    default:
+      return 'exception'
+  }
+}
+
 export function orderStatusText(status: string): string {
   return pick(ORDER_STATUS_TEXT, status)
 }

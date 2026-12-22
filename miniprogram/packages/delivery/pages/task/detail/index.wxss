@@ -5,7 +5,7 @@
 
 .abnormal-line {
   margin-top: 12rpx;
-  color: #d46b08;
+  color: var(--color-text-warning);
 }
 
 .address-line {
@@ -20,7 +20,7 @@
 }
 
 .empty-inline {
-  color: #8a919f;
+  color: var(--color-text-tertiary);
   font-size: 26rpx;
   padding: 12rpx 0;
 }
@@ -35,7 +35,7 @@
   width: 14rpx;
   height: 14rpx;
   border-radius: 7rpx;
-  background: #1677ff;
+  background: var(--color-action-primary-bg);
   margin-top: 12rpx;
   flex-shrink: 0;
 }

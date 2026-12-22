@@ -3,7 +3,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 14rpx 0;
-  border-bottom: 1rpx solid #f2f4f8;
+  border-bottom: 1rpx solid var(--color-border-hairline);
 }
 
 .item-row:last-child {
@@ -34,29 +34,29 @@
 }
 
 .input-error {
-  border: 1rpx solid #d4380d;
+  border: 1rpx solid var(--color-border-danger);
 }
 
 .row-error {
-  color: #d4380d;
+  color: var(--color-text-danger);
   font-size: 24rpx;
   margin-top: 6rpx;
 }
 
 .empty-inline {
-  color: #8a919f;
+  color: var(--color-text-tertiary);
   font-size: 26rpx;
   padding: 12rpx 0;
 }
 
 .preview-error {
   margin-top: 12rpx;
-  color: #d46b08;
+  color: var(--color-text-warning);
   font-size: 26rpx;
 }
 
 .picker-value {
-  color: #1677ff;
+  color: var(--color-text-link);
 }
 
 .right-value {
