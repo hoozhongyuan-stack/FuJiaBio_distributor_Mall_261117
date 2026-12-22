@@ -70,7 +70,7 @@ fn hostname() -> String {
 #[derive(Clone)]
 pub struct AppState {
     /// 数据库适配器；`None` 表示未配置数据库，readiness 会如实报 down。
-    /// 私有字段：只允许本 crate 的健康检查读取，不对外提供连接池。
+    /// 私有字段：只允许本 crate 的健康检查与 `/metrics` 监控采集读取，不对外提供连接池。
     pg: Option<Arc<PgAdapter>>,
     /// readiness 探针超时。
     pub db_health_timeout: Duration,
@@ -135,6 +135,8 @@ pub struct AppState {
     payment_notify_url: Option<String>,
     /// outbox 租约 owner：启动时生成的实例唯一 id（uuid + 主机名），不随 PID 复用。
     outbox_owner: String,
+    /// G5-5 metrics 抓取缓存 TTL；`None` 时读 `METRICS_CACHE_TTL_SECONDS`（默认 10s）。
+    pub(crate) metrics_cache_ttl: Option<Duration>,
 }
 
 impl AppState {
@@ -326,6 +328,7 @@ impl AppState {
             payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
             payment_notify_url: None,
             outbox_owner: worker_owner_id(),
+            metrics_cache_ttl: None,
         }
     }
 
@@ -360,6 +363,13 @@ impl AppState {
         self
     }
 
+    /// 显式覆盖 `/metrics` 抓取缓存 TTL（`Duration::ZERO` 关闭缓存，供真库用例验证数据变化）。
+    #[must_use]
+    pub fn with_metrics_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.metrics_cache_ttl = Some(ttl);
+        self
+    }
+
     /// 无数据库形态，用于本地起壳与单元测试。
     #[must_use]
     pub fn without_database() -> Self {
@@ -377,7 +387,7 @@ impl AppState {
         self.pg.is_some()
     }
 
-    /// 仅限本 crate 的健康检查读取数据库适配器（不提供连接池本身）。
+    /// 仅限本 crate 的健康检查与 `/metrics` 监控采集读取数据库适配器（不提供连接池本身）。
     pub(crate) fn database(&self) -> Option<&Arc<PgAdapter>> {
         self.pg.as_ref()
     }

@@ -35,6 +35,7 @@ impl AccessDeniedWorkflow {
         entry: AccessEntry,
         request_id: Option<&str>,
     ) {
+        b2b_core::observability::record_access_denied();
         if let Err(err) = self.write(actor, permission, entry, request_id).await {
             tracing::warn!(
                 error = %err,

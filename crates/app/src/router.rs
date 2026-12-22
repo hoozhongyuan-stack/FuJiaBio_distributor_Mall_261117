@@ -20,8 +20,8 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
     customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
-    notifications, orders, payments, platform, purchase, quotes, refunds, reports, sales,
-    settlement, stock_ops,
+    monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
+    sales, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -789,6 +789,13 @@ pub fn build_router(state: AppState) -> Router {
                 async move { request_id::attach_with(header, trust_inbound, request, next).await }
             },
         ))
+        .with_state(state)
+}
+
+/// 独立 metrics 监听路由（默认只绑定回环地址；不挂到主业务路由/Nginx 公网入口）。
+pub fn build_metrics_router(state: AppState) -> Router {
+    Router::new()
+        .route("/metrics", get(monitoring::metrics))
         .with_state(state)
 }
 

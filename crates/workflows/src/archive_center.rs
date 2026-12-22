@@ -405,6 +405,7 @@ impl ArchiveCenterWorkflow {
                     reclaimed += batches.len();
                     for batch in &batches {
                         warn!(
+                            signal = "archive.batch.reclaimed",
                             batch_no = %batch.batch_no,
                             archive_type = %batch.archive_type,
                             "归档批次处理超时，已回收为 failed"
@@ -581,6 +582,7 @@ impl ArchiveCenterWorkflow {
         if let Err(error) = executed {
             let summary = sanitize_failure(&error);
             warn!(
+                signal = "archive.batch.failed",
                 batch_no = %batch.batch_no,
                 archive_type = %batch.archive_type,
                 error = %summary,
@@ -805,7 +807,11 @@ pub async fn run_archive_jobs_once(workflow: &ArchiveCenterWorkflow, limit: usiz
         }
         Ok(_) => {}
         Err(error) => {
-            warn!(error = %error, "归档批次 worker 轮次失败，下一轮重试");
+            warn!(
+                signal = "archive.worker.failed",
+                error = %error,
+                "归档批次 worker 轮次失败，下一轮重试"
+            );
         }
     }
 }

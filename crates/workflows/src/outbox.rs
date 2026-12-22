@@ -135,8 +135,10 @@ impl OutboxWorker {
                 }
                 Err(err) => {
                     tracing::warn!(
+                        signal = "outbox.event.failed",
                         event_id = event.id.get(),
                         event_type = %event.event_type,
+                        attempts = event.attempts,
                         error = %err,
                         "outbox 事件处理失败，按退避重试"
                     );
@@ -167,7 +169,13 @@ impl OutboxWorker {
             match self.run_once().await {
                 Ok(0) => {}
                 Ok(count) => tracing::debug!(count, "outbox 已处理一批事件"),
-                Err(err) => tracing::warn!(error = %err, "outbox 消费循环失败，下一轮重试"),
+                Err(err) => {
+                    tracing::warn!(
+                        signal = "outbox.worker.failed",
+                        error = %err,
+                        "outbox 消费循环失败，下一轮重试"
+                    )
+                }
             }
         }
     }

@@ -13,6 +13,7 @@ pub mod error;
 pub mod health;
 pub mod id;
 pub mod money;
+pub mod observability;
 pub mod ports;
 pub mod pricing;
 pub mod quote;

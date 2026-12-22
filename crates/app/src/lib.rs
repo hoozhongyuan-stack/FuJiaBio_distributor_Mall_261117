@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod error;
+pub mod monitoring;
 pub mod request_id;
 pub mod router;
 pub mod routes;
@@ -14,5 +15,5 @@ pub mod telemetry;
 pub mod worker;
 
 pub use config::Config;
-pub use router::build_router;
+pub use router::{build_metrics_router, build_router};
 pub use state::AppState;
