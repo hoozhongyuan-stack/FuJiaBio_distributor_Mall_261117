@@ -84,15 +84,23 @@ onMounted(load)
 
 <template>
   <div class="print-settings">
-    <el-card shadow="never" class="card">
-      <template #header>
-        <div class="card-header">
-          <span>打印设置与版式校准</span>
-          <span class="hint">保存后仅影响下一次打印，不回溯修改已打印版本</span>
-        </div>
-      </template>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">打印设置与版式校准</h1>
+        <p class="page-desc">保存后仅影响下一次打印，不回溯修改已打印版本</p>
+      </div>
+    </div>
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+    <el-card shadow="never" class="card">
+      <div v-if="loading" class="form-skeleton" role="status" aria-label="加载中">
+        <div v-for="n in 5" :key="n" class="form-skeleton__row">
+          <span class="skeleton form-skeleton__label" />
+          <span
+            class="skeleton form-skeleton__control"
+            :class="{ 'form-skeleton__control--area': n === 5 }"
+          />
+        </div>
+      </div>
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -144,7 +152,13 @@ onMounted(load)
             <span class="hint">样张不绑定订单、不落 `print_jobs`、不推进任何订单状态</span>
           </div>
           <PrintPreview v-if="sample" :view="sample" />
-          <el-empty v-else description="点击「测试打印」生成一份不绑定订单的样张" :image-size="60" />
+          <el-empty v-else>
+            <template #description>
+              <p>还没有校准样张</p>
+              <p class="el-empty__desc">点击「测试打印」生成一份不绑定订单的样张</p>
+            </template>
+            <el-button type="primary" :loading="testing" @click="runTest">测试打印</el-button>
+          </el-empty>
         </div>
       </template>
     </el-card>
@@ -152,35 +166,73 @@ onMounted(load)
 </template>
 
 <style scoped>
-.card-header {
+.print-settings {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .hint.inline {
-  margin-left: 10px;
+  margin-left: 12px;
 }
 
 .form {
   max-width: 720px;
 }
 
+.form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+
+.form-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 720px;
+}
+
+.form-skeleton__row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 36px;
+}
+
+.form-skeleton__label {
+  display: block;
+  justify-self: end;
+  width: 72%;
+  height: 14px;
+}
+
+.form-skeleton__control {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: var(--radius-input);
+}
+
+.form-skeleton__control--area {
+  height: 60px;
+}
+
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .calibration-head {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 </style>

@@ -9,9 +9,18 @@ import {
 } from '@/api/delivery'
 import { ApiError } from '@/api/http'
 import type { RecoveryProduct } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { describeConflict } from '@/utils/errors'
 import { formatCent, yuanToFen } from '@/utils/money'
 import { recoveryStatusLabel } from '@/utils/status'
+
+const skeletonColumns = [
+  { span: 160, bar: 72 },
+  { span: 100, bar: 55 },
+  { span: 140, bar: 62 },
+  { span: 100, bar: 50 },
+  { span: 120, bar: 45 },
+]
 
 const statusFilter = ref('')
 const items = ref<RecoveryProduct[]>([])
@@ -126,21 +135,22 @@ onMounted(load)
 
 <template>
   <div class="recovery-view">
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>回收商品维护</span>
-          <div class="header-actions">
-            <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
-              <el-option label="启用" value="on" />
-              <el-option label="停用" value="off" />
-            </el-select>
-            <el-button type="primary" @click="openCreate">新建回收商品</el-button>
-          </div>
-        </div>
-      </template>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">回收商品维护</h1>
+        <p class="page-desc">仅限货到付款，按回收数量抵扣本单应收款</p>
+      </div>
+      <div class="page-actions">
+        <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
+          <el-option label="启用" value="on" />
+          <el-option label="停用" value="off" />
+        </el-select>
+        <el-button type="primary" @click="openCreate">新建回收商品</el-button>
+      </div>
+    </div>
 
-      <el-skeleton v-if="loading" :rows="5" animated />
+    <el-card shadow="never">
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -149,15 +159,19 @@ onMounted(load)
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" description="还没有回收商品，签收时无法登记回收抵扣">
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>还没有回收商品</p>
+          <p class="el-empty__desc">签收时无法登记回收抵扣</p>
+        </template>
         <el-button type="primary" @click="openCreate">新建回收商品</el-button>
       </el-empty>
 
-      <el-table v-else :data="items" border stripe row-key="recovery_product_id">
+      <el-table v-else :data="items" row-key="recovery_product_id">
         <el-table-column prop="name" label="名称" min-width="160" />
         <el-table-column prop="unit_name" label="回收单位" width="100" />
         <el-table-column label="回收单价" width="140" align="right">
-          <template #default="{ row }">{{ formatCent(row.unit_price_cent) }} 元</template>
+          <template #default="{ row }"><span class="num">{{ formatCent(row.unit_price_cent) }}</span> 元</template>
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
@@ -206,27 +220,23 @@ onMounted(load)
 </template>
 
 <style scoped>
-.card-header {
+.recovery-view {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
 }
 
-.header-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
 
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
-  margin-top: 10px;
+  margin: 12px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>
