@@ -44,4 +44,4 @@ node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harnes
 
 Chrome 默认路径 `/opt/google/chrome/chrome`，可用环境变量 `CHROME_BIN` 覆盖；每个 harness 页面内嵌
 `#harness-metrics`（`display:none`），用 `--dump-dom` 可读取全部量取值。
-`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；`docs/ui-refresh/S4/evidence/` 只提交 PNG 与 `mini-s4-metrics.json`（9 张 PNG + metrics 共 1,326,230 字节）；`docs/ui-refresh/S5/evidence/` 只提交 PNG 与 `s5-metrics.json`（18 张 PNG + metrics 共 1,127,964 字节；metrics 重跑逐字节一致，PNG 视觉一致，个别文本截图存在极少数像素单通道 ±1 抗锯齿抖动）；生成的 `.html` 均不随库提交。
+`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；`docs/ui-refresh/S4/evidence/` 只提交 PNG 与 `mini-s4-metrics.json`（9 张 PNG + metrics 共 1,326,230 字节）；`docs/ui-refresh/S5/evidence/` 只提交 PNG 与 `s5-metrics.json`（18 张 PNG + metrics 共 1,127,964 字节；metrics 除骨架呼吸动画 `opacity` 采样字段外逐字节一致，静态值以 `:reduced` 条目为准，PNG 视觉一致，个别文本截图存在极少数像素单通道 ±1 抗锯齿抖动）；生成的 `.html` 均不随库提交。
