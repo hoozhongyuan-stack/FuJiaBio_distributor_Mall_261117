@@ -1,6 +1,4 @@
 .empty-inline {
-  color: var(--color-text-tertiary);
-  font-size: 26rpx;
   padding: 12rpx 0;
 }
 
@@ -24,6 +22,8 @@
 
 .picker-value {
   color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
 }
 
 .reason-input {
@@ -32,4 +32,9 @@
 
 .apply-btn {
   margin-top: 8rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }

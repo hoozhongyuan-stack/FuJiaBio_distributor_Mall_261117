@@ -1,18 +1,37 @@
-.summary-grid {
+/* 指标 4 格：数字条 40rpx + 标签条 24rpx，与 CARD 骨架同构 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 0;
+}
+
+.metric {
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-}
-
-.summary-cell {
-  width: 25%;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
   text-align: center;
-  padding: 8rpx 0;
 }
 
-.summary-num {
-  font-size: 40rpx;
-  font-weight: 700;
-  margin-bottom: 6rpx;
+.metric-value {
+  max-width: 100%;
+  height: 40rpx;
+  line-height: 40rpx;
+  font-size: var(--font-page-title-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.metric-label {
+  height: 24rpx;
+  line-height: 24rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
 }
 
 .entry-row {
@@ -20,9 +39,75 @@
   align-items: center;
   justify-content: space-between;
   padding: 12rpx 0;
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
+}
+
+.entry-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 16rpx;
+}
+
+.entry-title {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.entry-desc {
+  margin-top: 4rpx;
 }
 
 .arrow {
   color: var(--color-text-disabled);
   font-size: 36rpx;
+  line-height: 1;
+}
+
+/* 骨架与真实首屏同构：卡片标题 + 指标 4 格 / 入口 3 行 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: var(--space-2);
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-entry-title {
+  height: 42rpx;
+}
+
+.sk-entry-title-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-entry-desc {
+  height: 34rpx;
+  margin-top: 4rpx;
+}
+
+.sk-entry-desc-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-entry-arrow {
+  width: 24rpx;
+  height: 24rpx;
+  flex: none;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }

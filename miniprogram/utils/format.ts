@@ -190,6 +190,26 @@ export function deliveryTaskStatusText(status: string): string {
   return pick(DELIVERY_TASK_STATUS_TEXT, status)
 }
 
+/**
+ * 配送任务状态 → 六语义色 class 后缀（色 + 文案，色不单独承载信息）。
+ * 配送中覆盖 pending_assign / pending_grab / pending_delivery / delivering。
+ */
+export function deliveryTaskStatusTone(status: string): string {
+  switch (status) {
+    case 'pending_assign':
+    case 'pending_grab':
+    case 'pending_delivery':
+    case 'delivering':
+      return 'delivering'
+    case 'completed':
+      return 'completed'
+    case 'cancelled':
+      return 'cancelled'
+    default:
+      return 'exception'
+  }
+}
+
 export function transferStatusText(status: string): string {
   return pick(TRANSFER_STATUS_TEXT, status)
 }

@@ -1,51 +1,91 @@
-<view class="page-plain">
-  <view class="error-box" wx:if="{{errorMessage}}">
-    <view>{{errorMessage}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 指标 4 格（数字条 40rpx + 标签 24rpx）+ 入口占位，与真实首屏同构 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !notCourier && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="skeleton-card__metrics metrics">
+        <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+          <view class="skeleton skeleton-card__metric-value"></view>
+          <view class="skeleton skeleton-card__metric-label"></view>
+        </view>
+      </view>
+    </view>
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view wx:for="{{[1, 2, 3]}}" wx:key="*this">
+        <view class="entry-row">
+          <view class="col entry-main">
+            <view class="sk-line-wrap sk-entry-title"><view class="skeleton sk-entry-title-bar"></view></view>
+            <view class="sk-line-wrap sk-entry-desc"><view class="skeleton sk-entry-desc-bar"></view></view>
+          </view>
+          <view class="skeleton sk-entry-arrow"></view>
+        </view>
+        <view class="divider" wx:if="{{index < 2}}"></view>
+      </view>
     </view>
   </view>
 
-  <!-- 2 张卡骨架 -->
-  <block wx:if="{{checking}}">
-    <view class="card">
-      <view class="skeleton-line"></view>
-      <view class="skeleton-line short"></view>
+  <!-- E6：加载失败 / 8s 超时（整页，保留重试） -->
+  <view class="empty" wx:elif="{{!loaded && !notCourier && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && !notCourier && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
     </view>
-    <view class="card">
-      <view class="skeleton-line"></view>
-      <view class="skeleton-line short"></view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
     </view>
   </block>
 
+  <!-- E3：非配送员 / 无配送权限（整页，不先展示部分内容） -->
   <view class="empty" wx:elif="{{notCourier}}">
-    <view class="empty-icon">配</view>
-    <view>尚未开通配送身份，请联系商家开通</view>
-    <view class="empty-action">
-      <view class="btn btn-plain btn-small" bindtap="goBack">返回个人中心</view>
-    </view>
+    <view class="empty__icon empty-glyph">配</view>
+    <view class="empty__title">当前身份不能接单配送</view>
+    <view class="empty__desc">仅配送员可进入配送工作台，请切换配送员身份后重试</view>
+    <view class="empty__action" bindtap="goBack">回到首页</view>
   </view>
 
-  <block wx:elif="{{!errorMessage}}">
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
     <view class="card">
       <view class="card-title">今日概览</view>
-      <view class="summary-grid">
-        <view class="summary-cell">
-          <view class="summary-num">{{todaySigned}}</view>
-          <view class="muted">今日签收</view>
+      <view class="metrics">
+        <view class="metric">
+          <view class="metric-value num">{{todaySigned}}</view>
+          <view class="metric-label">今日签收</view>
         </view>
-        <view class="summary-cell">
-          <view class="summary-num">{{pendingDelivery}}</view>
-          <view class="muted">待配送</view>
+        <view class="metric">
+          <view class="metric-value num">{{pendingDelivery}}</view>
+          <view class="metric-label">待配送</view>
         </view>
-        <view class="summary-cell">
-          <view class="summary-num">{{delivering}}</view>
-          <view class="muted">配送中</view>
+        <view class="metric">
+          <view class="metric-value num">{{delivering}}</view>
+          <view class="metric-label">配送中</view>
         </view>
-        <view class="summary-cell">
-          <view class="summary-num">{{completed}}</view>
-          <view class="muted">累计签收</view>
+        <view class="metric">
+          <view class="metric-value num">{{completed}}</view>
+          <view class="metric-label">累计签收</view>
         </view>
       </view>
     </view>
@@ -53,25 +93,25 @@
     <view class="card">
       <view class="card-title">待办入口</view>
       <view class="entry-row" bindtap="goPool">
-        <view class="col">
-          <view class="strong">抢单大厅</view>
-          <view class="muted">查看待抢任务，先到先得</view>
+        <view class="col entry-main">
+          <view class="entry-title">抢单大厅</view>
+          <view class="muted entry-desc">查看待抢任务，先到先得</view>
         </view>
         <view class="arrow">›</view>
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goTasks">
-        <view class="col">
-          <view class="strong">我的配送</view>
-          <view class="muted">待配送 / 配送中 / 异常 / 已签收</view>
+        <view class="col entry-main">
+          <view class="entry-title">我的配送</view>
+          <view class="muted entry-desc">待配送 / 配送中 / 异常 / 已签收</view>
         </view>
         <view class="arrow">›</view>
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goFees">
-        <view class="col">
-          <view class="strong">我的配送费</view>
-          <view class="muted">本月签收单量与逐单计费依据</view>
+        <view class="col entry-main">
+          <view class="entry-title">我的配送费</view>
+          <view class="muted entry-desc">本月签收单量与逐单计费依据</view>
         </view>
         <view class="arrow">›</view>
       </view>

@@ -490,6 +490,11 @@ export interface DeliveryTask {
   distance_km: number | null
   eta_minutes: number | null
   receivable_cent: number
+  /**
+   * 预估配送费（契约存在；受 R12 成本可见性限制：仅 `cost.view` + `can_view_cost`
+   * 双条件满足时下发，配送员端列表/详情当前不下发，客户端按可选字段处理展示「—」）。
+   */
+  estimated_delivery_fee_cent?: number
   courier_id: number | null
   courier_name: string | null
   courier_phone: string | null
@@ -602,6 +607,8 @@ export interface SignInput {
   recovery_items: SignRecoveryInput[]
   actual_collected_cent: number
   pay_channel: string | null
+  /** 签收凭证文件 id（`POST /files` 上传后回填；上传不等于财务收到原件）。 */
+  proof_file_id?: number | null
 }
 
 export interface SignResult {
@@ -680,15 +687,19 @@ export function signTask(
   input: SignInput,
   idempotencyKey: string,
 ): Promise<SignResult> {
+  const payload: Record<string, unknown> = {
+    signer_name: input.signer_name,
+    items: input.items,
+    recovery_items: input.recovery_items,
+    actual_collected_cent: input.actual_collected_cent,
+    pay_channel: input.pay_channel,
+  }
+  if (input.proof_file_id !== undefined) {
+    payload.proof_file_id = input.proof_file_id
+  }
   return post<SignResult>(
     `/delivery-tasks/${encodeURIComponent(taskNo)}/sign`,
-    {
-      signer_name: input.signer_name,
-      items: input.items,
-      recovery_items: input.recovery_items,
-      actual_collected_cent: input.actual_collected_cent,
-      pay_channel: input.pay_channel,
-    },
+    payload,
     { idempotencyKey },
   )
 }

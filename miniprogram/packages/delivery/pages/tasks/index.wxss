@@ -1,18 +1,123 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.search-input {
+  flex: 1;
+}
+
 .task-cell {
   display: block;
 }
 
 .company {
-  font-size: 30rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+/* 状态胶囊：语义色由全局 .tag--status + .status-tone--* 提供，这里只定字号/字重 */
+.task-status {
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  font-weight: var(--font-weight-medium);
 }
 
 .task-line {
   margin-top: 8rpx;
-  line-height: 1.5;
 }
 
 /* C9：列表价用主文本色 */
 .task-cell .price {
   color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实 .cell 同构：公司/状态行 42rpx + 4 行辅助（含预估配送费）+ 异常行 + 底部行 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-company {
+  height: 42rpx;
+}
+
+.sk-company-bar {
+  width: 240rpx;
+  height: 28rpx;
+}
+
+.sk-status {
+  width: 96rpx;
+  height: 44rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-line {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-line-bar--short {
+  width: 56%;
+}
+
+.sk-line-bar--mid {
+  width: 66%;
+}
+
+/* 异常行骨架与内容 `tag tag-warn` 行等高 */
+.sk-abnormal {
+  height: 42rpx;
+  margin-top: 8rpx;
+}
+
+.sk-abnormal-bar {
+  width: 240rpx;
+  height: 40rpx;
+  border-radius: var(--radius-tag);
+}
+
+.sk-foot {
+  height: 42rpx;
+  margin-top: 8rpx;
+}
+
+.sk-foot-left {
+  height: 34rpx;
+}
+
+.sk-foot-left-bar {
+  width: 180rpx;
+  height: 24rpx;
+}
+
+.sk-foot-right {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-foot-right-bar {
+  width: 96rpx;
+  height: 28rpx;
 }

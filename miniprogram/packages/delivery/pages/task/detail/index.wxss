@@ -1,16 +1,12 @@
 .status {
-  font-size: 34rpx;
-  font-weight: 700;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-section-title-weight);
 }
 
 .abnormal-line {
   margin-top: 12rpx;
   color: var(--color-text-warning);
-}
-
-.address-line {
-  margin-top: 8rpx;
-  line-height: 1.5;
 }
 
 .sign-value {
@@ -21,8 +17,62 @@
 
 .empty-inline {
   color: var(--color-text-tertiary);
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   padding: 12rpx 0;
+}
+
+/* 路线节点（route8）：取货用主色、送达用完成态既有色，不新造绿色 */
+.route8 {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.route-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.route-dot {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  font-weight: var(--font-weight-semibold);
+}
+
+.route-dot--pick {
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+}
+
+.route-dot--drop {
+  background: var(--color-status-completed-bg);
+  color: var(--color-status-completed-fg);
+}
+
+.route-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.route-title {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.route-desc {
+  margin-top: 4rpx;
+  word-break: break-all;
 }
 
 .history-row {
@@ -47,4 +97,170 @@
 .bar-actions {
   width: 100%;
   justify-content: flex-end;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实首屏三卡同构：状态卡（状态行 + 8 字段行）/ 收货卡 / 交接历史卡 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-status-line {
+  height: 44rpx;
+}
+
+.sk-status-bar {
+  width: 128rpx;
+  height: 32rpx;
+}
+
+.sk-tag {
+  width: 140rpx;
+  height: 40rpx;
+  flex: none;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 220rpx;
+}
+
+.sk-value-bar--2 {
+  width: 180rpx;
+}
+
+.sk-value-bar--3 {
+  width: 140rpx;
+}
+
+.sk-value-bar--4 {
+  width: 160rpx;
+}
+
+.sk-value-bar--5 {
+  width: 100rpx;
+}
+
+.sk-value-bar--6 {
+  width: 150rpx;
+}
+
+.sk-value-bar--7 {
+  width: 190rpx;
+}
+
+.sk-value-bar--8 {
+  width: 190rpx;
+}
+
+.sk-value-bar--9 {
+  width: 120rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: var(--space-2);
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-route-dot {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sk-route-title {
+  height: 42rpx;
+}
+
+.sk-route-title-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-route-title-bar--short {
+  width: 120rpx;
+}
+
+.sk-route-desc {
+  height: 34rpx;
+  margin-top: 4rpx;
+}
+
+.sk-route-desc-bar {
+  width: 70%;
+  height: 24rpx;
+}
+
+.sk-route-desc-bar--short {
+  width: 84%;
+}
+
+.sk-history-empty {
+  padding: 12rpx 0;
+}
+
+.sk-history-empty-bar {
+  width: 140rpx;
+  height: 38rpx;
+}
+
+.sk-history-row {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+}
+
+.sk-history-dot {
+  width: 14rpx;
+  height: 14rpx;
+  margin-top: 12rpx;
+  flex: none;
+  border-radius: 7rpx;
+}
+
+.sk-history-text {
+  height: 42rpx;
+}
+
+.sk-history-text-bar {
+  width: 78%;
+  height: 28rpx;
+}
+
+.sk-history-time {
+  height: 34rpx;
+}
+
+.sk-history-time-bar {
+  width: 56%;
+  height: 24rpx;
 }

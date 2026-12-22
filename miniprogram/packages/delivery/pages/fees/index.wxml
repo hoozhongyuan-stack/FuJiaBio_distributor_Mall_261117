@@ -1,60 +1,131 @@
-<view class="page-plain">
-  <view class="error-box" wx:if="{{errorMessage}}">
-    <view>{{errorMessage}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：按真实首屏同构（汇总卡 + 逐单明细卡），本期不画底部操作条 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row month-row">
+        <view class="sk-line-wrap sk-month-title"><view class="skeleton sk-month-title-bar"></view></view>
+        <view class="sk-line-wrap sk-month-picker"><view class="skeleton sk-month-picker-bar"></view></view>
+      </view>
+      <view class="sk-line-wrap sk-hero-label"><view class="skeleton sk-hero-label-bar"></view></view>
+      <view class="sk-line-wrap sk-hero-value"><view class="skeleton sk-hero-value-bar"></view></view>
+      <view class="summary-grid">
+        <view class="summary-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+          <view class="sk-line-wrap sk-summary-num"><view class="skeleton sk-summary-num-bar"></view></view>
+          <view class="sk-line-wrap sk-summary-label"><view class="skeleton sk-summary-label-bar"></view></view>
+        </view>
+      </view>
+      <view class="sk-line-wrap sk-tip-line"><view class="skeleton sk-tip-bar"></view></view>
+      <view class="sk-line-wrap sk-tip-line sk-tip-line--next"><view class="skeleton sk-tip-bar sk-tip-bar--short"></view></view>
+      <view class="skeleton skeleton--block sk-settle-btn"></view>
+    </view>
+
+    <view class="card-title list-title sk-list-title"><view class="skeleton sk-list-title-bar"></view></view>
+    <view class="cell fee-cell" wx:for="{{[1, 2]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-fee-task"><view class="skeleton sk-fee-task-bar"></view></view>
+        <view class="sk-line-wrap sk-fee-amount"><view class="skeleton sk-fee-amount-bar"></view></view>
+      </view>
+      <view class="sk-line-wrap sk-fee-line"><view class="skeleton sk-fee-line-bar"></view></view>
+      <view class="sk-line-wrap sk-fee-line"><view class="skeleton sk-fee-line-bar sk-fee-line-bar--short"></view></view>
     </view>
   </view>
 
-  <view class="card">
-    <view class="row">
-      <view class="card-title month-title">配送费月汇总</view>
-      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
-        <view class="picker-value">{{month}} ›</view>
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 整页空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row month-row">
+        <view class="card-title month-title">配送费月汇总</view>
+        <picker
+          class="month-picker"
+          mode="date"
+          fields="month"
+          value="{{month}}"
+          bindchange="onMonthChange"
+        >
+          <view class="picker-value num">{{month}} ›</view>
+        </picker>
+      </view>
+      <view class="summary-hero">
+        <view class="muted">本月配送费</view>
+        <view class="summary-total price num">{{totalText}}</view>
+      </view>
+      <view class="summary-grid">
+        <view class="summary-cell">
+          <view class="summary-num num">{{count}}</view>
+          <view class="summary-label">本月签收单量</view>
+        </view>
+        <view class="summary-cell">
+          <view class="summary-num num">{{settledText}}</view>
+          <view class="summary-label">已结</view>
+        </view>
+        <view class="summary-cell">
+          <view class="summary-num num">{{unsettledText}}</view>
+          <view class="summary-label">待结</view>
+        </view>
+      </view>
+      <view class="muted settle-tip">当前仅展示配送费计提，结算与提成暂未开放；已结恒为 0。</view>
+      <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
+    </view>
+
+    <!-- E1：本月还没有签收单（主操作切换月份，触控区 ≥88rpx） -->
+    <view class="empty" wx:if="{{items.length === 0}}">
+      <view class="empty__icon empty-glyph">费</view>
+      <view class="empty__title">本月还没有签收单</view>
+      <view class="empty__desc">切换月份查看其他月份的签收与配送费</view>
+      <picker
+        class="empty-month-picker"
+        mode="date"
+        fields="month"
+        value="{{month}}"
+        bindchange="onMonthChange"
+      >
+        <view class="empty__action empty-month-action">切换月份</view>
       </picker>
     </view>
-    <view class="summary-grid">
-      <view class="summary-cell">
-        <view class="summary-num">{{count}}</view>
-        <view class="muted">本月签收单量</view>
-      </view>
-      <view class="summary-cell">
-        <view class="summary-num price">{{totalText}}</view>
-        <view class="muted">本月配送费</view>
-      </view>
-      <view class="summary-cell">
-        <view class="summary-num">{{settledText}}</view>
-        <view class="muted">已结</view>
-      </view>
-      <view class="summary-cell">
-        <view class="summary-num">{{unsettledText}}</view>
-        <view class="muted">待结</view>
-      </view>
-    </view>
-    <view class="muted settle-tip">M3 只计提配送费，结算单与提成结算归 M4；已结恒为 0。</view>
-    <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
-  </view>
 
-  <view class="card" wx:if="{{loading}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
-  </view>
-
-  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
-    <view class="empty-icon">费</view>
-    <view>本月还没有签收单</view>
-  </view>
-
-  <block wx:elif="{{loaded && items.length > 0}}">
-    <view class="card-title list-title">逐单计费依据</view>
-    <view class="cell fee-cell" wx:for="{{items}}" wx:key="task_no">
-      <view class="row">
-        <view class="strong">{{item.task_no}}</view>
-        <view class="price">{{item.fee_text}}</view>
+    <block wx:if="{{items.length > 0}}">
+      <view class="card-title list-title">逐单计费依据</view>
+      <view class="cell fee-cell" wx:for="{{items}}" wx:key="task_no">
+        <view class="row">
+          <view class="strong mono num">{{item.task_no}}</view>
+          <view class="price num">{{item.fee_text}}</view>
+        </view>
+        <view class="muted fee-line">订单号 <text class="mono num">{{item.order_no}}</text></view>
+        <view class="muted fee-line">签收时间 {{item.signed_at_text}}</view>
       </view>
-      <view class="muted fee-line">订单号 {{item.order_no}}</view>
-      <view class="muted fee-line">签收时间 {{item.signed_at_text}}</view>
-    </view>
+    </block>
   </block>
 </view>

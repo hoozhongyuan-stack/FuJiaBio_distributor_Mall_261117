@@ -1,23 +1,32 @@
 /**
  * 配送工作台（今日/待办入口）。
  *
- * 未开通配送身份（当前激活身份不是 `courier`）显示「联系商家开通」；
+ * 未开通配送身份（当前激活身份不是 `courier`）整页 E3；
  * 已开通拉 `GET /delivery-tasks?scope=mine` 与本月 `GET /couriers/me/delivery-fees`，
  * 汇总今日签收与待办数量，并给出抢单大厅 / 我的配送 / 我的配送费入口。
  */
 
 import { fetchDeliveryFees, fetchDeliveryTasks, fetchMe } from '../../../../utils/api'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 interface HomeData {
   checking: boolean
+  loading: boolean
   notCourier: boolean
+  loaded: boolean
   pendingDelivery: number
   delivering: number
   completed: number
   todaySigned: number
   errorMessage: string
   requestId: string
+  errorKind: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 function currentMonth(): string {
@@ -41,19 +50,35 @@ function isTodayInShopTz(value: string | null, now: Date): boolean {
   return shopBusinessDate(date) === shopBusinessDate(now)
 }
 
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
+}
+
 Page({
   data: {
     checking: true,
+    loading: false,
     notCourier: false,
+    loaded: false,
     pendingDelivery: 0,
     delivering: 0,
     completed: 0,
     todaySigned: 0,
     errorMessage: '',
     requestId: '',
+    errorKind: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as HomeData,
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     void this.load()
   },
 
@@ -62,17 +87,55 @@ Page({
   },
 
   async load() {
-    this.setData({ checking: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded && !this.data.notCourier
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ checking: false, loading: false, timedOut: true })
+      },
+      () => {
+        // 仅成功退场才置 loaded：失败/超时后保持 E6，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.notCourier) {
+          this.setData({ checking: false, loaded: true })
+        } else {
+          this.setData({ checking: false })
+        }
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      checking: true,
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+      errorKind: '',
+    })
     try {
       const me = await fetchMe()
+      if (showSkeleton && gate.isTimedOut()) return
       if (me.identity_kind !== 'courier') {
-        this.setData({ checking: false, notCourier: true })
+        if (showSkeleton) gate.cancel()
+        this.setData({
+          checking: false,
+          loading: false,
+          notCourier: true,
+          loaded: false,
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+        })
         return
       }
       const [tasks, fees] = await Promise.all([
         fetchDeliveryTasks({ scope: 'mine' }),
         fetchDeliveryFees(currentMonth()),
       ])
+      if (showSkeleton && gate.isTimedOut()) return
       const now = new Date()
       this.setData({
         checking: false,
@@ -82,10 +145,37 @@ Page({
         completed: tasks.filter((task) => task.status === 'completed').length,
         todaySigned: fees.items.filter((item) => isTodayInShopTz(item.signed_at, now)).length,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       if (isSessionTerminated(error)) return
       const view = describeError(error)
-      this.setData({ checking: false, errorMessage: view.message, requestId: view.request_id })
+      const errorKind = isOfflineError(error) ? 'offline' : 'failed'
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          checking: false,
+          loading: false,
+          skeletonState: 'done',
+          loaded: false,
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
+        this.setData({
+          checking: false,
+          loading: false,
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
   },
 

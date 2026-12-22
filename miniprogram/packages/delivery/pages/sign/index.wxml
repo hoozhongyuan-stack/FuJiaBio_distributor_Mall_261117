@@ -1,24 +1,34 @@
 <view class="page">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
+  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（表单离线不用 E6 文案） -->
+  <block wx:elif="{{loadError && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
     </view>
-  </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
 
-  <view class="card" wx:if="{{loading}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
-  </view>
-
-  <block wx:if="{{!loading && items.length > 0}}">
+  <block wx:elif="{{result}}">
     <!-- 签收成功结果 -->
-    <view class="card" wx:if="{{result}}">
+    <view class="card">
       <view class="card-title">签收成功</view>
       <view class="row-line">
         <view class="muted">订单号</view>
-        <view>{{result.order_no}}</view>
+        <view class="mono num">{{result.order_no}}</view>
       </view>
       <view class="row-line">
         <view class="muted">本次计费明细</view>
@@ -26,133 +36,160 @@
       </view>
       <view class="row-line">
         <view class="muted">本次计费金额</view>
-        <view class="price">{{result.delivery_fee_text}}</view>
+        <view class="price num">{{result.delivery_fee_text}}</view>
       </view>
       <view class="row-line">
         <view class="muted">回收抵扣</view>
-        <view>{{result.recovery_text}}</view>
+        <view class="num">{{result.recovery_text}}</view>
       </view>
       <view class="row-line">
         <view class="muted">实收金额</view>
-        <view>{{result.actual_text}}</view>
+        <view class="num">{{result.actual_text}}</view>
       </view>
       <view class="row-line" wx:if="{{result.shortage_inbound_no}}">
         <view class="muted">少货入库单</view>
-        <view>{{result.shortage_inbound_no}}</view>
+        <view class="mono num">{{result.shortage_inbound_no}}</view>
       </view>
       <view class="row-gap result-actions">
         <view class="btn btn-plain btn-small" bindtap="goBack">返回任务</view>
         <view class="btn btn-primary btn-small" bindtap="goFees">查看配送费</view>
       </view>
     </view>
-
-    <block wx:if="{{!result}}">
-      <view class="card">
-        <view class="card-title">签收人</view>
-        <input
-          class="input"
-          placeholder="请输入签收人姓名"
-          value="{{signerName}}"
-          bindinput="onSignerInput"
-        />
-      </view>
-
-      <view class="card">
-        <view class="card-title">实收数量</view>
-        <view class="item-row" wx:for="{{items}}" wx:key="order_item_id">
-          <view class="col item-main">
-            <view class="item-name">{{item.product_name}}</view>
-            <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
-            <view class="row-error" wx:if="{{item.error}}">{{item.error}}</view>
-          </view>
-          <input
-            class="input qty-input {{item.error ? 'input-error' : ''}}"
-            type="number"
-            value="{{item.qty_input}}"
-            data-index="{{index}}"
-            bindinput="onQtyInput"
-          />
-        </view>
-      </view>
-
-      <view class="card" wx:if="{{isCod}}">
-        <view class="card-title">回收抵扣（仅货到付款）</view>
-        <view class="empty-inline" wx:if="{{recovery.length === 0}}">暂无可回收商品</view>
-        <view class="item-row" wx:for="{{recovery}}" wx:key="recovery_product_id">
-          <view class="col item-main">
-            <view class="item-name">{{item.name}}</view>
-            <view class="muted">{{item.unit_text}}</view>
-            <view class="row-error" wx:if="{{item.error}}">{{item.error}}</view>
-          </view>
-          <input
-            class="input qty-input {{item.error ? 'input-error' : ''}}"
-            type="number"
-            value="{{item.qty_input}}"
-            data-index="{{index}}"
-            bindinput="onRecoveryInput"
-          />
-        </view>
-      </view>
-
-      <view class="card">
-        <view class="card-title">代收与试算</view>
-        <view class="row-line">
-          <view class="muted">原应收</view>
-          <view>{{receivableText}}</view>
-        </view>
-        <view class="row-line" wx:if="{{isCod}}">
-          <view class="muted">回收抵扣合计</view>
-          <view>{{recoveryTotalText}}</view>
-        </view>
-        <view class="row-line" wx:if="{{isCod}}">
-          <view class="muted">实收金额（元）</view>
-          <input
-            class="input amount-input"
-            type="digit"
-            value="{{actualCollectedInput}}"
-            bindinput="onActualInput"
-          />
-        </view>
-        <view class="row-line" wx:if="{{isCod}}">
-          <view class="muted">支付渠道</view>
-          <picker
-            mode="selector"
-            range="{{payChannels}}"
-            range-key="label"
-            value="{{payChannelIndex}}"
-            bindchange="onPayChannelChange"
-          >
-            <view class="picker-value">{{payChannelLabel}} ›</view>
-          </picker>
-        </view>
-        <view class="divider"></view>
-        <view class="row-line">
-          <view class="muted">本次计费数量</view>
-          <view>{{billableQty}} 件</view>
-        </view>
-        <view class="row-line">
-          <view class="muted">本次计费金额</view>
-          <view class="price">{{deliveryFeeText}}</view>
-        </view>
-        <view class="tag tag-warn" wx:if="{{!deliveryFeeConfigured}}">该销售单位未配置配送费（按 0 计提）</view>
-        <view class="preview-error" wx:if="{{previewError}}">{{previewError}}</view>
-      </view>
-
-      <view class="error-box" wx:if="{{errorMessage}}">
-        <view>{{errorMessage}}</view>
-        <view class="muted" wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
-        <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-      </view>
-    </block>
   </block>
 
-  <view class="bar" wx:if="{{!loading && items.length > 0 && !result}}">
+  <block wx:else>
+    <view class="card">
+      <view class="card-title">签收人</view>
+      <input
+        class="input"
+        placeholder="请输入签收人姓名"
+        value="{{signerName}}"
+        bindinput="onSignerInput"
+      />
+    </view>
+
+    <view class="card">
+      <view class="card-title">签收凭证（选填）</view>
+      <view class="proofs" wx:if="{{proofPath}}">
+        <view class="proof">
+          <image
+            class="proof-image"
+            src="{{proofPath}}"
+            mode="aspectFill"
+            bindtap="onPreviewProof"
+          ></image>
+          <view class="proof-remove" wx:if="{{!uploadingProof}}" bindtap="onRemoveProof">移除</view>
+        </view>
+      </view>
+      <view
+        class="btn btn-plain btn-small {{uploadingProof ? 'btn-disabled' : ''}}"
+        bindtap="onChooseProof"
+      >{{uploadingProof ? '上传中…' : proofPath ? '重新选择图片' : '选择图片并上传'}}</view>
+      <view class="hint">仅支持 JPG / PNG，单张不超过 5MB；上传不等于财务收到原件。</view>
+      <view class="field-error" wx:if="{{proofError}}">{{proofError}}</view>
+      <view class="empty__link" wx:if="{{proofRequestId}}" bindtap="copyProofRequestId">复制 request_id：{{proofRequestId}}</view>
+      <view
+        class="btn btn-plain btn-small retry-proof"
+        wx:if="{{proofError && proofPath && proofKey && !uploadingProof}}"
+        bindtap="onRetryProof"
+      >重试上传</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">实收数量</view>
+      <view class="item-row" wx:for="{{items}}" wx:key="order_item_id">
+        <view class="col item-main">
+          <view class="item-name">{{item.product_name}}</view>
+          <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+          <view class="row-error" wx:if="{{item.error}}">{{item.error}}</view>
+        </view>
+        <input
+          class="input qty-input {{item.error ? 'input-error' : ''}}"
+          type="number"
+          value="{{item.qty_input}}"
+          data-index="{{index}}"
+          bindinput="onQtyInput"
+        />
+      </view>
+    </view>
+
+    <view class="card" wx:if="{{isCod}}">
+      <view class="card-title">回收抵扣（仅货到付款）</view>
+      <view class="muted empty-inline" wx:if="{{recovery.length === 0}}">没有可回收商品</view>
+      <view class="item-row" wx:for="{{recovery}}" wx:key="recovery_product_id">
+        <view class="col item-main">
+          <view class="item-name">{{item.name}}</view>
+          <view class="muted">{{item.unit_text}}</view>
+          <view class="row-error" wx:if="{{item.error}}">{{item.error}}</view>
+        </view>
+        <input
+          class="input qty-input {{item.error ? 'input-error' : ''}}"
+          type="number"
+          value="{{item.qty_input}}"
+          data-index="{{index}}"
+          bindinput="onRecoveryInput"
+        />
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">代收与试算</view>
+      <view class="row-line">
+        <view class="muted">原应收</view>
+        <view class="num">{{receivableText}}</view>
+      </view>
+      <view class="row-line" wx:if="{{isCod}}">
+        <view class="muted">回收抵扣合计</view>
+        <view class="num">{{recoveryTotalText}}</view>
+      </view>
+      <view class="row-line" wx:if="{{isCod}}">
+        <view class="muted">实收金额（元）</view>
+        <input
+          class="input amount-input"
+          type="digit"
+          value="{{actualCollectedInput}}"
+          bindinput="onActualInput"
+        />
+      </view>
+      <view class="row-line" wx:if="{{isCod}}">
+        <view class="muted">支付渠道</view>
+        <picker
+          mode="selector"
+          range="{{payChannels}}"
+          range-key="label"
+          value="{{payChannelIndex}}"
+          bindchange="onPayChannelChange"
+        >
+          <view class="picker-value">{{payChannelLabel}} ›</view>
+        </picker>
+      </view>
+      <view class="divider"></view>
+      <view class="row-line">
+        <view class="muted">本次计费数量</view>
+        <view class="num">{{billableQty}} 件</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">本次计费金额</view>
+        <view class="price num">{{deliveryFeeText}}</view>
+      </view>
+      <view class="tag tag-warn" wx:if="{{!deliveryFeeConfigured}}">该销售单位未配置配送费（按 0 计提）</view>
+      <view class="preview-error" wx:if="{{previewError}}">{{previewError}}</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="muted" wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{!loadError && !result && !loading && items.length > 0}}">
     <view class="bar-total">
       <view class="muted">本次计费金额</view>
-      <view class="price total">{{deliveryFeeText}}</view>
+      <view class="price total num">{{deliveryFeeText}}</view>
     </view>
     <view
-      class="btn btn-primary {{submitting || !canSign ? 'btn-disabled' : ''}}"
+      class="btn btn-primary {{submitting || uploadingProof || (proofPath && proofFileId === null) || !canSign ? 'btn-disabled' : ''}}"
       bindtap="onSubmit"
     >
       {{submitting ? '提交中…' : '确认签收'}}

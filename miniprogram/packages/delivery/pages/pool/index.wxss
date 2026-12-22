@@ -1,21 +1,143 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+.pool-toolbar {
+  margin-bottom: 16rpx;
+}
+
+.pool-head {
+  min-height: var(--layout-tap-target-min);
+}
+
+.pool-count {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.warehouse-picker {
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 8rpx;
+}
+
+.search-input {
+  flex: 1;
+}
+
+.sort-tabs {
+  display: flex;
+  gap: 8rpx;
+  margin-top: 16rpx;
+}
+
+.sort-tab {
+  flex: 1;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.sort-tab--active {
+  background: var(--color-bg-selected);
+  color: var(--color-brand-500);
+  font-weight: var(--font-weight-medium);
+}
+
 .task-cell {
   display: block;
 }
 
 .company {
-  font-size: 30rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 
 .task-line {
   margin-top: 8rpx;
-  line-height: 1.5;
 }
 
 .task-meta {
   margin-top: 16rpx;
+  gap: 16rpx;
 }
 
-.empty-tip {
-  margin-top: 12rpx;
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实 .cell 同构：公司行 42rpx + 三行辅助 + 底部动作行 66rpx */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-company {
+  height: 42rpx;
+}
+
+.sk-company-bar {
+  width: 240rpx;
+  height: 28rpx;
+}
+
+/* pool 骨架 tag 圆角收敛为标签圆角 8rpx，不随 skeleton--block 放大 */
+.sk-tag {
+  width: 140rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-line {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-line-bar--short {
+  width: 56%;
+}
+
+.sk-line-bar--mid {
+  width: 66%;
+}
+
+.sk-meta {
+  height: 34rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.sk-meta-bar {
+  width: 62%;
+  height: 24rpx;
+}
+
+.sk-grab-btn {
+  width: 120rpx;
+  height: 66rpx;
+  flex: none;
 }

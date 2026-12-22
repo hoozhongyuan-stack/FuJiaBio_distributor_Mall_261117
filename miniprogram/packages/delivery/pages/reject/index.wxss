@@ -1,8 +1,14 @@
 .action-item {
-  padding: 18rpx 20rpx;
-  border-radius: 12rpx;
+  padding: 24rpx;
+  border-radius: var(--radius-input);
   border: 1rpx solid var(--color-border-default);
   margin-bottom: 16rpx;
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
+}
+
+.action-item:last-child {
+  margin-bottom: 0;
 }
 
 .action-active {
@@ -10,10 +16,21 @@
   background: var(--color-bg-selected);
 }
 
+.status-value {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
 .submit-btn {
-  margin-top: 12rpx;
+  margin-top: var(--space-2);
 }
 
 .result-btn {
-  margin-top: 24rpx;
+  margin-top: var(--space-3);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }

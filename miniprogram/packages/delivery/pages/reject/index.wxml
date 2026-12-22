@@ -1,34 +1,51 @@
 <view class="page-plain">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-    </view>
+  <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
+  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <view class="card" wx:if="{{result}}">
-    <view class="card-title">{{result.title}}</view>
-    <view class="row-line">
-      <view class="muted">任务状态</view>
-      <view>{{result.status_text}}</view>
+  <!-- E7：网络断开（表单离线不用 E6 文案） -->
+  <block wx:elif="{{loadError && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
     </view>
-    <view class="row-line" wx:if="{{result.return_inbound_no}}">
-      <view class="muted">退货入库单</view>
-      <view>{{result.return_inbound_no}}</view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
     </view>
-    <view class="btn btn-primary result-btn" bindtap="goBack">返回任务列表</view>
-  </view>
+  </block>
 
-  <block wx:if="{{!result}}">
+  <block wx:elif="{{result}}">
+    <view class="card">
+      <view class="card-title">{{result.title}}</view>
+      <view class="row-line">
+        <view class="muted">任务状态</view>
+        <view class="status-value status-tone--{{result.status_tone}}">{{result.status_text}}</view>
+      </view>
+      <view class="row-line" wx:if="{{result.return_inbound_no}}">
+        <view class="muted">退货入库单</view>
+        <view class="mono num">{{result.return_inbound_no}}</view>
+      </view>
+      <view class="btn btn-primary result-btn" bindtap="goBack">返回任务列表</view>
+    </view>
+  </block>
+
+  <block wx:else>
     <view class="card">
       <view class="row-line">
         <view class="muted">任务号</view>
-        <view>{{taskNo}}</view>
+        <view class="mono num">{{taskNo}}</view>
       </view>
       <view class="row-line" wx:if="{{taskStatusText}}">
         <view class="muted">当前状态</view>
-        <view>{{taskStatusText}}</view>
+        <view class="status-value status-tone--{{taskStatusTone}}">{{taskStatusText}}</view>
       </view>
     </view>
 

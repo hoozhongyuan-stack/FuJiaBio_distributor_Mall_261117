@@ -1,4 +1,4 @@
-<view class="page-plain">
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="tabs tabs--pill">
     <view
       class="tab {{activeTab === item.key ? 'tab-active' : ''}}"
@@ -11,47 +11,113 @@
     </view>
   </view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
-    <view>{{errorMessage}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  <view class="search">
+    <input
+      class="input search-input"
+      confirm-type="search"
+      placeholder="搜索订单号/任务号/门店/地址"
+      value="{{keyword}}"
+      bindinput="onKeywordInput"
+      bindconfirm="onSearch"
+    />
+    <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+  </view>
+
+  <!-- 首屏骨架：LIST 按真实 .cell 分行，仅列表区（Tab 与搜索保持可点） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell task-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-company"><view class="skeleton sk-company-bar"></view></view>
+        <view class="skeleton sk-status"></view>
+      </view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
+      <view class="sk-line-wrap sk-line sk-fee" wx:if="{{showFee}}"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+      <view class="sk-line-wrap sk-line sk-abnormal" wx:if="{{activeTab === 'abnormal'}}">
+        <view class="skeleton sk-abnormal-bar"></view>
+      </view>
+      <view class="row sk-foot">
+        <view class="sk-line-wrap sk-foot-left"><view class="skeleton sk-foot-left-bar"></view></view>
+        <view class="sk-line-wrap sk-foot-right"><view class="skeleton sk-foot-right-bar"></view></view>
+      </view>
     </view>
   </view>
 
-  <block wx:if="{{loading && items.length === 0}}">
-    <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
-      <view class="skeleton-line"></view>
-      <view class="skeleton-line short"></view>
+  <!-- E6：加载失败 / 8s 超时（保留 Tab 与搜索） -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
     </view>
   </block>
 
-  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
-    <view class="empty-icon">单</view>
-    <view>{{emptyText}}</view>
+  <!-- E1：默认「待配送」无数据（未输入关键词） -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && activeTab === 'pending_delivery' && keyword === ''}}">
+    <view class="empty__icon empty-glyph">单</view>
+    <view class="empty__title">{{emptyText}}</view>
+    <view class="empty__desc">新派或抢到的任务会显示在这里</view>
+    <view class="empty__action" bindtap="goPool">去抢单</view>
   </view>
 
-  <view
-    class="cell task-cell"
-    wx:for="{{items}}"
-    wx:key="task_no"
-    data-task-no="{{item.task_no}}"
-    bindtap="onOpen"
-  >
-    <view class="row">
-      <view class="company">{{item.customer_company}}</view>
-      <view class="tag">{{item.status_text}}</view>
-    </view>
-    <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
-    <view class="muted task-line">{{item.receiver_address}}</view>
-    <view class="muted task-line">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
-    <view class="task-line" wx:if="{{item.abnormal_reason}}">
-      <text class="tag tag-warn">异常：{{item.abnormal_reason}}</text>
-    </view>
-    <view class="row task-line">
-      <view class="muted">任务号 {{item.task_no}}</view>
-      <view class="price" wx:if="{{item.is_cod}}">{{item.receivable_text}}</view>
-      <view class="muted" wx:else>{{item.receivable_text}}</view>
-    </view>
+  <!-- E2：按状态/关键词筛选无结果（清空筛选条件，停留本页重置） -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
+    <view class="empty__icon empty-glyph">单</view>
+    <view class="empty__title">没有符合条件的任务</view>
+    <view class="empty__desc">试试调整关键词或切换配送状态</view>
+    <view class="empty__action" bindtap="clearFilter">清空筛选条件</view>
   </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view
+      class="cell task-cell"
+      wx:for="{{items}}"
+      wx:key="task_no"
+      data-task-no="{{item.task_no}}"
+      bindtap="onOpen"
+    >
+      <view class="row">
+        <view class="company">{{item.customer_company}}</view>
+        <view class="task-status tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+      </view>
+      <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
+      <view class="muted task-line">{{item.receiver_address}}</view>
+      <view class="muted task-line">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
+      <view class="muted task-line" wx:if="{{showFee}}">预估配送费 {{item.estimated_fee_text}}</view>
+      <view class="task-line" wx:if="{{item.abnormal_reason}}">
+        <text class="tag tag-warn">异常：{{item.abnormal_reason}}</text>
+      </view>
+      <view class="row task-line">
+        <view class="muted">任务号 <text class="mono num">{{item.task_no}}</text></view>
+        <view class="price num" wx:if="{{item.is_cod}}">{{item.receivable_text}}</view>
+        <view class="muted" wx:else>{{item.receivable_text}}</view>
+      </view>
+    </view>
+  </block>
 </view>
