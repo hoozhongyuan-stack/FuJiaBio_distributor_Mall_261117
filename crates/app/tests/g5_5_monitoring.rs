@@ -3,7 +3,7 @@
 //!
 //! 运行方式（CI sqlx job 注入）：
 //! ```bash
-//! B2B_TEST_DATABASE_URL='postgres://b2b_login:ci_login_only@127.0.0.1:5432/b2b_ci' \
+//! B2B_TEST_DATABASE_URL='postgres://b2b_login:<测试库口令>@<db-host>:5432/b2b_ci' \
 //!   cargo test -p b2b-app --test g5_5_monitoring -- --include-ignored --nocapture
 //! ```
 //! fail-closed：未设置 `B2B_TEST_DATABASE_URL` 时显式失败（不得静默跳过）。
