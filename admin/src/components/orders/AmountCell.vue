@@ -23,7 +23,7 @@ const text = computed(() => (props.cent === null || props.cent === undefined ? '
 
 .suffix {
   margin-left: 2px;
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
 }
 </style>

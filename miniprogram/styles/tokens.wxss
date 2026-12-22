@@ -58,6 +58,7 @@ page {
   --color-text-disabled: #9AA6B8;
   --color-text-inverse: #FFFFFF;
   --color-text-link: #1546B0;
+  --color-text-selected: #2463EB;
   --color-text-price: #EC572C;
   --color-text-danger: #C0324A;
   --color-text-warning: #934D05;

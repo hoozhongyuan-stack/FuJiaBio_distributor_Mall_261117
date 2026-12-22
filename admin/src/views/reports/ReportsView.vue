@@ -30,6 +30,7 @@ import type {
   ExportJobFilters,
   ReportSnapshot,
 } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { formatCent } from '@/utils/money'
@@ -48,6 +49,53 @@ import type { ReportType } from './reports'
 type Tab = 'reports' | 'snapshots' | 'exports'
 
 const activeTab = ref<Tab>('reports')
+
+const orderSkeletonColumns = [
+  { span: 120, bar: 58 },
+  { span: 130, bar: 64 },
+  { span: 160, bar: 74 },
+  { span: 90, bar: 48 },
+  { span: 120, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 140, bar: 55 },
+  { span: 130, bar: 55 },
+]
+
+const stockSkeletonColumns = [
+  { span: 120, bar: 58 },
+  { span: 130, bar: 64 },
+  { span: 160, bar: 74 },
+  { span: 100, bar: 50 },
+  { span: 100, bar: 50 },
+  { span: 100, bar: 50 },
+  { span: 100, bar: 50 },
+  { span: 160, bar: 58 },
+]
+
+const snapshotSkeletonColumns = [
+  { span: 90, bar: 46 },
+  { span: 100, bar: 52 },
+  { span: 200, bar: 76 },
+  { span: 90, bar: 46 },
+  { span: 80, bar: 44 },
+  { span: 120, bar: 55 },
+  { span: 140, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 180, bar: 68 },
+]
+
+const exportSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 90, bar: 48 },
+  { span: 190, bar: 74 },
+  { span: 100, bar: 52 },
+  { span: 80, bar: 44 },
+  { span: 90, bar: 48 },
+  { span: 160, bar: 68 },
+  { span: 160, bar: 48 },
+]
 
 const reportType = ref<ReportType>('daily_orders')
 const filters = reactive({ dateFrom: '', dateTo: '', warehouseId: '' })
@@ -356,6 +404,13 @@ watch(
 
 <template>
   <div class="reports-view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">经营报表</h1>
+        <p class="page-desc">按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出</p>
+      </div>
+    </div>
+
     <el-tabs v-model="activeTab">
       <el-tab-pane label="报表查询" name="reports">
         <el-alert
@@ -442,57 +497,81 @@ watch(
             style="margin-bottom: 8px"
           />
 
-          <el-table
-            v-if="reportType === 'daily_orders'"
-            v-loading="reportLoading"
-            :data="orderRows"
-            border
-            stripe
-            data-test="daily-orders-table"
-          >
+          <template v-if="reportType === 'daily_orders'">
+            <TableSkeleton
+              v-if="reportLoading && orderRows.length === 0"
+              :rows="8"
+              :columns="orderSkeletonColumns"
+            />
+            <el-empty v-else-if="orderRows.length === 0 && !reportError">
+              <template #description>
+                <p>还没有报表数据</p>
+                <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
+              </template>
+              <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
+            </el-empty>
+            <el-table
+              v-else
+              v-loading="reportLoading"
+              :data="orderRows"
+              data-test="daily-orders-table"
+            >
             <el-table-column prop="business_date" label="业务日" width="120" />
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
             <el-table-column prop="order_count" label="订单数" width="90" />
-            <el-table-column label="货款(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.gross_amount_cent) }}</template>
+            <el-table-column label="货款(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.gross_amount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="优惠(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.discount_cent) }}</template>
+            <el-table-column label="优惠(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.discount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="净收(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.net_received_cent) }}</template>
+            <el-table-column label="净收(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="退款(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.refund_cent) }}</template>
+            <el-table-column label="退款(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.refund_cent) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="销售成本(元)" width="140">
-              <template #default="{ row }">{{ decimalYuanText(row.sale_cost) }}</template>
+            <el-table-column v-if="costVisible" label="销售成本(元)" width="140" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="毛利(元)" width="130">
-              <template #default="{ row }">{{ decimalYuanText(row.gross_profit) }}</template>
+            <el-table-column v-if="costVisible" label="毛利(元)" width="130" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.gross_profit) }}</span></template>
             </el-table-column>
-          </el-table>
+            </el-table>
+          </template>
 
-          <el-table
-            v-else
-            v-loading="reportLoading"
-            :data="stockRows"
-            border
-            stripe
-            data-test="daily-stock-table"
-          >
+          <template v-else>
+            <TableSkeleton
+              v-if="reportLoading && stockRows.length === 0"
+              :rows="8"
+              :columns="stockSkeletonColumns"
+            />
+            <el-empty v-else-if="stockRows.length === 0 && !reportError">
+              <template #description>
+                <p>还没有报表数据</p>
+                <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
+              </template>
+              <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
+            </el-empty>
+            <el-table
+              v-else
+              v-loading="reportLoading"
+              :data="stockRows"
+              data-test="daily-stock-table"
+            >
             <el-table-column prop="business_date" label="业务日" width="120" />
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
-            <el-table-column prop="in_qty" label="入库数量" width="100" />
-            <el-table-column prop="out_qty" label="出库数量" width="100" />
-            <el-table-column prop="net_qty" label="净变动" width="100" />
-            <el-table-column prop="closing_qty" label="期末数量" width="100" />
-            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160">
-              <template #default="{ row }">{{ decimalYuanText(row.closing_cost_value) }}</template>
+            <el-table-column prop="in_qty" label="入库数量" width="100" align="right" />
+            <el-table-column prop="out_qty" label="出库数量" width="100" align="right" />
+            <el-table-column prop="net_qty" label="净变动" width="100" align="right" />
+            <el-table-column prop="closing_qty" label="期末数量" width="100" align="right" />
+            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.closing_cost_value) }}</span></template>
             </el-table-column>
-          </el-table>
+            </el-table>
+          </template>
 
           <div class="pager">
             <span>共 {{ reportPage.total }} 行 · 第 {{ reportPage.page }} 页</span>
@@ -535,7 +614,19 @@ watch(
             data-test="snapshot-error"
             style="margin-bottom: 8px"
           />
-          <el-table v-loading="snapshotLoading" :data="snapshots" border stripe data-test="snapshots-table">
+          <TableSkeleton
+            v-if="snapshotLoading && snapshots.length === 0"
+            :rows="8"
+            :columns="snapshotSkeletonColumns"
+          />
+          <el-empty v-else-if="snapshots.length === 0 && !snapshotError">
+            <template #description>
+              <p>还没有报表快照</p>
+              <p class="el-empty__desc">确认报表后生成的快照会显示在这里</p>
+            </template>
+            <el-button type="primary" :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
+          </el-empty>
+          <el-table v-else v-loading="snapshotLoading" :data="snapshots" data-test="snapshots-table">
             <el-table-column prop="snapshot_id" label="快照 ID" width="90" />
             <el-table-column label="报表类型" width="100">
               <template #default="{ row }">{{ reportTypeLabel(row.report_type) }}</template>
@@ -547,14 +638,14 @@ watch(
               <template #default="{ row }">{{ row.warehouse_id ?? '全店' }}</template>
             </el-table-column>
             <el-table-column prop="row_count" label="行数" width="80" />
-            <el-table-column label="净收(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.total_net_received_cent) }}</template>
+            <el-table-column label="净收(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.total_net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="销售成本(元)" width="140">
-              <template #default="{ row }">{{ decimalYuanText(row.total_sale_cost) }}</template>
+            <el-table-column label="销售成本(元)" width="140" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column label="毛利(元)" width="120">
-              <template #default="{ row }">{{ decimalYuanText(row.total_gross_profit) }}</template>
+            <el-table-column label="毛利(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_gross_profit) }}</span></template>
             </el-table-column>
             <el-table-column prop="created_at" label="确认时间" min-width="180" />
           </el-table>
@@ -626,7 +717,19 @@ watch(
               <el-button :loading="exportLoading" @click="loadExports">刷新</el-button>
             </div>
           </template>
-          <el-table v-loading="exportLoading" :data="exportJobs" border stripe row-key="job_no" data-test="export-jobs-table">
+          <TableSkeleton
+            v-if="exportLoading && exportJobs.length === 0"
+            :rows="8"
+            :columns="exportSkeletonColumns"
+          />
+          <el-empty v-else-if="exportJobs.length === 0 && !exportError">
+            <template #description>
+              <p>还没有导出任务</p>
+              <p class="el-empty__desc">创建异步导出任务后可在这里下载 CSV</p>
+            </template>
+            <el-button type="primary" :loading="exportLoading" @click="loadExports">刷新</el-button>
+          </el-empty>
+          <el-table v-else v-loading="exportLoading" :data="exportJobs" row-key="job_no" data-test="export-jobs-table">
             <el-table-column prop="job_no" label="任务号" min-width="170" />
             <el-table-column label="类型" width="90">
               <template #default="{ row }">{{ reportTypeLabel(row.export_type) }}</template>
@@ -676,6 +779,12 @@ watch(
 </template>
 
 <style scoped>
+.reports-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 .card-header {
   display: flex;
   align-items: center;
@@ -693,18 +802,20 @@ watch(
 .native-select {
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  background: #fff;
-  color: #303133;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-input);
+  background: var(--color-bg-container);
+  color: var(--color-text-primary);
 }
 
 .pager {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
-  font-size: 13px;
-  color: #4b5563;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>

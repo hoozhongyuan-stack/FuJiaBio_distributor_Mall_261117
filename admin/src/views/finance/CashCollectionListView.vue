@@ -6,11 +6,24 @@ import { fetchCashCollections } from '@/api/finance'
 import { ApiError } from '@/api/http'
 import type { CashCollectionSummary } from '@/api/types'
 import CollectConfirmDialog from '@/components/finance/CollectConfirmDialog.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
 import { collectionStatusLabel, collectionStatusType } from '@/utils/status'
 import { describeReceiptError } from './paperReceipts'
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 70 },
+  { span: 110, bar: 58 },
+  { span: 170, bar: 68 },
+  { span: 110, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 52 },
+  { span: 120, bar: 48 },
+]
 const filters = reactive({
   courierId: '',
   status: '',
@@ -108,6 +121,13 @@ onMounted(load)
 
 <template>
   <div class="cash-collections">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">代收交款</h1>
+        <p class="page-desc">按配送员与签收日期核对代收金额，登记交款不改订单状态</p>
+      </div>
+    </div>
+
     <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="配送员 id">
@@ -153,7 +173,7 @@ onMounted(load)
         </div>
       </template>
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
 
@@ -169,12 +189,16 @@ onMounted(load)
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" description="暂无待交款记录">
-        <el-button @click="resetFilters">清空筛选</el-button>
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>暂无待交款记录</p>
+          <p class="el-empty__desc">签收后的代收记录会显示在这里，可先清空筛选查看全部</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" border stripe row-key="task_no">
+        <el-table :data="items" v-loading="loading" row-key="task_no">
           <el-table-column prop="task_no" label="任务号" width="170" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="配送员" width="110">
@@ -236,11 +260,11 @@ onMounted(load)
 .cash-collections {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .summary-card {
-  background: #f8fafc;
+  background: var(--color-bg-header);
 }
 
 .summary {
@@ -250,8 +274,10 @@ onMounted(load)
 }
 
 .summary-amount {
-  font-size: 20px;
-  color: #b45309;
+  color: var(--color-text-primary);
+  font-size: var(--font-money-size);
+  font-weight: var(--font-money-weight);
+  line-height: var(--font-money-line-height);
 }
 
 .card-header {
@@ -261,20 +287,23 @@ onMounted(load)
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .error-body {
   display: flex;
   gap: 12px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 </style>

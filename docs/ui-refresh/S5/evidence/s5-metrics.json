@@ -58,7 +58,12 @@
       "lineHeight": "32px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
-      "gridColumns": 4
+      "gridColumns": 4,
+      "cardHeight": 100,
+      "labelHeight": 18,
+      "labelLineHeight": "18px",
+      "countHeight": 32,
+      "countLineHeight": "32px"
     }
   },
   "s5-shell-dashboard-1920": {
@@ -111,7 +116,12 @@
       "lineHeight": "32px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
-      "gridColumns": 4
+      "gridColumns": 4,
+      "cardHeight": 100,
+      "labelHeight": 18,
+      "labelLineHeight": "18px",
+      "countHeight": 32,
+      "countLineHeight": "32px"
     }
   },
   "s5-dashboard-skeleton": {
@@ -154,15 +164,11 @@
       "color": "rgb(26, 41, 64)",
       "text": "工作台"
     },
-    "card": {
-      "borderRadius": "12px",
-      "borderColor": "rgb(231, 235, 242)",
-      "boxShadow": "none"
-    },
     "dashboardSkeleton": {
       "cells": 4,
-      "labelHeight": 12,
-      "countHeight": 20
+      "cardHeight": 100,
+      "labelHeight": 18,
+      "countHeight": 32
     },
     "skeleton": {
       "count": 9,
@@ -170,7 +176,6 @@
       "animationName": "ds-skeleton-breathe",
       "animationDuration": "1.1s",
       "animationTimingFunction": "cubic-bezier(0.4, 0, 0.6, 1)",
-      "opacity": "0.55",
       "height": 14
     }
   },
@@ -214,15 +219,11 @@
       "color": "rgb(26, 41, 64)",
       "text": "工作台"
     },
-    "card": {
-      "borderRadius": "12px",
-      "borderColor": "rgb(231, 235, 242)",
-      "boxShadow": "none"
-    },
     "dashboardSkeleton": {
       "cells": 4,
-      "labelHeight": 12,
-      "countHeight": 20
+      "cardHeight": 100,
+      "labelHeight": 18,
+      "countHeight": 32
     },
     "skeleton": {
       "count": 9,
@@ -460,7 +461,6 @@
       "animationName": "ds-skeleton-breathe",
       "animationDuration": "1.1s",
       "animationTimingFunction": "cubic-bezier(0.4, 0, 0.6, 1)",
-      "opacity": "0.55",
       "height": 12
     },
     "tableSkeleton": {
@@ -720,7 +720,6 @@
       "animationName": "ds-skeleton-breathe",
       "animationDuration": "1.1s",
       "animationTimingFunction": "cubic-bezier(0.4, 0, 0.6, 1)",
-      "opacity": "0.55",
       "height": 14
     }
   },
@@ -891,7 +890,6 @@
       "animationName": "ds-skeleton-breathe",
       "animationDuration": "1.1s",
       "animationTimingFunction": "cubic-bezier(0.4, 0, 0.6, 1)",
-      "opacity": "0.55",
       "height": 12
     },
     "tableSkeleton": {
@@ -1149,7 +1147,6 @@
       "animationName": "ds-skeleton-breathe",
       "animationDuration": "1.1s",
       "animationTimingFunction": "cubic-bezier(0.4, 0, 0.6, 1)",
-      "opacity": "0.55",
       "height": 12
     },
     "tableSkeleton": {

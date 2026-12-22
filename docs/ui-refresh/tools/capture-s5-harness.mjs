@@ -216,7 +216,8 @@ window.fetch = (async (input: RequestInfo | URL) => {
 }) as typeof window.fetch
 
 // 截图固定 --force-prefers-reduced-motion（skeleton 媒体查询静止在 opacity 1），避免动画相位导致 PNG 变化；
-// metrics dump-dom 不加该参数以保留 animationName / duration，另单独抓取 reduced 模式指标。
+// metrics dump-dom 不加该参数以保留 animationName / duration；正常态不采集呼吸动画实时 opacity，
+// 另单独抓取 reduced 模式指标，静态值以 :reduced 条目为准。
 // loading 图标的旋转相位不属于本片验证项，harness 内固定其动画帧（不影响 .skeleton 呼吸）。
 const stableIcon = document.createElement('style')
 stableIcon.textContent = '.el-icon.is-loading{animation:none!important}'
@@ -304,12 +305,19 @@ function collect(): void {
   const metric = document.querySelector('.card-count')
   if (metric) {
     const grid = document.querySelector('.cards')
+    const card = metric.closest('.metric-card')
+    const label = card?.querySelector('.card-label')
     out.metric = {
       fontSize: css(metric).fontSize,
       lineHeight: css(metric).lineHeight,
       fontWeight: css(metric).fontWeight,
       color: css(metric).color,
       gridColumns: grid ? css(grid).gridTemplateColumns.split(' ').filter(Boolean).length : null,
+      cardHeight: card ? rect(card).height : null,
+      labelHeight: label ? rect(label).height : null,
+      labelLineHeight: label ? css(label).lineHeight : null,
+      countHeight: rect(metric).height,
+      countLineHeight: css(metric).lineHeight,
     }
   }
 
@@ -319,6 +327,7 @@ function collect(): void {
     const count = document.querySelector('.skeleton-count')
     out.dashboardSkeleton = {
       cells: skeletonCells.length,
+      cardHeight: rect(skeletonCells[0]).height,
       labelHeight: label ? rect(label).height : null,
       countHeight: count ? rect(count).height : null,
     }
@@ -327,13 +336,16 @@ function collect(): void {
   const skeletonEl = document.querySelector('.skeleton')
   if (skeletonEl) {
     const skeletonCss = css(skeletonEl)
+    // 呼吸动画运行期间 opacity 是相位相关的实时采样值；正常态不采集，
+    // 静态值（减弱动态时静止在 opacity 1）以单独的 :reduced 条目为准。
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     out.skeleton = {
       count: document.querySelectorAll('.skeleton').length,
       backgroundColor: skeletonCss.backgroundColor,
       animationName: skeletonCss.animationName,
       animationDuration: skeletonCss.animationDuration,
       animationTimingFunction: skeletonCss.animationTimingFunction,
-      opacity: skeletonCss.opacity,
+      ...(reduced ? { opacity: skeletonCss.opacity } : {}),
       height: rect(skeletonEl).height,
     }
   }

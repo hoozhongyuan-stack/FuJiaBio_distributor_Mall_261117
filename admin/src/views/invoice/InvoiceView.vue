@@ -9,6 +9,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   fetchAdminInvoices,
@@ -38,6 +39,34 @@ import {
 } from './invoice'
 
 const PAGE_SIZE = 20
+
+const applicationSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 70 },
+  { span: 160, bar: 78 },
+  { span: 110, bar: 54 },
+  { span: 120, bar: 55 },
+  { span: 100, bar: 52 },
+  { span: 240, bar: 48 },
+]
+
+const invoiceSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 70 },
+  { span: 90, bar: 48 },
+  { span: 110, bar: 54 },
+  { span: 110, bar: 54 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 52 },
+  { span: 120, bar: 58 },
+  { span: 160, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 200, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 const activeTab = ref<'applications' | 'invoices'>('applications')
 const filters = reactive({ status: '', orderNo: '' })
 
@@ -373,7 +402,14 @@ onMounted(search)
 
 <template>
   <div class="m4-page">
-    <el-card shadow="never">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">发票管理</h1>
+        <p class="page-desc">开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="订单号">
           <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
@@ -391,18 +427,18 @@ onMounted(search)
     <el-card shadow="never">
       <el-tabs v-model="activeTab">
         <el-tab-pane label="开票申请" name="applications">
-          <el-skeleton v-if="appLoading" :rows="6" animated />
+          <TableSkeleton v-if="appLoading && applications.length === 0" :rows="8" :columns="applicationSkeletonColumns" />
           <el-alert v-else-if="appForbidden" type="error" :closable="false" show-icon :title="appForbidden" />
           <el-alert v-else-if="appError" type="error" :closable="false" show-icon :title="appError" />
-          <el-empty v-else-if="applications.length === 0" :description="applicationEmptyText()" />
+          <el-empty v-else-if="applications.length === 0">
+            <template #description>
+              <p>{{ applicationEmptyText() }}</p>
+              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+            </template>
+            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+          </el-empty>
           <template v-else>
-            <el-table
-              :data="applications"
-              border
-              stripe
-              row-key="application_no"
-              data-test="applications-table"
-            >
+            <el-table :data="applications" v-loading="appLoading" row-key="application_no" data-test="applications-table">
               <el-table-column prop="application_no" label="申请号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column prop="title_name" label="抬头" min-width="160" show-overflow-tooltip />
@@ -468,12 +504,18 @@ onMounted(search)
         </el-tab-pane>
 
         <el-tab-pane label="发票" name="invoices">
-          <el-skeleton v-if="invLoading" :rows="6" animated />
+          <TableSkeleton v-if="invLoading && invoices.length === 0" :rows="8" :columns="invoiceSkeletonColumns" />
           <el-alert v-else-if="invForbidden" type="error" :closable="false" show-icon :title="invForbidden" />
           <el-alert v-else-if="invError" type="error" :closable="false" show-icon :title="invError" />
-          <el-empty v-else-if="invoices.length === 0" :description="invoiceEmptyText()" />
+          <el-empty v-else-if="invoices.length === 0">
+            <template #description>
+              <p>{{ invoiceEmptyText() }}</p>
+              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+            </template>
+            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+          </el-empty>
           <template v-else>
-            <el-table :data="invoices" border stripe row-key="invoice_no" data-test="invoices-table">
+            <el-table :data="invoices" v-loading="invLoading" row-key="invoice_no" data-test="invoices-table">
               <el-table-column prop="invoice_no" label="发票号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="类型" width="90">
@@ -530,7 +572,7 @@ onMounted(search)
 
     <!-- 开票申请详情 -->
     <el-drawer v-model="appDetailVisible" title="开票申请详情" size="600px">
-      <el-skeleton v-if="appDetailLoading" :rows="5" animated />
+      <TableSkeleton v-if="appDetailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <el-descriptions v-else-if="appDetail" :column="2" border size="small" data-test="application-detail">
         <el-descriptions-item label="申请号">{{ appDetail.application_no }}</el-descriptions-item>
         <el-descriptions-item label="订单号">{{ appDetail.order_no }}</el-descriptions-item>
@@ -545,7 +587,7 @@ onMounted(search)
 
     <!-- 发票详情 -->
     <el-drawer v-model="invDetailVisible" title="发票详情" size="700px">
-      <el-skeleton v-if="invDetailLoading" :rows="5" animated />
+      <TableSkeleton v-if="invDetailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="invDetail">
         <el-descriptions :column="2" border size="small" data-test="invoice-detail">
           <el-descriptions-item label="发票号">{{ invDetail.invoice_no }}</el-descriptions-item>
@@ -561,7 +603,7 @@ onMounted(search)
         </el-descriptions>
 
         <div class="detail-title">红冲记录</div>
-        <el-table :data="invDetail.red_flushes" border size="small" data-test="red-flushes">
+        <el-table :data="invDetail.red_flushes" size="small" data-test="red-flushes">
           <el-table-column prop="red_invoice_no" label="红字票号" min-width="150" />
           <el-table-column label="金额" width="110" align="right">
             <template #default="{ row }">{{ money(row.amount_cent) }}</template>
@@ -643,17 +685,22 @@ onMounted(search)
 .m4-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 
 .detail-title {
   margin: 16px 0 8px;
-  font-weight: 600;
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
 }
 </style>

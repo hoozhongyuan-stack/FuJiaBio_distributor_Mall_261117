@@ -215,7 +215,7 @@
 }
 
 .coupon-selected {
-  border-color: var(--color-brand-500);
+  border-color: var(--color-border-focus);
   background: var(--color-bg-selected);
 }
 
@@ -273,9 +273,9 @@
 }
 
 .pay-option-active {
-  border-color: var(--color-brand-500);
+  border-color: var(--color-border-focus);
   background: var(--color-bg-selected);
-  color: var(--color-brand-500);
+  color: var(--color-text-selected);
 }
 
 .remark {

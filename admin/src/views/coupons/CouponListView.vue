@@ -16,6 +16,7 @@ import {
 } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import type { CouponBatch, CouponBatchPreview, CouponConfig, CustomerLevel } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { formatCent, yuanToFen } from '@/utils/money'
 import { couponKindLabel, couponStatusLabel } from '@/utils/status'
@@ -33,6 +34,31 @@ import {
 import type { CouponBatchForm } from './couponBatches'
 
 const PAGE_SIZE = 20
+
+const couponSkeletonColumns = [
+  { span: 160, bar: 72 },
+  { span: 90, bar: 50 },
+  { span: 100, bar: 52 },
+  { span: 100, bar: 52 },
+  { span: 150, bar: 60 },
+  { span: 90, bar: 46 },
+  { span: 190, bar: 68 },
+  { span: 190, bar: 68 },
+  { span: 120, bar: 58 },
+  { span: 90, bar: 48 },
+  { span: 150, bar: 48 },
+]
+
+const batchSkeletonColumns = [
+  { span: 180, bar: 72 },
+  { span: 80, bar: 45 },
+  { span: 160, bar: 68 },
+  { span: 200, bar: 74 },
+  { span: 230, bar: 78 },
+  { span: 90, bar: 50 },
+  { span: 180, bar: 66 },
+  { span: 110, bar: 48 },
+]
 
 const router = useRouter()
 
@@ -503,6 +529,13 @@ onMounted(async () => {
 
 <template>
   <div class="coupon-page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">优惠券配置</h1>
+        <p class="page-desc">维护优惠券草稿、状态与定向发放批次</p>
+      </div>
+    </div>
+
     <el-card shadow="never">
       <template #header>
         <div class="card-header">
@@ -519,7 +552,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <el-skeleton v-if="loading" :rows="5" animated />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="5" :columns="couponSkeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -528,12 +561,16 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" description="还没有优惠券">
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>还没有优惠券</p>
+          <p class="el-empty__desc">新建优惠券草稿并配置面额、门槛与有效期</p>
+        </template>
         <el-button type="primary" @click="openCreate">新建优惠券</el-button>
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" border stripe row-key="coupon_id">
+        <el-table :data="items" v-loading="loading" row-key="coupon_id">
           <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
           <el-table-column label="类型" width="90">
             <template #default="{ row }">{{ couponKindLabel(row.kind) }}</template>
@@ -548,10 +585,10 @@ onMounted(async () => {
             <template #default="{ row }">{{ row.total_qty }} / {{ row.issued_qty }} / {{ row.remaining_qty }}</template>
           </el-table-column>
           <el-table-column prop="per_user_limit" label="每人限领" width="90" align="right" />
-          <el-table-column label="领取窗口" width="190">
+          <el-table-column label="领取窗口" width="190" show-overflow-tooltip>
             <template #default="{ row }">{{ windowText(row.claim_start_at, row.claim_end_at) }}</template>
           </el-table-column>
-          <el-table-column label="有效期" width="190">
+          <el-table-column label="有效期" width="190" show-overflow-tooltip>
             <template #default="{ row }">{{ windowText(row.valid_from, row.valid_to) }}</template>
           </el-table-column>
           <el-table-column label="适用等级" width="120">
@@ -701,7 +738,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <el-skeleton v-if="batchLoading" :rows="4" animated />
+      <TableSkeleton v-if="batchLoading && batches.length === 0" :rows="5" :columns="batchSkeletonColumns" />
 
       <el-alert
         v-else-if="batchError"
@@ -716,10 +753,17 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty v-else-if="batches.length === 0" description="还没有定向发放批次" />
+      <el-empty v-else-if="batches.length === 0">
+        <template #description>
+          <p>还没有定向发放批次</p>
+          <p class="el-empty__desc">选择优惠券后创建定向发放批次，记录发放与撤回计数</p>
+        </template>
+        <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">新建发放</el-button>
+        <el-button v-else type="primary" @click="loadBatches">刷新</el-button>
+      </el-empty>
 
       <template v-else>
-        <el-table :data="batches" border stripe row-key="batch_no">
+        <el-table :data="batches" v-loading="batchLoading" row-key="batch_no">
           <el-table-column prop="batch_no" label="批次号" width="180" />
           <el-table-column prop="coupon_id" label="券 ID" width="80" align="right" />
           <el-table-column label="目标" min-width="160" show-overflow-tooltip>
@@ -846,6 +890,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.coupon-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 .card-header {
   display: flex;
   align-items: center;
@@ -860,7 +910,7 @@ onMounted(async () => {
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .preview-box {
@@ -877,11 +927,14 @@ onMounted(async () => {
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>

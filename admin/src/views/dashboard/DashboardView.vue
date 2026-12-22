@@ -78,10 +78,9 @@ onMounted(() => {
       <el-button type="primary" :loading="loading" @click="load">重新加载</el-button>
     </el-empty>
 
-    <el-card
+    <div
       v-if="loading && !summary && !errorMessage && !forbidden"
-      shadow="never"
-      class="skeleton-card"
+      class="summary"
     >
       <div class="skeleton-scope">
         <span class="skeleton skeleton-line-sm" />
@@ -92,7 +91,7 @@ onMounted(() => {
           <span class="skeleton skeleton-count" />
         </div>
       </div>
-    </el-card>
+    </div>
 
     <div v-if="summary" class="summary" data-test="dashboard-summary">
       <div class="scope" data-test="dashboard-scope">
@@ -213,7 +212,7 @@ onMounted(() => {
 }
 
 .skeleton-scope {
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .skeleton-line-sm {
@@ -226,18 +225,24 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  height: 100px;
+  box-sizing: border-box;
+  padding: var(--layout-card-padding);
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
 }
 
 .skeleton-label {
   display: block;
   width: 48%;
-  height: 12px;
+  height: 18px;
 }
 
 .skeleton-count {
   display: block;
   width: 64%;
-  height: 20px;
+  height: 32px;
 }
 
 @media (max-width: 1100px) {

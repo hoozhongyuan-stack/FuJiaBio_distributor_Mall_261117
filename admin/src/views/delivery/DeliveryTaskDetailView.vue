@@ -17,6 +17,7 @@ import type { Courier, DeliveryTaskDetail } from '@/api/types'
 import CourierCell from '@/components/delivery/CourierCell.vue'
 import TaskStatusTag from '@/components/delivery/TaskStatusTag.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission, useSession } from '@/stores/session'
 import { formatCent } from '@/utils/money'
 import {
@@ -37,6 +38,12 @@ import { showTaskFee, taskHistoryEmptyText } from './taskList'
 const route = useRoute()
 const router = useRouter()
 const { state } = useSession()
+
+const skeletonColumns = [
+  { span: 220, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 
 const taskNo = computed(() => String(route.params.taskNo ?? ''))
 const detail = ref<DeliveryTaskDetail | null>(null)
@@ -242,9 +249,13 @@ function openOrder(): void {
   void router.push({ name: 'order-detail', params: { orderNo: detail.value.order_no } })
 }
 
-function copyRequestId(requestId: string): void {
-  void navigator.clipboard?.writeText(requestId)
-  ElMessage.success('request_id 已复制')
+async function copyRequestId(requestId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(requestId)
+    ElMessage.success('request_id 已复制')
+  } catch {
+    ElMessage.warning(`复制失败，请手工记录：${requestId}`)
+  }
 }
 
 onMounted(load)
@@ -252,28 +263,47 @@ onMounted(load)
 
 <template>
   <div class="task-detail">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">配送任务详情</h1>
+        <p class="page-desc">任务概要、三轴角标、签收明细与交接历史（动作由后端 allowed_actions 决定）</p>
+      </div>
+    </div>
+
     <div class="toolbar">
       <el-button link type="primary" @click="router.back()">返回列表</el-button>
-      <span class="task-no">{{ taskNo }}</span>
+      <span class="task-no mono">{{ taskNo }}</span>
       <span class="spacer" />
       <el-button v-if="detail" link type="primary" @click="openOrder">查看订单</el-button>
     </div>
 
-    <el-skeleton v-if="loading" :rows="12" animated />
+    <el-card v-if="loading" shadow="never">
+      <TableSkeleton :rows="12" :columns="skeletonColumns" />
+    </el-card>
 
-    <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
+    <el-empty v-else-if="forbiddenText">
+      <template #description>
+        <p>这单不属于你的配送任务</p>
+        <p class="el-empty__desc">转单完成后由新配送员负责，可在工作台查看自己的任务</p>
+      </template>
+      <el-button type="primary" @click="router.push('/dashboard')">回到工作台</el-button>
+    </el-empty>
 
-    <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
-      <div class="error-body">
-        <span>{{ error.code }}</span>
-        <span v-if="error.requestId">
-          request_id：{{ error.requestId }}
+    <el-empty v-else-if="error">
+      <template #description>
+        <p>内容没加载出来</p>
+        <p class="el-empty__desc">
+          {{ error.message }}（{{ error.code }}）
+          <span v-if="error.requestId"> · request_id：{{ error.requestId }}</span>
+        </p>
+        <p v-if="error.requestId" class="request-id-actions">
           <el-button link type="primary" size="small" @click="copyRequestId(error.requestId)">
-            复制
+            复制 request_id
           </el-button>
-        </span>
-      </div>
-    </el-alert>
+        </p>
+      </template>
+      <el-button type="primary" @click="load">重新加载</el-button>
+    </el-empty>
 
     <template v-else-if="detail">
       <el-card shadow="never">
@@ -422,7 +452,7 @@ onMounted(load)
             </span>
           </div>
         </template>
-        <el-empty v-if="!detail.sign" description="尚未签收" :image-size="60" />
+        <el-empty v-if="!detail.sign" class="el-empty--inline" description="尚未签收" />
         <template v-else>
           <el-descriptions :column="3" border>
             <el-descriptions-item label="签收人">{{ detail.sign.signer_name }}</el-descriptions-item>
@@ -440,17 +470,15 @@ onMounted(load)
               {{ detail.delivery_fee_cent === undefined ? '—' : formatCent(detail.delivery_fee_cent) }}
             </el-descriptions-item>
           </el-descriptions>
-          <el-table :data="detail.sign.items" border size="small" class="inner-table">
+          <el-table :data="detail.sign.items" size="small" class="inner-table">
             <el-table-column prop="order_item_id" label="订单行 id" width="120" />
             <el-table-column prop="qty_received" label="实收数量" width="120" align="right" />
           </el-table>
           <el-table
-            v-if="detail.sign.recovery_items.length > 0"
-            :data="detail.sign.recovery_items"
-            border
-            size="small"
-            class="inner-table"
-          >
+ v-if="detail.sign.recovery_items.length> 0"
+ :data="detail.sign.recovery_items"
+ size="small"
+ class="inner-table">
             <el-table-column prop="product_name" label="回收商品" min-width="140" />
             <el-table-column label="回收单价" width="120" align="right">
               <template #default="{ row }">{{ formatCent(row.unit_price_cent) }}</template>
@@ -467,10 +495,10 @@ onMounted(load)
         <template #header><span>交接历史</span></template>
         <el-empty
           v-if="detail.transfers.length === 0"
+          class="el-empty--inline"
           :description="taskHistoryEmptyText()"
-          :image-size="60"
         />
-        <el-table v-else :data="detail.transfers" border size="small">
+        <el-table v-else :data="detail.transfers" size="small">
           <el-table-column prop="request_id" label="申请 id" width="90" />
           <el-table-column label="发起方" width="90">
             <template #default="{ row }">{{ initiatedByLabel(row.initiated_by) }}</template>
@@ -568,7 +596,7 @@ onMounted(load)
 .task-detail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .toolbar {
@@ -578,6 +606,9 @@ onMounted(load)
 }
 
 .task-no {
+  color: var(--color-text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-mono-size);
   font-weight: 600;
 }
 
@@ -600,8 +631,9 @@ onMounted(load)
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .hint.inline {
@@ -611,7 +643,11 @@ onMounted(load)
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
+}
+
+.request-id-actions {
+  margin: 4px 0 0;
 }
 
 .inner-table {

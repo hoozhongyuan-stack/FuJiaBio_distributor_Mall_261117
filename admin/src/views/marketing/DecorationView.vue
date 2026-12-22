@@ -22,6 +22,7 @@ import {
 import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
 import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 
 import {
   LINK_TYPES,
@@ -46,6 +47,41 @@ interface TabItem {
   key: 'pages' | SlotResource | 'materials'
   label: string
 }
+
+const pageSkeletonColumns = [
+  { span: 70, bar: 42 },
+  { span: 140, bar: 64 },
+  { span: 160, bar: 72 },
+  { span: 100, bar: 50 },
+  { span: 90, bar: 48 },
+  { span: 260, bar: 48 },
+]
+
+const materialSkeletonColumns = [
+  { span: 70, bar: 42 },
+  { span: 160, bar: 72 },
+  { span: 90, bar: 48 },
+  { span: 90, bar: 48 },
+  { span: 130, bar: 58 },
+  { span: 100, bar: 50 },
+  { span: 90, bar: 48 },
+  { span: 140, bar: 48 },
+]
+
+const slotSkeletonColumns = [
+  { span: 70, bar: 42 },
+  { span: 160, bar: 72 },
+  { span: 180, bar: 74 },
+  { span: 80, bar: 46 },
+  { span: 100, bar: 50 },
+  { span: 160, bar: 48 },
+]
+
+const pickerSkeletonColumns = [
+  { span: 100, bar: 60 },
+  { span: 120, bar: 68 },
+  { span: 80, bar: 45 },
+]
 
 const tabs: TabItem[] = [
   { key: 'pages', label: '微页面' },
@@ -566,6 +602,13 @@ onMounted(() => {
 
 <template>
   <div class="decoration-view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">装修配置</h1>
+        <p class="page-desc">维护微页面、Banner、导航、弹窗广告与素材库</p>
+      </div>
+    </div>
+
     <div class="tabs">
       <el-button
         v-for="tab in tabs"
@@ -607,9 +650,15 @@ onMounted(() => {
           </div>
         </template>
 
-        <el-skeleton v-if="pagesLoading" :rows="4" animated />
-        <el-empty v-else-if="pages.length === 0" description="还没有微页面" />
-        <el-table v-else :data="pages" border stripe row-key="page_id">
+        <TableSkeleton v-if="pagesLoading && pages.length === 0" :rows="8" :columns="pageSkeletonColumns" />
+        <el-empty v-else-if="pages.length === 0">
+          <template #description>
+            <p>还没有微页面</p>
+            <p class="el-empty__desc">新建微页面并编辑组件草稿，发布后可在小程序访问</p>
+          </template>
+          <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
+        </el-empty>
+        <el-table v-else :data="pages" v-loading="pagesLoading" row-key="page_id">
           <el-table-column prop="page_id" label="ID" width="70" />
           <el-table-column prop="slug" label="slug" min-width="140" />
           <el-table-column prop="title" label="标题" min-width="160" />
@@ -674,9 +723,15 @@ onMounted(() => {
           </el-button>
         </div>
 
-        <el-skeleton v-if="materialsLoading" :rows="4" animated />
-        <el-empty v-else-if="materials.length === 0" description="还没有素材" />
-        <el-table v-else :data="materials" border stripe row-key="material_id">
+        <TableSkeleton v-if="materialsLoading && materials.length === 0" :rows="8" :columns="materialSkeletonColumns" />
+        <el-empty v-else-if="materials.length === 0">
+          <template #description>
+            <p>还没有素材</p>
+            <p class="el-empty__desc">在上方上传图片或文件素材后，可在装修组件中引用</p>
+          </template>
+          <el-button type="primary" @click="loadMaterials">刷新</el-button>
+        </el-empty>
+        <el-table v-else :data="materials" v-loading="materialsLoading" row-key="material_id">
           <el-table-column prop="material_id" label="ID" width="70" />
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column label="类型" width="90">
@@ -712,9 +767,15 @@ onMounted(() => {
           </div>
         </template>
 
-        <el-skeleton v-if="slotsLoading" :rows="4" animated />
-        <el-empty v-else-if="slots.length === 0" :description="`还没有${currentResourceLabel}`" />
-        <el-table v-else :data="slots" border stripe row-key="id">
+        <TableSkeleton v-if="slotsLoading && slots.length === 0" :rows="8" :columns="slotSkeletonColumns" />
+        <el-empty v-else-if="slots.length === 0">
+          <template #description>
+            <p>还没有{{ currentResourceLabel }}</p>
+            <p class="el-empty__desc">新建{{ currentResourceLabel }}后可配置链接与上下线状态</p>
+          </template>
+          <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
+        </el-empty>
+        <el-table v-else :data="slots" v-loading="slotsLoading" row-key="id">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="title" label="标题" min-width="160" />
           <el-table-column label="链接" min-width="180">
@@ -769,7 +830,7 @@ onMounted(() => {
 
       <template v-if="pageEditing">
         <el-divider content-position="left">版本历史</el-divider>
-        <el-table :data="pageVersions" size="small" border row-key="version_id">
+        <el-table :data="pageVersions" size="small" row-key="version_id">
           <el-table-column prop="version_no" label="版本" width="70" />
           <el-table-column prop="title" label="标题" min-width="140" />
           <el-table-column label="状态" width="100">
@@ -876,7 +937,7 @@ onMounted(() => {
 
     <el-dialog v-model="pickerVisible" title="选择图片素材" width="660px">
       <el-alert v-if="pickerError" type="error" :closable="false" :title="pickerError" />
-      <el-skeleton v-if="pickerLoading" :rows="3" animated />
+      <TableSkeleton v-if="pickerLoading && pickerMaterials.length === 0" :rows="5" :columns="pickerSkeletonColumns" />
       <el-empty
         v-else-if="pickerMaterials.length === 0"
         description="素材库暂无图片素材，请先在「素材库」页签上传"
@@ -906,7 +967,7 @@ onMounted(() => {
 .decoration-view {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .tabs {
@@ -946,14 +1007,15 @@ onMounted(() => {
   max-width: 220px;
   max-height: 120px;
   margin-top: 8px;
-  border-radius: 6px;
-  border: 1px solid #e5e7eb;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--color-border-default);
 }
 
 .hint {
   margin-left: 8px;
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .picker-grid {
@@ -966,8 +1028,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-button);
   padding: 8px;
 }
 
@@ -975,16 +1037,16 @@ onMounted(() => {
   width: 100%;
   height: 96px;
   object-fit: cover;
-  border-radius: 6px;
-  background: #f5f6f8;
+  border-radius: var(--radius-button);
+  background: var(--color-bg-inset);
 }
 
 .picker-thumb.placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #9ca3af;
-  font-size: 12px;
+  color: var(--color-text-disabled);
+  font-size: var(--font-caption-size);
 }
 
 .picker-name {

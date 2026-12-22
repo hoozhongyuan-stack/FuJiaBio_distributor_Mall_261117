@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import type { PrintView } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
 import { paymentMethodLabel } from '@/utils/status'
 
@@ -10,6 +11,13 @@ import { paymentMethodLabel } from '@/utils/status'
  * 打印内容不包含成本、等级、提成、配送工资与内部备注（§8.3.2）。
  */
 const props = defineProps<{ view: PrintView; loading?: boolean }>()
+
+const previewSkeletonColumns = [
+  { span: 180, bar: 72 },
+  { span: 120, bar: 55 },
+  { span: 100, bar: 48 },
+  { span: 120, bar: 52 },
+]
 
 const copies = computed(() =>
   props.view.copies.length > 0
@@ -26,7 +34,7 @@ const isLastPage = computed(() => props.view.page_no >= props.view.page_total)
 
 <template>
   <div v-if="props.loading" class="preview-skeleton">
-    <el-skeleton :rows="10" animated />
+    <TableSkeleton :rows="12" :columns="previewSkeletonColumns" />
   </div>
   <div v-else class="preview">
     <div v-for="copy in copies" :key="copy.copy_kind" class="sheet">

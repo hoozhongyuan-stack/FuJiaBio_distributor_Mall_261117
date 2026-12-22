@@ -17,15 +17,21 @@ defineProps<{
 <style scoped>
 .courier {
   display: inline-flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .phone {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
 }
 
 .unassigned {
-  color: #8a919f;
+  color: var(--color-text-tertiary);
 }
 </style>
