@@ -73,11 +73,16 @@ export function clearDevMockToken(): void {
   wx.removeStorageSync(DEV_MOCK_TOKEN_KEY)
 }
 
-/** 退出登录或会话失效时清掉真实令牌与开发期假令牌（不动代客范围，由 `clearActingScope` 负责）。 */
-export function clearToken(): void {
+/** 仅清理真实令牌（开发期 Mock 登录接管前、或旧版残留清理时使用）。 */
+export function clearRealToken(): void {
   memoryToken = null
   tokenLoaded = true
   wx.removeStorageSync(TOKEN_KEY)
+}
+
+/** 退出登录或会话失效时清掉真实令牌与开发期假令牌（不动代客范围，由 `clearActingScope` 负责）。 */
+export function clearToken(): void {
+  clearRealToken()
   clearDevMockToken()
 }
 

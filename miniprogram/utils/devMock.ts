@@ -7,7 +7,13 @@
  */
 
 import type { LoginResult, MeInfo } from './api'
-import { getDevMockToken, getToken } from './session'
+import {
+  clearDevMockToken,
+  clearRealToken,
+  getDevMockToken,
+  getToken,
+  setDevMockToken,
+} from './session'
 
 export const DEV_MOCK_TOKEN = 'dev-mock-token'
 
@@ -35,12 +41,46 @@ export function isDevMockEnabled(): boolean {
 }
 
 /**
- * 当前是否为开发期 Mock 会话：必须仍处于 Mock 启用环境、没有真实令牌，
- * 且单独的 `dev_mock_token` 键里确实是假令牌，避免残留真实令牌时身份错配。
+ * 当前会话是否允许走开发期 Mock（登录页提示与登录分支统一用这一个判定）。
+ * 要求 Mock 开关启用、没有真实令牌、且独立假令牌为空或确为约定值。
  */
 export function isDevMockSession(): boolean {
   if (!isDevMockEnabled()) return false
-  return getToken() === '' && getDevMockToken() === DEV_MOCK_TOKEN
+  if (getToken() !== '') return false
+  const mockToken = getDevMockToken()
+  return mockToken === '' || mockToken === DEV_MOCK_TOKEN
+}
+
+/**
+ * `fetchMe` 专用：只有当前确实存有开发期假令牌、且没有真实令牌时才返回 Mock 身份，
+ * 防止残留真实令牌或异常假令牌被当成 Mock 会话造成身份错配。
+ */
+export function hasDevMockToken(): boolean {
+  return isDevMockSession() && getDevMockToken() === DEV_MOCK_TOKEN
+}
+
+/** `miniLogin` 的 Mock 分支：先清理残留真实令牌，再写入独立假令牌，避免两个 key 并存。 */
+export function applyDevMockLogin(): void {
+  clearRealToken()
+  setDevMockToken(DEV_MOCK_TOKEN)
+}
+
+/**
+ * 启动时清理旧版/失效残留：
+ * - 旧包曾把假令牌写进 `b2b_token`：清掉，避免被当成真实令牌；
+ * - `baseUrl` 非空时同时清掉 `dev_mock_token`，避免切到真实后端后仍带着开发期假令牌。
+ */
+export function cleanupDevMockResidue(baseUrl: string): void {
+  try {
+    if (getToken() === DEV_MOCK_TOKEN) {
+      clearRealToken()
+    }
+    if (baseUrl !== '') {
+      clearDevMockToken()
+    }
+  } catch {
+    // 存储异常时不影响启动，后续 Mock 判定仍会 fail-closed。
+  }
 }
 
 /** 固定假令牌与客户身份 id，供 `miniLogin` 在开发期 Mock 分支返回。 */

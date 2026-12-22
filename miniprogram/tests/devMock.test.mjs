@@ -78,6 +78,16 @@ function loadApi(requestStub) {
   return loadTsModule(path.join(ROOT, 'utils/api.ts'), { 'utils/request': requestStub })
 }
 
+function loadAppConfig() {
+  let captured = null
+  globalThis.App = (config) => {
+    captured = config
+  }
+  loadTsModule(path.join(ROOT, 'app.ts'))
+  assert.notEqual(captured, null)
+  return captured
+}
+
 function makeRequestStub() {
   const calls = []
   const stub = {
@@ -147,8 +157,9 @@ test('API：develop 下 miniLogin/fetchMe 返回假令牌与固定客户身份�
   const login = await api.miniLogin('13800138000')
   assert.equal(login.token, 'dev-mock-token')
   assert.equal(login.identity_id, 900001)
+  assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
+  assert.equal(storage.has('b2b_token'), false)
 
-  storage.set('dev_mock_token', login.token)
   const me = await api.fetchMe()
   assert.equal(me.user_id, 900001)
   assert.equal(me.identity_id, 900001)
@@ -192,9 +203,19 @@ test('登录页：develop 显示 Mock 标识，登录后进入登录后入口', 
   assert.equal(state.toast.at(-1).title, '登录成功')
 
   page.data.loggedIn = false
-  await page.refresh()
-  assert.equal(page.data.loggedIn, true)
-  assert.equal(page.data.identityCode, 'KHDEV000001')
+  let capturedReload = null
+  globalThis.Page = (config) => {
+    capturedReload = config
+  }
+  loadTsModule(path.join(ROOT, 'pages/index/index.ts'), { 'utils/request': stub })
+  const reloaded = { ...capturedReload, data: structuredClone(capturedReload.data) }
+  reloaded.setData = function setData(patch) {
+    Object.assign(this.data, patch)
+  }
+  reloaded.onShow()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(reloaded.data.loggedIn, true)
+  assert.equal(reloaded.data.identityCode, 'KHDEV000001')
   assert.equal(calls.length, 0)
 
   page.goCart()
@@ -317,7 +338,7 @@ test('API：develop 下存在真实令牌或假令牌不符时 fetchMe 走真实
   }
 })
 
-test('会话：Mock 登录写 dev_mock_token，不覆盖已有真实 b2b_token', async () => {
+test('会话：真实令牌残留时 Mock 登录成功并清理真实令牌', async () => {
   const { storage } = installWx({ envVersion: 'develop' })
   storage.set('b2b_token', 'real-token')
   const { stub, calls } = makeRequestStub()
@@ -331,18 +352,50 @@ test('会话：Mock 登录写 dev_mock_token，不覆盖已有真实 b2b_token',
   page.setData = function setData(patch) {
     Object.assign(this.data, patch)
   }
+  page.data.loggedIn = false
+  page.data.errorMessage = 'request:fail invalid url'
 
   page.onPhoneInput({ detail: { value: '13800138000' } })
   await page.onLogin()
 
-  assert.equal(storage.get('b2b_token'), 'real-token')
+  assert.equal(storage.has('b2b_token'), false)
   assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
-  assert.deepEqual(
-    calls.map((call) => call.path),
-    ['/auth/me'],
-  )
+  assert.equal(calls.length, 0)
   assert.equal(page.data.loggedIn, true)
-  assert.equal(page.data.identityCode, 'KHREAL')
+  assert.equal(page.data.errorMessage, '')
+  assert.equal(page.data.identityCode, 'KHDEV000001')
+  assert.equal(page.data.devMock, true)
+})
+
+test('启动迁移：旧版 b2b_token=dev-mock-token 被清理，baseUrl 为空时保留新假令牌 key', () => {
+  const { storage } = installWx({ envVersion: 'develop', baseUrl: '' })
+  storage.set('b2b_token', 'dev-mock-token')
+  storage.set('dev_mock_token', 'dev-mock-token')
+
+  loadAppConfig().onLaunch()
+
+  assert.equal(storage.has('b2b_token'), false)
+  assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
+})
+
+test('启动迁移：baseUrl 非空时清理 dev_mock_token，真实令牌保留', () => {
+  const real = installWx({ envVersion: 'develop', baseUrl: 'https://api.example.test' })
+  real.storage.set('b2b_token', 'real-token')
+  real.storage.set('dev_mock_token', 'dev-mock-token')
+  const realApp = loadAppConfig()
+  realApp.globalData.baseUrl = 'https://api.example.test'
+  realApp.onLaunch()
+  assert.equal(real.storage.get('b2b_token'), 'real-token')
+  assert.equal(real.storage.has('dev_mock_token'), false)
+
+  const legacy = installWx({ envVersion: 'develop', baseUrl: 'https://api.example.test' })
+  legacy.storage.set('b2b_token', 'dev-mock-token')
+  legacy.storage.set('dev_mock_token', 'dev-mock-token')
+  const legacyApp = loadAppConfig()
+  legacyApp.globalData.baseUrl = 'https://api.example.test'
+  legacyApp.onLaunch()
+  assert.equal(legacy.storage.has('b2b_token'), false)
+  assert.equal(legacy.storage.has('dev_mock_token'), false)
 })
 
 test('登录页：退出登录同时清理 b2b_token 与 dev_mock_token', () => {

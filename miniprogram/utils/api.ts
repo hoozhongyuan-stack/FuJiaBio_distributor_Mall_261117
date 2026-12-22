@@ -5,7 +5,13 @@
  * 金额字段一律是整数分（`*_cent`），需要展示时走 `utils/money`。
  */
 
-import { devMockLoginResult, devMockMeInfo, isDevMockEnabled, isDevMockSession } from './devMock'
+import {
+  applyDevMockLogin,
+  devMockLoginResult,
+  devMockMeInfo,
+  hasDevMockToken,
+  isDevMockEnabled,
+} from './devMock'
 import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
 
 // ---------- 会话 ----------
@@ -38,13 +44,14 @@ export interface MeInfo {
 /** 开发期手机号直登（生产环境后端会 403）；仅开发者工具 develop 环境走本地 Mock。 */
 export function miniLogin(phone: string): Promise<LoginResult> {
   if (isDevMockEnabled()) {
+    applyDevMockLogin()
     return Promise.resolve(devMockLoginResult())
   }
   return post<LoginResult>('/auth/mini/login', { phone })
 }
 
 export function fetchMe(): Promise<MeInfo> {
-  if (isDevMockSession()) {
+  if (hasDevMockToken()) {
     return Promise.resolve(devMockMeInfo())
   }
   return get<MeInfo>('/auth/me')
