@@ -15,7 +15,7 @@
 
   <block wx:if="{{order}}">
     <view class="card result-head">
-      <view class="result-status">{{statusText}}</view>
+      <view class="result-status status-tone--{{statusTone}}">{{statusText}}</view>
       <view class="result-amount">¥{{payableText}}</view>
       <view class="muted">应付金额</view>
     </view>

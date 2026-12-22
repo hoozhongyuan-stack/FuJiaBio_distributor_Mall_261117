@@ -1,11 +1,11 @@
 .warn {
   margin-top: 12rpx;
-  color: #d46b08;
+  color: var(--color-text-warning);
 }
 
 .line {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f2f4f8;
+  border-bottom: 1rpx solid var(--color-border-hairline);
 }
 
 .line:last-child {
@@ -23,13 +23,13 @@
 
 .field-label {
   font-size: 24rpx;
-  color: #5c6472;
+  color: var(--color-text-secondary);
   margin-bottom: 8rpx;
 }
 
 .field-error {
   margin-top: 8rpx;
-  color: #c4341c;
+  color: var(--color-text-danger);
   font-size: 24rpx;
 }
 
@@ -48,19 +48,19 @@
   width: 180rpx;
   height: 180rpx;
   border-radius: 12rpx;
-  background: #e9edf4;
+  background: var(--color-bg-inset);
 }
 
 .proof-remove {
   margin-top: 8rpx;
   text-align: center;
   font-size: 24rpx;
-  color: #1677ff;
+  color: var(--color-text-link);
 }
 
 .proof-pending-error {
   margin-top: 8rpx;
-  color: #c4341c;
+  color: var(--color-text-danger);
   font-size: 22rpx;
   word-break: break-all;
 }

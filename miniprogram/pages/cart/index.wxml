@@ -1,4 +1,4 @@
-<view class="page">
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="acting" wx:if="{{actingCustomerId > 0}}">代客购物车（客户 {{actingCustomerId}}）</view>
 
   <view class="error-box" wx:if="{{errorMessage}}">

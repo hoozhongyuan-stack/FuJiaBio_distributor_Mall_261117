@@ -1,13 +1,13 @@
 .acting-line {
   margin-top: 16rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #eef1f6;
+  border-top: 1rpx solid var(--color-border-hairline);
   font-size: 26rpx;
-  color: #d46b08;
+  color: var(--color-text-warning);
 }
 
 .entry {
-  background: #ffffff;
+  background: var(--color-bg-card);
   border-radius: 16rpx;
   padding: 28rpx 24rpx;
   margin-bottom: 16rpx;

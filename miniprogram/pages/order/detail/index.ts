@@ -10,6 +10,7 @@ import { afterSaleEntryHint, canApplyAfterSale } from '../../../utils/aftersale'
 import {
   channelText,
   customerStatusText,
+  customerStatusTone,
   formatDateTime,
   orderStatusText,
   paymentMethodText,
@@ -57,6 +58,7 @@ type DetailData = {
   requestId: string
   errorMessage: string
   statusText: string
+  statusTone: string
   channelText: string
   paymentText: string
   goodsText: string
@@ -98,6 +100,7 @@ Page({
     requestId: '',
     errorMessage: '',
     statusText: '',
+    statusTone: 'exception',
     channelText: '',
     paymentText: '',
     goodsText: '—',
@@ -173,6 +176,7 @@ Page({
     this.setData({
       order,
       statusText: customerStatusText(order.customer_status),
+      statusTone: customerStatusTone(order.customer_status),
       channelText: channelText(order.channel),
       paymentText: paymentMethodText(order.payment_method),
       goodsText: fenTextOrDash(order.goods_amount_cent),
@@ -301,6 +305,7 @@ Page({
     const actions = allowedActions === undefined ? [] : allowedActions
     this.setData({
       statusText: statusText(status),
+      statusTone: customerStatusTone(status),
       canPay: actions.indexOf('pay') >= 0,
       canCancel: actions.indexOf('cancel') >= 0,
       errorMessage: '',

@@ -13,7 +13,6 @@
 
 .order-status {
   font-size: 26rpx;
-  color: #1677ff;
 }
 
 .order-meta {
@@ -22,11 +21,16 @@
 
 .order-foot {
   padding-top: 12rpx;
-  border-top: 1rpx solid #f2f4f8;
+  border-top: 1rpx solid var(--color-border-hairline);
 }
 
 .order-amount {
   text-align: right;
+}
+
+/* C9：订单列表价用主文本色 */
+.order-amount .price {
+  color: var(--color-text-primary);
 }
 
 .overdue {

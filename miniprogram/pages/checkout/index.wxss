@@ -1,6 +1,6 @@
 .acting {
-  background: #fff7e6;
-  color: #d46b08;
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
   border-radius: 12rpx;
   padding: 16rpx 24rpx;
   font-size: 26rpx;
@@ -8,12 +8,12 @@
 }
 
 .label {
-  color: #5c6472;
+  color: var(--color-text-secondary);
   font-size: 28rpx;
 }
 
 .value {
-  color: #1f2329;
+  color: var(--color-text-primary);
   font-size: 28rpx;
 }
 
@@ -33,7 +33,7 @@
   align-items: flex-start;
   justify-content: space-between;
   padding: 14rpx 0;
-  border-bottom: 1rpx solid #f2f4f8;
+  border-bottom: 1rpx solid var(--color-border-hairline);
 }
 
 .goods-row:last-child {
@@ -59,15 +59,15 @@
   display: flex;
   align-items: center;
   gap: 20rpx;
-  border: 1rpx solid #e6eaf2;
+  border: 1rpx solid var(--color-border-default);
   border-radius: 12rpx;
   padding: 20rpx;
   margin-top: 16rpx;
 }
 
 .coupon-selected {
-  border-color: #1677ff;
-  background: #f5f9ff;
+  border-color: var(--color-brand-500);
+  background: var(--color-bg-selected);
 }
 
 .coupon-disabled {
@@ -76,7 +76,7 @@
 
 .coupon-face {
   min-width: 120rpx;
-  color: #d4380d;
+  color: var(--color-text-primary);
   font-size: 34rpx;
   font-weight: 600;
 }
@@ -94,7 +94,7 @@
 
 .coupon-reason {
   margin-top: 6rpx;
-  color: #d46b08;
+  color: var(--color-text-warning);
   font-size: 24rpx;
 }
 
@@ -107,15 +107,15 @@
 .pay-option {
   padding: 16rpx 32rpx;
   border-radius: 12rpx;
-  border: 1rpx solid #e6eaf2;
+  border: 1rpx solid var(--color-border-default);
   font-size: 27rpx;
-  color: #5c6472;
+  color: var(--color-text-secondary);
 }
 
 .pay-option-active {
-  border-color: #1677ff;
-  background: #f5f9ff;
-  color: #1677ff;
+  border-color: var(--color-brand-500);
+  background: var(--color-bg-selected);
+  color: var(--color-brand-500);
 }
 
 .remark {
@@ -123,11 +123,11 @@
 }
 
 .discount {
-  color: #d4380d;
+  color: var(--color-text-danger);
 }
 
 .gap {
-  color: #d46b08;
+  color: var(--color-text-warning);
   font-size: 26rpx;
 }
 

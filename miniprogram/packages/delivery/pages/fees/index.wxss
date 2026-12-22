@@ -3,7 +3,7 @@
 }
 
 .picker-value {
-  color: #1677ff;
+  color: var(--color-text-link);
   font-size: 28rpx;
 }
 
@@ -40,4 +40,9 @@
 
 .fee-line {
   margin-top: 8rpx;
+}
+
+/* C9：列表价用主文本色；汇总指标 .summary-num.price 保留价格色 */
+.fee-cell .price {
+  color: var(--color-text-primary);
 }

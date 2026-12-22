@@ -26,6 +26,7 @@ import {
   afterSaleProgress,
   afterSaleRefundTotalCent,
   afterSaleStatusText,
+  afterSaleStatusTone,
   AfterSaleStep,
   canPerformAfterSaleAction,
   idempotencyKeyAfterFailure,
@@ -81,6 +82,7 @@ interface DetailView {
   order_no: string
   kind_text: string
   status_text: string
+  status_tone: string
   initiator_text: string
   reason: string
   description: string
@@ -151,6 +153,7 @@ function toDetailView(afterSale: AfterSale): DetailView {
     order_no: afterSale.order_no,
     kind_text: afterSaleKindText(afterSale.kind),
     status_text: afterSaleStatusText(afterSale.status),
+    status_tone: afterSaleStatusTone(afterSale.status),
     initiator_text: afterSaleInitiatorText(afterSale.initiated_by, afterSale.is_complaint),
     reason: afterSale.reason,
     description: afterSale.description,

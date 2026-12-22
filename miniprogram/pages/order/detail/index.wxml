@@ -15,7 +15,7 @@
   <block wx:if="{{order}}">
     <view class="card">
       <view class="row">
-        <view class="status">{{statusText}}</view>
+        <view class="status status-tone--{{statusTone}}">{{statusText}}</view>
         <view class="muted">{{channelText}} · {{paymentText}}</view>
       </view>
       <view class="row-line order-no" bindtap="copyOrderNo">
@@ -44,7 +44,7 @@
         </view>
         <view class="col goods-amount">
           <view>¥{{item.line_amount_text}}</view>
-          <view class="muted">优惠 -¥{{item.discount_text}}</view>
+          <view class="muted discount">优惠 -¥{{item.discount_text}}</view>
           <view class="muted">实付 ¥{{item.net_text}}</view>
         </view>
       </view>

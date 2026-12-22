@@ -23,6 +23,6 @@
 }
 
 .arrow {
-  color: #b6bdc9;
+  color: var(--color-text-disabled);
   font-size: 36rpx;
 }

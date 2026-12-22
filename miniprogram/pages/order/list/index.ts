@@ -6,8 +6,15 @@
 
 import { fetchOrders, OrderSummary } from '../../../utils/api'
 import { DatasetEvent } from '../../../utils/events'
-import { channelText, customerStatusText, formatDateTime, paymentMethodText } from '../../../utils/format'
+import {
+  channelText,
+  customerStatusText,
+  customerStatusTone,
+  formatDateTime,
+  paymentMethodText,
+} from '../../../utils/format'
 import { fenTextOrDash } from '../../../utils/money'
+import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError } from '../../../utils/request'
 
 const PAGE_SIZE = 10
@@ -15,6 +22,7 @@ const PAGE_SIZE = 10
 interface OrderRowView {
   order_no: string
   status_text: string
+  status_tone: string
   channel_text: string
   warehouse_name: string
   company_name: string
@@ -42,6 +50,7 @@ type ListData = {
   requestId: string
   emptyText: string
   finished: boolean
+  reduceMotion: boolean
 }
 
 const TABS = [
@@ -56,6 +65,7 @@ function toRow(summary: OrderSummary): OrderRowView {
   return {
     order_no: summary.order_no,
     status_text: customerStatusText(summary.customer_status),
+    status_tone: customerStatusTone(summary.customer_status),
     channel_text: channelText(summary.channel),
     warehouse_name: summary.warehouse_name,
     company_name: summary.company_name,
@@ -86,6 +96,7 @@ Page({
     requestId: '',
     emptyText: '暂无待付款订单',
     finished: false,
+    reduceMotion: false,
   } as ListData,
 
   onLoad() {
@@ -93,6 +104,7 @@ Page({
   },
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     const tab = this.data.tabs[this.data.activeIndex]
     if (tab === undefined) return
     const state = this.data.states[tab.key]

@@ -1,6 +1,6 @@
 .acting {
-  background: #fff7e6;
-  color: #d46b08;
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
   border-radius: 12rpx;
   padding: 16rpx 24rpx;
   font-size: 26rpx;
@@ -20,7 +20,7 @@
 }
 
 .item-invalid {
-  color: #a8aebb;
+  color: var(--color-text-disabled);
 }
 
 .item-reason {
@@ -32,22 +32,27 @@
   font-size: 26rpx;
 }
 
+/* C9：列表价改用主文本色，不放大字号；应付总额 .price.total 仍用价格色 */
+.item-price .price {
+  color: var(--color-text-primary);
+}
+
 .item-foot {
   margin-top: 20rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #eef1f6;
+  border-top: 1rpx solid var(--color-border-hairline);
 }
 
 .stepper-btn {
   width: 56rpx;
   height: 56rpx;
   border-radius: 12rpx;
-  background: #f5f6f8;
+  background: var(--color-bg-inset);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 32rpx;
-  color: #1f2329;
+  color: var(--color-text-primary);
 }
 
 .stepper-qty {
@@ -58,10 +63,10 @@
 
 .remove {
   margin-left: 20rpx;
-  color: #8a919f;
+  color: var(--color-text-tertiary);
   font-size: 26rpx;
   padding: 8rpx 0 8rpx 20rpx;
-  border-left: 1rpx solid #eef1f6;
+  border-left: 1rpx solid var(--color-border-hairline);
 }
 
 .blocked-tip {

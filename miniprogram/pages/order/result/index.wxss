@@ -12,18 +12,18 @@
 .result-amount {
   font-size: 56rpx;
   font-weight: 700;
-  color: #d4380d;
+  color: var(--color-text-price);
   margin-bottom: 8rpx;
 }
 
 .order-no {
   font-size: 26rpx;
-  color: #1677ff;
+  color: var(--color-text-link);
 }
 
 .pay-hint {
-  background: #fff7e6;
-  color: #d46b08;
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
   border-radius: 12rpx;
   padding: 20rpx 24rpx;
   font-size: 26rpx;
