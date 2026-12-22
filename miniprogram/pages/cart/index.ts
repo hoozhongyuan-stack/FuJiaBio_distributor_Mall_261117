@@ -57,21 +57,30 @@ Page({
         this.setData({ loading: false, loaded: true })
       },
     )
+    const showSkeleton = !this.data.loaded
+    if (showSkeleton) gate.start()
     this.setData({ loading: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
-    gate.start()
     try {
       const cart: Cart = await fetchCart()
-      if (gate.isTimedOut()) return
+      if (showSkeleton && gate.isTimedOut()) return
       this.applyCart(cart)
-      gate.finish()
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     } catch (error) {
-      if (gate.isTimedOut()) return
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({
         errorMessage: view.message,
         requestId: view.request_id,
       })
-      gate.finish()
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     }
   },
 
@@ -95,6 +104,7 @@ Page({
   },
 
   retry() {
+    this.setData({ loaded: false })
     void this.load()
   },
 

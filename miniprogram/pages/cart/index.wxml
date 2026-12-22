@@ -94,7 +94,7 @@
     <view class="muted blocked-tip" wx:if="{{blocked}}">{{blockReason}}</view>
   </block>
 
-  <view class="bar" wx:if="{{itemCount > 0 && !loading && !timedOut && !errorMessage}}">
+  <view class="bar" wx:if="{{itemCount > 0 && skeletonState === 'done' && !timedOut && !errorMessage}}">
     <view class="bar-total">
       <view class="muted">合计（不含运费）</view>
       <view class="price total num" wx:if="{{priceVisible}}">¥{{goodsAmountText}}</view>
