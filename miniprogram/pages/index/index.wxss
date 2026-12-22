@@ -23,8 +23,53 @@
   line-height: var(--font-micro-line-height);
 }
 
-.index-skeleton {
-  padding: 0;
+/* 骨架与真实首屏同构：身份卡（42/34rpx 行高 + 40rpx 标签）+ 8 个格位（80rpx 图标 + 34rpx 文案） */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-identity-code {
+  height: 42rpx;
+}
+
+.sk-identity-code-bar {
+  width: 200rpx;
+  height: 28rpx;
+}
+
+.sk-identity-meta {
+  height: 34rpx;
+}
+
+.sk-identity-meta-bar {
+  width: 280rpx;
+  height: 24rpx;
+}
+
+.sk-tag {
+  width: 120rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-entry-icon {
+  width: 80rpx;
+  height: 80rpx;
+  flex: none;
+}
+
+.entry-name-skeleton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 34rpx;
+}
+
+.sk-entry-name {
+  width: 80rpx;
+  height: 24rpx;
 }
 
 .login-guide {

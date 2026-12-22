@@ -2,10 +2,6 @@
   padding-bottom: 40rpx;
 }
 
-.list-skeleton {
-  padding: 0;
-}
-
 .empty-glyph {
   font-size: 64rpx;
   font-weight: var(--font-weight-medium);
@@ -22,51 +18,72 @@
   font-weight: var(--font-body-strong-weight);
 }
 
-/* 状态标签：六语义色（色 + 文案，色不单独承载信息） */
+/* 状态标签语义色由全局 .status-tone--* 提供，这里只定字号 */
 .order-status {
-  display: inline-block;
-  padding: 4rpx 14rpx;
-  border-radius: var(--radius-tag);
-  border: 1rpx solid transparent;
   font-size: var(--font-micro-size);
   line-height: var(--font-micro-line-height);
   font-weight: var(--font-weight-medium);
 }
 
-.order-status.status-tone--pending-payment {
-  background: var(--color-status-pending-payment-bg);
-  color: var(--color-status-pending-payment-fg);
-  border-color: var(--color-status-pending-payment-border);
+/* 骨架与真实 .cell 同构：订单号/状态胶囊/元信息/金额区行高一致 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
 }
 
-.order-status.status-tone--to-ship {
-  background: var(--color-status-to-ship-bg);
-  color: var(--color-status-to-ship-fg);
-  border-color: var(--color-status-to-ship-border);
+.sk-order-no {
+  height: 42rpx;
 }
 
-.order-status.status-tone--delivering {
-  background: var(--color-status-delivering-bg);
-  color: var(--color-status-delivering-fg);
-  border-color: var(--color-status-delivering-border);
+.sk-order-no-bar {
+  width: 220rpx;
+  height: 28rpx;
 }
 
-.order-status.status-tone--completed {
-  background: var(--color-status-completed-bg);
-  color: var(--color-status-completed-fg);
-  border-color: var(--color-status-completed-border);
+.sk-order-status {
+  width: 98rpx;
+  height: 44rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
 }
 
-.order-status.status-tone--cancelled {
-  background: var(--color-status-cancelled-bg);
-  color: var(--color-status-cancelled-fg);
-  border-color: var(--color-status-cancelled-border);
+.sk-order-meta {
+  height: 34rpx;
+  margin: 10rpx 0 16rpx;
 }
 
-.order-status.status-tone--exception {
-  background: var(--color-status-exception-bg);
-  color: var(--color-status-exception-fg);
-  border-color: var(--color-status-exception-border);
+.sk-order-meta-bar {
+  width: 60%;
+  height: 24rpx;
+}
+
+.sk-order-time {
+  height: 34rpx;
+}
+
+.sk-order-time-bar {
+  width: 160rpx;
+  height: 24rpx;
+}
+
+.sk-order-amount {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-amount-bar {
+  width: 100rpx;
+  height: 28rpx;
+}
+
+.sk-order-paid {
+  height: 34rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-paid-bar {
+  width: 160rpx;
+  height: 24rpx;
 }
 
 .order-meta {

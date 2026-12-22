@@ -1,7 +1,44 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="acting" wx:if="{{actingCustomerId > 0}}">代客购物车（客户 {{actingCustomerId}}）</view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
+  <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && !loaded}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="col item-main">
+          <view class="sk-line-wrap sk-cart-name"><view class="skeleton sk-cart-name-bar"></view></view>
+          <view class="sk-line-wrap sk-cart-spec"><view class="skeleton sk-cart-spec-bar"></view></view>
+        </view>
+        <view class="item-price">
+          <view class="sk-line-wrap sk-cart-price"><view class="skeleton sk-cart-price-bar"></view></view>
+          <view class="sk-line-wrap sk-cart-unit"><view class="skeleton sk-cart-unit-bar"></view></view>
+        </view>
+      </view>
+      <view class="row item-foot">
+        <view class="sk-line-wrap sk-cart-source"><view class="skeleton sk-cart-source-bar"></view></view>
+        <view class="row-gap">
+          <view class="skeleton skeleton--block sk-cart-step"></view>
+          <view class="sk-line-wrap sk-cart-qty"><view class="skeleton sk-cart-qty-bar"></view></view>
+          <view class="skeleton skeleton--block sk-cart-step"></view>
+          <view class="sk-line-wrap sk-cart-remove"><view class="skeleton sk-cart-remove-bar"></view></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 8s 超时切 E6 -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
       <view bindtap="retry">重新加载</view>
@@ -9,24 +46,8 @@
     </view>
   </view>
 
-  <!-- 首屏骨架：LIST 形态（行高 152rpx / 缩略图 144rpx / 右侧金额条 56×36rpx） -->
-  <block wx:if="{{loading && !loaded}}">
-    <view class="card cart-skeleton">
-      <view class="skeleton-list">
-        <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
-          <view class="skeleton skeleton--block skeleton-list__thumb"></view>
-          <view class="skeleton-list__main">
-            <view class="skeleton skeleton-list__line" style="width: 72%;"></view>
-            <view class="skeleton skeleton-list__line skeleton-list__line--sm" style="width: 40%;"></view>
-          </view>
-          <view class="skeleton skeleton-list__amount"></view>
-        </view>
-      </view>
-    </view>
-  </block>
-
   <!-- E1 正常无数据：购物车是空的 + 去逛逛 -->
-  <block wx:elif="{{!loading && !errorMessage && itemCount === 0}}">
+  <block wx:elif="{{itemCount === 0}}">
     <view class="empty">
       <view class="empty__icon empty-glyph">车</view>
       <view class="empty__title">购物车是空的</view>
@@ -73,7 +94,7 @@
     <view class="muted blocked-tip" wx:if="{{blocked}}">{{blockReason}}</view>
   </block>
 
-  <view class="bar" wx:if="{{itemCount > 0}}">
+  <view class="bar" wx:if="{{itemCount > 0 && !loading && !timedOut && !errorMessage}}">
     <view class="bar-total">
       <view class="muted">合计（不含运费）</view>
       <view class="price total num" wx:if="{{priceVisible}}">¥{{goodsAmountText}}</view>

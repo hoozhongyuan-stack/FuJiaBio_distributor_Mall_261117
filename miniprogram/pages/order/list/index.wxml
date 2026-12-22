@@ -9,7 +9,37 @@
     >{{item.label}}</view>
   </view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
+  <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell order-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-order-no"><view class="skeleton sk-order-no-bar"></view></view>
+        <view class="skeleton sk-order-status"></view>
+      </view>
+      <view class="sk-line-wrap sk-order-meta"><view class="skeleton sk-order-meta-bar"></view></view>
+      <view class="row order-foot">
+        <view class="sk-line-wrap sk-order-time"><view class="skeleton sk-order-time-bar"></view></view>
+        <view class="col order-amount">
+          <view class="sk-line-wrap sk-order-amount"><view class="skeleton sk-order-amount-bar"></view></view>
+          <view class="sk-line-wrap sk-order-paid"><view class="skeleton sk-order-paid-bar"></view></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 8s 超时切 E6（保留 Tab） -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
       <view bindtap="retry">重新加载</view>
@@ -17,57 +47,37 @@
     </view>
   </view>
 
-  <!-- 首屏骨架：LIST 形态（行高 152rpx / 缩略图 144rpx / 右侧金额条 56×36rpx） -->
-  <view class="card list-skeleton" wx:if="{{loading && items.length === 0}}">
-    <view class="skeleton-list">
-      <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
-        <view class="skeleton skeleton--block skeleton-list__thumb"></view>
-        <view class="skeleton-list__main">
-          <view class="skeleton skeleton-list__line" style="width: 72%;"></view>
-          <view class="skeleton skeleton-list__line skeleton-list__line--sm" style="width: 40%;"></view>
-        </view>
-        <view class="skeleton skeleton-list__amount"></view>
-      </view>
-    </view>
-  </view>
-
   <!-- E1 正常无数据：五 Tab 共用，按 Tab 微调首句 -->
-  <view class="empty" wx:if="{{!loading && !errorMessage && items.length === 0 && !filterActive}}">
+  <view class="empty" wx:elif="{{items.length === 0}}">
     <view class="empty__icon empty-glyph">单</view>
     <view class="empty__title">{{emptyText}}</view>
     <view class="empty__desc">选好商品提交订单后，进度会显示在这里</view>
     <view class="empty__action" bindtap="goIndex">去下单</view>
   </view>
 
-  <!-- E2 筛选无结果：清空筛选条件后停留本页 -->
-  <view class="empty" wx:elif="{{!loading && !errorMessage && items.length === 0 && filterActive}}">
-    <view class="empty__icon empty-glyph">筛</view>
-    <view class="empty__title">没有符合条件的订单</view>
-    <view class="empty__desc">试试调整订单状态或日期范围</view>
-    <view class="empty__action" bindtap="clearFilters">清空筛选条件</view>
-  </view>
-
-  <view
-    class="cell order-cell"
-    wx:for="{{items}}"
-    wx:key="order_no"
-    data-no="{{item.order_no}}"
-    bindtap="goDetail"
-  >
-    <view class="row">
-      <view class="order-no mono num">{{item.order_no}}</view>
-      <view class="order-status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
-    </view>
-    <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
-    <view class="row order-foot">
-      <view class="muted">{{item.placed_text}}</view>
-      <view class="col order-amount">
-        <view class="price num">¥{{item.payable_text}}</view>
-        <view class="muted num">{{item.payment_text}} · 已付 ¥{{item.paid_text}}</view>
+  <block wx:else>
+    <view
+      class="cell order-cell"
+      wx:for="{{items}}"
+      wx:key="order_no"
+      data-no="{{item.order_no}}"
+      bindtap="goDetail"
+    >
+      <view class="row">
+        <view class="order-no mono num">{{item.order_no}}</view>
+        <view class="order-status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
       </view>
+      <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
+      <view class="row order-foot">
+        <view class="muted">{{item.placed_text}}</view>
+        <view class="col order-amount">
+          <view class="price num">¥{{item.payable_text}}</view>
+          <view class="muted num">{{item.payment_text}} · 已付 ¥{{item.paid_text}}</view>
+        </view>
+      </view>
+      <view class="tag tag-warn overdue" wx:if="{{item.cod_overdue}}">货到付款已逾期</view>
     </view>
-    <view class="tag tag-warn overdue" wx:if="{{item.cod_overdue}}">货到付款已逾期</view>
-  </view>
 
-  <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+    <view class="muted list-tip">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+  </block>
 </view>

@@ -30,6 +30,7 @@ import { formatDateTime, paymentMethodText, thresholdText } from '../../utils/fo
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../utils/request'
 import { getActingCustomerProfile, readScopedCache, writeScopedCache } from '../../utils/session'
+import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 
 interface CouponOptionView {
   coupon_instance_id: number
@@ -73,6 +74,8 @@ type CheckoutData = {
   warehouseIds: number[]
   loading: boolean
   loadError: string
+  loadErrorKind: string
+  loadErrorTitle: string
   requestId: string
   items: CartRowView[]
   actingCompany: string
@@ -102,7 +105,11 @@ type CheckoutData = {
   quoting: boolean
   fieldErrors: Array<{ field: string; reason: string }>
   errorMessage: string
+  quoteErrorKind: string
   reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 const SLOT_VALUES: Array<ExpectedSlot | null> = [null, 'am', 'pm']
@@ -121,6 +128,8 @@ const initialData: CheckoutData = {
   warehouseIds: [],
   loading: true,
   loadError: '',
+  loadErrorKind: '',
+  loadErrorTitle: '',
   requestId: '',
   items: [],
   actingCompany: '',
@@ -150,7 +159,11 @@ const initialData: CheckoutData = {
   quoting: false,
   fieldErrors: [],
   errorMessage: '',
+  quoteErrorKind: '',
   reduceMotion: false,
+  skeletonState: 'loading',
+  skeletonSlow: false,
+  timedOut: false,
 }
 
 Page({
@@ -165,27 +178,64 @@ Page({
   },
 
   async init() {
-    this.setData({ loading: true, loadError: '', requestId: '', fieldErrors: [], quote: null, orderKey: '' })
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, quoting: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      loadError: '',
+      loadErrorKind: '',
+      loadErrorTitle: '',
+      requestId: '',
+      fieldErrors: [],
+      errorMessage: '',
+      quoteErrorKind: '',
+      quote: null,
+      orderKey: '',
+    })
     const profile = getActingCustomerProfile()
     this.setData({ actingCompany: profile === null ? '' : profile.company_name })
+    gate.start()
 
     try {
       const cart = await fetchCart()
+      if (gate.isTimedOut()) return
       const summary = summarizeCart(cart)
       if (!summary.can_checkout) {
+        const kind = summary.blocked ? 'blocked' : summary.price_visible ? 'empty-cart' : 'price-hidden'
+        const title = summary.blocked
+          ? '购物车有不可结算商品'
+          : summary.price_visible
+            ? '购物车没有可结算商品'
+            : '当前身份暂不展示采购价'
         const reason = summary.blocked
           ? `购物车有不可结算商品：${summary.block_reason}`
           : summary.price_visible
             ? '购物车没有可结算商品'
             : '当前身份暂不展示价格，无法结算'
-        this.setData({ loading: false, loadError: reason })
+        this.setData({ loadError: reason, loadErrorKind: kind, loadErrorTitle: title })
+        gate.finish()
         return
       }
       this.setData({ cart, items: summary.rows })
 
       const warehouses = await fetchWarehouses()
+      if (gate.isTimedOut()) return
       if (warehouses.length === 0) {
-        this.setData({ loading: false, loadError: '没有可用仓库，请联系业务员' })
+        this.setData({
+          loadError: '没有可用仓库，请联系业务员',
+          loadErrorKind: 'no-warehouse',
+          loadErrorTitle: '没有可用仓库',
+        })
+        gate.finish()
         return
       }
       const defaultWarehouse = pickDefaultWarehouse(warehouses)
@@ -198,14 +248,23 @@ Page({
         ),
       })
 
-      this.setData({ loading: false })
-
       await this.loadAddresses()
+      if (gate.isTimedOut()) return
       await this.loadCoupons()
+      if (gate.isTimedOut()) return
       await this.requestQuote()
+      if (gate.isTimedOut()) return
+      gate.finish()
     } catch (error) {
+      if (gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      this.setData({
+        loadError: view.message,
+        loadErrorKind: 'network',
+        loadErrorTitle: '内容没加载出来',
+        requestId: view.request_id,
+      })
+      gate.finish()
     }
   },
 
@@ -363,7 +422,25 @@ Page({
     if (lines.length === 0) return
 
     const seq = this.data.quoteSeq + 1
-    this.setData({ quoteSeq: seq, quoting: true, errorMessage: '', requestId: '', fieldErrors: [] })
+    const retrySkeleton = this.data.quote === null && !this.data.loading
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, quoting: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (retrySkeleton) gate.start()
+    this.setData({
+      quoteSeq: seq,
+      quoting: true,
+      errorMessage: '',
+      requestId: '',
+      fieldErrors: [],
+      quoteErrorKind: '',
+    })
     try {
       const quote = await createQuote({
         warehouse_id: this.warehouseId(),
@@ -382,9 +459,16 @@ Page({
         this.setData({ fieldErrors: error.details })
       }
       const view = describeError(error)
-      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      const networkError =
+        !isApiError(error) || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500
+      this.setData({
+        errorMessage: view.message,
+        requestId: view.request_id,
+        quoteErrorKind: networkError ? 'network' : 'business',
+      })
     } finally {
       if (seq === this.data.quoteSeq) this.setData({ quoting: false })
+      if (retrySkeleton) gate.finish()
     }
   },
 

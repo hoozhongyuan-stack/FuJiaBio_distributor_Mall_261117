@@ -11,6 +11,7 @@ import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 import {
   clearActingScope,
   clearDevMockToken,
@@ -37,6 +38,9 @@ Page({
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
     reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onShow() {
@@ -47,9 +51,22 @@ Page({
   /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */
   async refresh() {
     const profile = getActingCustomerProfile()
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ checking: false, timedOut: true })
+      },
+      () => {
+        this.setData({ checking: false })
+      },
+    )
     if (!hasToken()) {
+      gate.cancel()
       this.setData({
         checking: false,
+        timedOut: false,
+        skeletonSlow: false,
+        skeletonState: 'done',
         loggedIn: false,
         identityCode: '',
         identityText: '',
@@ -61,11 +78,12 @@ Page({
       return
     }
 
-    this.setData({ checking: true, errorMessage: '', requestId: '' })
+    this.setData({ checking: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+    gate.start()
     try {
       const me = await fetchMe()
+      if (gate.isTimedOut()) return
       this.setData({
-        checking: false,
         loggedIn: true,
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
@@ -74,15 +92,21 @@ Page({
         isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
       })
+      gate.finish()
     } catch (error) {
+      if (gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({
-        checking: false,
         loggedIn: false,
         errorMessage: view.message,
         requestId: view.request_id,
       })
+      gate.finish()
     }
+  },
+
+  retryLoad() {
+    void this.refresh()
   },
 
   onPhoneInput(event: InputEvent) {

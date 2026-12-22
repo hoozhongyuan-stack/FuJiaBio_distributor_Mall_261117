@@ -6,13 +6,33 @@
 
   <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
 
-  <!-- 首屏骨架：CARD 形态（卡片标题条 + 240rpx 图块 + 4 列宫格） -->
-  <view class="card index-skeleton" wx:if="{{checking}}">
-    <view class="skeleton-card">
-      <view class="skeleton skeleton-card__title"></view>
-      <view class="skeleton skeleton--block skeleton-card__block"></view>
-      <view class="skeleton-card__grid">
-        <view class="skeleton skeleton--block skeleton-card__cell" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this"></view>
+  <!-- 8s 超时切 E6 -->
+  <view class="empty" wx:if="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+  </view>
+
+  <!-- 首屏骨架：按真实已登录首屏结构（身份卡 + 8 个 shortcuts 格位） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:elif="{{checking}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="sk-line-wrap sk-identity-code"><view class="skeleton sk-identity-code-bar"></view></view>
+          <view class="sk-line-wrap sk-identity-meta"><view class="skeleton sk-identity-meta-bar"></view></view>
+        </view>
+        <view class="skeleton sk-tag"></view>
+      </view>
+    </view>
+    <view class="shortcuts">
+      <view class="entry" wx:for="{{[1, 2, 3, 4, 5, 6, 7, 8]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-entry-icon"></view>
+        <view class="entry-name entry-name-skeleton"><view class="skeleton sk-entry-name"></view></view>
       </view>
     </view>
   </view>

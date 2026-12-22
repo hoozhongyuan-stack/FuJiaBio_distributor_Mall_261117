@@ -8,8 +8,88 @@
   margin-bottom: var(--layout-section-gap);
 }
 
-.cart-skeleton {
-  padding: 0;
+/* 骨架与真实 .cell 同构：行高/内边距/步进器位置一致，内容出现时不位移 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-cart-name {
+  height: 42rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-cart-name-bar {
+  width: 72%;
+  height: 28rpx;
+}
+
+.sk-cart-spec {
+  height: 34rpx;
+}
+
+.sk-cart-spec-bar {
+  width: 48%;
+  height: 24rpx;
+}
+
+.sk-cart-price {
+  height: 38rpx;
+  justify-content: flex-end;
+}
+
+.sk-cart-price-bar {
+  width: 88rpx;
+  height: 28rpx;
+}
+
+.sk-cart-unit {
+  height: 34rpx;
+  justify-content: flex-end;
+}
+
+.sk-cart-unit-bar {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-cart-source {
+  height: 34rpx;
+}
+
+.sk-cart-source-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-cart-step {
+  width: 56rpx;
+  height: 56rpx;
+  flex: none;
+}
+
+.sk-cart-qty {
+  min-width: 72rpx;
+  height: 42rpx;
+  justify-content: center;
+}
+
+.sk-cart-qty-bar {
+  width: 32rpx;
+  height: 28rpx;
+}
+
+.sk-cart-remove {
+  height: 54rpx;
+  margin-left: 20rpx;
+  padding: 8rpx 0 8rpx 20rpx;
+  border-left: 1rpx solid var(--color-border-hairline);
+  box-sizing: border-box;
+}
+
+.sk-cart-remove-bar {
+  width: 52rpx;
+  height: 24rpx;
 }
 
 .empty-glyph {

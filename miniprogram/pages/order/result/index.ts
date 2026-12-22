@@ -17,6 +17,7 @@ import {
 import { fenTextOrDash } from '../../../utils/money'
 import { invokeWechatPay } from '../../../utils/payment'
 import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 type ResultData = {
   orderNo: string
@@ -36,6 +37,9 @@ type ResultData = {
   paying: boolean
   payKey: string
   payHint: string
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 Page({
@@ -57,6 +61,9 @@ Page({
     paying: false,
     payKey: '',
     payHint: '',
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as ResultData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -70,14 +77,27 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, loadError: '', requestId: '' })
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    this.setData({ loading: true, timedOut: false, skeletonSlow: false, loadError: '', requestId: '' })
+    gate.start()
     try {
       const order = await fetchOrder(this.data.orderNo)
+      if (gate.isTimedOut()) return
       this.applyOrder(order)
-      this.setData({ loading: false })
+      gate.finish()
     } catch (error) {
+      if (gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      this.setData({ loadError: view.message, requestId: view.request_id })
+      gate.finish()
     }
   },
 

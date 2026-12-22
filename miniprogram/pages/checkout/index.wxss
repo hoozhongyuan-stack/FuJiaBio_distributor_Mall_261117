@@ -8,8 +8,137 @@
   margin-bottom: var(--layout-section-gap);
 }
 
-.checkout-skeleton {
-  padding: 0;
+/* 骨架与真实首屏同构：地址卡 / 商品明细卡 / 优惠券卡的行高与内边距一致 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-acting {
+  height: 38rpx;
+}
+
+.sk-acting-bar {
+  width: 240rpx;
+  height: 24rpx;
+}
+
+.sk-label {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-value {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--short {
+  width: 120rpx;
+}
+
+.sk-addr-detail {
+  height: 36rpx;
+  margin-top: 8rpx;
+}
+
+.sk-addr-bar {
+  width: 70%;
+  height: 24rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-goods-name {
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.sk-goods-name-bar {
+  width: 60%;
+  height: 28rpx;
+}
+
+.sk-goods-spec {
+  height: 34rpx;
+}
+
+.sk-goods-spec-bar {
+  width: 48%;
+  height: 24rpx;
+}
+
+.sk-goods-amount {
+  height: 42rpx;
+  flex: none;
+}
+
+.sk-goods-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-coupon-count {
+  height: 34rpx;
+}
+
+.sk-coupon-count-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-coupon-face {
+  min-width: 120rpx;
+  height: 52rpx;
+}
+
+.sk-coupon-face-bar {
+  width: 80rpx;
+  height: 36rpx;
+}
+
+.sk-coupon-name {
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.sk-coupon-name-bar {
+  width: 60%;
+  height: 28rpx;
+}
+
+.sk-coupon-meta {
+  height: 68rpx;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10rpx;
+}
+
+.sk-coupon-meta-bar {
+  width: 80%;
+  height: 24rpx;
+}
+
+.sk-coupon-meta-bar--short {
+  width: 50%;
 }
 
 .empty-glyph {

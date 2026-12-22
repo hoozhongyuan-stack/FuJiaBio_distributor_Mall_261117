@@ -2,12 +2,12 @@
 /**
  * 构建并截取小程序 harness（Chrome headless），同时导出每页 computedStyle 指标。
  *
+ * 截图固定加 --force-prefers-reduced-motion：骨架静止在 opacity 1，避免呼吸动画相位
+ * 导致 PNG 不可复现；指标 dump-dom 不加该参数，保留 animationName / duration 量取。
+ *
  * 用法：
  *   node docs/ui-refresh/tools/capture-mini-harness.mjs
  * 前置：本机有 Chrome（默认 /opt/google/chrome/chrome，可用 CHROME_BIN 覆盖）。
- * 产物：
- *   docs/ui-refresh/S2/evidence/mini-s2-*.html / .png
- *   docs/ui-refresh/S2/evidence/mini-s2-metrics.json
  */
 
 import { spawnSync } from 'node:child_process'
@@ -23,10 +23,13 @@ const CHROME = process.env.CHROME_BIN || '/opt/google/chrome/chrome'
 const PAGES = [
   { name: 'mini-s2-index', size: '1240,940' },
   { name: 'mini-s2-cart', size: '1240,940' },
-  { name: 'mini-s2-checkout', size: '1240,1120' },
+  { name: 'mini-s2-checkout', size: '1240,1180' },
   { name: 'mini-s2-result', size: '1240,940' },
-  { name: 'mini-s2-order-list', size: '1240,1180' },
+  { name: 'mini-s2-order-list', size: '1240,940' },
   { name: 'mini-foundation-harness', size: '1240,1180' },
+  { name: 'mini-s2-compare-index', size: '820,900' },
+  { name: 'mini-s2-compare-cart', size: '820,900' },
+  { name: 'mini-s2-compare-order-list', size: '820,900' },
 ]
 
 function run(args) {
@@ -52,6 +55,7 @@ for (const page of PAGES) {
     '--no-sandbox',
     '--disable-gpu',
     '--hide-scrollbars',
+    '--force-prefers-reduced-motion',
     `--window-size=${page.size}`,
     `--screenshot=${png}`,
     `file://${file}`,

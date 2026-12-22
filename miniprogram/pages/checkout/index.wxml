@@ -1,37 +1,88 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- E6 加载失败：整页空态 -->
-  <view class="empty" wx:if="{{loadError}}">
-    <view class="empty__icon empty-glyph">!</view>
-    <view class="empty__title">内容没加载出来</view>
-    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
-    <view class="empty__action" bindtap="retryLoad">重新加载</view>
-    <view class="muted load-error-detail">{{loadError}}</view>
-    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-  </view>
+  <!-- 首屏骨架：按真实首屏卡片结构（地址卡 / 商品明细卡 / 优惠券卡），不画底部操作条 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading || skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="acting" wx:if="{{actingCompany}}">
+      <view class="sk-line-wrap sk-acting"><view class="skeleton sk-acting-bar"></view></view>
+    </view>
 
-  <!-- 首屏骨架：DETAIL 形态（无头图：标题条 36rpx + 字段行 标签 56rpx + 值） -->
-  <block wx:elif="{{loading || (quoting && !quote)}}">
-    <view class="card checkout-skeleton">
-      <view class="skeleton-detail">
-        <view class="skeleton skeleton-detail__title"></view>
-        <view class="skeleton-detail__fields">
-          <view class="skeleton-detail__field" wx:for="{{[1, 2, 3, 4, 5, 6, 7]}}" wx:key="*this">
-            <view class="skeleton skeleton-detail__label"></view>
-            <view class="skeleton skeleton-detail__value" style="width: 60%;"></view>
+    <view class="card">
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value"><view class="skeleton sk-value-bar"></view></view>
+      </view>
+      <view class="divider"></view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value"><view class="skeleton sk-value-bar sk-value-bar--short"></view></view>
+      </view>
+      <view class="sk-line-wrap addr-detail sk-addr-detail"><view class="skeleton sk-addr-bar"></view></view>
+    </view>
+
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="goods-row">
+        <view class="col goods-main">
+          <view class="sk-line-wrap sk-goods-name"><view class="skeleton sk-goods-name-bar"></view></view>
+          <view class="sk-line-wrap sk-goods-spec"><view class="skeleton sk-goods-spec-bar"></view></view>
+        </view>
+        <view class="sk-line-wrap sk-goods-amount"><view class="skeleton sk-goods-amount-bar"></view></view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-count"><view class="skeleton sk-coupon-count-bar"></view></view>
+      </view>
+      <view class="coupon">
+        <view class="sk-line-wrap sk-coupon-face"><view class="skeleton sk-coupon-face-bar"></view></view>
+        <view class="col coupon-main">
+          <view class="sk-line-wrap sk-coupon-name"><view class="skeleton sk-coupon-name-bar"></view></view>
+          <view class="sk-line-wrap sk-coupon-meta">
+            <view class="skeleton sk-coupon-meta-bar"></view>
+            <view class="skeleton sk-coupon-meta-bar sk-coupon-meta-bar--short"></view>
           </view>
         </view>
       </view>
     </view>
-  </block>
+  </view>
 
-  <!-- E6：首次报价失败（整页） -->
-  <view class="empty" wx:elif="{{!quote && errorMessage}}">
+  <!-- E6：8s 超时或网络异常（整页） -->
+  <view class="empty" wx:elif="{{timedOut || (loadError && loadErrorKind === 'network')}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- 业务态：无可用仓库 / 不可结算 / 不展示价格，不套用 E6 网络文案 -->
+  <view class="empty empty--inline" wx:elif="{{loadError}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">{{loadErrorTitle}}</view>
+    <view class="empty__desc">{{loadError}}</view>
+    <view class="empty__link" bindtap="retryLoad">重新加载</view>
+  </view>
+
+  <!-- 首次报价失败：网络异常走 E6，业务校验走页面内提示 -->
+  <view class="empty" wx:elif="{{!quote && errorMessage && quoteErrorKind === 'network'}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retryQuote">重新加载</view>
     <view class="muted load-error-detail">{{errorMessage}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+  <view class="empty empty--inline" wx:elif="{{!quote && errorMessage}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">报价暂不可用</view>
+    <view class="empty__desc">{{errorMessage}}</view>
+    <view class="empty__link" bindtap="retryQuote">重新试算</view>
   </view>
 
   <block wx:else>
@@ -169,7 +220,7 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{!loadError && quote}}">
+  <view class="bar" wx:if="{{!loading && !loadError && !timedOut && quote}}">
     <view class="bar-total">
       <view class="muted">应付</view>
       <view class="price total price-lg num">¥{{payableText}}</view>

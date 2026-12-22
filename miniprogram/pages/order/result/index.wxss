@@ -6,50 +6,12 @@
 }
 
 .result-status {
-  display: inline-block;
   padding: 6rpx 20rpx;
   border-radius: var(--radius-pill);
-  border: 1rpx solid transparent;
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
   font-weight: var(--font-weight-medium);
   margin-bottom: 20rpx;
-}
-
-.result-status.status-tone--pending-payment {
-  background: var(--color-status-pending-payment-bg);
-  color: var(--color-status-pending-payment-fg);
-  border-color: var(--color-status-pending-payment-border);
-}
-
-.result-status.status-tone--to-ship {
-  background: var(--color-status-to-ship-bg);
-  color: var(--color-status-to-ship-fg);
-  border-color: var(--color-status-to-ship-border);
-}
-
-.result-status.status-tone--delivering {
-  background: var(--color-status-delivering-bg);
-  color: var(--color-status-delivering-fg);
-  border-color: var(--color-status-delivering-border);
-}
-
-.result-status.status-tone--completed {
-  background: var(--color-status-completed-bg);
-  color: var(--color-status-completed-fg);
-  border-color: var(--color-status-completed-border);
-}
-
-.result-status.status-tone--cancelled {
-  background: var(--color-status-cancelled-bg);
-  color: var(--color-status-cancelled-fg);
-  border-color: var(--color-status-cancelled-border);
-}
-
-.result-status.status-tone--exception {
-  background: var(--color-status-exception-bg);
-  color: var(--color-status-exception-fg);
-  border-color: var(--color-status-exception-border);
 }
 
 .result-amount {
@@ -64,6 +26,73 @@
   color: var(--color-workbench-hero-text-muted);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
+}
+
+/* 骨架与真实首屏同构：结果头 / 4 字段行 / 操作占位 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-result-status-wrap {
+  height: 50rpx;
+  justify-content: center;
+  margin-bottom: 20rpx;
+}
+
+.sk-result-status {
+  width: 120rpx;
+  height: 50rpx;
+  border-radius: var(--radius-pill);
+}
+
+.sk-result-amount-wrap {
+  height: 64rpx;
+  justify-content: center;
+  margin-bottom: 8rpx;
+}
+
+.sk-result-amount {
+  width: 200rpx;
+  height: 56rpx;
+}
+
+.sk-result-label-wrap {
+  height: 34rpx;
+  justify-content: center;
+}
+
+.sk-result-label {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-result-label-line {
+  height: 34rpx;
+}
+
+.sk-result-label-bar {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-result-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-result-value-line--first {
+  height: 38rpx;
+}
+
+.sk-result-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-result-action {
+  height: 80rpx;
+  width: 100%;
 }
 
 .order-no {

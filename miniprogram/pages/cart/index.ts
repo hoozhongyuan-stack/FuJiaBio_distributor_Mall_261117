@@ -9,6 +9,7 @@ import { CartRowView, summarizeCart } from '../../utils/cart'
 import { DatasetEvent } from '../../utils/events'
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 
 interface RowDataset {
   id: number
@@ -31,6 +32,9 @@ Page({
     updatingItemId: 0,
     actingCustomerId: 0,
     reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onShow() {
@@ -44,19 +48,30 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, loaded: true, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false, loaded: true })
+      },
+    )
+    this.setData({ loading: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+    gate.start()
     try {
       const cart: Cart = await fetchCart()
+      if (gate.isTimedOut()) return
       this.applyCart(cart)
-      this.setData({ loading: false, loaded: true })
+      gate.finish()
     } catch (error) {
+      if (gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({
-        loading: false,
-        loaded: true,
         errorMessage: view.message,
         requestId: view.request_id,
       })
+      gate.finish()
     }
   },
 

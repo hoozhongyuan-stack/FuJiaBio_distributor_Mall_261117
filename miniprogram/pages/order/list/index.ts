@@ -16,6 +16,7 @@ import {
 import { fenTextOrDash } from '../../../utils/money'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError } from '../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 const PAGE_SIZE = 10
 
@@ -51,8 +52,9 @@ type ListData = {
   emptyText: string
   finished: boolean
   reduceMotion: boolean
-  /** 筛选条接入后置 true（E2）；当前仅有状态 Tab，空态走 E1 分 Tab 文案。 */
-  filterActive: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 const TABS = [
@@ -99,7 +101,9 @@ Page({
     emptyText: '还没有待付款订单',
     finished: false,
     reduceMotion: false,
-    filterActive: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as ListData,
 
   onLoad() {
@@ -153,13 +157,30 @@ Page({
     if (!reset && state.finished) return
 
     const page = reset ? 1 : state.page + 1
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = this.data.items.length === 0
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({ loading: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
     try {
       const response = await fetchOrders({
         customer_status: tab.key,
         page,
         page_size: PAGE_SIZE,
       })
+      if (gate.isTimedOut()) return
       const rows = response.items.map(toRow)
       const merged = reset ? rows : state.items.concat(rows)
       const finished = rows.length === 0 || merged.length >= response.page.total
@@ -168,15 +189,30 @@ Page({
         [tab.key]: { page, items: merged, finished, loaded: true },
       }
       const isActive = this.data.activeIndex === index
-      this.setData({
-        states,
-        loading: false,
-        items: isActive ? merged : this.data.items,
-        finished: isActive ? finished : this.data.finished,
-      })
+      if (showSkeleton) {
+        this.setData({
+          states,
+          items: isActive ? merged : this.data.items,
+          finished: isActive ? finished : this.data.finished,
+        })
+        gate.finish()
+      } else {
+        this.setData({
+          states,
+          loading: false,
+          items: isActive ? merged : this.data.items,
+          finished: isActive ? finished : this.data.finished,
+        })
+      }
     } catch (error) {
+      if (gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      if (showSkeleton) {
+        this.setData({ errorMessage: view.message, requestId: view.request_id })
+        gate.finish()
+      } else {
+        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      }
     }
   },
 
@@ -193,11 +229,6 @@ Page({
     const orderNo = event.currentTarget.dataset.no
     if (orderNo === undefined || orderNo === '') return
     wx.navigateTo({ url: `/pages/order/detail/index?orderNo=${orderNo}` })
-  },
-
-  clearFilters() {
-    this.setData({ filterActive: false })
-    this.onTabTap({ currentTarget: { dataset: { index: 0 } } } as unknown as DatasetEvent<{ index: number }>)
   },
 
   goIndex() {

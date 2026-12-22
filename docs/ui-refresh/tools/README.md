@@ -5,14 +5,14 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 
 | 文件 | 用途 |
 |---|---|
-| `build-mini-harness.mjs` | 读取 `miniprogram/styles/tokens.wxss`、`app.wxss` 与页面 wxss，按 750rpx=375px 折算，生成 S2 五页 + S1 基础层 harness HTML |
-| `capture-mini-harness.mjs` | 调用 Chrome headless 生成 PNG 与 `mini-s2-metrics.json` |
+| `build-mini-harness.mjs` | 读取 `miniprogram/styles/tokens.wxss`、`app.wxss` 与页面 wxss，按 750rpx=375px 折算，生成 S2 五页 + 3 个骨架/内容前后对比 + S1 基础层 harness HTML |
+| `capture-mini-harness.mjs` | 调用 Chrome headless 生成 PNG 与 `mini-s2-metrics.json`；截图固定加 `--force-prefers-reduced-motion`，避免骨架呼吸相位导致 PNG 不可复现；metrics dump-dom 不加该参数以保留 animationName/duration |
 | `build-admin-theme-harness.mjs` | 读取 `admin/src/styles/tokens.css` + `theme.css`，生成表格/空态/卡片/分页/打印预览例外的量取页 |
 
 ## 复现
 
 ```bash
-# 小程序 S2 harness（产物写入 docs/ui-refresh/S2/evidence/）
+# 小程序 S2 harness（生成 evidence/*.html 到 evidence 目录、PNG 与 metrics；HTML 仅本地产物，不提交）
 node docs/ui-refresh/tools/capture-mini-harness.mjs
 
 # 仅重建 HTML（不截图）
@@ -27,3 +27,4 @@ node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harnes
 
 Chrome 默认路径 `/opt/google/chrome/chrome`，可用环境变量 `CHROME_BIN` 覆盖；每个 harness 页面内嵌
 `#harness-metrics`（`display:none`），用 `--dump-dom` 可读取全部量取值。
+`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB），生成的 `.html` 不随库提交。
