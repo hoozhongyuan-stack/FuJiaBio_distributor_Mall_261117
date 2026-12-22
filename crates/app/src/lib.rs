@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod error;
+pub mod monitoring;
 pub mod request_id;
 pub mod router;
 pub mod routes;

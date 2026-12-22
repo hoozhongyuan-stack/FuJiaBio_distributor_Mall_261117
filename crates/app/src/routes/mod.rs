@@ -20,6 +20,7 @@ pub mod fulfillment;
 pub mod health;
 pub mod invoice;
 pub mod marketing;
+pub mod monitoring;
 pub mod notifications;
 pub mod orders;
 pub mod payments;

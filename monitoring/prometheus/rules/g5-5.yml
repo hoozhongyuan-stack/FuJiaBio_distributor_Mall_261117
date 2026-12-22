@@ -1,0 +1,388 @@
+groups:
+  - name: g5-5-platform-health
+    interval: 30s
+    rules:
+      - alert: G5_5_MetricsScrapeFailed
+        expr: b2b_metrics_scrape_success == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "b2b-app /metrics 采集失败"
+          description: "数据库只读监控查询失败或超时，指标可能不完整；先检查 /health/ready 与数据库连接。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#1-平台健康与-schema"
+      - alert: G5_5_HealthReadyDown
+        expr: b2b_health_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "b2b-app readiness 不可用"
+          description: "/health/ready 等价信号为 0：数据库不可用或 schema 版本不达标。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#1-平台健康与-schema"
+      - alert: G5_5_SchemaVersionMismatch
+        expr: b2b_schema_ok == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "数据库 schema 版本与应用期望不一致"
+          description: "b2b_schema_version 低于 b2b_schema_expected_version，需确认迁移是否完成。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#1-平台健康与-schema"
+
+  - name: g5-5-outbox
+    interval: 30s
+    rules:
+      - alert: G5_5_OutboxBacklogWarning
+        expr: sum(b2b_outbox_events{status="pending"}) > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "outbox pending 积压超过 100"
+          description: "outbox 消费速度低于写入速度，先检查 worker 是否运行与最近错误日志 signal=outbox.event.failed。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+      - alert: G5_5_OutboxBacklogCritical
+        expr: sum(b2b_outbox_events{status="pending"}) > 500
+        for: 2m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "outbox pending 严重积压超过 500"
+          description: "通知/审计/后续事件可能大面积延迟，按升级策略通知值班负责人。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+      - alert: G5_5_OutboxOldestPendingHigh
+        expr: max(b2b_outbox_oldest_pending_age_seconds) > 60
+        for: 2m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "outbox 最老待处理事件已超过 60 秒"
+          description: "存在已到 available_at 但未被消费的事件，检查 worker 循环与数据库租约。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+      - alert: G5_5_OutboxNotificationBacklog
+        expr: sum(b2b_outbox_events{event_class="notification",status="pending"}) > 20
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "通知类 outbox 事件积压超过 20"
+          description: "通知事件（订单/支付/出库/签收/售后/退款/优惠券）积压，用户可能收不到站内或订阅通知。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+      - alert: G5_5_OutboxFailedEvents
+        expr: sum(b2b_outbox_events{status="failed"}) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "outbox 出现 failed 事件"
+          description: "事件达到最大重试次数后转 failed，需按 event_id 查日志并评估补偿。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+      - alert: G5_5_OutboxLeaseExpired
+        expr: sum(b2b_outbox_lease_expired_events) > 0
+        for: 2m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "outbox processing 租约过期"
+          description: "存在 processing 且 lease_until 已过期的事件，可能 worker 崩溃或卡死。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#2-outbox-积压与失败"
+
+  - name: g5-5-notification
+    interval: 30s
+    rules:
+      - alert: G5_5_SubscribeGatewayErrorRate
+        expr: max(b2b_subscribe_gateway_error_ratio{window="5m"}) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "订阅网关错误率超过 5%"
+          description: "当前 LocalSubscribeGateway 失败占比升高；检查 notification_settings.gateway_mode 与发送失败日志。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+      - alert: G5_5_NotificationSendFailed
+        expr: sum(b2b_notification_send_attempts_window{status="failed",gateway="local",window="5m"}) >= 1
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "通知订阅发送出现失败"
+          description: "5 分钟内至少 1 次订阅发送失败，查 notification_send_attempts 与日志 signal=notification.send.failed。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+      - alert: G5_5_SubscribeGatewayFailures
+        expr: sum(b2b_notification_send_attempts_window{status="failed",gateway="local",window="5m"}) >= 5
+        for: 5m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "订阅网关 5 分钟内失败达到 5 次"
+          description: "批量发送失败，检查网关模式/模板/客户授权配置并通知值班负责人。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+      - alert: G5_5_NotificationUntouchedRatioHigh
+        expr: max(b2b_notification_untouched_ratio{window="1h"}) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "通知未触达比例超过 50%"
+          description: "未授权/无订阅/发送失败等未触达占比异常，结合 reason 分布排查。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+      - alert: G5_5_NotificationUntouchedSpike
+        expr: sum(b2b_notification_untouched_window{window="1h"}) > 20
+        for: 15m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "通知未触达 1 小时超过 20 条"
+          description: "检查 notification_untouched 的 reason 分布与订阅开关。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+      - alert: G5_5_NotificationGatewayFailureMode
+        expr: max(b2b_notification_gateway_mode{mode="failure"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "通知网关处于 failure 模拟模式"
+          description: "notification_settings.gateway_mode=failure，生产环境会持续制造发送失败。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#3-通知未触达与订阅网关"
+
+  - name: g5-5-export
+    interval: 30s
+    rules:
+      - alert: G5_5_ExportJobFailed
+        expr: sum(b2b_export_jobs_failed_window{window="5m"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "5 分钟内有导出任务失败"
+          description: "检查 export_jobs.error 与日志 signal=export.job.failed。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#4-导出任务"
+      - alert: G5_5_ExportJobRetryExhausted
+        expr: sum(b2b_export_jobs_retry_exhausted_window{window="1h"}) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "导出任务重试耗尽"
+          description: "1 小时内有导出任务达到最大尝试次数后失败，需人工介入或重试。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#4-导出任务"
+      - alert: G5_5_ExportJobStaleRunning
+        expr: b2b_export_jobs_stale_running > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "导出任务 running 超时未回收"
+          description: "running 超过 EXPORT_JOB_STALE_SECONDS 仍在运行，检查导出 worker 是否存活。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#4-导出任务"
+      - alert: G5_5_ExportJobOldestRunningHigh
+        expr: max(b2b_export_jobs_oldest_running_age_seconds) > 600
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "导出任务 running 已超过 600 秒"
+          description: "导出任务长时间未完成，检查文件存储/数据库负载与 worker 日志。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#4-导出任务"
+
+  - name: g5-5-archive
+    interval: 30s
+    rules:
+      - alert: G5_5_ArchiveBatchFailed
+        expr: sum(b2b_archive_batches_failed_window{window="5m"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "5 分钟内有归档批次失败"
+          description: "检查 archive_batches.error 与日志 signal=archive.batch.failed。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#5-归档批次"
+      - alert: G5_5_ArchiveBatchReclaimed
+        expr: sum(b2b_archive_batches_reclaimed_window{window="5m"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "归档批次发生超时回收"
+          description: "running 批次超过 ARCHIVE_JOB_STALE_SECONDS 被回收为 failed，确认 worker 崩溃或长事务原因。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#5-归档批次"
+      - alert: G5_5_ArchiveBatchStaleRunning
+        expr: b2b_archive_batches_stale_running > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "归档批次 running 超时未回收"
+          description: "存在超过回收阈值仍为 running 的归档批次，检查归档 worker。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#5-归档批次"
+
+  - name: g5-5-reports
+    interval: 30s
+    rules:
+      - alert: G5_5_ReportRebuildFailures
+        expr: increase(b2b_report_rebuild_failures_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "报表重算失败"
+          description: "10 分钟内有报表重算失败，查日志 signal=report.rebuild.failed 与参数/数据库状态。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#6-报表快照与重算"
+      - alert: G5_5_ReportDailyOrdersStale
+        expr: max(b2b_report_daily_orders_latest_rebuilt_age_seconds) > 93600
+        for: 15m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "日订单报表超过 26 小时未重算"
+          description: "检查定时/人工重算任务与报表数据是否停更。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#6-报表快照与重算"
+      - alert: G5_5_ReportDailyStockStale
+        expr: max(b2b_report_daily_stock_latest_rebuilt_age_seconds) > 93600
+        for: 15m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "日库存报表超过 26 小时未重算"
+          description: "检查定时/人工重算任务与库存流水。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#6-报表快照与重算"
+      - alert: G5_5_ReportDailyOrdersEmpty
+        expr: min(b2b_report_daily_orders_rows) == 0
+        for: 30m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "日订单报表无数据"
+          description: "report_daily_orders 为空；确认是否尚未重算或迁移后数据缺失。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#6-报表快照与重算"
+      - alert: G5_5_ReportDailyStockEmpty
+        expr: min(b2b_report_daily_stock_rows) == 0
+        for: 30m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "日库存报表无数据"
+          description: "report_daily_stock 为空；确认是否尚未重算或迁移后数据缺失。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#6-报表快照与重算"
+
+  - name: g5-5-access-denied
+    interval: 30s
+    rules:
+      - alert: G5_5_AccessDeniedSpikeWarning
+        expr: sum(b2b_access_denied_window{window="5m"}) > 20
+        for: 5m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "5 分钟内 access.denied 超过 20 次"
+          description: "403 越权拒绝异常升高，检查账号权限、爬取/枚举行为与审计 request_id。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#7-accessdenied-异常阈值"
+      - alert: G5_5_AccessDeniedSpikeCritical
+        expr: sum(b2b_access_denied_window{window="5m"}) > 100
+        for: 5m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "5 分钟内 access.denied 超过 100 次"
+          description: "疑似权限探测/攻击或前端权限回归，按安全升级路径处理。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#7-accessdenied-异常阈值"
+      - alert: G5_5_AccessDeniedSustained
+        expr: sum(b2b_access_denied_window{window="1h"}) > 200
+        for: 15m
+        labels:
+          severity: warning
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "1 小时内 access.denied 超过 200 次"
+          description: "持续性越权拒绝，结合审计日志定位来源账号/权限点。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#7-accessdenied-异常阈值"

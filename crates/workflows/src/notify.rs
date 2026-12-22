@@ -67,10 +67,12 @@ impl SubscribeGateway for LocalSubscribeGateway {
     ) -> BoxFuture<'a, Result<(), SubscribeGatewayError>> {
         Box::pin(async move {
             if request.simulate_failure {
+                b2b_core::observability::record_subscribe_gateway_result(false);
                 Err(SubscribeGatewayError::Failed(
                     "local_gateway_simulated_failure".to_owned(),
                 ))
             } else {
+                b2b_core::observability::record_subscribe_gateway_result(true);
                 Ok(())
             }
         })
@@ -269,6 +271,15 @@ impl NotificationWorkflow {
                 }
             }
         };
+        if status == "failed" {
+            tracing::warn!(
+                signal = "notification.send.failed",
+                node,
+                gateway = "local",
+                reason = %reason,
+                "订阅消息发送失败"
+            );
+        }
         if status != "sent" {
             self.notify
                 .record_untouched(tx, customer_id, node, order_id, &reason)
@@ -1182,6 +1193,15 @@ impl NotificationWorkflow {
                     }
                 }
             };
+            if status == "failed" {
+                tracing::warn!(
+                    signal = "notification.send.failed",
+                    node = %record.node,
+                    gateway = "local",
+                    reason = %reason,
+                    "人工重发订阅消息失败"
+                );
+            }
             if status != "sent" {
                 self.notify
                     .record_untouched(

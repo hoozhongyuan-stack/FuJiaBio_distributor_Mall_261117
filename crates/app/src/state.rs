@@ -70,7 +70,7 @@ fn hostname() -> String {
 #[derive(Clone)]
 pub struct AppState {
     /// 数据库适配器；`None` 表示未配置数据库，readiness 会如实报 down。
-    /// 私有字段：只允许本 crate 的健康检查读取，不对外提供连接池。
+    /// 私有字段：只允许本 crate 的健康检查与 `/metrics` 监控采集读取，不对外提供连接池。
     pg: Option<Arc<PgAdapter>>,
     /// readiness 探针超时。
     pub db_health_timeout: Duration,
@@ -377,7 +377,7 @@ impl AppState {
         self.pg.is_some()
     }
 
-    /// 仅限本 crate 的健康检查读取数据库适配器（不提供连接池本身）。
+    /// 仅限本 crate 的健康检查与 `/metrics` 监控采集读取数据库适配器（不提供连接池本身）。
     pub(crate) fn database(&self) -> Option<&Arc<PgAdapter>> {
         self.pg.as_ref()
     }

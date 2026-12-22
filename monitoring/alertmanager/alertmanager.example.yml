@@ -1,0 +1,44 @@
+# G5-5 Alertmanager 路由占位示例（不含真实联系人/Webhook/密钥）
+# 值班人、升级对象与静默窗口需由运维在真实 Alertmanager 中填写并评审。
+
+route:
+  receiver: oncall-placeholder
+  group_by:
+    - alertname
+    - service
+    - severity
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: oncall-primary-placeholder
+      continue: true
+    - matchers:
+        - severity="warning"
+      receiver: oncall-secondary-placeholder
+
+inhibit_rules:
+  # readiness 整体不可用时，抑制同一服务的从属业务指标告警，避免风暴。
+  - source_matchers:
+      - alertname="G5_5_HealthReadyDown"
+    target_matchers:
+      - service="b2b-app"
+    equal:
+      - service
+
+receivers:
+  - name: oncall-placeholder
+    # 占位：真实环境接入值班平台/邮件/IM 时填写，不在仓库保存密钥。
+    webhook_configs:
+      - url: http://alert-sink-placeholder.invalid/g5-5
+        send_resolved: true
+  - name: oncall-primary-placeholder
+    webhook_configs:
+      - url: http://alert-sink-placeholder.invalid/g5-5-primary
+        send_resolved: true
+  - name: oncall-secondary-placeholder
+    webhook_configs:
+      - url: http://alert-sink-placeholder.invalid/g5-5-secondary
+        send_resolved: true

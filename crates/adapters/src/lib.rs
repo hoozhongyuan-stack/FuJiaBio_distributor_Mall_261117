@@ -6,6 +6,7 @@
 
 pub mod cost;
 pub mod migrate;
+pub mod monitoring;
 pub mod payment;
 pub mod pg;
 pub mod repositories;

@@ -191,6 +191,17 @@ impl ReportWorkflow {
             Ok((body, false))
         }
         .await;
+        if let Err(error) = &result {
+            b2b_core::observability::record_report_rebuild_failure();
+            warn!(
+                signal = "report.rebuild.failed",
+                report_type,
+                date_from = %date_from,
+                date_to = %date_to,
+                error = %error,
+                "报表重算失败"
+            );
+        }
         match result {
             Ok((body, replayed)) => {
                 finish(tx, Ok(())).await?;
@@ -774,12 +785,14 @@ impl ReportWorkflow {
                     reclaimed += 1;
                     if job.status == "failed" {
                         warn!(
+                            signal = "export.job.retry_exhausted",
                             job_no = %job.job_no,
                             attempts = job.attempts,
                             "导出任务处理超时且达到最大尝试次数，已转 failed"
                         );
                     } else {
                         info!(
+                            signal = "export.job.reclaimed",
                             job_no = %job.job_no,
                             attempts = job.attempts,
                             "导出任务处理超时，已回收为 pending"
@@ -899,7 +912,13 @@ impl ReportWorkflow {
             crate::invoice::remove_stored_file(&temp_key);
             crate::invoice::remove_stored_file(&storage_key);
             let summary = sanitize_failure(&error);
-            warn!(job_no = %job.job_no, error = %summary, "导出任务失败");
+            warn!(
+                signal = "export.job.failed",
+                job_no = %job.job_no,
+                attempts = job.attempts,
+                error = %summary,
+                "导出任务失败"
+            );
             if let Ok(mut tx) = self.uow.begin().await {
                 let failed = self
                     .reports
@@ -1054,7 +1073,11 @@ pub async fn run_export_jobs_once(workflow: &ReportWorkflow, limit: usize) {
         }
         Ok(_) => {}
         Err(error) => {
-            warn!(error = %error, "导出任务批次失败，下一轮重试");
+            warn!(
+                signal = "export.job.worker.failed",
+                error = %error,
+                "导出任务批次失败，下一轮重试"
+            );
         }
     }
 }

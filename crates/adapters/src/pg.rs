@@ -218,6 +218,22 @@ impl PgAdapter {
             .unwrap_or_else(|_| Err(sqlx::Error::PoolTimedOut))
     }
 
+    /// G5-5 监控快照：只读聚合现有业务表/审计表，供 `/metrics` 输出。
+    pub async fn monitoring_snapshot(
+        &self,
+        timeout: Duration,
+        policy: &crate::monitoring::MonitoringPolicy,
+        notification_events: &[&str],
+    ) -> Result<crate::monitoring::MonitoringSnapshot, sqlx::Error> {
+        crate::monitoring::fetch_snapshot_with_timeout(
+            &self.pool,
+            timeout,
+            policy,
+            notification_events,
+        )
+        .await
+    }
+
     pub async fn close(&self) {
         self.pool.close().await;
     }

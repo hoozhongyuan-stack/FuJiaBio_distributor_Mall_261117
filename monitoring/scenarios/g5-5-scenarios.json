@@ -1,0 +1,184 @@
+{
+  "baseline": [
+    { "metric": "b2b_metrics_scrape_success", "labels": {}, "value": 1 },
+    { "metric": "b2b_health_ready", "labels": {}, "value": 1 },
+    { "metric": "b2b_schema_ok", "labels": {}, "value": 1 },
+    { "metric": "b2b_schema_version", "labels": {}, "value": 21 },
+    { "metric": "b2b_schema_expected_version", "labels": {}, "value": 21 },
+    { "metric": "b2b_db_up", "labels": {}, "value": 1 },
+
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "notification", "status": "pending" }, "value": 2 },
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "notification", "status": "processing" }, "value": 0 },
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "notification", "status": "failed" }, "value": 0 },
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "other", "status": "pending" }, "value": 3 },
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "other", "status": "processing" }, "value": 0 },
+    { "metric": "b2b_outbox_events", "labels": { "event_class": "other", "status": "failed" }, "value": 0 },
+    { "metric": "b2b_outbox_oldest_pending_age_seconds", "labels": { "event_class": "notification" }, "value": 5 },
+    { "metric": "b2b_outbox_oldest_pending_age_seconds", "labels": { "event_class": "other" }, "value": 5 },
+    { "metric": "b2b_outbox_lease_expired_events", "labels": { "event_class": "notification" }, "value": 0 },
+    { "metric": "b2b_outbox_lease_expired_events", "labels": { "event_class": "other" }, "value": 0 },
+
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "sent", "gateway": "local", "window": "5m" }, "value": 20 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "sent", "gateway": "local", "window": "1h" }, "value": 20 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "sent", "gateway": "local", "window": "24h" }, "value": 20 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "failed", "gateway": "local", "window": "5m" }, "value": 0 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "failed", "gateway": "local", "window": "1h" }, "value": 0 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "failed", "gateway": "local", "window": "24h" }, "value": 0 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "untouched", "gateway": "local", "window": "5m" }, "value": 0 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "untouched", "gateway": "local", "window": "1h" }, "value": 0 },
+    { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "untouched", "gateway": "local", "window": "24h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "not_authorized", "window": "5m" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "not_authorized", "window": "1h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "not_authorized", "window": "24h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "send_failed", "window": "5m" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "send_failed", "window": "1h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_window", "labels": { "reason": "send_failed", "window": "24h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_ratio", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_ratio", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_notification_untouched_ratio", "labels": { "window": "24h" }, "value": 0 },
+    { "metric": "b2b_subscribe_gateway_error_ratio", "labels": { "gateway": "local", "window": "5m" }, "value": 0 },
+    { "metric": "b2b_subscribe_gateway_error_ratio", "labels": { "gateway": "local", "window": "1h" }, "value": 0 },
+    { "metric": "b2b_subscribe_gateway_error_ratio", "labels": { "gateway": "local", "window": "24h" }, "value": 0 },
+    { "metric": "b2b_notification_gateway_mode", "labels": { "mode": "success" }, "value": 1 },
+    { "metric": "b2b_notification_gateway_mode", "labels": { "mode": "failure" }, "value": 0 },
+    { "metric": "b2b_notification_gateway_mode", "labels": { "mode": "disabled" }, "value": 0 },
+
+    { "metric": "b2b_export_jobs_failed_window", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_export_jobs_failed_window", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_export_jobs_failed_window", "labels": { "window": "24h" }, "value": 0 },
+    { "metric": "b2b_export_jobs_retry_exhausted_window", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_export_jobs_retry_exhausted_window", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_export_jobs_retry_exhausted_window", "labels": { "window": "24h" }, "value": 0 },
+    { "metric": "b2b_export_jobs_stale_running", "labels": {}, "value": 0 },
+    { "metric": "b2b_export_jobs_oldest_running_age_seconds", "labels": {}, "value": 0 },
+
+    { "metric": "b2b_archive_batches_failed_window", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_archive_batches_failed_window", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_archive_batches_failed_window", "labels": { "window": "24h" }, "value": 0 },
+    { "metric": "b2b_archive_batches_reclaimed_window", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_archive_batches_reclaimed_window", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_archive_batches_reclaimed_window", "labels": { "window": "24h" }, "value": 0 },
+    { "metric": "b2b_archive_batches_stale_running", "labels": {}, "value": 0 },
+
+    { "metric": "b2b_report_rebuild_failures_total", "labels": {}, "value": 0 },
+    { "metric": "b2b_report_daily_orders_rows", "labels": {}, "value": 10 },
+    { "metric": "b2b_report_daily_stock_rows", "labels": {}, "value": 10 },
+    { "metric": "b2b_report_daily_orders_latest_rebuilt_age_seconds", "labels": {}, "value": 120 },
+    { "metric": "b2b_report_daily_stock_latest_rebuilt_age_seconds", "labels": {}, "value": 120 },
+
+    { "metric": "b2b_access_denied_window", "labels": { "window": "5m" }, "value": 0 },
+    { "metric": "b2b_access_denied_window", "labels": { "window": "1h" }, "value": 0 },
+    { "metric": "b2b_access_denied_window", "labels": { "window": "24h" }, "value": 0 }
+  ],
+  "scenarios": [
+    {
+      "name": "healthy",
+      "overrides": [],
+      "expected_alerts": []
+    },
+    {
+      "name": "outbox_backlog_and_failure",
+      "overrides": [
+        { "metric": "b2b_outbox_events", "labels": { "event_class": "notification", "status": "pending" }, "value": 120 },
+        { "metric": "b2b_outbox_events", "labels": { "event_class": "other", "status": "pending" }, "value": 400 },
+        { "metric": "b2b_outbox_events", "labels": { "event_class": "notification", "status": "failed" }, "value": 2 },
+        { "metric": "b2b_outbox_oldest_pending_age_seconds", "labels": { "event_class": "notification" }, "value": 95 },
+        { "metric": "b2b_outbox_lease_expired_events", "labels": { "event_class": "notification" }, "value": 1 }
+      ],
+      "expected_alerts": [
+        "G5_5_OutboxBacklogWarning",
+        "G5_5_OutboxBacklogCritical",
+        "G5_5_OutboxOldestPendingHigh",
+        "G5_5_OutboxNotificationBacklog",
+        "G5_5_OutboxFailedEvents",
+        "G5_5_OutboxLeaseExpired"
+      ]
+    },
+    {
+      "name": "export_failure_timeout",
+      "overrides": [
+        { "metric": "b2b_export_jobs_failed_window", "labels": { "window": "5m" }, "value": 1 },
+        { "metric": "b2b_export_jobs_retry_exhausted_window", "labels": { "window": "1h" }, "value": 1 },
+        { "metric": "b2b_export_jobs_stale_running", "labels": {}, "value": 1 },
+        { "metric": "b2b_export_jobs_oldest_running_age_seconds", "labels": {}, "value": 900 }
+      ],
+      "expected_alerts": [
+        "G5_5_ExportJobFailed",
+        "G5_5_ExportJobRetryExhausted",
+        "G5_5_ExportJobStaleRunning",
+        "G5_5_ExportJobOldestRunningHigh"
+      ]
+    },
+    {
+      "name": "archive_failure_and_reclaim",
+      "overrides": [
+        { "metric": "b2b_archive_batches_failed_window", "labels": { "window": "5m" }, "value": 1 },
+        { "metric": "b2b_archive_batches_reclaimed_window", "labels": { "window": "5m" }, "value": 1 },
+        { "metric": "b2b_archive_batches_stale_running", "labels": {}, "value": 1 }
+      ],
+      "expected_alerts": [
+        "G5_5_ArchiveBatchFailed",
+        "G5_5_ArchiveBatchReclaimed",
+        "G5_5_ArchiveBatchStaleRunning"
+      ]
+    },
+    {
+      "name": "access_denied_403_peak",
+      "overrides": [
+        { "metric": "b2b_access_denied_window", "labels": { "window": "5m" }, "value": 120 },
+        { "metric": "b2b_access_denied_window", "labels": { "window": "1h" }, "value": 250 }
+      ],
+      "expected_alerts": [
+        "G5_5_AccessDeniedSpikeWarning",
+        "G5_5_AccessDeniedSpikeCritical",
+        "G5_5_AccessDeniedSustained"
+      ]
+    },
+    {
+      "name": "notification_gateway_errors",
+      "overrides": [
+        { "metric": "b2b_subscribe_gateway_error_ratio", "labels": { "gateway": "local", "window": "5m" }, "value": 0.2 },
+        { "metric": "b2b_notification_send_attempts_window", "labels": { "status": "failed", "gateway": "local", "window": "5m" }, "value": 5 },
+        { "metric": "b2b_notification_untouched_ratio", "labels": { "window": "1h" }, "value": 0.6 },
+        { "metric": "b2b_notification_untouched_window", "labels": { "reason": "not_authorized", "window": "1h" }, "value": 25 },
+        { "metric": "b2b_notification_gateway_mode", "labels": { "mode": "success" }, "value": 0 },
+        { "metric": "b2b_notification_gateway_mode", "labels": { "mode": "failure" }, "value": 1 }
+      ],
+      "expected_alerts": [
+        "G5_5_SubscribeGatewayErrorRate",
+        "G5_5_NotificationSendFailed",
+        "G5_5_SubscribeGatewayFailures",
+        "G5_5_NotificationUntouchedRatioHigh",
+        "G5_5_NotificationUntouchedSpike",
+        "G5_5_NotificationGatewayFailureMode"
+      ]
+    },
+    {
+      "name": "report_rebuild_failure_and_stale",
+      "overrides": [
+        { "metric": "b2b_report_rebuild_failures_total", "labels": {}, "value": 2 },
+        { "metric": "b2b_report_daily_orders_latest_rebuilt_age_seconds", "labels": {}, "value": 100000 },
+        { "metric": "b2b_report_daily_stock_rows", "labels": {}, "value": 0 }
+      ],
+      "expected_alerts": [
+        "G5_5_ReportRebuildFailures",
+        "G5_5_ReportDailyOrdersStale",
+        "G5_5_ReportDailyStockEmpty"
+      ]
+    },
+    {
+      "name": "health_schema_down",
+      "overrides": [
+        { "metric": "b2b_metrics_scrape_success", "labels": {}, "value": 0 },
+        { "metric": "b2b_health_ready", "labels": {}, "value": 0 },
+        { "metric": "b2b_schema_ok", "labels": {}, "value": 0 },
+        { "metric": "b2b_schema_version", "labels": {}, "value": 20 }
+      ],
+      "expected_alerts": [
+        "G5_5_MetricsScrapeFailed",
+        "G5_5_HealthReadyDown",
+        "G5_5_SchemaVersionMismatch"
+      ]
+    }
+  ]
+}

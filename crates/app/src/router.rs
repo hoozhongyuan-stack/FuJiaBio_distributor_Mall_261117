@@ -20,8 +20,8 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
     customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
-    notifications, orders, payments, platform, purchase, quotes, refunds, reports, sales,
-    settlement, stock_ops,
+    monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
+    sales, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -780,6 +780,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready))
+        .route("/metrics", get(monitoring::metrics))
         .nest(API_PREFIX, api)
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())

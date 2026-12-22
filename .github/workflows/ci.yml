@@ -144,6 +144,10 @@ jobs:
           node contracts/check.mjs
           node contracts/yaml-mini.test.mjs
 
+      # G5-5：告警规则引用指标必须存在，且 outbox 积压/导出失败/归档失败/403 峰值等场景能触发规则。
+      - name: G5-5 告警规则离线验证
+        run: node scripts/monitoring/verify_alert_rules.mjs
+
       # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
       - name: 库存表名越层检查（B8）
         run: |
@@ -468,6 +472,13 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: cargo test -p b2b-app --test m5_06_acceptance -- --include-ignored --nocapture
+
+      # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
+      - name: G5-5 监控指标与告警信号（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test g5_5_monitoring -- --include-ignored --nocapture
 
       # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
       # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。

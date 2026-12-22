@@ -1,0 +1,26 @@
+# G5-5 Prometheus 接入示例（当前仓库未内置 Prometheus 服务，需运维环境落地）
+# 注意：/metrics 只在内网应用端口暴露，不要在 Nginx 公网 location 中转发。
+
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/g5-5.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager-placeholder:9093
+
+scrape_configs:
+  - job_name: b2b-app-metrics
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets:
+          - b2b-app-placeholder:8080
+        labels:
+          service: b2b-app
+          env: placeholder
