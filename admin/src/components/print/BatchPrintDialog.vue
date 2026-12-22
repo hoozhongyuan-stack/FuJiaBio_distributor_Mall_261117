@@ -122,8 +122,8 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .hint {
-  color: #6b7280;
-  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
   margin: 0 0 12px;
 }
 

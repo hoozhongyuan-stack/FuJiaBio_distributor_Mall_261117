@@ -13,6 +13,7 @@ import { routeLocationKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { fetchAdminCustomers, fetchOrderDetail } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
@@ -73,6 +74,35 @@ import {
 import type { ProxyFieldErrorState, ProxyOrderLine } from './afterSales'
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 70 },
+  { span: 140, bar: 78 },
+  { span: 100, bar: 52 },
+  { span: 110, bar: 56 },
+  { span: 110, bar: 54 },
+  { span: 90, bar: 46 },
+  { span: 170, bar: 68 },
+  { span: 240, bar: 48 },
+]
+
+const refundSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 70 },
+  { span: 110, bar: 54 },
+  { span: 110, bar: 54 },
+  { span: 120, bar: 56 },
+  { span: 90, bar: 46 },
+  { span: 140, bar: 68 },
+  { span: 240, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 200, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 const { state } = useSession()
 /** 路由查询（订单页带 `action=refund-and-close` 跳入时用；无路由环境为 null）。 */
 const route = inject(routeLocationKey, null)
@@ -773,7 +803,14 @@ onMounted(async () => {
 
 <template>
   <div class="m4-page">
-    <el-card shadow="never">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">售后与退款</h1>
+        <p class="page-desc">售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="订单号">
           <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
@@ -815,12 +852,18 @@ onMounted(async () => {
     <el-card shadow="never">
       <el-tabs v-model="activeTab">
         <el-tab-pane label="售后单" name="after-sales">
-          <el-skeleton v-if="loading" :rows="6" animated />
+          <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
           <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
-          <el-empty v-else-if="items.length === 0" :description="afterSaleEmptyText()" />
+          <el-empty v-else-if="items.length === 0">
+            <template #description>
+              <p>{{ afterSaleEmptyText() }}</p>
+              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+            </template>
+            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+          </el-empty>
           <template v-else>
-            <el-table :data="items" border stripe row-key="after_sale_no" data-test="after-sales-table">
+            <el-table :data="items" row-key="after_sale_no" data-test="after-sales-table">
               <el-table-column prop="after_sale_no" label="售后单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="客户" min-width="140" show-overflow-tooltip>
@@ -904,12 +947,18 @@ onMounted(async () => {
         </el-tab-pane>
 
         <el-tab-pane label="退款单" name="refunds">
-          <el-skeleton v-if="refundLoading" :rows="6" animated />
+          <TableSkeleton v-if="refundLoading" :rows="8" :columns="refundSkeletonColumns" />
           <el-alert v-else-if="refundForbidden" type="error" :closable="false" show-icon :title="refundForbidden" />
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
-          <el-empty v-else-if="refunds.length === 0" :description="refundEmptyText()" />
+          <el-empty v-else-if="refunds.length === 0">
+            <template #description>
+              <p>{{ refundEmptyText() }}</p>
+              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+            </template>
+            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+          </el-empty>
           <template v-else>
-            <el-table :data="refunds" border stripe row-key="refund_no" data-test="refunds-table">
+            <el-table :data="refunds" row-key="refund_no" data-test="refunds-table">
               <el-table-column prop="refund_no" label="退款单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="渠道" width="110">
@@ -983,7 +1032,7 @@ onMounted(async () => {
 
     <!-- 售后单详情 -->
     <el-drawer v-model="detailVisible" title="售后单详情" size="820px">
-      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <TableSkeleton v-if="detailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="售后单号">{{ detail.after_sale_no }}</el-descriptions-item>
@@ -1000,7 +1049,7 @@ onMounted(async () => {
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="detail.items" border size="small" class="detail-items" data-test="detail-items">
+        <el-table :data="detail.items" size="small" class="detail-items" data-test="detail-items">
           <el-table-column prop="product_name" label="商品" min-width="140" show-overflow-tooltip />
           <el-table-column prop="spec_text" label="规格" width="120" />
           <el-table-column label="申请数量" width="90" align="right">
@@ -1083,7 +1132,7 @@ onMounted(async () => {
 
     <!-- 退款单详情 -->
     <el-drawer v-model="refundDetailVisible" title="退款单详情" size="640px">
-      <el-skeleton v-if="refundDetailLoading" :rows="5" animated />
+      <TableSkeleton v-if="refundDetailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <el-descriptions v-else-if="refundDetail" :column="2" border size="small" data-test="refund-detail">
         <el-descriptions-item label="退款单号">{{ refundDetail.refund_no }}</el-descriptions-item>
         <el-descriptions-item label="订单号">{{ refundDetail.order_no }}</el-descriptions-item>
@@ -1111,7 +1160,7 @@ onMounted(async () => {
           <el-input v-model="receiveForm.remark" />
         </el-form-item>
       </el-form>
-      <el-table :data="receiveLines" border size="small" data-test="receive-lines">
+      <el-table :data="receiveLines" size="small" data-test="receive-lines">
         <el-table-column prop="productName" label="商品" min-width="140" show-overflow-tooltip />
         <el-table-column label="申请数量" width="90" align="right">
           <template #default="{ row }">{{ row.qty }}</template>
@@ -1283,12 +1332,11 @@ onMounted(async () => {
             data-test="proxy-order-info"
           />
           <el-table
-            :data="proxyLines"
-            border
-            size="small"
-            class="detail-items"
-            data-test="proxy-order-lines"
-          >
+ :data="proxyLines"
+
+ size="small"
+ class="detail-items"
+ data-test="proxy-order-lines">
             <el-table-column prop="productName" label="商品" min-width="120" show-overflow-tooltip />
             <el-table-column prop="specText" label="规格" width="100" />
             <el-table-column label="原购" width="76" align="right">
@@ -1437,12 +1485,14 @@ onMounted(async () => {
 .m4-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 
@@ -1481,10 +1531,10 @@ onMounted(async () => {
   min-width: 220px;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 4px;
-  background: var(--el-fill-color-blank);
-  color: var(--el-text-color-regular);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-input);
+  background: var(--color-bg-container);
+  color: var(--color-text-primary);
 }
 
 .proxy-proof {

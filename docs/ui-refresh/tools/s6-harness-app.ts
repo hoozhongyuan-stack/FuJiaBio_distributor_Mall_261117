@@ -1,0 +1,868 @@
+import { createApp } from 'vue'
+import { createMemoryHistory } from 'vue-router'
+import ElementPlus from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import 'element-plus/dist/index.css'
+import '@/styles/tokens.css'
+import '@/styles/theme.css'
+import { syncElementRgbTokens } from '@/styles/element-rgb'
+import App from '@/App.vue'
+import { createAdminRouter } from '@/router'
+
+const params = new URLSearchParams(location.search)
+const page = params.get('page') ?? 'order-list'
+const state = params.get('state') ?? 'content'
+
+localStorage.setItem('b2b_admin_token', 'harness-token')
+
+const me = {
+  user_id: 1,
+  identity_id: 1,
+  identity_code: 'admin',
+  identity_kind: 'staff',
+  group_name: '超级管理员',
+  permissions: [
+    'order.view',
+    'order.edit',
+    'outbound.confirm',
+    'refund.execute',
+    'print.execute',
+    'delivery.manage',
+    'collection.confirm',
+    'receipt.confirm',
+    'after_sale.view',
+    'after_sale.manage',
+    'after_sale.receive',
+    'invoice.manage',
+    'purchase.view',
+    'purchase.manage',
+    'purchase.pay',
+    'stock.operate',
+    'commission.settle',
+    'delivery_fee.settle',
+    'finance.reconcile',
+    'marketing.view',
+    'marketing.edit',
+    'marketing.decorate',
+    'notification.manage',
+    'report.view',
+    'report.manage',
+    'export.execute',
+    'archive.manage',
+    'archive.view',
+    'cost.view',
+    'catalog.edit',
+  ],
+  data_scope: {
+    warehouse_ids: null,
+    all_warehouses: true,
+    salesperson_scope: 'all',
+    customer_scope: 'all',
+    months_limit: null,
+  },
+  can_view_cost: true,
+}
+
+const now = '2026-12-22T09:00:00Z'
+
+const orderSummary = {
+  order_no: 'XS202612210001',
+  customer_status: 'pending_shipment',
+  status: 'pending_outbound',
+  channel: 'mini',
+  company_name: '青屿测试客户',
+  customer_id: 1,
+  salesperson_id: 7,
+  warehouse_id: 3,
+  warehouse_name: '一号仓',
+  payment_method: 'online',
+  goods_amount_cent: 12000,
+  discount_cent: 1000,
+  payable_cent: 11000,
+  paid_cent: 11000,
+  cod_overdue: false,
+  pay_deadline_at: null,
+  placed_at: now,
+  sort_no: 1,
+  allowed_actions: ['outbound', 'cancel', 'confirm_print'],
+  print_status: 'pending',
+  item_kind_count: 2,
+  total_qty: 5,
+  version_no: 1,
+  last_printed_at: null,
+  print_count: 0,
+}
+
+const orderDetail = (paidCent: number) => ({
+  order_no: 'XS202612210001',
+  status: 'pending_outbound',
+  customer_status: 'pending_shipment',
+  channel: 'mini',
+  payment_method: 'online',
+  warehouse_id: 3,
+  goods_amount_cent: 12000,
+  discount_cent: 1000,
+  payable_cent: 11000,
+  paid_cent: paidCent,
+  refunded_cent: 0,
+  items: [
+    {
+      order_item_id: 1,
+      product_name: '青屿酱油 500ml',
+      spec_text: '500ml/瓶',
+      unit_name: '瓶',
+      factor_to_base: 1,
+      qty: 3,
+      unit_price_cent: 3000,
+      price_source: 'customer',
+      line_amount_cent: 9000,
+      discount_share_cent: 500,
+      net_amount_cent: 8500,
+    },
+    {
+      order_item_id: 2,
+      product_name: '青屿米醋 450ml',
+      spec_text: '450ml/瓶',
+      unit_name: '瓶',
+      factor_to_base: 1,
+      qty: 2,
+      unit_price_cent: 1500,
+      price_source: 'customer',
+      line_amount_cent: 3000,
+      discount_share_cent: 500,
+      net_amount_cent: 2500,
+    },
+  ],
+  coupons: [],
+  receiver: {
+    name: '张三',
+    phone: '13800000000',
+    address: '深圳市南山区测试路 1 号',
+    delivery_area: '南山区',
+  },
+  expected_slot: 'am',
+  pay_deadline_at: null,
+  timeline: [
+    { at: now, event: '订单已提交', operator: '系统', result: '成功' },
+    { at: now, event: '订单已付款', operator: '系统', result: '成功' },
+  ],
+  delivery: {
+    task_no: 'PT202612210001',
+    task_status: 'pending_delivery',
+    courier_name: '李四',
+    courier_phone: '13800000001',
+    signed_at: null,
+    can_force_transfer: false,
+  },
+  documents: {
+    note_no: 'SH202612210001',
+    version_no: 1,
+    print_status: 'pending',
+    receipt_status: 'pending',
+    collection_status: 'pending',
+  },
+  after_sale_deadline_at: null,
+  allowed_actions: ['outbound', 'cancel', 'confirm_print', 'assign', 'publish'],
+  version: 1,
+})
+
+const printJob = {
+  job_id: 101,
+  note_no: 'SH202612210001',
+  order_no: 'XS202612210001',
+  note_version_id: 1,
+  status: 'pending',
+  pages: 1,
+  attempt_no: 1,
+  is_reprint: false,
+  reprint_reason: null,
+  created_at: now,
+  printed_at: null,
+}
+
+const printView = {
+  note_no: 'SH202612210001',
+  order_no: 'XS202612210001',
+  outbound_no: 'CK202612210001',
+  version_no: 1,
+  copies: [
+    { copy_kind: 'finance', label: '财务联' },
+    { copy_kind: 'returned', label: '回单联' },
+    { copy_kind: 'customer', label: '客户联' },
+  ],
+  page_no: 1,
+  page_total: 1,
+  lines_per_page: 12,
+  printed: false,
+  shop_name: '青屿商贸',
+  shop_phone: '0755-88888888',
+  warehouse_name: '一号仓',
+  customer_company: '青屿测试客户',
+  receiver: '张三',
+  receiver_phone: '13800000000',
+  receiver_address: '深圳市南山区测试路 1 号',
+  printed_at: now,
+  lines: [
+    {
+      product_name: '青屿酱油 500ml',
+      spec_text: '500ml/瓶',
+      packing_text: '箱',
+      unit_name: '瓶',
+      qty: 3,
+      unit_price_cent: 3000,
+      line_amount_cent: 9000,
+    },
+  ],
+  goods_amount_cent: 12000,
+  discount_cent: 1000,
+  payable_cent: 11000,
+  paid_cent: 11000,
+  receivable_cent: 0,
+  payment_method: 'online',
+  continuation_note: null,
+}
+
+const task = {
+  task_no: 'PT202612210001',
+  order_no: 'XS202612210001',
+  status: 'pending_delivery',
+  warehouse_name: '一号仓',
+  customer_company: '青屿测试客户',
+  receiver: '张三',
+  receiver_phone: '13800000000',
+  receiver_address: '深圳市南山区测试路 1 号',
+  delivery_area: '南山区',
+  expected_slot: 'am',
+  box_count: 2,
+  estimated_weight_kg: 8.5,
+  distance_km: 4.2,
+  eta_minutes: 20,
+  receivable_cent: 11000,
+  estimated_delivery_fee_cent: 800,
+  courier_id: 101,
+  courier_name: '李四',
+  courier_phone: '13800000001',
+  abnormal_reason: null,
+  version: 1,
+  allowed_actions: ['publish', 'assign'],
+  can_force_transfer: false,
+  grab_published_at: now,
+  started_at: null,
+  signed_at: null,
+  recovery_cent: 0,
+  collected_cent: 0,
+  delivery_fee_cent: 800,
+  transfers: [],
+  sign: null,
+  documents: {
+    note_no: 'SH202612210001',
+    version_no: 1,
+    print_status: 'pending',
+    print_count: 0,
+    reprint_count: 0,
+    receipt_status: 'pending',
+    receipt_expected_pages: 2,
+    receipt_finance_received_pages: 1,
+    receipt_returned_received_pages: 1,
+    receipt_missing: null,
+    collection_status: 'pending',
+    collection_receivable_cent: 11000,
+    collection_confirmed_cent: 0,
+    collection_outstanding_cent: 11000,
+  },
+}
+
+const cashCollection = {
+  task_no: 'PT202612210001',
+  order_no: 'XS202612210001',
+  courier_name: '李四',
+  signed_at: now,
+  receivable_cent: 11000,
+  confirmed_cent: 3000,
+  outstanding_cent: 8000,
+  status: 'partial',
+}
+
+const paperReceipt = {
+  note_no: 'SH202612210001',
+  order_no: 'XS202612210001',
+  courier_name: '李四',
+  signed_at: now,
+  expected_pages: 2,
+  finance_received_pages: 2,
+  returned_received_pages: 1,
+  missing: [{ copy_kind: 'returned', page_no: 2 }],
+  receivable_cent: 11000,
+  confirmed_cent: 3000,
+  diff_cent: 8000,
+  status: 'partial',
+}
+
+const afterSale = {
+  after_sale_no: 'AS202612210001',
+  order_no: 'XS202612210001',
+  customer_id: 1,
+  company_name: '青屿测试客户',
+  kind: 'refund_only',
+  status: 'pending_review',
+  initiated_channel: 'mini',
+  is_complaint: false,
+  description: '少发一件',
+  reason: '缺货',
+  reject_reason: null,
+  reviewed_at: null,
+  received_mismatch: false,
+  invoice_check_required: false,
+  created_at: now,
+  items: [
+    {
+      order_item_id: 1,
+      product_name: '青屿酱油 500ml',
+      spec_text: '500ml/瓶',
+      unit_name: '瓶',
+      qty: 1,
+      refund_cent: 3000,
+      received_qty: 0,
+      restock_qty: 0,
+      damage_qty: 0,
+      commission_reversal_cent: 0,
+      restock_unit_cost: null,
+      restock_value: null,
+    },
+  ],
+  allowed_actions: ['review_after_sale'],
+  proof_file_ids: [],
+}
+
+const refund = {
+  refund_no: 'TK202612210001',
+  order_no: 'XS202612210001',
+  amount_cent: 3000,
+  channel: 'wechat',
+  status: 'processing',
+  out_refund_no: 'WX202612210001',
+  refund_id: 'R001',
+  fail_reason: null,
+  attempt_no: 1,
+  refund_person: null,
+  payee: null,
+  voucher_file_id: null,
+  remark: null,
+  confirmed_at: null,
+  finished_at: null,
+  allowed_actions: [],
+}
+
+const invoiceApplication = {
+  application_no: 'KP202612210001',
+  order_no: 'XS202612210001',
+  customer_id: 1,
+  title_type: 'company',
+  title_name: '青屿测试客户有限公司',
+  tax_no: '91440300TEST00001',
+  amount_requested_cent: 11000,
+  status: 'submitted',
+  reject_reason: null,
+  available_cent: 11000,
+  reviewed_at: null,
+}
+
+const invoice = {
+  invoice_no: 'FP202612210001',
+  application_no: 'KP202612210001',
+  order_no: 'XS202612210001',
+  invoice_type: 'normal',
+  amount_cent: 11000,
+  red_flushed_cent: 0,
+  status: 'issued',
+  issued_date: '2026-12-21',
+  file_id: 42,
+  red_flushes: [],
+}
+
+const purchaseOrder = {
+  po_no: 'CG202612210001',
+  supplier_id: 7,
+  warehouse_id: 3,
+  business_date: '2026-12-20',
+  total_amount_cent: 120000,
+  received_base: 10,
+  open_base: 20,
+  status: 'submitted',
+  close_reason: null,
+  remark: null,
+  allowed_actions: ['cancel', 'close'],
+}
+
+const stockCount = {
+  count_no: 'PD202612210001',
+  warehouse_id: 3,
+  scope: 'all',
+  status: 'draft',
+  snapshot_at: now,
+  remark: null,
+  allowed_actions: ['start_count'],
+}
+
+const settlement = {
+  settlement_no: 'JS202612210001',
+  subject_id: 7,
+  salesperson_id: 7,
+  courier_id: 3,
+  kind: 'commission',
+  period_start: '2026-12-01',
+  period_end: '2026-12-15',
+  accrual_cent: 12000,
+  reversal_cent: 0,
+  adjustment_cent: 0,
+  paid_cent: 0,
+  outstanding_cent: 12000,
+  status: 'draft',
+  allowed_actions: [],
+}
+
+const coupon = {
+  coupon_id: 1,
+  name: '新客券',
+  kind: 'threshold',
+  face_cent: 1000,
+  threshold_cent: 5000,
+  total_qty: 100,
+  issued_qty: 20,
+  remaining_qty: 80,
+  per_user_limit: 1,
+  claim_start_at: null,
+  claim_end_at: null,
+  valid_from: '2026-12-01T00:00:00Z',
+  valid_to: '2026-12-31T23:59:59Z',
+  status: 'active',
+  level_ids: [],
+  category_ids: [],
+  sku_ids: [],
+}
+
+const couponBatch = {
+  batch_no: 'FF202612210001',
+  coupon_id: 1,
+  target_type: 'customers',
+  target_ref: '1,2,3',
+  target_count: 3,
+  deducted_qty: 3,
+  success_count: 1,
+  fail_count: 2,
+  restored_qty: 0,
+  voided_instances: 0,
+  occupied_skipped: 0,
+  used_untouched: 0,
+  status: 'issued',
+  issued_by: 1,
+  created_at: now,
+  withdrawn_at: null,
+}
+
+const pageItem = {
+  page_id: 1,
+  slug: 'member-day',
+  title: '会员日',
+  status: 'published',
+  latest_version_no: 1,
+  published_version_id: 1,
+  created_at: now,
+  updated_at: now,
+  versions: [],
+}
+
+const archiveBatch = {
+  batch_no: 'AR202612210001',
+  archive_type: 'orders',
+  retention_months: 24,
+  cutoff_at: '2024-12-21T00:00:00Z',
+  status: 'completed',
+  row_count: 2,
+  amount_cent: 3000,
+  qty_total: 0,
+  cost_total: '0.00000000',
+  cost_visible: true,
+  error: null,
+  created_by: 1,
+  started_at: now,
+  processing_at: null,
+  finished_at: now,
+  created_at: now,
+  updated_at: now,
+}
+
+function paged(items: unknown[]) {
+  return { items, page: { page: 1, page_size: 20, total: items.length } }
+}
+
+function metaPaged(items: unknown[], extra: Record<string, unknown> = {}) {
+  return { items, meta: { page: 1, page_size: 20, total: items.length }, ...extra }
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-harness' },
+  })
+}
+
+window.fetch = (async (input: RequestInfo | URL) => {
+  const url = new URL(String(input), location.origin)
+  const apiPath = url.pathname.replace(/^\/api\/v1/, '')
+  if (apiPath === '/auth/me') return jsonResponse(me)
+  if (state === 'loading') return new Promise<Response>(() => {})
+  if (state === 'empty') {
+    if (apiPath === '/admin/reports/daily-orders') {
+      return jsonResponse({ items: [], page: { page: 1, page_size: 20, total: 0 }, cost_visible: true })
+    }
+    if (apiPath === '/admin/reports/daily-stock') {
+      return jsonResponse({ items: [], page: { page: 1, page_size: 20, total: 0 }, cost_visible: true })
+    }
+    if (apiPath === '/admin/cash-collections') {
+      return jsonResponse(metaPaged([], { outstanding_total_cent: 0 }))
+    }
+    if (
+      apiPath.startsWith('/admin/paper-receipts') ||
+      apiPath.startsWith('/admin/delivery-tasks') ||
+      apiPath.startsWith('/admin/print-jobs')
+    ) {
+      return jsonResponse(metaPaged([]))
+    }
+    if (apiPath === '/admin/customer-levels') return jsonResponse({ items: [] })
+    if (apiPath.startsWith('/admin/orders/') && apiPath.endsWith('/delivery-note')) return jsonResponse(printView)
+    return jsonResponse(paged([]))
+  }
+  if (apiPath === '/admin/orders') {
+    return jsonResponse(paged([orderSummary]))
+  }
+  if (apiPath === '/orders/XS202612210001') {
+    return jsonResponse(orderDetail(state === 'pay-empty' ? 0 : 11000))
+  }
+  if (apiPath === '/admin/print-jobs') return jsonResponse(metaPaged([printJob]))
+  if (apiPath === '/orders/XS202612210001/delivery-note') return jsonResponse(printView)
+  if (apiPath === '/delivery-notes/SH202612210001/print-jobs') return jsonResponse(printJob)
+  if (apiPath === '/admin/delivery-tasks') return jsonResponse(metaPaged([task]))
+  if (apiPath === '/admin/delivery-tasks/PT202612210001') return jsonResponse(task)
+  if (apiPath === '/admin/cash-collections') {
+    return jsonResponse(metaPaged([cashCollection], { outstanding_total_cent: 8000 }))
+  }
+  if (apiPath === '/admin/paper-receipts') return jsonResponse(metaPaged([paperReceipt]))
+  if (apiPath === '/admin/after-sales') return jsonResponse(paged([afterSale]))
+  if (apiPath === '/admin/refunds') return jsonResponse(paged([refund]))
+  if (apiPath === '/admin/invoice-applications') return jsonResponse(paged([invoiceApplication]))
+  if (apiPath === '/admin/invoices') return jsonResponse(paged([invoice]))
+  if (apiPath === '/admin/purchase-orders') return jsonResponse(paged([purchaseOrder]))
+  if (apiPath === '/admin/stock-counts') return jsonResponse(paged([stockCount]))
+  if (apiPath === '/admin/commission/settlements') return jsonResponse(paged([settlement]))
+  if (apiPath === '/admin/coupons') return jsonResponse(paged([coupon]))
+  if (apiPath === '/admin/coupon-batches') return jsonResponse(paged([couponBatch]))
+  if (apiPath === '/admin/customer-levels') {
+    return jsonResponse({ items: [{ level_id: 1, name: '金牌', discount_bps: 10000, sort_no: 1, active: true }] })
+  }
+  if (apiPath === '/admin/pages') return jsonResponse(paged([pageItem]))
+  if (apiPath === '/admin/reports/daily-orders') {
+    return jsonResponse({
+      items: [
+        {
+          business_date: '2026-12-20',
+          warehouse_id: 2,
+          warehouse_code: 'M5R4W001',
+          warehouse_name: '0020仓,东区',
+          order_count: 1,
+          gross_amount_cent: 57600,
+          discount_cent: 9600,
+          net_received_cent: 38400,
+          refund_cent: 9600,
+          sale_cost: '312.00000000',
+          gross_profit: '72.00000000',
+          rebuilt_at: now,
+        },
+      ],
+      page: { page: 1, page_size: 20, total: 1 },
+      cost_visible: true,
+    })
+  }
+  if (apiPath === '/admin/reports/snapshots') {
+    return jsonResponse({ items: [], page: { page: 1, page_size: 20, total: 0 } })
+  }
+  if (apiPath === '/admin/export-jobs') {
+    return jsonResponse({ items: [], page: { page: 1, page_size: 20, total: 0 } })
+  }
+  if (apiPath === '/admin/archive-batches') return jsonResponse(paged([archiveBatch]))
+  if (apiPath === '/admin/archive-orders') return jsonResponse(paged([]))
+  if (apiPath === '/admin/archive-stock') return jsonResponse(paged([]))
+  if (apiPath === '/admin/dashboard') {
+    return jsonResponse({
+      as_of: '2026-12-22',
+      scope: { warehouse_ids: null, owner_salesperson: null, months_limit: null },
+      cost_visible: true,
+      cards: [
+        { key: 'pending_print', label: '待打印订单', count: 2 },
+        { key: 'pending_outbound', label: '待出库订单', count: 1 },
+        { key: 'pending_delivery', label: '待配送订单', count: 1 },
+        { key: 'after_sale_pending_review', label: '待审核售后', count: 1 },
+      ],
+      metrics: {
+        today_order_count: 12,
+        today_net_received_cent: 684000,
+        today_sale_cost: '3120.00000000',
+        today_gross_profit: '3720.00000000',
+      },
+    })
+  }
+  if (state === 'empty' && apiPath.endsWith('/XS202612210001')) {
+    return jsonResponse({ code: 'NOT_FOUND', message: '订单不存在', request_id: 'req-harness' }, 404)
+  }
+  return jsonResponse({ code: 'NOT_FOUND', message: 'not found', request_id: 'req-harness' }, 404)
+}) as typeof window.fetch
+
+const stableIcon = document.createElement('style')
+stableIcon.textContent = '.el-icon.is-loading{animation:none!important}'
+document.head.appendChild(stableIcon)
+
+const pathMap: Record<string, { path: string; query?: Record<string, string> }> = {
+  'order-list': { path: '/orders' },
+  'print-queue': { path: '/orders', query: { tab: 'to_print' } },
+  'order-detail': { path: '/orders/XS202612210001' },
+  'order-detail-payment-empty': { path: '/orders/XS202612210001' },
+  'print-workbench': { path: '/print/workbench', query: { job: '101' } },
+  'delivery-task-list': { path: '/delivery/tasks' },
+  'delivery-task-detail': { path: '/delivery/tasks/PT202612210001' },
+  'cash-collections': { path: '/finance/cash-collections' },
+  'paper-receipts': { path: '/finance/paper-receipts' },
+  'after-sales': { path: '/aftersales' },
+  invoices: { path: '/invoices' },
+  purchase: { path: '/purchase' },
+  'stock-ops': { path: '/stock-ops' },
+  settlement: { path: '/settlement' },
+  coupons: { path: '/coupons' },
+  decoration: { path: '/marketing/decoration' },
+  reports: { path: '/reports' },
+  archive: { path: '/archive' },
+  dashboard: { path: '/dashboard' },
+}
+const target = pathMap[page] ?? { path: '/orders' }
+
+function css(el: Element): CSSStyleDeclaration {
+  return getComputedStyle(el)
+}
+function rect(el: Element): { width: number; height: number } {
+  const r = el.getBoundingClientRect()
+  return { width: Math.round(r.width * 100) / 100, height: Math.round(r.height * 100) / 100 }
+}
+function decimals(value: string): number {
+  return Number.parseFloat(value)
+}
+
+function collect(): void {
+  const out: Record<string, unknown> = {
+    page,
+    state,
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+    overflow: {
+      docScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    },
+    dataTestCount: document.querySelectorAll('[data-test]').length,
+  }
+
+  const title = document.querySelector('.page-title')
+  if (title) {
+    out.pageTitle = {
+      fontSize: css(title).fontSize,
+      lineHeight: css(title).lineHeight,
+      fontWeight: css(title).fontWeight,
+      color: css(title).color,
+      text: (title as HTMLElement).innerText.trim(),
+    }
+  }
+
+  const cards = Array.from(document.querySelectorAll('.el-card'))
+  if (cards.length > 0) {
+    const first = cards[0] as HTMLElement
+    out.card = {
+      count: cards.length,
+      borderRadius: css(first).borderTopLeftRadius,
+      borderColor: css(first).borderTopColor,
+      boxShadow: css(first).boxShadow,
+    }
+  }
+
+  const allTables = Array.from(document.querySelectorAll('.el-table'))
+  const businessTables = allTables.filter(
+    (item) => !item.classList.contains('preview-table') && !item.classList.contains('result-table'),
+  )
+  const visibleTable = businessTables.find((item) => rect(item).width > 0) ?? businessTables[0] ?? null
+  const table = visibleTable as HTMLElement | null
+  if (table) {
+    const th = table.querySelector('th.el-table__cell')
+    const td = table.querySelector('tbody td.el-table__cell')
+    const tr = table.querySelector('tbody tr')
+    const cell = td?.querySelector('.cell')
+    const all = allTables
+    out.table = {
+      count: all.length,
+      businessTableCount: businessTables.length,
+      exceptionTableCount: all.length - businessTables.length,
+      anyStripeClass: all.some((item) => item.classList.contains('el-table--striped')),
+      anyBusinessBorderClass: businessTables.some((item) => item.classList.contains('el-table--border')),
+      hasBorderClass: table.classList.contains('el-table--border'),
+      hasStripeClass: table.classList.contains('el-table--striped'),
+      thBg: th ? css(th).backgroundColor : null,
+      thHeight: th ? rect(th).height : null,
+      thFontSize: th ? css(th).fontSize : null,
+      thFontWeight: th ? css(th).fontWeight : null,
+      rowHeight: tr ? rect(tr).height : null,
+      tdHeight: td ? rect(td).height : null,
+      tdPaddingTop: td ? css(td).paddingTop : null,
+      tdPaddingBottom: td ? css(td).paddingBottom : null,
+      cellPaddingLeft: cell ? css(cell).paddingLeft : null,
+      tdBorderRightWidth: td ? css(td).borderRightWidth : null,
+      tdBoxShadow: td ? css(td).boxShadow : null,
+      firstRowCellHeights: Array.from(table.querySelectorAll('tbody tr:first-child td')).map(
+        (item) => rect(item).height,
+      ),
+      checkbox: (() => {
+        const box = table.querySelector('.el-checkbox') as HTMLElement | null
+        if (!box) return null
+        const cellBox = box.closest('.cell')
+        return {
+          height: css(box).height,
+          verticalAlign: css(box).verticalAlign,
+          lineHeight: css(box).lineHeight,
+          cellDivHeight: cellBox ? rect(cellBox).height : null,
+        }
+      })(),
+    }
+  }
+
+  const dashboardCards = Array.from(document.querySelectorAll('.skeleton-metric')) as HTMLElement[]
+  if (dashboardCards.length > 0) {
+    const first = dashboardCards[0]
+    const grid = document.querySelector('.cards')
+    const scope = document.querySelector('.skeleton-scope')
+    out.dashboardSkeleton = {
+      count: dashboardCards.length,
+      height: rect(first).height,
+      width: rect(first).width,
+      borderRadius: css(first).borderTopLeftRadius,
+      borderColor: css(first).borderTopColor,
+      background: css(first).backgroundColor,
+      gridGap: grid ? css(grid).rowGap : null,
+      gridColumns: grid ? css(grid).gridTemplateColumns.split(' ').filter(Boolean).length : null,
+      scopeInsideCard: scope ? Boolean(scope.closest('.el-card')) : null,
+      cardsInsideCard: grid ? Boolean(grid.closest('.el-card')) : null,
+    }
+  }
+
+  const tableSkeletons = Array.from(document.querySelectorAll('.table-skeleton')) as HTMLElement[]
+  if (tableSkeletons.length > 0) {
+    const first = tableSkeletons[0]
+    const head = first.querySelector('.table-skeleton__head')
+    const rows = Array.from(first.querySelectorAll('.table-skeleton__row'))
+    const firstBar = first.querySelector('.table-skeleton__bar') as HTMLElement | null
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    out.tableSkeleton = {
+      count: tableSkeletons.length,
+      rowsPerBlock: tableSkeletons.map((item) => item.querySelectorAll('.table-skeleton__row').length),
+      height: rect(first).height,
+      headerHeight: head ? rect(head).height : null,
+      headerBg: head ? css(head).backgroundColor : null,
+      rowCount: rows.length,
+      rowHeight: rows[0] ? rect(rows[0]).height : null,
+      columnCount: head ? head.children.length : null,
+      barBackground: firstBar ? css(firstBar).backgroundColor : null,
+      barAnimationName: firstBar ? css(firstBar).animationName : null,
+      barAnimationDuration: firstBar ? css(firstBar).animationDuration : null,
+      barAnimationTiming: firstBar ? css(firstBar).animationTimingFunction : null,
+      ...(reduced && firstBar ? { barOpacity: css(firstBar).opacity } : {}),
+    }
+  }
+
+  const empties = Array.from(document.querySelectorAll('.el-empty')).filter(
+    (item) => !item.classList.contains('el-empty--inline') && rect(item).width > 0 && rect(item).height > 0,
+  )
+  if (empties.length > 0) {
+    const empty = empties[0]
+    const img = empty.querySelector('.el-empty__image')
+    const primary = empty.querySelector('.el-empty__bottom .el-button--primary')
+    const ps = empty.querySelectorAll('.el-empty__description p')
+    const titleP = ps[0]
+    const descP = ps[1]
+    out.empty = {
+      count: empties.length,
+      minHeight: css(empty).minHeight,
+      paddingTop: css(empty).paddingTop,
+      paddingLeft: css(empty).paddingLeft,
+      imageWidth: img ? rect(img).width : null,
+      imageHeight: img ? rect(img).height : null,
+      imageColor: img ? css(img).color : null,
+      titleSize: titleP ? css(titleP).fontSize : null,
+      titleLine: titleP ? css(titleP).lineHeight : null,
+      titleWeight: titleP ? css(titleP).fontWeight : null,
+      descSize: descP ? css(descP).fontSize : null,
+      descLine: descP ? css(descP).lineHeight : null,
+      descColor: descP ? css(descP).color : null,
+      actionHeight: primary ? rect(primary).height : null,
+      actionMinWidth: primary ? css(primary).minWidth : null,
+      hasPrimaryAction: Boolean(primary),
+      text: (empty as HTMLElement).innerText.replace(/\s+/g, ' ').trim(),
+    }
+  }
+
+  out.visibleEmptyTexts = Array.from(document.querySelectorAll('.el-empty'))
+    .filter((item) => rect(item).width > 0 && rect(item).height > 0)
+    .map((item) => (item as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+  out.visibleHints = Array.from(document.querySelectorAll('.hint'))
+    .filter((item) => rect(item).width > 0 && rect(item).height > 0)
+    .map((item) => (item as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+    .slice(0, 30)
+
+  const activeTab = document.querySelector('.el-tabs__item.is-active')
+  if (activeTab) {
+    const bar = document.querySelector('.el-tabs__active-bar')
+    out.tabs = {
+      activeText: (activeTab as HTMLElement).innerText.trim(),
+      activeColor: css(activeTab).color,
+      activeFontWeight: css(activeTab).fontWeight,
+      barHeight: bar ? rect(bar).height : null,
+      barBackground: bar ? css(bar).backgroundColor : null,
+    }
+  }
+
+  const label = document.querySelector('.el-descriptions__label.is-bordered-label')
+  if (label) {
+    const content = document.querySelector('.el-descriptions__content.is-bordered-content')
+    out.descriptions = {
+      labelFontSize: css(label).fontSize,
+      labelFontWeight: css(label).fontWeight,
+      labelBg: css(label).backgroundColor,
+      contentFontSize: content ? css(content).fontSize : null,
+      contentFontWeight: content ? css(content).fontWeight : null,
+    }
+  }
+
+  const layout = document.querySelector('.m4-page, .order-list, .order-detail, .print-queue, .print-workbench, .task-list, .task-detail, .cash-collections, .paper-receipts, .coupon-page, .decoration-view, .reports-view, .archive-view, .dashboard-view')
+  if (layout) {
+    const gap = decimals(css(layout).rowGap || '0')
+    out.sectionGap = gap
+  }
+
+  const metrics = document.getElementById('harness-metrics')
+  if (metrics) metrics.textContent = JSON.stringify(out, null, 2)
+}
+
+syncElementRgbTokens()
+const router = createAdminRouter(createMemoryHistory())
+const app = createApp(App)
+app.use(router)
+app.use(ElementPlus, { locale: zhCn })
+router.push({ path: target.path, query: target.query ?? {} }).then(() => {
+  app.mount('#app')
+  setTimeout(() => {
+    collect()
+    document.documentElement.dataset.harnessReady = '1'
+  }, 400)
+})

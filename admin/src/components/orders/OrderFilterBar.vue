@@ -110,9 +110,19 @@ function onReset(): void {
 
 <style scoped>
 .filter-bar {
-  padding: 8px 12px 0;
-  background: #fff;
-  border-radius: 6px;
-  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: var(--table-toolbar-height);
+  box-sizing: border-box;
+  padding: 12px var(--layout-card-padding);
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  margin-bottom: 0;
+}
+
+.filter-bar :deep(.el-form-item) {
+  margin-bottom: 8px;
 }
 </style>

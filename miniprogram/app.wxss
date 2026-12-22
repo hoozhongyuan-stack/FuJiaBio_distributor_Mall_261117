@@ -317,7 +317,7 @@ page {
 }
 
 .tabs--pill .tab-active {
-  color: var(--color-brand-500);
+  color: var(--color-text-selected);
   font-weight: var(--font-weight-medium);
   background: var(--color-bg-selected);
 }

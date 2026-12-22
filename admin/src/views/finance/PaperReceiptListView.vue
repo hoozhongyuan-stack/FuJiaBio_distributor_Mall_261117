@@ -6,6 +6,7 @@ import { fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
 import { ApiError } from '@/api/http'
 import type { PaperReceiptDetail, PaperReceiptPage, PaperReceiptSummary } from '@/api/types'
 import ReceiptReceiveDialog from '@/components/finance/ReceiptReceiveDialog.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
 import { copyKindLabel, receiptStatusLabel, receiptStatusType } from '@/utils/status'
 import {
@@ -16,6 +17,31 @@ import {
 } from './paperReceipts'
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 160, bar: 70 },
+  { span: 170, bar: 70 },
+  { span: 110, bar: 58 },
+  { span: 170, bar: 68 },
+  { span: 130, bar: 56 },
+  { span: 190, bar: 78 },
+  { span: 180, bar: 82 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 110, bar: 52 },
+  { span: 120, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 100, bar: 58 },
+  { span: 80, bar: 45 },
+  { span: 140, bar: 64 },
+  { span: 100, bar: 52 },
+  { span: 170, bar: 68 },
+  { span: 120, bar: 58 },
+  { span: 110, bar: 48 },
+]
 const filters = reactive({ courierId: '', status: '', noteNo: '' })
 const page = ref(1)
 const total = ref(0)
@@ -151,6 +177,13 @@ onMounted(load)
 
 <template>
   <div class="paper-receipts">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">纸质回单核对</h1>
+        <p class="page-desc">按送货单聚合两联回单交回情况，缺联与欠款分列</p>
+      </div>
+    </div>
+
     <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="单号">
@@ -184,7 +217,7 @@ onMounted(load)
         </div>
       </template>
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
 
@@ -200,12 +233,16 @@ onMounted(load)
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" :description="paperReceiptEmptyText()">
-        <el-button @click="resetFilters">清空筛选</el-button>
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>{{ paperReceiptEmptyText() }}</p>
+          <p class="el-empty__desc">签收后的纸质回单待交回时会显示在这里</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" border stripe row-key="note_no">
+        <el-table :data="items" row-key="note_no">
           <el-table-column prop="note_no" label="送货单号" width="160" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="配送员" width="110">
@@ -261,7 +298,7 @@ onMounted(load)
     </el-card>
 
     <el-dialog v-model="detailVisible" title="回单核对明细" width="760px">
-      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <TableSkeleton v-if="detailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small" class="detail-summary">
           <el-descriptions-item label="送货单号">{{ detail.summary.note_no }}</el-descriptions-item>
@@ -280,7 +317,7 @@ onMounted(load)
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="detail.pages" border size="small">
+        <el-table :data="detail.pages" size="small">
           <el-table-column label="联次" width="100">
             <template #default="{ row }">{{ copyKindLabel(row.copy_kind) }}</template>
           </el-table-column>
@@ -332,7 +369,7 @@ onMounted(load)
 .paper-receipts {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .card-header {
@@ -343,20 +380,23 @@ onMounted(load)
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .error-body {
   display: flex;
   gap: 12px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 

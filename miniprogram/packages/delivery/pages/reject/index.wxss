@@ -12,7 +12,7 @@
 }
 
 .action-active {
-  border-color: var(--color-brand-500);
+  border-color: var(--color-border-focus);
   background: var(--color-bg-selected);
 }
 

@@ -16,6 +16,7 @@ import type { PrintJob, PrintView } from '@/api/types'
 import PrintPreview from '@/components/print/PrintPreview.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
 import ReprintDialog from '@/components/print/ReprintDialog.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import {
   canConfirmPrint,
   describeWorkbenchError,
@@ -26,6 +27,26 @@ const route = useRoute()
 const router = useRouter()
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 90, bar: 45 },
+  { span: 170, bar: 72 },
+  { span: 160, bar: 70 },
+  { span: 110, bar: 58 },
+  { span: 70, bar: 40 },
+  { span: 80, bar: 46 },
+  { span: 70, bar: 40 },
+  { span: 170, bar: 68 },
+  { span: 170, bar: 68 },
+  { span: 120, bar: 48 },
+]
+
+const previewSkeletonColumns = [
+  { span: 180, bar: 72 },
+  { span: 120, bar: 55 },
+  { span: 100, bar: 48 },
+  { span: 120, bar: 52 },
+]
 const statusFilter = ref('')
 const reprintOnly = ref(false)
 const page = ref(1)
@@ -253,11 +274,21 @@ onMounted(async () => {
 
 <template>
   <div class="print-workbench">
-    <el-card shadow="never" class="card">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">打印工作台</h1>
+        <p class="page-desc">查看打印任务、三联预览并确认实际出纸；仅确认出纸才算已打印</p>
+      </div>
+      <div class="page-actions">
+        <el-button link type="primary" @click="goQueue">返回待打印队列</el-button>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="card filter-card">
       <template #header>
         <div class="card-header">
-          <span>打印工作台</span>
-          <el-button link type="primary" @click="goQueue">返回待打印队列</el-button>
+          <span>打印任务</span>
+          <span class="hint">共 {{ total }} 条 · 按任务状态与补打筛选</span>
         </div>
       </template>
 
@@ -278,7 +309,7 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
 
-      <el-skeleton v-if="loading" :rows="8" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -287,19 +318,20 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty v-else-if="jobs.length === 0" :description="workbenchEmptyText()">
+      <el-empty v-else-if="jobs.length === 0">
+        <template #description>
+          <p>{{ workbenchEmptyText() }}</p>
+          <p class="el-empty__desc">从待打印队列选择订单后生成打印任务并开始预览</p>
+        </template>
         <el-button type="primary" @click="goQueue">去待打印队列</el-button>
       </el-empty>
 
       <template v-else>
         <el-table
-          :data="jobs"
-          border
-          stripe
-          row-key="job_id"
-          highlight-current-row
-          @row-click="selectJob"
-        >
+ :data="jobs"
+ row-key="job_id"
+ highlight-current-row
+ @row-click="selectJob">
           <el-table-column prop="job_id" label="任务 id" width="90" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column prop="note_no" label="送货单号" width="160" />
@@ -351,7 +383,13 @@ onMounted(async () => {
         </div>
       </template>
 
-      <el-empty v-if="!selected" :description="workbenchEmptyText()" :image-size="70" />
+      <el-empty v-if="!selected">
+        <template #description>
+          <p>{{ workbenchEmptyText() }}</p>
+          <p class="el-empty__desc">从上方列表选择一条打印任务，查看三联预览并确认出纸</p>
+        </template>
+        <el-button type="primary" @click="goQueue">去待打印队列</el-button>
+      </el-empty>
 
       <template v-else>
         <div class="preview-toolbar">
@@ -388,7 +426,7 @@ onMounted(async () => {
         />
 
         <PrintPreview v-if="view" :view="view" :loading="previewLoading" />
-        <el-skeleton v-else :rows="6" animated />
+        <TableSkeleton v-else :rows="12" :columns="previewSkeletonColumns" />
 
         <div class="confirm-bar">
           <el-checkbox v-model="confirmedCheck" :disabled="selected.status !== 'pending'">
@@ -427,7 +465,7 @@ onMounted(async () => {
 .print-workbench {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .card-header {
@@ -441,19 +479,22 @@ onMounted(async () => {
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 

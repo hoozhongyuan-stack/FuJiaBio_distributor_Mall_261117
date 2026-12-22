@@ -19,6 +19,7 @@ import {
 } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import type { ArchiveBatch, ArchivedOrderRow, ArchivedStockRow } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
 import { decimalYuanText } from '@/views/reports/reports'
 import {
@@ -33,6 +34,38 @@ import type { ArchiveType } from './archiveCenter'
 type Tab = 'batches' | 'orders' | 'stock'
 
 const activeTab = ref<Tab>('batches')
+
+const batchSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 110, bar: 55 },
+  { span: 100, bar: 52 },
+  { span: 100, bar: 52 },
+  { span: 240, bar: 80 },
+  { span: 160, bar: 68 },
+  { span: 150, bar: 48 },
+]
+
+const orderSkeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 140, bar: 64 },
+  { span: 140, bar: 68 },
+  { span: 110, bar: 52 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 190, bar: 68 },
+]
+
+const stockSkeletonColumns = [
+  { span: 140, bar: 66 },
+  { span: 130, bar: 62 },
+  { span: 140, bar: 68 },
+  { span: 130, bar: 56 },
+  { span: 100, bar: 50 },
+  { span: 140, bar: 55 },
+  { span: 130, bar: 55 },
+  { span: 190, bar: 68 },
+]
 
 const batchLoading = ref(false)
 const batchForbidden = ref(false)
@@ -256,6 +289,13 @@ watch(
 
 <template>
   <div class="archive-view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">归档中心</h1>
+        <p class="page-desc">归档批次执行、订单冷表与库存流水冷表查询</p>
+      </div>
+    </div>
+
     <el-tabs v-model="activeTab">
       <el-tab-pane label="归档批次" name="batches">
         <el-alert
@@ -304,7 +344,21 @@ watch(
             data-test="batch-notice"
             style="margin-bottom: 8px"
           />
-          <el-table v-loading="batchLoading" :data="batches" border stripe row-key="batch_no" data-test="batches-table">
+          <TableSkeleton
+            v-if="batchLoading && batches.length === 0"
+            :rows="8"
+            :columns="batchSkeletonColumns"
+          />
+          <el-empty
+            v-else-if="!batchLoading && batches.length === 0 && !batchError && !batchForbidden"
+          >
+            <template #description>
+              <p>还没有归档批次</p>
+              <p class="el-empty__desc">选择类型后创建归档批次，执行结果会展示在这里</p>
+            </template>
+            <el-button type="primary" :loading="creating" @click="createBatchNow">创建归档批次</el-button>
+          </el-empty>
+          <el-table v-else v-loading="batchLoading" :data="batches" row-key="batch_no" data-test="batches-table">
             <el-table-column prop="batch_no" label="批次号" min-width="170" />
             <el-table-column label="类型" width="110">
               <template #default="{ row }">{{ archiveTypeLabel(row.archive_type) }}</template>
@@ -365,7 +419,21 @@ watch(
             </el-button>
           </div>
           <el-alert v-if="ordersError" type="error" :closable="false" :title="ordersError" data-test="orders-error" style="margin-bottom: 8px" />
-          <el-table v-loading="ordersLoading" :data="orderRows" border stripe row-key="order_id" data-test="orders-table">
+          <TableSkeleton
+            v-if="ordersLoading && orderRows.length === 0"
+            :rows="8"
+            :columns="orderSkeletonColumns"
+          />
+          <el-empty
+            v-else-if="!ordersLoading && orderRows.length === 0 && !ordersError && !ordersForbidden"
+          >
+            <template #description>
+              <p>还没有归档订单</p>
+              <p class="el-empty__desc">填写开始与结束日期后查询订单冷表</p>
+            </template>
+            <el-button type="primary" :loading="ordersLoading" @click="loadOrders">查询</el-button>
+          </el-empty>
+          <el-table v-else v-loading="ordersLoading" :data="orderRows" row-key="order_id" data-test="orders-table">
             <el-table-column prop="order_no" label="订单号" min-width="170" />
             <el-table-column prop="customer_name" label="客户" min-width="140" />
             <el-table-column prop="warehouse_name" label="仓库" min-width="140" />
@@ -415,7 +483,21 @@ watch(
             data-test="stock-cost-hidden"
             style="margin-bottom: 8px"
           />
-          <el-table v-loading="stockLoading" :data="stockRows" border stripe row-key="movement_id" data-test="stock-table">
+          <TableSkeleton
+            v-if="stockLoading && stockRows.length === 0"
+            :rows="8"
+            :columns="stockSkeletonColumns"
+          />
+          <el-empty
+            v-else-if="!stockLoading && stockRows.length === 0 && !stockError && !stockForbidden"
+          >
+            <template #description>
+              <p>还没有归档流水</p>
+              <p class="el-empty__desc">填写开始与结束日期后查询库存流水冷表</p>
+            </template>
+            <el-button type="primary" :loading="stockLoading" @click="loadStock">查询</el-button>
+          </el-empty>
+          <el-table v-else v-loading="stockLoading" :data="stockRows" row-key="movement_id" data-test="stock-table">
             <el-table-column prop="warehouse_name" label="仓库" min-width="140" />
             <el-table-column prop="sku_code" label="规格编码" min-width="130" />
             <el-table-column prop="product_name" label="商品" min-width="140" />
@@ -454,6 +536,12 @@ watch(
 </template>
 
 <style scoped>
+.archive-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 .card-header {
   display: flex;
   align-items: center;
@@ -471,15 +559,17 @@ watch(
 .native-select {
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  background: #fff;
-  color: #303133;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-input);
+  background: var(--color-bg-container);
+  color: var(--color-text-primary);
 }
 
 .pager {
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
-  font-size: 13px;
-  color: #4b5563;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>

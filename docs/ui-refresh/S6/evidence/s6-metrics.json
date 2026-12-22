@@ -1,0 +1,4150 @@
+{
+  "s6-order-list": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-order-list@1920": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-queue": {
+    "page": "print-queue",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "待打印队列"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": {
+        "height": "20px",
+        "verticalAlign": "top",
+        "lineHeight": "20px",
+        "cellDivHeight": 20
+      }
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 仅人工确认出纸才算已打印",
+      "已打印订单默认跳过；服务端生成任务后逐单打开打印窗口"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-queue@1920": {
+    "page": "print-queue",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "待打印队列"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": {
+        "height": "20px",
+        "verticalAlign": "top",
+        "lineHeight": "20px",
+        "cellDivHeight": 20
+      }
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 仅人工确认出纸才算已打印",
+      "已打印订单默认跳过；服务端生成任务后逐单打开打印窗口"
+    ],
+    "sectionGap": 24
+  },
+  "s6-order-detail": {
+    "page": "order-detail",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单详情"
+    },
+    "card": {
+      "count": 6,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [
+      "本单未使用优惠券"
+    ],
+    "visibleHints": [
+      "只读派生 + 操作入口（由后端 allowed_actions 决定）",
+      "动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」； 未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。",
+      "系统",
+      "系统"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  },
+  "s6-order-detail@1920": {
+    "page": "order-detail",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单详情"
+    },
+    "card": {
+      "count": 6,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [
+      "本单未使用优惠券"
+    ],
+    "visibleHints": [
+      "只读派生 + 操作入口（由后端 allowed_actions 决定）",
+      "动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」； 未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。",
+      "系统",
+      "系统"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  },
+  "s6-print-workbench": {
+    "page": "print-workbench",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "打印工作台"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 4,
+      "businessTableCount": 1,
+      "exceptionTableCount": 3,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 按任务状态与补打筛选",
+      "任务 #101 · XS202612210001 · SH202612210001",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "仅预览/取消窗口/入队不算已打印；确认后订单推进到待出库，不扣库存、不收款。"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-workbench@1920": {
+    "page": "print-workbench",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "打印工作台"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 4,
+      "businessTableCount": 1,
+      "exceptionTableCount": 3,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 按任务状态与补打筛选",
+      "任务 #101 · XS202612210001 · SH202612210001",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "0755-88888888",
+      "第 1 / 1 页",
+      "仅预览/取消窗口/入队不算已打印；确认后订单推进到待出库，不扣库存、不收款。"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-list": {
+    "page": "delivery-task-list",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-list@1920": {
+    "page": "delivery-task-list",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-detail": {
+    "page": "delivery-task-detail",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务详情"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "visibleEmptyTexts": [
+      "尚未签收",
+      "出库后自动生成"
+    ],
+    "visibleHints": [
+      "按钮由后端 allowed_actions 决定；409 时按顶层状态刷新。",
+      "打印 / 回单 / 代收独立，不改订单主状态",
+      "版次 V1",
+      "纸单回收提示：财务联与回单联随货带回，签收后由财务在「纸质回单」页登记交回；客户联不计应交。"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  },
+  "s6-delivery-task-detail@1920": {
+    "page": "delivery-task-detail",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务详情"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "visibleEmptyTexts": [
+      "尚未签收",
+      "出库后自动生成"
+    ],
+    "visibleHints": [
+      "按钮由后端 allowed_actions 决定；409 时按顶层状态刷新。",
+      "打印 / 回单 / 代收独立，不改订单主状态",
+      "版次 V1",
+      "纸单回收提示：财务联与回单联随货带回，签收后由财务在「纸质回单」页登记交回；客户联不计应交。"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  },
+  "s6-cash-collections": {
+    "page": "cash-collections",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "代收交款"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 口径 = Σ 应收 − Σ 已确认",
+      "三轴独立：登记交款不改订单状态、不新增支付单"
+    ],
+    "sectionGap": 24
+  },
+  "s6-cash-collections@1920": {
+    "page": "cash-collections",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "代收交款"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 口径 = Σ 应收 − Σ 已确认",
+      "三轴独立：登记交款不改订单状态、不新增支付单"
+    ],
+    "sectionGap": 24
+  },
+  "s6-paper-receipts": {
+    "page": "paper-receipts",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "纸质回单核对"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列"
+    ],
+    "sectionGap": 24
+  },
+  "s6-paper-receipts@1920": {
+    "page": "paper-receipts",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "纸质回单核对"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列"
+    ],
+    "sectionGap": 24
+  },
+  "s6-after-sales": {
+    "page": "after-sales",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 9,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "售后与退款"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "售后单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-after-sales@1920": {
+    "page": "after-sales",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 9,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "售后与退款"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "售后单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-invoices": {
+    "page": "invoices",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 7,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "发票管理"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "开票申请",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-invoices@1920": {
+    "page": "invoices",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 7,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "发票管理"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "开票申请",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-purchase": {
+    "page": "purchase",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "采购与结算"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "采购单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-purchase@1920": {
+    "page": "purchase",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "采购与结算"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "采购单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-stock-ops": {
+    "page": "stock-ops",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "库存作业"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "盘点单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-stock-ops@1920": {
+    "page": "stock-ops",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "库存作业"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "盘点单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-settlement": {
+    "page": "settlement",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-settlement@1920": {
+    "page": "settlement",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-coupons": {
+    "page": "coupons",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "优惠券配置"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-coupons@1920": {
+    "page": "coupons",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "优惠券配置"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-decoration": {
+    "page": "decoration",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-decoration@1920": {
+    "page": "decoration",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-reports": {
+    "page": "reports",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 13,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "经营报表"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "报表查询",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-reports@1920": {
+    "page": "reports",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 13,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "经营报表"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "报表查询",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-archive": {
+    "page": "archive",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 14,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "归档中心"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "归档批次",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-archive@1920": {
+    "page": "archive",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 14,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "归档中心"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "归档批次",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-order-list-skeleton": {
+    "page": "order-list",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 13,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 0 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-order-list-skeleton:reduced": {
+    "page": "order-list",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 13,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "none",
+      "barAnimationDuration": "0s",
+      "barAnimationTiming": "ease",
+      "barOpacity": "1"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 0 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-queue-skeleton": {
+    "page": "print-queue",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "待打印队列"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 11,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 0 条 · 仅人工确认出纸才算已打印"
+    ],
+    "sectionGap": 24
+  },
+  "s6-order-detail-skeleton": {
+    "page": "order-detail",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单详情"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        12
+      ],
+      "height": 568,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 12,
+      "rowHeight": 44,
+      "columnCount": 3,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-print-workbench-skeleton": {
+    "page": "print-workbench",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "打印工作台"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 10,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "选择订单开始打印 从上方列表选择一条打印任务，查看三联预览并确认出纸 去待打印队列"
+    },
+    "visibleEmptyTexts": [
+      "选择订单开始打印 从上方列表选择一条打印任务，查看三联预览并确认出纸 去待打印队列"
+    ],
+    "visibleHints": [
+      "共 0 条 · 按任务状态与补打筛选"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-list-skeleton": {
+    "page": "delivery-task-list",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 14,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 0 条 · 范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-detail-skeleton": {
+    "page": "delivery-task-detail",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务详情"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        12
+      ],
+      "height": 568,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 12,
+      "rowHeight": 44,
+      "columnCount": 3,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-cash-collections-skeleton": {
+    "page": "cash-collections",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "代收交款"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 9,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 0 条 · 口径 = Σ 应收 − Σ 已确认",
+      "三轴独立：登记交款不改订单状态、不新增支付单"
+    ],
+    "sectionGap": 24
+  },
+  "s6-paper-receipts-skeleton": {
+    "page": "paper-receipts",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "纸质回单核对"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 12,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列"
+    ],
+    "sectionGap": 24
+  },
+  "s6-after-sales-skeleton": {
+    "page": "after-sales",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "售后与退款"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 2,
+      "rowsPerBlock": [
+        8,
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 9,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "售后单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-invoices-skeleton": {
+    "page": "invoices",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "发票管理"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 2,
+      "rowsPerBlock": [
+        8,
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 7,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "开票申请",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-purchase-skeleton": {
+    "page": "purchase",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "采购与结算"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 12,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "采购单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-stock-ops-skeleton": {
+    "page": "stock-ops",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "库存作业"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 9,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "盘点单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-settlement-skeleton": {
+    "page": "settlement",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 10,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-coupons-skeleton": {
+    "page": "coupons",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "优惠券配置"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 2,
+      "rowsPerBlock": [
+        5,
+        5
+      ],
+      "height": 260,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 5,
+      "rowHeight": 44,
+      "columnCount": 11,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-decoration-skeleton": {
+    "page": "decoration",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 6,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-reports-skeleton": {
+    "page": "reports",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 12,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "经营报表"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 10,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "报表查询",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-archive-skeleton": {
+    "page": "archive",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 12,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "归档中心"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "tableSkeleton": {
+      "count": 1,
+      "rowsPerBlock": [
+        8
+      ],
+      "height": 392,
+      "headerHeight": 40,
+      "headerBg": "rgb(250, 251, 253)",
+      "rowCount": 8,
+      "rowHeight": 44,
+      "columnCount": 7,
+      "barBackground": "rgb(233, 238, 247)",
+      "barAnimationName": "ds-skeleton-breathe",
+      "barAnimationDuration": "1.1s",
+      "barAnimationTiming": "cubic-bezier(0.4, 0, 0.6, 1)"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "归档批次",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-dashboard-skeleton": {
+    "page": "dashboard",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "dashboardSkeleton": {
+      "count": 4,
+      "height": 96,
+      "width": 267.5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "background": "rgb(255, 255, 255)",
+      "gridGap": "16px",
+      "gridColumns": 4,
+      "scopeInsideCard": false,
+      "cardsInsideCard": false
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-dashboard-skeleton:reduced": {
+    "page": "dashboard",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "dashboardSkeleton": {
+      "count": 4,
+      "height": 96,
+      "width": 267.5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "background": "rgb(255, 255, 255)",
+      "gridGap": "16px",
+      "gridColumns": 4,
+      "scopeInsideCard": false,
+      "cardsInsideCard": false
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-dashboard": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 9,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "count": 5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-order-list-empty": {
+    "page": "order-list",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "当前条件下没有订单 试试调整订单状态、渠道或日期范围后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "当前条件下没有订单 试试调整订单状态、渠道或日期范围后再查询 清空筛选"
+    ],
+    "visibleHints": [
+      "共 0 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-queue-empty": {
+    "page": "print-queue",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "待打印队列"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "当前条件下没有待打印订单 试试调整订单状态或日期范围后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "当前条件下没有待打印订单 试试调整订单状态或日期范围后再查询 清空筛选"
+    ],
+    "visibleHints": [
+      "共 0 条 · 仅人工确认出纸才算已打印"
+    ],
+    "sectionGap": 24
+  },
+  "s6-delivery-task-list-empty": {
+    "page": "delivery-task-list",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送任务"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+    ],
+    "visibleHints": [
+      "共 0 条 · 范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-cash-collections-empty": {
+    "page": "cash-collections",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "代收交款"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+    ],
+    "visibleHints": [
+      "共 0 条 · 口径 = Σ 应收 − Σ 已确认",
+      "三轴独立：登记交款不改订单状态、不新增支付单"
+    ],
+    "sectionGap": 24
+  },
+  "s6-paper-receipts-empty": {
+    "page": "paper-receipts",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "纸质回单核对"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+    ],
+    "visibleHints": [
+      "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列"
+    ],
+    "sectionGap": 24
+  },
+  "s6-after-sales-empty": {
+    "page": "after-sales",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "售后与退款"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "售后单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-invoices-empty": {
+    "page": "invoices",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "发票管理"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "开票申请",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-purchase-empty": {
+    "page": "purchase",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "采购与结算"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无采购单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无采购单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "采购单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-stock-ops-empty": {
+    "page": "stock-ops",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "库存作业"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无盘点单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无盘点单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "盘点单",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-settlement-empty": {
+    "page": "settlement",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "暂无提成结算单 试试调整期间、状态或对象条件后再查询 清空筛选"
+    },
+    "visibleEmptyTexts": [
+      "暂无提成结算单 试试调整期间、状态或对象条件后再查询 清空筛选"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-coupons-empty": {
+    "page": "coupons",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "优惠券配置"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 2,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有优惠券 新建优惠券草稿并配置面额、门槛与有效期 新建优惠券"
+    },
+    "visibleEmptyTexts": [
+      "还没有优惠券 新建优惠券草稿并配置面额、门槛与有效期 新建优惠券",
+      "还没有定向发放批次 选择优惠券后创建定向发放批次，记录发放与撤回计数 新建发放"
+    ],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-decoration-empty": {
+    "page": "decoration",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有微页面 新建微页面并编辑组件草稿，发布后可在小程序访问 新建微页面"
+    },
+    "visibleEmptyTexts": [
+      "还没有微页面 新建微页面并编辑组件草稿，发布后可在小程序访问 新建微页面"
+    ],
+    "visibleHints": [],
+    "sectionGap": 24
+  },
+  "s6-reports-empty": {
+    "page": "reports",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 12,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "经营报表"
+    },
+    "card": {
+      "count": 4,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有报表数据 调整日期或仓库条件后重新查询 重新查询"
+    },
+    "visibleEmptyTexts": [
+      "还没有报表数据 调整日期或仓库条件后重新查询 重新查询"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "报表查询",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-archive-empty": {
+    "page": "archive",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 12,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "归档中心"
+    },
+    "card": {
+      "count": 3,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有归档批次 选择类型后创建归档批次，执行结果会展示在这里 创建归档批次"
+    },
+    "visibleEmptyTexts": [
+      "还没有归档批次 选择类型后创建归档批次，执行结果会展示在这里 创建归档批次"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "归档批次",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "500",
+      "barHeight": 2,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24
+  },
+  "s6-order-detail-payment-empty": {
+    "page": "order-detail-payment-empty",
+    "state": "pay-empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单详情"
+    },
+    "card": {
+      "count": 6,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [
+      "本单未使用优惠券"
+    ],
+    "visibleHints": [
+      "只读派生 + 操作入口（由后端 allowed_actions 决定）",
+      "动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」； 未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。",
+      "尚未发起支付",
+      "系统",
+      "系统"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  }
+}

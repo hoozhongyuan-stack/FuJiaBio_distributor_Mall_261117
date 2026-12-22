@@ -17,7 +17,7 @@
   --skeleton-radius-block: 12px;
 
   /* ---- 品牌主色（只作用于 brand.*，状态色固定） ---- */
-  --el-color-primary: var(--color-brand-500);
+  --el-color-primary: var(--color-action-primary-bg);
   /* --el-color-*-rgb 由 main.ts 从 --color-* token 运行时推导（见 element-rgb.ts），不在此硬编码 */
   --el-color-primary-light-3: var(--color-brand-400);
   --el-color-primary-light-5: var(--color-brand-300);
@@ -278,9 +278,90 @@ body {
   box-shadow: var(--shadow-none);
 }
 
+.el-card__header {
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
+}
+
+/* ---- 描述列表：label 14/500、值 14/400、边框与表头同语义 ---- */
+.el-descriptions__body .el-descriptions__table {
+  font-size: var(--font-body-size);
+}
+
+.el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell {
+  border-color: var(--color-border-subtle);
+  padding: 10px 12px;
+}
+
+.el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-body-strong-weight);
+  line-height: var(--font-body-strong-line-height);
+  background: var(--color-bg-header);
+}
+
+.el-descriptions__content.el-descriptions__cell.is-bordered-content {
+  color: var(--color-text-primary);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+/* ---- 页签：下划线 2px 主色、未选中次级色、底部 1px 分隔 ---- */
+.el-tabs__header {
+  margin-bottom: 16px;
+}
+
+.el-tabs__nav-wrap::after {
+  height: 1px;
+  background-color: var(--color-border-subtle);
+}
+
+.el-tabs__item {
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-size);
+  font-weight: var(--font-body-strong-weight);
+  line-height: var(--font-body-line-height);
+}
+
+.el-tabs__item.is-active {
+  color: var(--color-action-primary-bg);
+}
+
+.el-tabs__item:hover {
+  color: var(--color-action-primary-bg);
+}
+
+.el-tabs__active-bar {
+  height: 2px;
+  background-color: var(--color-action-primary-bg);
+}
+
+/* ---- 筛选工具栏（64px 三带）：卡内直接承载首行筛选控件 ---- */
+.filter-card .el-card__body {
+  display: flex;
+  align-items: center;
+  min-height: var(--table-toolbar-height);
+  padding: 12px var(--layout-card-padding);
+  box-sizing: border-box;
+}
+
+.filter-card .el-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+}
+
+.filter-card .el-form-item {
+  margin-bottom: 0;
+}
+
 /* ---- 表格：仅作用于后台业务表格（显式排除打印预览 .preview-table 与批量打印结果 .result-table） ----
    44px 行高、40px 表头、12×12 内边距、表头/悬停 #FAFBFD、行间横线 #EDF0F5、斑马纹关闭、不画竖线 */
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) {
   --el-table-border-color: var(--color-table-border);
   --el-table-border: 1px solid var(--color-table-divider);
   --el-table-text-color: var(--color-text-primary);
@@ -295,8 +376,8 @@ body {
 }
 
 /* 行间横线用 inset box-shadow 画在单元格底部：既保留 12×12 垂直内边距，又保证单行 44px / 表头 40px */
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) th.el-table__cell,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) td.el-table__cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) th.el-table__cell,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) td.el-table__cell {
   box-sizing: border-box;
   padding: var(--table-cell-padding-y) 0;
   border-bottom: none;
@@ -304,7 +385,7 @@ body {
   vertical-align: middle;
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) th.el-table__cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) th.el-table__cell {
   height: var(--table-header-height);
   padding: calc((var(--table-header-height) - var(--font-table-header-line-height)) / 2) 0;
   color: var(--color-table-header-text);
@@ -313,50 +394,71 @@ body {
   line-height: var(--font-table-header-line-height);
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) td.el-table__cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) td.el-table__cell {
   height: var(--table-row-height);
   font-size: var(--font-table-size);
   line-height: var(--font-table-line-height);
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell {
   padding: 0 var(--table-cell-padding-x);
   line-height: var(--font-table-line-height);
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) th.el-table__cell:first-child .cell,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) td.el-table__cell:first-child .cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) th.el-table__cell:first-child .cell,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) td.el-table__cell:first-child .cell {
   padding-left: var(--table-cell-padding-x-edge);
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) th.el-table__cell:last-child .cell,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) td.el-table__cell:last-child .cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) th.el-table__cell:last-child .cell,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) td.el-table__cell:last-child .cell {
   padding-right: var(--table-cell-padding-x-edge);
 }
 
-/* 表内标签/链接按钮不撑高行：保持单行 44px（含 12px 上下内边距 + 20px 行高） */
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .cell .el-tag,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .cell .el-button.is-link {
+/* 表内标签/链接按钮/复选框不撑高行：保持单行 44px（含 12px 上下内边距 + 20px 行高） */
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-tag,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-button.is-link {
   vertical-align: top;
 }
 
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-checkbox {
+  height: 20px;
+  vertical-align: top;
+}
+
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell:has(.el-checkbox) {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  line-height: 20px;
+}
+
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .el-table-column--selection .cell {
+  height: 20px;
+  line-height: 20px;
+}
+
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-checkbox .el-checkbox__label {
+  line-height: 20px;
+}
+
 /* 斑马纹关闭（--table-zebra-enabled: false） */
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table).el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
   background: var(--color-table-row-bg);
 }
 
 /* 只保留外框与横线；border 属性不画竖线 */
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--border .el-table__cell {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table).el-table--border .el-table__cell {
   border-right: none;
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--border .el-table__inner-wrapper::after,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--border::before,
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--border::after {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table).el-table--border .el-table__inner-wrapper::after,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table).el-table--border::before,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table).el-table--border::after {
   background-color: var(--color-table-border);
 }
 
-.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .el-table__empty-text {
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .el-table__empty-text {
   color: var(--color-text-secondary);
   font-size: var(--font-table-size);
   line-height: var(--font-table-line-height);
@@ -446,6 +548,22 @@ body {
 .el-empty--inline .el-empty__image {
   width: var(--empty-icon-size-inline);
   height: var(--empty-icon-size-inline);
+}
+
+.el-empty--inline .el-empty__image::before {
+  width: 30px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.el-empty--inline .el-empty__image::after {
+  width: 12px;
+}
+
+.el-empty--inline .el-empty__description p {
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-body-strong-weight);
+  line-height: var(--font-body-strong-line-height);
 }
 
 /* ---- 分页：32px 控件、12px 字号、56px 条 ---- */

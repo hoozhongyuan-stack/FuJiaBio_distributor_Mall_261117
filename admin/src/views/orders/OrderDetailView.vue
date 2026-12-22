@@ -21,6 +21,7 @@ import type { Courier, OrderDetail } from '@/api/types'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission, useSession } from '@/stores/session'
 import { canViewCost } from '@/utils/access'
 import { describeConflict } from '@/utils/errors'
@@ -38,6 +39,12 @@ import {
 const route = useRoute()
 const router = useRouter()
 const { state } = useSession()
+
+const skeletonColumns = [
+  { span: 220, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 
 const orderNo = computed(() => String(route.params.orderNo ?? ''))
 const detail = ref<OrderDetail | null>(null)
@@ -363,19 +370,32 @@ onMounted(load)
 
 <template>
   <div class="order-detail">
-    <div class="toolbar">
-      <el-button link type="primary" @click="router.back()">返回列表</el-button>
-      <span class="order-no">{{ orderNo }}</span>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">订单详情</h1>
+        <p class="page-desc">订单概要、履约、商品明细、收款与状态时间线（只读派生 + 动作入口）</p>
+      </div>
     </div>
 
-    <el-skeleton v-if="loading" :rows="12" animated />
+    <div class="toolbar">
+      <el-button link type="primary" @click="router.back()">返回列表</el-button>
+      <span class="order-no mono">{{ orderNo }}</span>
+    </div>
 
-    <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
-      <div class="error-body">
-        <span>{{ error.code }}</span>
-        <span v-if="error.requestId">request_id：{{ error.requestId }}</span>
-      </div>
-    </el-alert>
+    <el-card v-if="loading" shadow="never">
+      <TableSkeleton :rows="12" :columns="skeletonColumns" />
+    </el-card>
+
+    <el-empty v-else-if="error">
+      <template #description>
+        <p>内容没加载出来</p>
+        <p class="el-empty__desc">
+          {{ error.message }}（{{ error.code }}）
+          <span v-if="error.requestId"> · request_id：{{ error.requestId }}</span>
+        </p>
+      </template>
+      <el-button type="primary" @click="load">重新加载</el-button>
+    </el-empty>
 
     <template v-else-if="detail">
       <el-card shadow="never" class="card">
@@ -496,7 +516,7 @@ onMounted(load)
 
       <el-card shadow="never" class="card">
         <template #header><span>商品明细</span></template>
-        <el-table :data="detail.items" border size="small">
+        <el-table :data="detail.items" size="small">
           <el-table-column prop="product_name" label="商品" min-width="150" />
           <el-table-column prop="spec_text" label="规格" width="120" />
           <el-table-column prop="unit_name" label="单位" width="80" />
@@ -522,7 +542,7 @@ onMounted(load)
 
       <el-card shadow="never" class="card">
         <template #header><span>优惠明细</span></template>
-        <el-table v-if="detail.coupons.length > 0" :data="detail.coupons" border size="small">
+        <el-table v-if="detail.coupons.length> 0" :data="detail.coupons" size="small">
           <el-table-column prop="sort_no" label="抵扣顺序" width="100" align="right" />
           <el-table-column prop="name" label="券名称" min-width="160" />
           <el-table-column label="面额" width="110" align="right">
@@ -537,7 +557,7 @@ onMounted(load)
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="本单未使用优惠券" :image-size="60" />
+        <el-empty v-else class="el-empty--inline" description="本单未使用优惠券" />
         <div class="totals">
           <span>商品合计 <AmountCell :cent="detail.goods_amount_cent" /></span>
           <span>优惠合计 <AmountCell :cent="detail.discount_cent" /></span>
@@ -565,7 +585,7 @@ onMounted(load)
 
       <el-card shadow="never" class="card">
         <template #header><span>状态时间线（倒序）</span></template>
-        <el-empty v-if="detail.timeline.length === 0" description="暂无状态流水" :image-size="60" />
+        <el-empty v-if="detail.timeline.length === 0" class="el-empty--inline" description="暂无状态流水" />
         <el-timeline v-else>
           <el-timeline-item
             v-for="(entry, index) in detail.timeline"
@@ -670,7 +690,7 @@ onMounted(load)
 .order-detail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .toolbar {
@@ -680,7 +700,17 @@ onMounted(load)
 }
 
 .order-no {
+  color: var(--color-text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-mono-size);
   font-weight: 600;
+}
+
+.totals strong {
+  color: var(--color-text-primary);
+  font-size: var(--font-money-size);
+  font-weight: var(--font-money-weight);
+  line-height: var(--font-money-line-height);
 }
 
 .card-header {
@@ -697,7 +727,7 @@ onMounted(load)
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .actions {
@@ -726,7 +756,8 @@ onMounted(load)
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>

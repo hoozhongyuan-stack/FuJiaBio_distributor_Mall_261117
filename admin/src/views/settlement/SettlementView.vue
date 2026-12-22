@@ -9,6 +9,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   confirmSettlement,
@@ -61,6 +62,25 @@ type Tab =
 type Row = Record<string, unknown>
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 100, bar: 55 },
+  { span: 220, bar: 78 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 110, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 100, bar: 52 },
+  { span: 240, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 200, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 const activeTab = ref<Tab>('commission')
 const filters = reactive({
   status: '',
@@ -440,7 +460,14 @@ onMounted(load)
 
 <template>
   <div class="m4-page">
-    <el-card shadow="never">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">结算与对账</h1>
+        <p class="page-desc">提成结算、配送费结算、客户净付款对账与配送员代收对账</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item v-if="isSettlementTab" label="状态">
           <el-input v-model="filters.status" clearable placeholder="draft/confirmed/paid" style="width: 170px" />
@@ -524,7 +551,7 @@ onMounted(load)
         data-test="ledger-coverage"
       />
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -533,10 +560,16 @@ onMounted(load)
         :title="forbiddenText"
       />
       <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
-      <el-empty v-else-if="items.length === 0" :description="settlementEmptyText(activeTab)" />
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>{{ settlementEmptyText(activeTab) }}</p>
+          <p class="el-empty__desc">试试调整期间、状态或对象条件后再查询</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+      </el-empty>
 
       <template v-else>
-        <el-table v-if="isSettlementTab" :data="items" border stripe data-test="settlements-table">
+        <el-table v-if="isSettlementTab" :data="items" data-test="settlements-table">
           <el-table-column label="结算单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'settlement_no') }}</template>
           </el-table-column>
@@ -632,12 +665,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'commission-items'"
-          :data="items"
-          border
-          stripe
-          data-test="commission-items-table"
-        >
+ v-else-if="activeTab === 'commission-items'"
+ :data="items"
+
+
+ data-test="commission-items-table">
           <el-table-column label="订单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'order_no') }}</template>
           </el-table-column>
@@ -662,12 +694,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'delivery-fee-items'"
-          :data="items"
-          border
-          stripe
-          data-test="delivery-fee-items-table"
-        >
+ v-else-if="activeTab === 'delivery-fee-items'"
+ :data="items"
+
+
+ data-test="delivery-fee-items-table">
           <el-table-column label="任务号" width="170">
             <template #default="{ row }">{{ rowText(row, 'task_no') }}</template>
           </el-table-column>
@@ -692,12 +723,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'customers'"
-          :data="items"
-          border
-          stripe
-          data-test="customers-table"
-        >
+ v-else-if="activeTab === 'customers'"
+ :data="items"
+
+
+ data-test="customers-table">
           <el-table-column label="订单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'order_no') }}</template>
           </el-table-column>
@@ -717,7 +747,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" border stripe data-test="couriers-table">
+        <el-table v-else :data="items" data-test="couriers-table">
           <el-table-column label="配送员 id" width="110">
             <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
           </el-table-column>
@@ -757,7 +787,7 @@ onMounted(load)
 
     <!-- 结算单详情 -->
     <el-drawer v-model="detailVisible" title="结算单详情" size="820px">
-      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <TableSkeleton v-if="detailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small" data-test="settlement-detail">
           <el-descriptions-item label="结算单号">{{ detail.settlement_no }}</el-descriptions-item>
@@ -773,7 +803,7 @@ onMounted(load)
         </el-descriptions>
 
         <div class="detail-title">结算明细</div>
-        <el-table :data="detail.items" border size="small" data-test="settlement-items">
+        <el-table :data="detail.items" size="small" data-test="settlement-items">
           <el-table-column label="类型" width="110">
             <template #default="{ row }">{{ settlementItemKindLabel(row.kind) }}</template>
           </el-table-column>
@@ -789,7 +819,7 @@ onMounted(load)
         </el-table>
 
         <div class="detail-title">付款记录</div>
-        <el-table :data="detail.payments ?? []" border size="small" data-test="settlement-payments">
+        <el-table :data="detail.payments ?? []" size="small" data-test="settlement-payments">
           <el-table-column prop="payment_no" label="付款单号" min-width="150" />
           <el-table-column label="金额" width="110" align="right">
             <template #default="{ row }">{{ money(row.amount_cent) }}</template>
@@ -897,17 +927,22 @@ onMounted(load)
 .m4-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 
 .detail-title {
   margin: 16px 0 8px;
-  font-weight: 600;
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
 }
 </style>

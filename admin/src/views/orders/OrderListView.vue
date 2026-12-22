@@ -10,6 +10,7 @@ import type { OrderSummary } from '@/api/types'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { describeConflict } from '@/utils/errors'
 import { formatCent } from '@/utils/money'
@@ -21,6 +22,22 @@ const route = useRoute()
 const router = useRouter()
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 170, bar: 68 },
+  { span: 160, bar: 80 },
+  { span: 100, bar: 50 },
+  { span: 90, bar: 48 },
+  { span: 110, bar: 62 },
+  { span: 110, bar: 55 },
+  { span: 100, bar: 50 },
+  { span: 110, bar: 55 },
+  { span: 100, bar: 50 },
+  { span: 140, bar: 60 },
+  { span: 100, bar: 55 },
+  { span: 170, bar: 50 },
+]
 
 const filters = ref<OrderFilters>(emptyFilters())
 const page = ref(1)
@@ -167,17 +184,24 @@ onMounted(async () => {
 
 <template>
   <div class="order-list">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">订单管理</h1>
+        <p class="page-desc">按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定</p>
+      </div>
+    </div>
+
     <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
 
     <el-card shadow="never" class="card">
       <template #header>
         <div class="card-header">
-          <span>订单管理</span>
+          <span>订单列表</span>
           <span class="hint">共 {{ total }} 条 · 数据范围由后端注入</span>
         </div>
       </template>
 
-      <el-skeleton v-if="loading" :rows="8" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert
         v-else-if="error"
@@ -197,12 +221,16 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" description="当前条件下没有订单">
-        <el-button @click="resetFilters">清空筛选</el-button>
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>当前条件下没有订单</p>
+          <p class="el-empty__desc">试试调整订单状态、渠道或日期范围后再查询</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" border stripe row-key="order_no" @row-click="openDetail">
+        <el-table :data="items" row-key="order_no" @row-click="openDetail">
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="下单时间" width="170">
             <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>
@@ -279,6 +307,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.order-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 .card-header {
   display: flex;
   align-items: baseline;
@@ -286,24 +320,27 @@ onMounted(async () => {
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .error-body {
   display: flex;
   gap: 12px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .request-id {
-  color: #6b7280;
+  color: var(--color-text-tertiary);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 </style>

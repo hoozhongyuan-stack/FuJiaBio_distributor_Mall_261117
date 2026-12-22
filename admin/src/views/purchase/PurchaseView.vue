@@ -9,6 +9,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   cancelPurchaseOrder,
@@ -91,6 +92,27 @@ interface LineForm {
 }
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 110, bar: 55 },
+  { span: 100, bar: 52 },
+  { span: 120, bar: 58 },
+  { span: 120, bar: 54 },
+  { span: 100, bar: 52 },
+  { span: 110, bar: 56 },
+  { span: 110, bar: 56 },
+  { span: 120, bar: 56 },
+  { span: 100, bar: 52 },
+  { span: 110, bar: 54 },
+  { span: 200, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 200, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 const { state } = useSession()
 const activeTab = ref<Tab>('orders')
 const filters = reactive({ status: '', supplierId: '', warehouseId: '' })
@@ -751,7 +773,14 @@ onMounted(load)
 
 <template>
   <div class="m4-page">
-    <el-card shadow="never">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">采购与结算</h1>
+        <p class="page-desc">采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="供应商 id">
           <el-input v-model="filters.supplierId" clearable style="width: 110px" />
@@ -837,7 +866,7 @@ onMounted(load)
         <el-tab-pane label="往来对账" name="reconciliation" />
       </el-tabs>
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -846,16 +875,21 @@ onMounted(load)
         :title="forbiddenText"
       />
       <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
-      <el-empty v-else-if="items.length === 0" :description="purchaseEmptyText(activeTab)" />
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>{{ purchaseEmptyText(activeTab) }}</p>
+          <p class="el-empty__desc">试试调整筛选条件或清空筛选后查看全部单据</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+      </el-empty>
 
       <template v-else>
         <el-table
-          v-if="activeTab === 'orders'"
-          :data="items"
-          border
-          stripe
-          data-test="orders-table"
-        >
+ v-if="activeTab === 'orders'"
+ :data="items"
+
+
+ data-test="orders-table">
           <el-table-column label="采购单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'po_no') }}</template>
           </el-table-column>
@@ -939,12 +973,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'receipts'"
-          :data="items"
-          border
-          stripe
-          data-test="receipts-table"
-        >
+ v-else-if="activeTab === 'receipts'"
+ :data="items"
+
+
+ data-test="receipts-table">
           <el-table-column label="入库单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'receipt_no') }}</template>
           </el-table-column>
@@ -1002,12 +1035,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'returns'"
-          :data="items"
-          border
-          stripe
-          data-test="returns-table"
-        >
+ v-else-if="activeTab === 'returns'"
+ :data="items"
+
+
+ data-test="returns-table">
           <el-table-column label="退货单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'return_no') }}</template>
           </el-table-column>
@@ -1067,12 +1099,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'payments'"
-          :data="items"
-          border
-          stripe
-          data-test="payments-table"
-        >
+ v-else-if="activeTab === 'payments'"
+ :data="items"
+
+
+ data-test="payments-table">
           <el-table-column label="付款单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'payment_no') }}</template>
           </el-table-column>
@@ -1117,12 +1148,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'settlements'"
-          :data="items"
-          border
-          stripe
-          data-test="settlements-table"
-        >
+ v-else-if="activeTab === 'settlements'"
+ :data="items"
+
+
+ data-test="settlements-table">
           <el-table-column label="对账单 id" width="100">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
@@ -1195,12 +1225,11 @@ onMounted(load)
         </el-table>
 
         <el-table
-          v-else-if="activeTab === 'suppliers'"
-          :data="items"
-          border
-          stripe
-          data-test="suppliers-table"
-        >
+ v-else-if="activeTab === 'suppliers'"
+ :data="items"
+
+
+ data-test="suppliers-table">
           <el-table-column label="编码" width="140">
             <template #default="{ row }">{{ rowText(row, 'code') }}</template>
           </el-table-column>
@@ -1247,7 +1276,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" border stripe data-test="reconciliation-table">
+        <el-table v-else :data="items" data-test="reconciliation-table">
           <el-table-column label="供应商 id" width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>
@@ -1297,7 +1326,7 @@ onMounted(load)
 
     <!-- 详情抽屉 -->
     <el-drawer v-model="detailVisible" title="单据详情" size="720px">
-      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <TableSkeleton v-if="detailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small">
           <template v-if="detailTab === 'orders'">
@@ -1369,13 +1398,12 @@ onMounted(load)
         </el-descriptions>
 
         <el-table
-          v-if="detailItems.length > 0"
-          :data="detailItems"
-          border
-          size="small"
-          class="detail-items"
-          data-test="detail-items"
-        >
+ v-if="detailItems.length> 0"
+ :data="detailItems"
+
+ size="small"
+ class="detail-items"
+ data-test="detail-items">
           <el-table-column label="明细 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
@@ -1398,11 +1426,10 @@ onMounted(load)
             <template #default="{ row }">{{ money(rowCent(row, 'amount_cent')) }}</template>
           </el-table-column>
           <el-table-column
-            v-if="detailTab === 'receipts'"
-            label="可退量"
-            width="90"
-            align="right"
-          >
+ v-if="detailTab === 'receipts'"
+ label="可退量"
+ width="90"
+ align="right">
             <template #default="{ row }">{{ rowNumber(row, 'returnable_base') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'returns' && costVisible()" label="成本" width="120" align="right">
@@ -1414,7 +1441,7 @@ onMounted(load)
 
     <!-- 往来明细抽屉 -->
     <el-drawer v-model="ledgerVisible" title="供应商往来明细" size="720px">
-      <el-skeleton v-if="ledgerLoading" :rows="6" animated />
+      <TableSkeleton v-if="ledgerLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else>
         <el-alert
           v-if="ledgerSupplier"
@@ -1423,7 +1450,7 @@ onMounted(load)
           show-icon
           :title="`${rowText(ledgerSupplier, 'name')}（应付余额 ${money(rowCent(ledgerSupplier, 'balance_cent'))}）`"
         />
-        <el-table :data="ledgerRows" border size="small" class="detail-items" data-test="ledger-table">
+        <el-table :data="ledgerRows" size="small" class="detail-items" data-test="ledger-table">
           <el-table-column label="业务日" width="120">
             <template #default="{ row }">{{ rowText(row, 'entry_date') }}</template>
           </el-table-column>
@@ -1487,7 +1514,7 @@ onMounted(load)
           <el-input v-model="orderForm.remark" />
         </el-form-item>
       </el-form>
-      <el-table :data="orderLines" border size="small" data-test="order-lines">
+      <el-table :data="orderLines" size="small" data-test="order-lines">
         <el-table-column label="商品编码" min-width="130">
           <template #default="{ row }">
             <el-input v-model="row.first" placeholder="sku_code" data-test="order-line-sku" />
@@ -1550,7 +1577,7 @@ onMounted(load)
           <el-input v-model="receiptForm.remark" />
         </el-form-item>
       </el-form>
-      <el-table :data="receiptLines" border size="small" data-test="receipt-lines">
+      <el-table :data="receiptLines" size="small" data-test="receipt-lines">
         <el-table-column label="采购明细 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.first" placeholder="po_item_id" data-test="receipt-line-item" />
@@ -1590,7 +1617,7 @@ onMounted(load)
           <AttachmentField v-model="returnForm.evidenceFileId" />
         </el-form-item>
       </el-form>
-      <el-table :data="returnLines" border size="small" data-test="return-lines">
+      <el-table :data="returnLines" size="small" data-test="return-lines">
         <el-table-column label="入库明细 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.first" placeholder="receipt_item_id" data-test="return-line-item" />
@@ -1680,12 +1707,14 @@ onMounted(load)
 .m4-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 

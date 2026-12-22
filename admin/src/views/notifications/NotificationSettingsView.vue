@@ -200,7 +200,7 @@ onMounted(() => {
     <el-card shadow="never">
       <template #header>通知模板（9 节点；{{ '{' + '{' }}字段{{ '}' + '}' }} 取事件 payload）</template>
       <TableSkeleton v-if="loading" :rows="5" :columns="skeletonColumns" />
-      <el-table v-else-if="templates.length > 0" :data="templates" row-key="node">
+      <el-table v-else-if="templates.length> 0" :data="templates" row-key="node">
         <el-table-column prop="node" label="节点" min-width="160" show-overflow-tooltip />
         <el-table-column prop="title" label="标题" min-width="140" show-overflow-tooltip />
         <el-table-column prop="body_template" label="正文模板" min-width="240" show-overflow-tooltip />

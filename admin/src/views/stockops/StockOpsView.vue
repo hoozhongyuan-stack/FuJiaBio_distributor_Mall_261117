@@ -39,6 +39,7 @@ import type {
   RecordCountItemInput,
   ShortageTicketActionBody,
 } from '@/api/m4'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission, useSession } from '@/stores/session'
 import { rowActions, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import {
@@ -78,6 +79,24 @@ interface CountLine {
 }
 
 const PAGE_SIZE = 20
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 100, bar: 55 },
+  { span: 110, bar: 56 },
+  { span: 120, bar: 58 },
+  { span: 180, bar: 68 },
+  { span: 110, bar: 55 },
+  { span: 120, bar: 55 },
+  { span: 100, bar: 52 },
+  { span: 200, bar: 48 },
+]
+
+const detailSkeletonColumns = [
+  { span: 200, bar: 72 },
+  { span: 180, bar: 64 },
+  { span: 160, bar: 58 },
+]
 const { state } = useSession()
 const activeTab = ref<Tab>('counts')
 const filters = reactive({ status: '', warehouseId: '' })
@@ -663,7 +682,14 @@ onMounted(load)
 
 <template>
   <div class="m4-page">
-    <el-card shadow="never">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">库存作业</h1>
+        <p class="page-desc">盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标</p>
+      </div>
+    </div>
+
+    <el-card shadow="never" class="filter-card">
       <el-form :model="filters" inline>
         <el-form-item label="仓库 id">
           <el-input v-model="filters.warehouseId" clearable style="width: 110px" />
@@ -712,7 +738,7 @@ onMounted(load)
         <el-tab-pane label="损耗指标" name="loss" />
       </el-tabs>
 
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -721,10 +747,16 @@ onMounted(load)
         :title="forbiddenText"
       />
       <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
-      <el-empty v-else-if="items.length === 0" :description="stockOpsEmptyText(activeTab)" />
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>{{ stockOpsEmptyText(activeTab) }}</p>
+          <p class="el-empty__desc">试试调整筛选条件或清空筛选后查看全部单据</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+      </el-empty>
 
       <template v-else>
-        <el-table v-if="activeTab === 'counts'" :data="items" border stripe data-test="counts-table">
+        <el-table v-if="activeTab === 'counts'" :data="items" data-test="counts-table">
           <el-table-column label="盘点单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'count_no') }}</template>
           </el-table-column>
@@ -805,7 +837,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'tickets'" :data="items" border stripe data-test="tickets-table">
+        <el-table v-else-if="activeTab === 'tickets'" :data="items" data-test="tickets-table">
           <el-table-column label="工单 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
@@ -866,7 +898,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'transfers'" :data="items" border stripe data-test="transfers-table">
+        <el-table v-else-if="activeTab === 'transfers'" :data="items" data-test="transfers-table">
           <el-table-column label="调拨单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
@@ -935,7 +967,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'outbounds'" :data="items" border stripe data-test="outbounds-table">
+        <el-table v-else-if="activeTab === 'outbounds'" :data="items" data-test="outbounds-table">
           <el-table-column label="出库单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'outbound_no') }}</template>
           </el-table-column>
@@ -984,7 +1016,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'in-transit'" :data="items" border stripe data-test="in-transit-table">
+        <el-table v-else-if="activeTab === 'in-transit'" :data="items" data-test="in-transit-table">
           <el-table-column label="调拨单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
@@ -1002,7 +1034,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" border stripe data-test="loss-table">
+        <el-table v-else :data="items" data-test="loss-table">
           <el-table-column label="仓库 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
@@ -1034,7 +1066,7 @@ onMounted(load)
 
     <!-- 详情抽屉 -->
     <el-drawer v-model="detailVisible" title="单据详情" size="760px">
-      <el-skeleton v-if="detailLoading" :rows="6" animated />
+      <TableSkeleton v-if="detailLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else-if="detail">
         <el-descriptions :column="2" border size="small">
           <template v-if="detailTab === 'counts'">
@@ -1077,13 +1109,12 @@ onMounted(load)
         </el-descriptions>
 
         <el-table
-          v-if="detailItems.length > 0"
-          :data="detailItems"
-          border
-          size="small"
-          class="detail-items"
-          data-test="detail-items"
-        >
+ v-if="detailItems.length> 0"
+ :data="detailItems"
+
+ size="small"
+ class="detail-items"
+ data-test="detail-items">
           <el-table-column label="规格 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
           </el-table-column>
@@ -1133,7 +1164,7 @@ onMounted(load)
 
         <template v-if="detailTab === 'transfers' && detailVariances.length > 0">
           <div class="detail-title">差异核销</div>
-          <el-table :data="detailVariances" border size="small" data-test="detail-variances">
+          <el-table :data="detailVariances" size="small" data-test="detail-variances">
             <el-table-column label="方式" width="110">
               <template #default="{ row }">{{ varianceKindLabel(rowText(row, 'kind')) }}</template>
             </el-table-column>
@@ -1191,7 +1222,7 @@ onMounted(load)
         show-icon
         title="只提交填了实存的行；实存小于锁定量时必须选择处置（换仓 / 缺货工单），否则确认盘点会被后端拦下。"
       />
-      <el-table :data="recordLines" border size="small" class="detail-items" data-test="record-lines">
+      <el-table :data="recordLines" size="small" class="detail-items" data-test="record-lines">
         <el-table-column label="规格 id" width="90">
           <template #default="{ row }">{{ row.skuId }}</template>
         </el-table-column>
@@ -1278,7 +1309,7 @@ onMounted(load)
           <el-input v-model="transferForm.remark" />
         </el-form-item>
       </el-form>
-      <el-table :data="transferLines" border size="small" data-test="transfer-lines">
+      <el-table :data="transferLines" size="small" data-test="transfer-lines">
         <el-table-column label="规格 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.skuId" data-test="transfer-line-sku" />
@@ -1320,7 +1351,7 @@ onMounted(load)
         show-icon
         title="不填明细表示一次接收全部未接收的在途数量；同一明细只允许接收一次，剩余在途走差异核销。"
       />
-      <el-table :data="receiveLines" border size="small" class="detail-items" data-test="receive-lines">
+      <el-table :data="receiveLines" size="small" class="detail-items" data-test="receive-lines">
         <el-table-column label="规格 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.skuId" data-test="receive-line-sku" />
@@ -1360,7 +1391,7 @@ onMounted(load)
           <el-input v-model="varianceForm.reason" type="textarea" :rows="2" data-test="variance-reason" />
         </el-form-item>
       </el-form>
-      <el-table :data="varianceLines" border size="small" data-test="variance-lines">
+      <el-table :data="varianceLines" size="small" data-test="variance-lines">
         <el-table-column label="规格 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.skuId" data-test="variance-line-sku" />
@@ -1400,7 +1431,7 @@ onMounted(load)
           <el-input v-model="outboundForm.reason" type="textarea" :rows="2" data-test="outbound-reason" />
         </el-form-item>
       </el-form>
-      <el-table :data="outboundLines" border size="small" data-test="outbound-lines">
+      <el-table :data="outboundLines" size="small" data-test="outbound-lines">
         <el-table-column label="规格 id" min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.skuId" data-test="outbound-line-sku" />
@@ -1430,12 +1461,14 @@ onMounted(load)
 .m4-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--layout-section-gap);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 
@@ -1445,7 +1478,10 @@ onMounted(load)
 
 .detail-title {
   margin: 16px 0 8px;
-  font-weight: 600;
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
 }
 
 .add-line {

@@ -8,6 +8,7 @@ import { ApiError } from '@/api/http'
 import type { OrderSummary, PrintJobBatchResult } from '@/api/types'
 import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import BatchPrintDialog from '@/components/print/BatchPrintDialog.vue'
 import { hasPermission } from '@/stores/session'
 import { formatCent } from '@/utils/money'
@@ -30,6 +31,20 @@ const router = useRouter()
 
 const PAGE_SIZE = 20
 const canPrint = hasPermission('print.execute')
+
+const skeletonColumns = [
+  { span: 170, bar: 72 },
+  { span: 150, bar: 78 },
+  { span: 110, bar: 60 },
+  { span: 130, bar: 66 },
+  { span: 110, bar: 54 },
+  { span: 100, bar: 52 },
+  { span: 100, bar: 58 },
+  { span: 80, bar: 44 },
+  { span: 170, bar: 68 },
+  { span: 90, bar: 46 },
+  { span: 160, bar: 48 },
+]
 
 const filters = ref<OrderFilters>(defaultPrintQueueFilters())
 const page = ref(1)
@@ -141,12 +156,19 @@ onMounted(async () => {
 
 <template>
   <div class="print-queue">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">待打印队列</h1>
+        <p class="page-desc">仅人工确认出纸才算已打印；已打印订单默认跳过</p>
+      </div>
+    </div>
+
     <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
 
     <el-card shadow="never" class="card">
       <template #header>
         <div class="card-header">
-          <span>待打印队列</span>
+          <span>待打印订单</span>
           <span class="hint">共 {{ total }} 条 · 仅人工确认出纸才算已打印</span>
         </div>
       </template>
@@ -160,7 +182,7 @@ onMounted(async () => {
         class="notice"
       />
 
-      <el-skeleton v-if="loading" :rows="8" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
 
@@ -182,8 +204,12 @@ onMounted(async () => {
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" :description="printQueueEmptyText()">
-        <el-button @click="resetFilters">清空筛选</el-button>
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>{{ printQueueEmptyText() }}</p>
+          <p class="el-empty__desc">试试调整订单状态或日期范围后再查询</p>
+        </template>
+        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
       </el-empty>
 
       <template v-else>
@@ -199,12 +225,9 @@ onMounted(async () => {
         </div>
 
         <el-table
-          :data="items"
-          border
-          stripe
-          row-key="order_no"
-          @selection-change="onSelectionChange"
-        >
+ :data="items"
+ row-key="order_no"
+ @selection-change="onSelectionChange">
           <el-table-column v-if="canPrint" type="selection" width="46" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column prop="company_name" label="客户公司" min-width="150" show-overflow-tooltip />
@@ -276,6 +299,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.print-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 .card-header {
   display: flex;
   align-items: baseline;
@@ -283,8 +312,9 @@ onMounted(async () => {
 }
 
 .hint {
-  color: #8a919f;
-  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .notice {
@@ -302,12 +332,14 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
   margin-top: 12px;
 }
 </style>
