@@ -4,6 +4,8 @@
     <view class="brand-sub">客户自助下单与业务员代客下单</view>
   </view>
 
+  <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
+
   <view class="card" wx:if="{{checking}}">
     <view class="skeleton-line"></view>
     <view class="skeleton-line short"></view>

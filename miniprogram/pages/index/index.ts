@@ -6,11 +6,13 @@
  */
 
 import { fetchMe, miniLogin } from '../../utils/api'
+import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
 import { describeError } from '../../utils/request'
 import {
   clearActingScope,
+  clearDevMockToken,
   clearToken,
   getActingCustomerProfile,
   hasToken,
@@ -31,9 +33,12 @@ Page({
     actingCompany: '',
     errorMessage: '',
     requestId: '',
+    devMock: false,
+    devMockNotice: DEV_MOCK_NOTICE,
   },
 
   onShow() {
+    this.setData({ devMock: isDevMockSession() })
     void this.refresh()
   },
 
@@ -104,6 +109,7 @@ Page({
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
         isCourier: me.identity_kind === 'courier',
         actingCompany: '',
+        devMock: isDevMockSession(),
       })
       wx.showToast({ title: '登录成功', icon: 'success' })
     } catch (error) {
@@ -125,6 +131,7 @@ Page({
       actingCompany: '',
       errorMessage: '',
       requestId: '',
+      devMock: isDevMockSession(),
     })
     wx.showToast({ title: '已退出登录', icon: 'none' })
   },
@@ -170,7 +177,10 @@ Page({
 /** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
 async function fetchMeAfterLogin(phone: string) {
   const result = await miniLogin(phone)
-  setToken(result.token)
+  if (!isDevMockSession()) {
+    clearDevMockToken()
+    setToken(result.token)
+  }
   // 换账号后不能沿用上一个客户的代客范围与缓存。
   clearActingScope()
   return fetchMe()
