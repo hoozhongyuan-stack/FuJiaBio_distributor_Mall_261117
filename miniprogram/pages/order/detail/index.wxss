@@ -12,26 +12,119 @@
   margin-top: 12rpx;
 }
 
-/* 骨架 DETAIL 形态：与真实首屏同宽，字段行按真实模块数（订单号/期望送达/支付截止/收货信息） */
-.detail-skeleton {
-  padding: 0;
-  overflow: hidden;
+/* 骨架按真实首屏卡片结构：状态卡 / 商品明细卡 / 金额卡逐项同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
 }
 
-.sk-detail-value-1 {
-  width: 68%;
+.sk-status-line {
+  height: 44rpx;
 }
 
-.sk-detail-value-2 {
-  width: 52%;
+.sk-status-bar {
+  width: 128rpx;
+  height: 32rpx;
 }
 
-.sk-detail-value-3 {
+.sk-meta-line {
+  height: 34rpx;
+}
+
+.sk-meta-bar {
+  width: 220rpx;
+  height: 24rpx;
+}
+
+.sk-row-first {
+  margin-top: 12rpx;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-label-bar--short {
+  width: 72rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-row-price .sk-value-line {
+  height: 52rpx;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 200rpx;
+}
+
+.sk-value-bar--2 {
+  width: 132rpx;
+}
+
+.sk-value-bar--3 {
+  width: 156rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-goods-name {
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.sk-goods-name-bar {
   width: 60%;
+  height: 28rpx;
 }
 
-.sk-detail-value-4 {
-  width: 46%;
+.sk-goods-line {
+  height: 34rpx;
+}
+
+.sk-goods-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-goods-line-bar--short {
+  width: 56%;
+}
+
+.sk-goods-amount {
+  height: 38rpx;
+  justify-content: flex-end;
+}
+
+.sk-goods-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-goods-amount-bar--short {
+  width: 76rpx;
+  height: 24rpx;
 }
 
 .load-error-detail {

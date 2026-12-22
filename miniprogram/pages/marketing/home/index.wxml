@@ -30,11 +30,10 @@
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- E7：网络断开（顶部条 + 列表内空态） -->
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
   <view wx:elif="{{degraded && errorKind === 'offline'}}">
     <view class="notice-bar">
       <view class="notice-bar__text">网络已断开</view>
-      <view class="notice-bar__action" bindtap="retry">重新加载</view>
     </view>
     <view class="empty">
       <view class="empty__icon empty-glyph">!</view>

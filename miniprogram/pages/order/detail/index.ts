@@ -91,6 +91,7 @@ type DetailData = {
   payKey: string
   cancelKey: string
   payHint: string
+  noticeMessage: string
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -138,6 +139,7 @@ Page({
     payKey: '',
     cancelKey: '',
     payHint: '',
+    noticeMessage: '',
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -188,6 +190,7 @@ Page({
       skeletonSlow: false,
       forbidden: false,
       errorMessage: '',
+      noticeMessage: '',
     })
     try {
       const order = await fetchOrder(this.data.orderNo)
@@ -211,7 +214,8 @@ Page({
         this.setData({ loadError: view.message, requestId: view.request_id })
         gate.finish()
       } else {
-        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条（可重试），不整块报错。
+        this.setData({ loading: false, noticeMessage: view.message })
       }
     }
   },

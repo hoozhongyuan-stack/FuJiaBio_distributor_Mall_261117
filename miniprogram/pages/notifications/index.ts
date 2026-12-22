@@ -73,7 +73,12 @@ Page({
         this.setData({ loading: false, timedOut: true })
       },
       () => {
-        this.setData({ loading: false, loaded: true })
+        // 仅成功退场才置 loaded：失败/超时后保持 E6/E7，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
       },
     )
     if (showSkeleton) {
@@ -116,13 +121,14 @@ Page({
       const view = describeError(error)
       const errorKind = isOfflineError(error) ? 'offline' : 'failed'
       if (showSkeleton) {
+        gate.cancel()
         this.setData({
           loading: false,
+          skeletonState: 'done',
           errorKind,
           errorMessage: view.message,
           requestId: view.request_id,
         })
-        gate.finish()
       } else {
         // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
         this.setData({

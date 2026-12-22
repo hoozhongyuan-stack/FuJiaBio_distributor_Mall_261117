@@ -21,17 +21,18 @@ const EVIDENCE = path.join(ROOT, 'docs/ui-refresh/S3/evidence')
 const CHROME = process.env.CHROME_BIN || '/opt/google/chrome/chrome'
 
 const PAGES = [
-  { name: 'mini-s3-order-detail', size: '820,1320' },
-  { name: 'mini-s3-coupon', size: '1240,580' },
+  { name: 'mini-s3-order-detail', size: '820,1820' },
+  { name: 'mini-s3-coupon', size: '1240,640' },
   { name: 'mini-s3-marketing-home', size: '820,1060' },
   { name: 'mini-s3-marketing-page', size: '820,1020' },
-  { name: 'mini-s3-notifications', size: '820,1020' },
-  { name: 'mini-s3-salesman-home', size: '1240,620' },
-  { name: 'mini-s3-customers', size: '820,1080' },
+  { name: 'mini-s3-notifications', size: '820,1080' },
+  { name: 'mini-s3-salesman-home', size: '1240,680' },
+  { name: 'mini-s3-customers', size: '820,1180' },
   { name: 'mini-s3-assist-cart', size: '1240,700' },
-  { name: 'mini-s3-aftersale-home', size: '1240,620' },
+  { name: 'mini-s3-aftersale-home', size: '1240,640' },
   { name: 'mini-s3-aftersale-create', size: '420,1220' },
-  { name: 'mini-s3-aftersale-detail', size: '1240,720' },
+  { name: 'mini-s3-aftersale-detail', size: '1240,860' },
+  { name: 'mini-s3-index-notice', size: '820,900' },
   { name: 'mini-s3-status-tone', size: '1240,400' },
 ]
 

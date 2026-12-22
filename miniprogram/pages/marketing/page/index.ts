@@ -60,7 +60,12 @@ Page({
         this.setData({ loading: false, timedOut: true })
       },
       () => {
-        this.setData({ loading: false, loaded: true })
+        // 仅成功退场才置 loaded：失败/超时后保持 E6/E7/占位，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.degraded) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
       },
     )
     if (showSkeleton) {
@@ -103,8 +108,10 @@ Page({
       const errorKind = is404 ? 'offline-page' : offline ? 'offline' : 'failed'
       const message = is404 ? '页面已下线或不存在' : view.message
       if (showSkeleton || is404) {
+        if (showSkeleton) gate.cancel()
         this.setData({
           loading: false,
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
           degraded: true,
           errorKind,
           title: '',
@@ -113,7 +120,6 @@ Page({
           errorMessage: message,
           requestId: view.request_id,
         })
-        if (showSkeleton) gate.finish()
       } else {
         this.setData({
           loading: false,

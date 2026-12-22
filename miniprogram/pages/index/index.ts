@@ -5,10 +5,19 @@
  * 购物车 / 我的订单 / 我的券 / 我的售后，非客户身份额外给「代客下单」。
  */
 
-import { fetchMe, miniLogin } from '../../utils/api'
+import {
+  downloadPublicImage,
+  fetchHomeLayout,
+  fetchMe,
+  fetchProducts,
+  miniLogin,
+  ProductSummary,
+} from '../../utils/api'
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
+import { buildHomeView, hydrateImages, MarketingLink, SlotView } from '../../utils/marketing'
+import { fenToYuan } from '../../utils/money'
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
 import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
@@ -37,6 +46,11 @@ Page({
     requestId: '',
     noticeMessage: '',
     noticeRequestId: '',
+    keyword: '',
+    banners: [] as Array<SlotView & { image_path: string }>,
+    products: [] as Array<{ product_id: number; name: string; cover_url: string; price_text: string }>,
+    productsLoading: false,
+    productsError: '',
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
     reduceMotion: false,
@@ -49,6 +63,90 @@ Page({
   onShow() {
     this.setData({ devMock: isDevMockSession(), reduceMotion: getReduceMotion() })
     void this.refresh()
+  },
+
+  /** 页面首屏就绪后拉取首页运营位与热销推荐（不阻塞登录态刷新）。 */
+  onReady() {
+    if (hasToken()) void this.loadHomeContent()
+  },
+
+  /** 首页搜索 / Banner / 热销推荐：复用既有 `/home-layout` 与 `/products` 接口。 */
+  async loadHomeContent() {
+    await Promise.all([this.loadBanners(), this.loadProducts(this.data.keyword)])
+  },
+
+  async loadBanners() {
+    try {
+      const layout = await fetchHomeLayout()
+      const view = buildHomeView(layout)
+      const banners = await hydrateImages(view.banners, downloadPublicImage)
+      this.setData({ banners })
+    } catch {
+      // 营销位失败不阻断首页入口；搜索/热销独立加载。
+      this.setData({ banners: [] })
+    }
+  },
+
+  async loadProducts(keyword: string) {
+    this.setData({ productsLoading: true, productsError: '' })
+    try {
+      const response = await fetchProducts({
+        keyword: keyword.trim(),
+        page: 1,
+        page_size: 6,
+      })
+      this.setData({
+        products: response.items.map((item: ProductSummary) => ({
+          product_id: item.product_id,
+          name: item.name,
+          cover_url: item.cover_url === null ? '' : item.cover_url,
+          price_text: productPriceText(item),
+        })),
+        productsLoading: false,
+      })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({ productsLoading: false, productsError: view.message })
+    }
+  },
+
+  onKeywordInput(event: InputEvent) {
+    this.setData({ keyword: event.detail.value })
+  },
+
+  onSearch() {
+    void this.loadProducts(this.data.keyword)
+  },
+
+  retryProducts() {
+    void this.loadProducts(this.data.keyword)
+  },
+
+  onBannerTap(event: { currentTarget: { dataset: { index?: number } } }) {
+    const index = event.currentTarget.dataset.index
+    if (index === undefined) return
+    const banner = this.data.banners[index]
+    if (banner !== undefined) this.openBannerLink(banner.link)
+  },
+
+  openBannerLink(link: MarketingLink) {
+    if (link.kind === 'page') {
+      wx.navigateTo({ url: link.path })
+      return
+    }
+    if (link.kind === 'url' && link.url !== null) {
+      wx.setClipboardData({ data: link.url })
+      wx.showToast({ title: '链接已复制', icon: 'none' })
+      return
+    }
+    if (link.kind !== 'none') {
+      wx.showToast({ title: '请在对应业务页查看', icon: 'none' })
+    }
+  },
+
+  onProductTap() {
+    // 仓库无商品详情页（计划 §5.7 不新增页面），商品卡暂不跳转。
+    wx.showToast({ title: '商品详情暂未开放', icon: 'none' })
   },
 
   /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */
@@ -164,6 +262,8 @@ Page({
         devMock: isDevMockSession(),
       })
       wx.showToast({ title: '登录成功', icon: 'success' })
+      // 开发期 Mock 无后端，不发首页运营位/商品请求。
+      if (!isDevMockSession()) void this.loadHomeContent()
     } catch (error) {
       const view = describeError(error)
       this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
@@ -186,6 +286,11 @@ Page({
       requestId: '',
       noticeMessage: '',
       noticeRequestId: '',
+      keyword: '',
+      banners: [],
+      products: [],
+      productsLoading: false,
+      productsError: '',
       devMock: isDevMockSession(),
     })
     wx.showToast({ title: '已退出登录', icon: 'none' })
@@ -228,6 +333,14 @@ Page({
     wx.navigateTo({ url: '/packages/delivery/pages/home/index' })
   },
 })
+
+/** 商品列表价：未获准看价时不返回 `price_range_cent`，价格位显示「登录查看」。 */
+function productPriceText(item: ProductSummary): string {
+  const range = item.price_range_cent
+  if (range === undefined || range === null) return '登录查看'
+  if (range.min === range.max) return `¥${fenToYuan(range.min)}`
+  return `¥${fenToYuan(range.min)}~${fenToYuan(range.max)}`
+}
 
 /** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
 async function fetchMeAfterLogin(phone: string) {

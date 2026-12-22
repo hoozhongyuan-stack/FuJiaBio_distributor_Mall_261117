@@ -9,22 +9,18 @@
     >{{item.label}}</view>
   </view>
 
-  <!-- 首屏骨架：LIST 形态（152rpx 行高 / 144rpx 缩略块 / 两行文字条 / 金额条），仅列表区 -->
+  <!-- 首屏骨架：与真实券卡同方向同构（左侧 200rpx 券面块 + 右侧券名/有效期/来源三行），仅列表区 -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{loading && items.length === 0}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
-    <view class="card coupon-skeleton-card">
-      <view class="skeleton-list">
-        <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
-          <view class="skeleton skeleton--block skeleton-list__thumb"></view>
-          <view class="skeleton-list__main">
-            <view class="skeleton skeleton-list__line"></view>
-            <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
-          </view>
-          <view class="skeleton skeleton-list__amount"></view>
-        </view>
+    <view class="coupon-card coupon-skeleton" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="skeleton sk-coupon-face"></view>
+      <view class="col coupon-body">
+        <view class="sk-line-wrap sk-coupon-name"><view class="skeleton sk-coupon-name-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar sk-coupon-meta-bar--short"></view></view>
       </view>
     </view>
   </view>

@@ -608,7 +608,7 @@ test('salesman/home：onShow 缓存静默刷新，失败保留内容 + 提示；
   await flush()
   assert.equal(page.data.forbidden, true)
   const wxml = readFileSync(path.join(ROOT, 'packages/salesman/pages/home/index.wxml'), 'utf8')
-  assert.ok(wxml.includes('当前身份无法使用业务员工作台'))
+  assert.ok(wxml.includes('当前身份不能代客下单'))
 })
 
 test('salesman/assist/cart：onShow 缓存静默刷新，失败保留列表', async (t) => {
@@ -855,6 +855,334 @@ test('S3 其余页面：8s 超时切 E6，超时后下拉重启骨架并恢复',
   }
 })
 
+// ---------- 返工：失败分支不翻内容态 / 迟到响应 / 主包购物车 / 首页补齐 ----------
+
+test('notifications：首次加载失败保持 E6（300ms 后不翻内容），重试重新进入骨架', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  let calls = 0
+  const { api } = makeApi({
+    fetchNotifications: async () => {
+      calls += 1
+      if (calls === 1) throw new Error('网络异常')
+      return {
+        items: [
+          {
+            notification_id: 1,
+            node: 'order_submitted',
+            title: '订单已提交',
+            body: '订单已提交',
+            status: 'sent',
+            order_id: 1,
+            is_read: false,
+            read_at: null,
+            created_at: '2026-12-21T02:00:00Z',
+          },
+        ],
+        page: { page: 1, page_size: 50, total: 1, unread: 1 },
+      }
+    },
+    fetchSubscriptionPreferences: async () => ({ items: [] }),
+  })
+  const page = loadPage('pages/notifications/index.ts', { api, session })
+
+  page.onLoad()
+  await flush()
+  assert.equal(page.data.errorMessage, '网络异常')
+  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.skeletonState, 'done')
+
+  // 300ms 后仍保持 E6（loaded 不得被 onDone 置真）
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.errorMessage, '网络异常')
+
+  page.retry()
+  await flush()
+  assert.equal(page.data.skeletonState, 'loading', '重试应重新进入骨架')
+  assert.equal(page.data.errorMessage, '')
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.items.length, 1)
+})
+
+test('salesman/home：首次加载失败保持 E6（300ms 后不翻内容），重试重新进入骨架', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  let mode = 'fail'
+  const { api } = makeApi({
+    fetchMe: async () => {
+      if (mode === 'fail') throw new Error('网络异常')
+      return {
+        user_id: 1,
+        identity_id: 1,
+        identity_code: 'YW0001',
+        identity_kind: 'salesperson',
+        group_name: '一组',
+        permissions: [],
+        can_view_cost: false,
+      }
+    },
+  })
+  const page = loadPage('packages/salesman/pages/home/index.ts', { api, session })
+
+  page.onShow()
+  await flush()
+  assert.equal(page.data.errorMessage, '网络异常')
+  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.skeletonState, 'done')
+
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.errorMessage, '网络异常')
+
+  mode = 'ok'
+  page.retryLoad()
+  await flush()
+  assert.equal(page.data.skeletonState, 'loading', '重试应重新进入骨架')
+  assert.equal(page.data.errorMessage, '')
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.identityCode, 'YW0001')
+})
+
+test('aftersale/home：8s 超时后迟到响应不再落地，下拉后重新拉取', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const first = deferred()
+  let calls = 0
+  const { api } = makeApi({
+    fetchMyAfterSales: async () => {
+      calls += 1
+      if (calls === 1) return first.promise
+      return { items: [makeAfterSale({ after_sale_no: 'AS-2' })], page: { page: 1, page_size: 10, total: 1 } }
+    },
+  })
+  const page = loadPage('packages/aftersale/pages/home/index.ts', { api, session })
+
+  page.onLoad({})
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  assert.equal(page.data.timedOut, true)
+  assert.equal(page.data.loading, false)
+
+  first.resolve({ items: [makeAfterSale({ after_sale_no: 'AS-LATE' })], page: { page: 1, page_size: 10, total: 1 } })
+  await flush()
+  assert.equal(page.data.items.length, 0, '超时后迟到响应不得落地')
+  assert.equal(page.data.timedOut, true)
+
+  const refresh = page.onPullDownRefresh()
+  await flush()
+  assert.equal(page.data.timedOut, false)
+  assert.equal(page.data.skeletonState, 'loading')
+  await refresh
+  await flush()
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.items[0].after_sale_no, 'AS-2')
+})
+
+test('customers：超时钩子不置 loaded；下拉重试重新进入骨架并恢复', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const first = deferred()
+  let calls = 0
+  const { api } = makeApi({
+    fetchCustomers: async () => {
+      calls += 1
+      if (calls === 1) return first.promise
+      return {
+        items: [
+          {
+            customer_id: 1,
+            company_name: '甲便利店',
+            contact_name: '张三',
+            phone: '13800000000',
+            status: 'approved',
+            level_name: 'VIP',
+            payment_methods: ['cod'],
+          },
+        ],
+        page: { page: 1, page_size: 20, total: 1 },
+      }
+    },
+  })
+  const page = loadPage('packages/salesman/pages/assist/customers/index.ts', { api, session })
+
+  page.onLoad()
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  assert.equal(page.data.timedOut, true)
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.loaded, false, '超时钩子不得置 loaded')
+
+  const refresh = page.onPullDownRefresh()
+  await flush()
+  assert.equal(page.data.timedOut, false)
+  assert.equal(page.data.skeletonState, 'loading')
+  await refresh
+  await flush()
+  assert.equal(page.data.items.length, 1)
+  tickSkeletonExit(t)
+  assert.equal(page.data.skeletonState, 'done')
+  assert.equal(page.data.loaded, true)
+})
+
+test('cart（主包）：8s 超时切 E6，下拉重试重新进入骨架并恢复', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const first = deferred()
+  let calls = 0
+  const { api } = makeApi({
+    fetchCart: async () => {
+      calls += 1
+      if (calls === 1) return first.promise
+      return makeCart()
+    },
+  })
+  const page = loadPage('pages/cart/index.ts', { api, session })
+
+  page.onShow()
+  await flush()
+  assert.equal(page.data.skeletonState, 'loading')
+  t.mock.timers.tick(8000)
+  await flush()
+  assert.equal(page.data.timedOut, true)
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.loaded, false)
+
+  const refresh = page.onPullDownRefresh()
+  await flush()
+  assert.equal(page.data.timedOut, false)
+  assert.equal(page.data.skeletonState, 'loading')
+  await refresh
+  await flush()
+  assert.equal(page.data.itemCount, 1)
+  tickSkeletonExit(t)
+  assert.equal(page.data.skeletonState, 'done')
+  assert.equal(page.data.loaded, true)
+})
+
+test('order/detail：有缓存时静默刷新失败用 notice-bar（保留内容 + 重试），不整块报错', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  let fail = false
+  const { api } = makeApi({
+    fetchOrder: async () => {
+      if (fail) throw new Error('网络异常')
+      return makeOrder({ status: 'completed', customer_status: 'completed' })
+    },
+  })
+  const page = loadPage('pages/order/detail/index.ts', { api, session })
+
+  page.onLoad({ orderNo: 'SO-1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.order.order_no, 'SO-1')
+
+  fail = true
+  await page.load()
+  assert.equal(page.data.order.order_no, 'SO-1', '静默刷新失败保留内容')
+  assert.equal(page.data.noticeMessage, '网络异常')
+  assert.equal(page.data.errorMessage, '')
+  assert.equal(page.data.loading, false)
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/detail/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('notice-bar__action" bindtap="retry">重试'))
+})
+
+test('index：首页搜索/Banner/热销复用既有 /home-layout 与 /products 接口', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const productQueries = []
+  const { api } = makeApi({
+    fetchMe: async () => ({
+      user_id: 1,
+      identity_id: 1,
+      identity_code: 'KH0001',
+      identity_kind: 'customer',
+      group_name: '一组',
+      permissions: [],
+      can_view_cost: false,
+    }),
+    miniLogin: async () => ({ token: 't', identity_id: 1, expires_in_seconds: 7200 }),
+    fetchHomeLayout: async () => ({
+      banners: [
+        {
+          id: 1,
+          title: 'Banner A',
+          image_file_id: 11,
+          link_type: 'page',
+          link_ref: 'member-day',
+          sort_no: 1,
+          status: 'enabled',
+        },
+      ],
+      nav_items: [],
+      popup_ads: [],
+      pages: [],
+    }),
+    downloadPublicImage: async (fileId) => `wxfile://tmp/${fileId}.png`,
+    fetchProducts: async (query) => {
+      productQueries.push(query)
+      return {
+        items: [
+          {
+            product_id: 1,
+            name: '青屿小麦啤酒',
+            code: 'P1',
+            cover_url: null,
+            status: 'on',
+            sku_count: 1,
+            price_range_cent: { min: 5000, max: 6000 },
+          },
+          {
+            product_id: 2,
+            name: '无价商品',
+            code: 'P2',
+            cover_url: 'https://example.com/2.png',
+            status: 'on',
+            sku_count: 1,
+          },
+        ],
+        page: { page: 1, page_size: 6, total: 2 },
+      }
+    },
+  })
+  const page = loadPage('pages/index/index.ts', { api, session })
+
+  await page.refresh()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loggedIn, true)
+
+  await page.loadHomeContent()
+  await flush()
+  assert.equal(page.data.banners.length, 1)
+  assert.equal(page.data.banners[0].image_path, 'wxfile://tmp/11.png')
+  assert.equal(page.data.products.length, 2)
+  assert.equal(page.data.products[0].price_text, '¥50.00~60.00')
+  assert.equal(page.data.products[1].price_text, '登录查看')
+  assert.equal(productQueries[0].keyword, '')
+
+  page.onKeywordInput({ detail: { value: '啤酒' } })
+  page.onSearch()
+  await flush()
+  assert.equal(productQueries[1].keyword, '啤酒')
+
+  page.onBannerTap({ currentTarget: { dataset: { index: 0 } } })
+  assert.equal(wxState.navigateTo.at(-1).url, '/pages/marketing/page/index?slug=member-day')
+})
+
 // ---------- 静态验收守卫 ----------
 
 test('S3 11 页静态：骨架/空态基类、gate 接入、状态文字不加胶囊、售后 WXML 锚点', () => {
@@ -907,6 +1235,27 @@ test('S3 11 页静态：骨架/空态基类、gate 接入、状态文字不加�
   assert.ok(read('packages/aftersale/pages/home/index.wxml').includes('售后{{item.status_text}}'))
   assert.ok(read('packages/aftersale/pages/detail/index.wxml').includes('售后{{detail.status_text}}'))
 
+  // 消息中心不再使用微信原生 button；E7 顶部条与空态只保留一个「重新加载」动作
+  const notificationsWxml = read('pages/notifications/index.wxml')
+  assert.ok(!notificationsWxml.includes('<button'))
+  assert.ok(notificationsWxml.includes('mini-btn'))
+  for (const rel of [
+    'pages/notifications/index.wxml',
+    'pages/marketing/home/index.wxml',
+    'pages/marketing/page/index.wxml',
+  ]) {
+    const wxml = read(rel)
+    assert.ok(wxml.includes('<view class="notice-bar__text">网络已断开</view>'), `${rel} E7 顶部条应只保留文案`)
+    assert.ok(!wxml.includes('notice-bar__action" bindtap="retry">重新加载'), `${rel} E7 顶部条不应再有第二个重新加载`)
+  }
+
+  // 券空态统一「已使用」；售后列表「申请售后」为行内右对齐次级控件
+  assert.ok(read('pages/coupon/list/index.ts').includes("还没有已使用券"))
+  const aftersaleHomeWxml = read('packages/aftersale/pages/home/index.wxml')
+  assert.ok(aftersaleHomeWxml.includes('class="after-sale-actions"'))
+  assert.ok(aftersaleHomeWxml.includes('class="after-sale-apply"'))
+  assert.ok(!aftersaleHomeWxml.includes('btn btn-plain btn-small after-sale-apply'))
+
   // 售后 3 页测试锚点保留
   assert.ok(read('pages/order/detail/index.wxml').includes('查看售后'))
   assert.ok(read('pages/order/detail/index.wxml').includes('bindtap="goAfterSales"'))
@@ -926,14 +1275,19 @@ test('S3 11 页静态：骨架/空态基类、gate 接入、状态文字不加�
   assert.ok(customersWxml.includes('清空搜索条件'))
   assert.ok(read('packages/aftersale/pages/home/index.wxml').includes('还没有售后申请'))
   assert.ok(read('pages/order/detail/index.wxml').includes('这单不属于你的订单'))
+  assert.ok(read('packages/salesman/pages/home/index.wxml').includes('当前身份不能代客下单'))
   assert.ok(read('pages/marketing/home/index.wxml').includes('内容没加载出来'))
   assert.ok(read('pages/marketing/home/index.wxml').includes('网络已断开'))
 
-  // 订单列表筛选条 / E2 仍不在本片：保持删除状态
-  const orderListWxml = read('pages/order/list/index.wxml')
-  assert.ok(!orderListWxml.includes('没有符合条件的订单'))
-  assert.ok(!orderListWxml.includes('清空筛选条件'))
-  assert.ok(!read('pages/order/list/index.ts').includes('clearFilters'))
+  // E2 / 订单列表筛选条：契约 GET /orders 仅有 customer_status/page/page_size，阻塞点见 S3 证据「与设计稿差异登记」
+
+  // 首页搜索 / Banner / 热销（S3 补齐）
+  const indexWxml = read('pages/index/index.wxml')
+  assert.ok(indexWxml.includes('搜索商品名称或规格'))
+  assert.ok(indexWxml.includes('热销推荐'))
+  assert.ok(indexWxml.includes('onBannerTap'))
+  assert.ok(read('pages/index/index.ts').includes('fetchProducts'))
+  assert.ok(read('pages/index/index.ts').includes('fetchHomeLayout'))
 
   // 不新增硬编码色值（业务 wxss 无十六进制）
   for (const base of [...skeletonPages, 'packages/aftersale/pages/create/index']) {

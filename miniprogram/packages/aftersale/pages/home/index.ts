@@ -216,6 +216,8 @@ Page({
         page,
         page_size: PAGE_SIZE,
       })
+      // 超时后迟到的响应不再落地（等下拉/重试开启新一轮 gate）。
+      if (showSkeleton && gate.isTimedOut()) return
       const settle = settleSuccess(req.seq, this.data.requestSeq)
       if (settle === null) return
       const rows = response.items.map(toRow)
@@ -237,6 +239,7 @@ Page({
         gate.finish()
       }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const settle = settleFailure(req.seq, this.data.requestSeq)
       if (settle === null) return
       const view = describeError(error)

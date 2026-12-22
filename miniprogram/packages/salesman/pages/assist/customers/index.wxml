@@ -13,21 +13,20 @@
 
   <view class="muted list-count" wx:if="{{loaded && !errorMessage}}">共 {{total}} 个客户</view>
 
-  <!-- 首屏骨架：LIST 变体（152rpx 行高 / 72rpx 圆头像 / 两行文字条），仅列表区 -->
+  <!-- 首屏骨架：按真实 .cell 同构（72rpx 圆头像 + 标题行 + 3 行辅助，行高 114px = 228rpx） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{loading && items.length === 0}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
-    <view class="card customer-skeleton-card">
-      <view class="skeleton-list">
-        <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
-          <view class="skeleton skeleton--block skeleton-list__avatar"></view>
-          <view class="skeleton-list__main">
-            <view class="skeleton skeleton-list__line"></view>
-            <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
-          </view>
-          <view class="skeleton skeleton-list__amount"></view>
+    <view class="cell customer-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="customer-row">
+        <view class="skeleton skeleton--block sk-customer-avatar"></view>
+        <view class="col customer-main">
+          <view class="sk-line-wrap sk-customer-name"><view class="skeleton sk-customer-name-bar"></view></view>
+          <view class="sk-line-wrap sk-customer-meta"><view class="skeleton sk-customer-meta-bar"></view></view>
+          <view class="sk-line-wrap sk-customer-meta"><view class="skeleton sk-customer-meta-bar sk-customer-meta-bar--short"></view></view>
+          <view class="sk-line-wrap sk-customer-meta"><view class="skeleton sk-customer-meta-bar sk-customer-meta-bar--mid"></view></view>
         </view>
       </view>
     </view>

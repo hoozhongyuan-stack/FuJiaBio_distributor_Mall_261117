@@ -2,9 +2,39 @@
   padding-bottom: 48rpx;
 }
 
-.coupon-skeleton-card {
-  padding: 0;
-  overflow: hidden;
+/* 骨架与真实券卡同构：左侧 200rpx 券面块 + 右侧券名/有效期/来源三行 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-coupon-face {
+  width: 200rpx;
+  flex-shrink: 0;
+  border-radius: 0;
+}
+
+.sk-coupon-name {
+  height: 42rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-coupon-name-bar {
+  width: 68%;
+  height: 28rpx;
+}
+
+.sk-coupon-meta {
+  height: 34rpx;
+}
+
+.sk-coupon-meta-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-coupon-meta-bar--short {
+  width: 52%;
 }
 
 .coupon-card {
@@ -18,7 +48,7 @@
 .coupon-face {
   width: 200rpx;
   flex-shrink: 0;
-  background: var(--color-bg-danger-soft);
+  background: var(--color-bg-inset);
   color: var(--color-text-price);
   display: flex;
   flex-direction: column;

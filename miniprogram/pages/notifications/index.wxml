@@ -28,11 +28,10 @@
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- E7：网络断开（顶部条 + 列表内空态） -->
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
   <view wx:elif="{{!loaded && errorKind === 'offline'}}">
     <view class="notice-bar">
       <view class="notice-bar__text">网络已断开</view>
-      <view class="notice-bar__action" bindtap="retry">重新加载</view>
     </view>
     <view class="empty">
       <view class="empty__icon empty-glyph">!</view>
@@ -62,12 +61,12 @@
       <view class="notify-item" wx:for="{{items}}" wx:key="notification_id">
         <view class="notify-head">
           <view class="notify-title">{{item.title}}</view>
-          <button
+          <view
             wx:if="{{!item.is_read}}"
-            size="mini"
+            class="mini-btn mini-btn--plain"
             data-id="{{item.notification_id}}"
             bindtap="markRead"
-          >标记已读</button>
+          >标记已读</view>
           <view wx:else class="muted">已读</view>
         </view>
         <view class="notify-body"><text selectable="{{true}}">{{item.body}}</text></view>
@@ -78,13 +77,12 @@
       <view class="card-title">订阅设置（订阅即授权接收对应节点消息）</view>
       <view class="pref-item" wx:for="{{preferences}}" wx:key="node">
         <view class="pref-label">{{item.label}}</view>
-        <button
-          size="mini"
-          type="{{item.subscribed ? 'default' : 'primary'}}"
+        <view
+          class="mini-btn {{item.subscribed ? 'mini-btn--plain' : 'mini-btn--primary'}}"
           data-node="{{item.node}}"
           data-subscribed="{{item.subscribed}}"
           bindtap="togglePreference"
-        >{{item.subscribed ? '取消订阅' : '订阅'}}</button>
+        >{{item.subscribed ? '取消订阅' : '订阅'}}</view>
       </view>
     </view>
   </block>

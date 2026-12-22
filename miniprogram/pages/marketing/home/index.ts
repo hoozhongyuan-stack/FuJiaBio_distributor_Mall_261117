@@ -53,7 +53,12 @@ Page({
         this.setData({ loading: false, timedOut: true })
       },
       () => {
-        this.setData({ loading: false, loaded: true })
+        // 仅成功退场才置 loaded：失败/超时后保持 E6/E7，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.degraded) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
       },
     )
     if (showSkeleton) {
@@ -101,8 +106,10 @@ Page({
       const errorKind = offline ? 'offline' : 'failed'
       if (showSkeleton) {
         // 降级默认页：布局清空但页面结构保留，不拿旧缓存冒充最新配置。
+        gate.cancel()
         this.setData({
           loading: false,
+          skeletonState: 'done',
           degraded: true,
           errorKind,
           banners: [],
@@ -112,7 +119,6 @@ Page({
           errorMessage: view.message,
           requestId: view.request_id,
         })
-        gate.finish()
       } else {
         // 已有内容时静默刷新失败：保留内容 + 顶部提示条。
         this.setData({

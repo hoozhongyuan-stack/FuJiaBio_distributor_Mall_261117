@@ -116,7 +116,8 @@ Page({
     const gate = skeletonGateFor(
       this as unknown as SkeletonHostPage,
       () => {
-        this.setData({ loading: false, loaded: true, timedOut: true })
+        // 超时不标记 loaded，下拉重试时仍走骨架。
+        this.setData({ loading: false, timedOut: true })
       },
       () => {
         this.setData({ loading: false, loaded: true })

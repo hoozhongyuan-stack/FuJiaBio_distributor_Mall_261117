@@ -70,9 +70,28 @@
   color: var(--color-text-primary);
 }
 
-.after-sale-apply {
+.after-sale-actions {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 16rpx;
-  align-self: flex-end;
+}
+
+/* 行内右对齐次级控件：与骨架 sk-as-apply（66rpx 高 / 140rpx 最小宽）同位置同尺寸，不抢整行点击主操作 */
+.after-sale-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 140rpx;
+  height: 66rpx;
+  padding: 0 12rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-action-secondary-bg);
+  color: var(--color-action-secondary-text);
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  font-weight: var(--font-weight-medium);
+  box-sizing: border-box;
 }
 
 /* 骨架与真实 .cell 同构 */
@@ -110,7 +129,7 @@
 }
 
 .sk-as-items {
-  height: 38rpx;
+  height: 39rpx;
   margin-top: 12rpx;
 }
 
@@ -129,7 +148,7 @@
 }
 
 .sk-as-amount {
-  height: 38rpx;
+  height: 42rpx;
 }
 
 .sk-as-amount-bar {

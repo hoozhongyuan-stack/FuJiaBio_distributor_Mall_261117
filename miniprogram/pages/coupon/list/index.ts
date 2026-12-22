@@ -47,9 +47,9 @@ const TABS: Array<{ key: CouponListStatus; label: string }> = [
   { key: 'expired', label: '已过期' },
 ]
 
-/** E1 按 Tab 微调首句（规范 §04 优惠券）。 */
+/** E1 按 Tab 微调首句（规范 §04 优惠券；Tab 名与文案统一用「已使用」）。 */
 function emptyTextFor(status: CouponListStatus): string {
-  if (status === 'used') return '还没有已用券'
+  if (status === 'used') return '还没有已使用券'
   if (status === 'expired') return '还没有已过期券'
   return '还没有可用券'
 }

@@ -46,7 +46,12 @@ Page({
         this.setData({ loading: false, timedOut: true })
       },
       () => {
-        this.setData({ loading: false, loaded: true })
+        // 仅成功退场才置 loaded：失败后保持 E6，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.forbidden) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
       },
     )
     if (showSkeleton) {
@@ -80,14 +85,25 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       if (isApiError(error) && error.status === 403) {
         // 身份停用 / 无代客权限：整页 E3。
-        this.setData({ forbidden: true, loading: false, errorMessage: '', requestId: '' })
-        if (showSkeleton) gate.finish()
+        if (showSkeleton) gate.cancel()
+        this.setData({
+          forbidden: true,
+          loading: false,
+          errorMessage: '',
+          requestId: '',
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+        })
         return
       }
       const view = describeError(error)
       if (showSkeleton) {
-        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
-        gate.finish()
+        gate.cancel()
+        this.setData({
+          loading: false,
+          skeletonState: 'done',
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
       } else {
         // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
         this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })

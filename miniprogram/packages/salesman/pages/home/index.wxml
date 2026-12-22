@@ -1,49 +1,44 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- 首屏骨架：CARD 形态（指标 4 格：40rpx 数字条 + 24rpx 标签条） -->
+  <!-- 首屏骨架：CARD 指标 4 格（标题行 + 4 等宽方格 + 入口占位），与真实首屏同构 -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
-    <view class="card salesman-skeleton-card">
-      <view class="skeleton-card">
-        <view class="skeleton skeleton-card__title"></view>
-        <view class="skeleton-card__metrics">
-          <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
-            <view class="skeleton skeleton-card__metric-value"></view>
-            <view class="skeleton skeleton-card__metric-label"></view>
-          </view>
+    <view class="card">
+      <view class="row sales-head">
+        <view class="sk-line-wrap sk-sales-title"><view class="skeleton sk-sales-title-bar"></view></view>
+        <view class="skeleton sk-sales-tag"></view>
+      </view>
+      <view class="skeleton-card__metrics metrics">
+        <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+          <view class="skeleton skeleton-card__metric-value"></view>
+          <view class="skeleton skeleton-card__metric-label"></view>
         </view>
       </view>
     </view>
-    <view class="card">
-      <view class="skeleton skeleton-list__line"></view>
-      <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+    <view class="entry" wx:for="{{[1, 2]}}" wx:key="*this">
+      <view class="sk-line-wrap sk-entry-title"><view class="skeleton sk-sales-title-bar"></view></view>
+      <view class="sk-line-wrap sk-entry-desc"><view class="skeleton sk-entry-desc-bar"></view></view>
     </view>
   </view>
 
-  <!-- E6：8s 超时 -->
-  <view class="empty" wx:elif="{{!loaded && timedOut}}">
+  <!-- E6：8s 超时 / 加载失败（保持到重试，不翻内容态） -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || errorMessage)}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retryLoad">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
   <!-- E3：身份停用 / 无代客权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
     <view class="empty__icon empty-glyph">客</view>
-    <view class="empty__title">当前身份无法使用业务员工作台</view>
+    <view class="empty__title">当前身份不能代客下单</view>
     <view class="empty__desc">该身份已停用或没有代客权限，请切换账号后重试</view>
     <view class="empty__action" bindtap="goIndex">回到首页</view>
-  </view>
-
-  <view class="error-box" wx:elif="{{!loaded && errorMessage}}">
-    <view>{{errorMessage}}</view>
-    <view class="error-actions">
-      <view bindtap="retryLoad">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-    </view>
   </view>
 
   <block wx:elif="{{loaded}}">
@@ -54,17 +49,10 @@
     </view>
 
     <view class="card">
-      <view class="row">
-        <view class="col">
-          <view class="strong identity-code">{{identityCode}}</view>
-          <view class="muted">业务员 · {{groupName}}</view>
-        </view>
+      <view class="row sales-head">
+        <view class="sales-title">业务员工作台</view>
         <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
       </view>
-      <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
-    </view>
-
-    <view class="card">
       <view class="metrics">
         <view class="metric">
           <view class="metric-value">{{identityCode || '—'}}</view>

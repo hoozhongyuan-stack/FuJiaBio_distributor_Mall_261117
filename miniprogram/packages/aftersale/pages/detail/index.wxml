@@ -1,19 +1,36 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- 首屏骨架：DETAIL 形态（480rpx 主块 + 36rpx 标题 + 4 组字段行，按真实首屏模块数） -->
+  <!-- 首屏骨架：按真实首屏卡片结构重做（状态卡 151px + 处理进度卡；无 480rpx 无对应主块） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{skeletonState !== 'done' && !timedOut && !loadError}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
     <view class="card detail-skeleton">
-      <view class="skeleton-detail">
-        <view class="skeleton skeleton--block skeleton-detail__hero"></view>
-        <view class="skeleton skeleton-detail__title"></view>
-        <view class="skeleton-detail__fields">
-          <view class="skeleton-detail__field" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
-            <view class="skeleton skeleton-detail__label"></view>
-            <view class="skeleton skeleton-detail__value sk-detail-value-{{item}}"></view>
-          </view>
+      <view class="row">
+        <view class="sk-line-wrap sk-status-line"><view class="skeleton sk-status-bar"></view></view>
+        <view class="sk-line-wrap sk-meta-line"><view class="skeleton sk-meta-bar"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--1"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--2"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--3"></view></view>
+      </view>
+    </view>
+
+    <view class="card detail-skeleton">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="step sk-step" wx:for="{{[1, 2, 3, 4, 5]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-step-dot"></view>
+        <view class="col step-main">
+          <view class="sk-line-wrap sk-step-label"><view class="skeleton sk-step-label-bar"></view></view>
+          <view class="sk-line-wrap sk-step-time" wx:if="{{index === 0}}"><view class="skeleton sk-step-time-bar"></view></view>
         </view>
       </view>
     </view>

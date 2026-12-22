@@ -4,26 +4,95 @@
   font-weight: var(--font-weight-semibold);
 }
 
-/* 骨架 DETAIL 形态：字段行按真实首屏模块数（售后单号/订单号/提交时间/类型） */
-.detail-skeleton {
-  padding: 0;
-  overflow: hidden;
+/* 骨架按真实首屏卡片结构：状态卡 / 处理进度卡逐项同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
 }
 
-.sk-detail-value-1 {
-  width: 64%;
+.sk-status-line {
+  height: 44rpx;
 }
 
-.sk-detail-value-2 {
-  width: 58%;
+.sk-status-bar {
+  width: 160rpx;
+  height: 32rpx;
 }
 
-.sk-detail-value-3 {
-  width: 52%;
+.sk-meta-line {
+  height: 34rpx;
 }
 
-.sk-detail-value-4 {
-  width: 44%;
+.sk-meta-bar {
+  width: 200rpx;
+  height: 24rpx;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 200rpx;
+}
+
+.sk-value-bar--2 {
+  width: 132rpx;
+}
+
+.sk-value-bar--3 {
+  width: 156rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-step-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.sk-step-label {
+  height: 38rpx;
+}
+
+.sk-step-label-bar {
+  width: 140rpx;
+  height: 24rpx;
+}
+
+.sk-step-time {
+  height: 34rpx;
+}
+
+.sk-step-time-bar {
+  width: 180rpx;
+  height: 24rpx;
 }
 
 .load-error-detail {
@@ -63,6 +132,10 @@
   display: flex;
   gap: 16rpx;
   padding: 12rpx 0;
+}
+
+.sk-step {
+  align-items: flex-start;
 }
 
 .step-dot {

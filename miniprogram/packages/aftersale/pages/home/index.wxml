@@ -82,11 +82,13 @@
         <view class="muted">{{item.created_text}}</view>
         <view class="price num">¥{{item.refund_total_text}}</view>
       </view>
-      <view
-        class="btn btn-plain btn-small after-sale-apply"
-        data-order="{{item.order_no}}"
-        catchtap="goCreate"
-      >申请售后</view>
+      <view class="after-sale-actions">
+        <view
+          class="after-sale-apply"
+          data-order="{{item.order_no}}"
+          catchtap="goCreate"
+        >申请售后</view>
+      </view>
     </view>
 
     <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>

@@ -1,20 +1,49 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- 首屏骨架：DETAIL 形态（480rpx 主块 + 36rpx 标题 + 4 组字段行，按真实首屏模块数） -->
+  <!-- 首屏骨架：按真实首屏卡片结构重做（状态卡 157px + 商品明细卡 + 金额卡；无 480rpx 无对应主块） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{skeletonState !== 'done' && !timedOut && !forbidden && !loadError}}"
     data-skeleton-slow="{{skeletonSlow}}"
   >
     <view class="card detail-skeleton">
-      <view class="skeleton-detail">
-        <view class="skeleton skeleton--block skeleton-detail__hero"></view>
-        <view class="skeleton skeleton-detail__title"></view>
-        <view class="skeleton-detail__fields">
-          <view class="skeleton-detail__field" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
-            <view class="skeleton skeleton-detail__label"></view>
-            <view class="skeleton skeleton-detail__value sk-detail-value-{{item}}"></view>
-          </view>
+      <view class="row">
+        <view class="sk-line-wrap sk-status-line"><view class="skeleton sk-status-bar"></view></view>
+        <view class="sk-line-wrap sk-meta-line"><view class="skeleton sk-meta-bar"></view></view>
+      </view>
+      <view class="row-line sk-row-first">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--1"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--2"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--3"></view></view>
+      </view>
+    </view>
+
+    <view class="card detail-skeleton">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="goods-row">
+        <view class="col goods-main">
+          <view class="sk-line-wrap sk-goods-name"><view class="skeleton sk-goods-name-bar"></view></view>
+          <view class="sk-line-wrap sk-goods-line"><view class="skeleton sk-goods-line-bar"></view></view>
+          <view class="sk-line-wrap sk-goods-line"><view class="skeleton sk-goods-line-bar sk-goods-line-bar--short"></view></view>
         </view>
+        <view class="col goods-amount">
+          <view class="sk-line-wrap sk-goods-amount"><view class="skeleton sk-goods-amount-bar"></view></view>
+          <view class="sk-line-wrap sk-goods-amount"><view class="skeleton sk-goods-amount-bar sk-goods-amount-bar--short"></view></view>
+          <view class="sk-line-wrap sk-goods-amount"><view class="skeleton sk-goods-amount-bar sk-goods-amount-bar--short"></view></view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card detail-skeleton">
+      <view class="row-line {{index === 2 ? 'sk-row-price' : ''}}" wx:for="{{[1, 2, 3, 4, 5]}}" wx:key="*this">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar sk-label-bar--short"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar"></view></view>
       </view>
     </view>
   </view>
@@ -38,6 +67,12 @@
   </view>
 
   <block wx:elif="{{order}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条（含重试） -->
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
     <view class="card">
       <view class="row">
         <view class="status status-tone--{{statusTone}}">{{statusText}}</view>
