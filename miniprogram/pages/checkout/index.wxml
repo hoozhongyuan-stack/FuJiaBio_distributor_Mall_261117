@@ -1,13 +1,40 @@
-<view class="page">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retryLoad">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-    </view>
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- E6 加载失败：整页空态 -->
+  <view class="empty" wx:if="{{loadError}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+    <view class="muted load-error-detail">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <block wx:if="{{!loadError}}">
+  <!-- 首屏骨架：DETAIL 形态（无头图：标题条 36rpx + 字段行 标签 56rpx + 值） -->
+  <block wx:elif="{{loading || (quoting && !quote)}}">
+    <view class="card checkout-skeleton">
+      <view class="skeleton-detail">
+        <view class="skeleton skeleton-detail__title"></view>
+        <view class="skeleton-detail__fields">
+          <view class="skeleton-detail__field" wx:for="{{[1, 2, 3, 4, 5, 6, 7]}}" wx:key="*this">
+            <view class="skeleton skeleton-detail__label"></view>
+            <view class="skeleton skeleton-detail__value" style="width: 60%;"></view>
+          </view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <!-- E6：首次报价失败（整页） -->
+  <view class="empty" wx:elif="{{!quote && errorMessage}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryQuote">重新加载</view>
+    <view class="muted load-error-detail">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <block wx:else>
     <view class="acting" wx:if="{{actingCompany}}">代客下单：{{actingCompany}}</view>
 
     <view class="card">
@@ -41,7 +68,7 @@
           <view class="goods-name">{{item.product_name}}</view>
           <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
         </view>
-        <view class="goods-amount">¥{{item.line_amount_text}}</view>
+        <view class="goods-amount num">¥{{item.line_amount_text}}</view>
       </view>
     </view>
 
@@ -54,7 +81,7 @@
         <view class="card-title">优惠券</view>
         <view class="muted">已选 {{selectedCouponCount}} 张</view>
       </view>
-      <view class="muted" wx:if="{{coupons.length === 0}}">暂无可用券</view>
+      <view class="muted" wx:if="{{coupons.length === 0}}">还没有可用券</view>
       <view
         class="coupon {{item.selected ? 'coupon-selected' : ''}} {{item.disabled && !item.selected ? 'coupon-disabled' : ''}}"
         wx:for="{{coupons}}"
@@ -62,7 +89,7 @@
         data-id="{{item.coupon_instance_id}}"
         bindtap="onCouponTap"
       >
-        <view class="coupon-face">¥{{item.face_text}}</view>
+        <view class="coupon-face num">¥{{item.face_text}}</view>
         <view class="col coupon-main">
           <view class="coupon-name">{{item.name}}</view>
           <view class="muted">{{item.threshold_text}} · 有效期至 {{item.expires_text}}</view>
@@ -75,7 +102,7 @@
         <view class="divider"></view>
         <view class="row-line" wx:for="{{quoteCoupons}}" wx:key="sort_no">
           <view>{{item.name}}（第 {{item.sort_no}} 顺位）</view>
-          <view class="discount">-¥{{item.discount_text}}</view>
+          <view class="discount num">-¥{{item.discount_text}}</view>
         </view>
       </block>
     </view>
@@ -115,15 +142,15 @@
     <view class="card">
       <view class="row-line">
         <view>商品合计</view>
-        <view>¥{{goodsAmountText}}</view>
+        <view class="num">¥{{goodsAmountText}}</view>
       </view>
       <view class="row-line">
         <view>优惠</view>
-        <view class="discount">-¥{{discountAmountText}}</view>
+        <view class="discount num">-¥{{discountAmountText}}</view>
       </view>
       <view class="row-line">
         <view class="strong">应付</view>
-        <view class="price">¥{{payableText}}</view>
+        <view class="price num">¥{{payableText}}</view>
       </view>
       <view class="row-line" wx:if="{{minOrderGapText}}">
         <view class="gap">{{minOrderGapText}}</view>
@@ -142,10 +169,10 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{!loadError}}">
+  <view class="bar" wx:if="{{!loadError && quote}}">
     <view class="bar-total">
       <view class="muted">应付</view>
-      <view class="price total">¥{{payableText}}</view>
+      <view class="price total price-lg num">¥{{payableText}}</view>
     </view>
     <view class="btn btn-primary {{submitting || quoting ? 'btn-disabled' : ''}}" bindtap="onSubmit">
       {{submitting ? '提交中…' : (quoting ? '试算中…' : '提交订单')}}

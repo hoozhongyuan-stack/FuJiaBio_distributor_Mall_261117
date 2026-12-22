@@ -3,21 +3,39 @@
 }
 
 .brand-title {
-  font-size: 52rpx;
-  font-weight: 700;
+  font-size: var(--font-page-title-size);
+  line-height: var(--font-page-title-line-height);
+  font-weight: var(--font-page-title-weight);
   letter-spacing: 4rpx;
 }
 
 .brand-sub {
   margin-top: 12rpx;
-  color: #8a919f;
-  font-size: 26rpx;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .dev-mock-notice {
   margin: -20rpx 8rpx 24rpx;
-  color: #d46b08;
-  font-size: 22rpx;
+  color: var(--color-text-warning);
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+}
+
+.index-skeleton {
+  padding: 0;
+}
+
+.login-guide {
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
 }
 
 .login-tip {
@@ -31,32 +49,36 @@
 .acting-line {
   margin-top: 16rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #eef1f6;
-  font-size: 26rpx;
-  color: #d46b08;
+  border-top: 1rpx solid var(--color-border-hairline);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-warning);
 }
 
-.entries {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20rpx;
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24rpx 16rpx;
 }
 
 .entry {
-  width: calc(50% - 10rpx);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   box-sizing: border-box;
-  background: #ffffff;
-  border-radius: 16rpx;
-  padding: 32rpx 24rpx;
+  padding: 8rpx 0;
+  min-height: var(--layout-tap-target-min);
 }
 
 .entry-icon {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 16rpx;
-  background: #eef3ff;
-  color: #1677ff;
-  font-size: 30rpx;
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-selected);
+  color: var(--color-action-primary-bg);
+  font-size: 44rpx;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -64,13 +86,16 @@
 
 .entry-name {
   margin-top: 16rpx;
-  font-size: 30rpx;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .logout {
   margin-top: 48rpx;
   text-align: center;
-  color: #8a919f;
-  font-size: 26rpx;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   padding: 24rpx;
 }

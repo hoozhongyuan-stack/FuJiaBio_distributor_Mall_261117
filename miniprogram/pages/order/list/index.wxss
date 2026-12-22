@@ -2,17 +2,71 @@
   padding-bottom: 40rpx;
 }
 
+.list-skeleton {
+  padding: 0;
+}
+
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
 .order-cell {
   display: block;
 }
 
 .order-no {
-  font-size: 28rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-body-strong-weight);
 }
 
+/* 状态标签：六语义色（色 + 文案，色不单独承载信息） */
 .order-status {
-  font-size: 26rpx;
+  display: inline-block;
+  padding: 4rpx 14rpx;
+  border-radius: var(--radius-tag);
+  border: 1rpx solid transparent;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  font-weight: var(--font-weight-medium);
+}
+
+.order-status.status-tone--pending-payment {
+  background: var(--color-status-pending-payment-bg);
+  color: var(--color-status-pending-payment-fg);
+  border-color: var(--color-status-pending-payment-border);
+}
+
+.order-status.status-tone--to-ship {
+  background: var(--color-status-to-ship-bg);
+  color: var(--color-status-to-ship-fg);
+  border-color: var(--color-status-to-ship-border);
+}
+
+.order-status.status-tone--delivering {
+  background: var(--color-status-delivering-bg);
+  color: var(--color-status-delivering-fg);
+  border-color: var(--color-status-delivering-border);
+}
+
+.order-status.status-tone--completed {
+  background: var(--color-status-completed-bg);
+  color: var(--color-status-completed-fg);
+  border-color: var(--color-status-completed-border);
+}
+
+.order-status.status-tone--cancelled {
+  background: var(--color-status-cancelled-bg);
+  color: var(--color-status-cancelled-fg);
+  border-color: var(--color-status-cancelled-border);
+}
+
+.order-status.status-tone--exception {
+  background: var(--color-status-exception-bg);
+  color: var(--color-status-exception-fg);
+  border-color: var(--color-status-exception-border);
 }
 
 .order-meta {
@@ -31,6 +85,7 @@
 /* C9：订单列表价用主文本色 */
 .order-amount .price {
   color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 
 .overdue {

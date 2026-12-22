@@ -27,6 +27,7 @@ import { CartRowView, cartQuoteLines, summarizeCart } from '../../utils/cart'
 import { DatasetEvent, InputEvent } from '../../utils/events'
 import { fenTextOrDash, fenToYuan } from '../../utils/money'
 import { formatDateTime, paymentMethodText, thresholdText } from '../../utils/format'
+import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../utils/request'
 import { getActingCustomerProfile, readScopedCache, writeScopedCache } from '../../utils/session'
 
@@ -101,6 +102,7 @@ type CheckoutData = {
   quoting: boolean
   fieldErrors: Array<{ field: string; reason: string }>
   errorMessage: string
+  reduceMotion: boolean
 }
 
 const SLOT_VALUES: Array<ExpectedSlot | null> = [null, 'am', 'pm']
@@ -148,6 +150,7 @@ const initialData: CheckoutData = {
   quoting: false,
   fieldErrors: [],
   errorMessage: '',
+  reduceMotion: false,
 }
 
 Page({
@@ -155,6 +158,10 @@ Page({
 
   onLoad() {
     void this.init()
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   async init() {

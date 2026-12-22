@@ -7,23 +7,17 @@
     </view>
   </view>
 
-  <view class="card" wx:if="{{loading && !order}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
-    <view class="skeleton-line" style="width: 70%;"></view>
-  </view>
-
   <block wx:if="{{order}}">
-    <view class="card result-head">
+    <view class="card result-head panel">
       <view class="result-status status-tone--{{statusTone}}">{{statusText}}</view>
-      <view class="result-amount">¥{{payableText}}</view>
-      <view class="muted">应付金额</view>
+      <view class="result-amount num">¥{{payableText}}</view>
+      <view class="result-label">应付金额</view>
     </view>
 
     <view class="card">
       <view class="row-line">
         <view class="muted">订单号</view>
-        <view class="order-no" bindtap="copyOrderNo">{{orderNo}}（复制）</view>
+        <view class="order-no mono num" bindtap="copyOrderNo">{{orderNo}}（复制）</view>
       </view>
       <view class="row-line">
         <view class="muted">支付方式</view>
@@ -31,7 +25,7 @@
       </view>
       <view class="row-line">
         <view class="muted">已付金额</view>
-        <view>¥{{paidText}}</view>
+        <view class="num">¥{{paidText}}</view>
       </view>
       <view class="row-line">
         <view class="muted">下单时间</view>

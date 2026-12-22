@@ -1,0 +1,29 @@
+# UI Refresh · 量取 Harness（S1 §7 入库）
+
+S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理进仓库，便于后续切片回归复用量取。
+本目录为 S1 / S2 共用的 harness 源文件；它们做的是 **CSS 级量取验证**（真实 token / 样式文件在 Chrome 中渲染并读取 `getComputedStyle`），不冒充微信开发者工具或真机截图。
+
+| 文件 | 用途 |
+|---|---|
+| `build-mini-harness.mjs` | 读取 `miniprogram/styles/tokens.wxss`、`app.wxss` 与页面 wxss，按 750rpx=375px 折算，生成 S2 五页 + S1 基础层 harness HTML |
+| `capture-mini-harness.mjs` | 调用 Chrome headless 生成 PNG 与 `mini-s2-metrics.json` |
+| `build-admin-theme-harness.mjs` | 读取 `admin/src/styles/tokens.css` + `theme.css`，生成表格/空态/卡片/分页/打印预览例外的量取页 |
+
+## 复现
+
+```bash
+# 小程序 S2 harness（产物写入 docs/ui-refresh/S2/evidence/）
+node docs/ui-refresh/tools/capture-mini-harness.mjs
+
+# 仅重建 HTML（不截图）
+node docs/ui-refresh/tools/build-mini-harness.mjs
+
+# PC 后台主题 harness（产物可写到任意临时路径）
+node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harness.html
+/opt/google/chrome/chrome --headless=new --no-sandbox --disable-gpu \
+  --window-size=1100,900 --screenshot=/tmp/admin-theme-harness.png \
+  file:///tmp/admin-theme-harness.html
+```
+
+Chrome 默认路径 `/opt/google/chrome/chrome`，可用环境变量 `CHROME_BIN` 覆盖；每个 harness 页面内嵌
+`#harness-metrics`（`display:none`），用 `--dump-dom` 可读取全部量取值。

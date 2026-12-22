@@ -1,4 +1,4 @@
-<view class="page-plain">
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="brand">
     <view class="brand-title">订货</view>
     <view class="brand-sub">客户自助下单与业务员代客下单</view>
@@ -6,13 +6,24 @@
 
   <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
 
-  <view class="card" wx:if="{{checking}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- 首屏骨架：CARD 形态（卡片标题条 + 240rpx 图块 + 4 列宫格） -->
+  <view class="card index-skeleton" wx:if="{{checking}}">
+    <view class="skeleton-card">
+      <view class="skeleton skeleton-card__title"></view>
+      <view class="skeleton skeleton--block skeleton-card__block"></view>
+      <view class="skeleton-card__grid">
+        <view class="skeleton skeleton--block skeleton-card__cell" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this"></view>
+      </view>
+    </view>
   </view>
 
-  <!-- 未登录：手机号直登（开发期） -->
+  <!-- 未登录：E4 整页引导 + 手机号直登（开发期） -->
   <block wx:elif="{{!loggedIn}}">
+    <view class="empty empty--inline login-guide">
+      <view class="empty__icon empty-glyph">登</view>
+      <view class="empty__title">登录后查看专属采购价</view>
+      <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+    </view>
     <view class="card">
       <view class="card-title">手机号登录</view>
       <input
@@ -25,7 +36,7 @@
       />
       <view class="muted login-tip">开发期用手机号直接建立客户会话，生产环境由微信授权登录。</view>
       <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
-        {{loggingIn ? '登录中…' : '登录'}}
+        {{loggingIn ? '登录中…' : '立即登录'}}
       </view>
     </view>
     <view class="error-box" wx:if="{{errorMessage}}">
@@ -47,7 +58,7 @@
       <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
     </view>
 
-    <view class="entries">
+    <view class="shortcuts">
       <view class="entry" bindtap="goMarketing">
         <view class="entry-icon">活</view>
         <view class="entry-name">活动首页</view>

@@ -51,6 +51,8 @@ type ListData = {
   emptyText: string
   finished: boolean
   reduceMotion: boolean
+  /** 筛选条接入后置 true（E2）；当前仅有状态 Tab，空态走 E1 分 Tab 文案。 */
+  filterActive: boolean
 }
 
 const TABS = [
@@ -94,9 +96,10 @@ Page({
     loading: false,
     errorMessage: '',
     requestId: '',
-    emptyText: '暂无待付款订单',
+    emptyText: '还没有待付款订单',
     finished: false,
     reduceMotion: false,
+    filterActive: false,
   } as ListData,
 
   onLoad() {
@@ -132,7 +135,7 @@ Page({
       activeIndex: index,
       items: state === undefined ? [] : state.items,
       finished: state === undefined ? false : state.finished,
-      emptyText: `暂无${tab.label}订单`,
+      emptyText: `还没有${tab.label}订单`,
       errorMessage: '',
       requestId: '',
     })
@@ -190,6 +193,11 @@ Page({
     const orderNo = event.currentTarget.dataset.no
     if (orderNo === undefined || orderNo === '') return
     wx.navigateTo({ url: `/pages/order/detail/index?orderNo=${orderNo}` })
+  },
+
+  clearFilters() {
+    this.setData({ filterActive: false })
+    this.onTabTap({ currentTarget: { dataset: { index: 0 } } } as unknown as DatasetEvent<{ index: number }>)
   },
 
   goIndex() {

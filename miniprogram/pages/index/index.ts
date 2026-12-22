@@ -9,6 +9,7 @@ import { fetchMe, miniLogin } from '../../utils/api'
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
+import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
 import {
   clearActingScope,
@@ -35,10 +36,11 @@ Page({
     requestId: '',
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
+    reduceMotion: false,
   },
 
   onShow() {
-    this.setData({ devMock: isDevMockSession() })
+    this.setData({ devMock: isDevMockSession(), reduceMotion: getReduceMotion() })
     void this.refresh()
   },
 
