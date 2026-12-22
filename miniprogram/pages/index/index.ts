@@ -9,7 +9,9 @@ import { fetchMe, miniLogin } from '../../utils/api'
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
+import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 import {
   clearActingScope,
   clearDevMockToken,
@@ -35,19 +37,38 @@ Page({
     requestId: '',
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
+    loaded: false,
   },
 
   onShow() {
-    this.setData({ devMock: isDevMockSession() })
+    this.setData({ devMock: isDevMockSession(), reduceMotion: getReduceMotion() })
     void this.refresh()
   },
 
   /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */
   async refresh() {
     const profile = getActingCustomerProfile()
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ checking: false, timedOut: true })
+      },
+      () => {
+        this.setData({ checking: false })
+      },
+    )
     if (!hasToken()) {
+      gate.cancel()
       this.setData({
         checking: false,
+        timedOut: false,
+        skeletonSlow: false,
+        skeletonState: 'done',
+        loaded: true,
         loggedIn: false,
         identityCode: '',
         identityText: '',
@@ -59,11 +80,19 @@ Page({
       return
     }
 
-    this.setData({ checking: true, errorMessage: '', requestId: '' })
+    // 有缓存内容（loaded=true）的 onShow 静默刷新，不闪骨架；最短 300ms 只约束首次真实加载
+    const firstLoad = !this.data.loaded
+    if (firstLoad) {
+      this.setData({ checking: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+      gate.start()
+    } else {
+      this.setData({ timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+    }
     try {
       const me = await fetchMe()
+      if (firstLoad && gate.isTimedOut()) return
       this.setData({
-        checking: false,
+        loaded: true,
         loggedIn: true,
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
@@ -72,15 +101,22 @@ Page({
         isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
       })
+      if (firstLoad) gate.finish()
     } catch (error) {
+      if (firstLoad && gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({
-        checking: false,
+        loaded: true,
         loggedIn: false,
         errorMessage: view.message,
         requestId: view.request_id,
       })
+      if (firstLoad) gate.finish()
     }
+  },
+
+  retryLoad() {
+    void this.refresh()
   },
 
   onPhoneInput(event: InputEvent) {
@@ -100,6 +136,7 @@ Page({
       const me = await fetchMeAfterLogin(phone)
       this.setData({
         checking: false,
+        loaded: true,
         loggingIn: false,
         loggedIn: true,
         phone: '',
@@ -122,6 +159,7 @@ Page({
     clearToken()
     clearActingScope()
     this.setData({
+      loaded: true,
       loggedIn: false,
       identityCode: '',
       identityText: '',

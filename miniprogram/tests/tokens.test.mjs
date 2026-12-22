@@ -2,7 +2,7 @@
  * S1 token 基础层守卫：
  * 1) 小程序 WXSS 中所有 var(--*) 引用必须在 styles/tokens.wxss 定义；
  * 2) 业务样式不得直接引用原始色阶（--color-wx-* / --color-pc-*）；
- * 3) 十六进制色只允许出现在 tokens.wxss 与登记例外的 pages/index/index.wxss；
+ * 3) 十六进制色只允许出现在 tokens.wxss；
  * 4) PC theme.css 引用必须在 admin/src/styles/tokens.css 定义，且 rgb 变量不得硬编码。
  */
 import assert from 'node:assert/strict'
@@ -15,7 +15,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
 const MINI_ROOT = path.join(ROOT, 'miniprogram')
 const MINI_TOKENS = path.join(MINI_ROOT, 'styles/tokens.wxss')
-const INDEX_WXSS = 'miniprogram/pages/index/index.wxss'
 const ADMIN_TOKENS = path.join(ROOT, 'admin/src/styles/tokens.css')
 const ADMIN_THEME = path.join(ROOT, 'admin/src/styles/theme.css')
 
@@ -62,11 +61,11 @@ test('小程序业务/基础样式不得引用原始色阶', () => {
   assert.deepEqual(rawRefs, [], `禁止直接引用原始色阶：\n${rawRefs.join('\n')}`)
 })
 
-test('小程序十六进制色只允许在 tokens.wxss（pages/index/index.wxss 登记例外，S2 收敛）', () => {
+test('小程序十六进制色只允许在 tokens.wxss', () => {
   const offenders = []
   for (const file of walk(MINI_ROOT, '.wxss')) {
     const rel = path.relative(ROOT, file)
-    if (rel === 'miniprogram/styles/tokens.wxss' || rel === INDEX_WXSS) continue
+    if (rel === 'miniprogram/styles/tokens.wxss') continue
     if (/#[0-9a-fA-F]{3,6}/.test(fs.readFileSync(file, 'utf8'))) offenders.push(rel)
   }
   assert.deepEqual(offenders, [], `十六进制色应改为语义变量：\n${offenders.join('\n')}`)

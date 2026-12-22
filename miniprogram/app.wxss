@@ -244,8 +244,13 @@ page {
 
 .tabs--pill .tab {
   flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--layout-tap-target-min);
+  padding: 0 12rpx;
   text-align: center;
-  padding: 22rpx 0;
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
   color: var(--color-text-secondary);
@@ -299,7 +304,7 @@ page {
   color: var(--color-text-warning);
 }
 
-/* 订单/售后状态文字：六语义色（色 + 文案，色不单独承载信息） */
+/* 订单/售后状态文字：六语义色（仅文字色，色 + 文案，不单独承载信息） */
 .status-tone--pending-payment {
   color: var(--color-status-pending-payment-bg);
 }
@@ -322,4 +327,48 @@ page {
 
 .status-tone--exception {
   color: var(--color-status-exception-fg);
+}
+
+/* 状态胶囊：仅显式加 .tag--status 的页面/组件生效（S2 订单列表/结果页） */
+.tag--status {
+  display: inline-block;
+  padding: 4rpx 14rpx;
+  border: 1rpx solid transparent;
+  border-radius: var(--radius-tag);
+}
+
+.tag--status.status-tone--pending-payment {
+  background: var(--color-status-pending-payment-bg);
+  color: var(--color-status-pending-payment-fg);
+  border-color: var(--color-status-pending-payment-border);
+}
+
+.tag--status.status-tone--to-ship {
+  background: var(--color-status-to-ship-bg);
+  color: var(--color-status-to-ship-fg);
+  border-color: var(--color-status-to-ship-border);
+}
+
+.tag--status.status-tone--delivering {
+  background: var(--color-status-delivering-bg);
+  color: var(--color-status-delivering-fg);
+  border-color: var(--color-status-delivering-border);
+}
+
+.tag--status.status-tone--completed {
+  background: var(--color-status-completed-bg);
+  color: var(--color-status-completed-fg);
+  border-color: var(--color-status-completed-border);
+}
+
+.tag--status.status-tone--cancelled {
+  background: var(--color-status-cancelled-bg);
+  color: var(--color-status-cancelled-fg);
+  border-color: var(--color-status-cancelled-border);
+}
+
+.tag--status.status-tone--exception {
+  background: var(--color-status-exception-bg);
+  color: var(--color-status-exception-fg);
+  border-color: var(--color-status-exception-border);
 }

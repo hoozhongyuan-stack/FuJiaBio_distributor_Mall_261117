@@ -2,17 +2,88 @@
   padding-bottom: 40rpx;
 }
 
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
 .order-cell {
   display: block;
 }
 
 .order-no {
-  font-size: 28rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-body-strong-weight);
 }
 
+/* 状态标签语义色由全局 .status-tone--* 提供，这里只定字号 */
 .order-status {
-  font-size: 26rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 骨架与真实 .cell 同构：订单号/状态胶囊/元信息/金额区行高一致 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-order-no {
+  height: 42rpx;
+}
+
+.sk-order-no-bar {
+  width: 220rpx;
+  height: 28rpx;
+}
+
+.sk-order-status {
+  width: 98rpx;
+  height: 44rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-order-meta {
+  height: 34rpx;
+  margin: 10rpx 0 16rpx;
+}
+
+.sk-order-meta-bar {
+  width: 60%;
+  height: 24rpx;
+}
+
+.sk-order-time {
+  height: 34rpx;
+}
+
+.sk-order-time-bar {
+  width: 160rpx;
+  height: 24rpx;
+}
+
+.sk-order-amount {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-amount-bar {
+  width: 100rpx;
+  height: 28rpx;
+}
+
+.sk-order-paid {
+  height: 34rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-paid-bar {
+  width: 160rpx;
+  height: 24rpx;
 }
 
 .order-meta {
@@ -31,6 +102,7 @@
 /* C9：订单列表价用主文本色 */
 .order-amount .price {
   color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 
 .overdue {

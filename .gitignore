@@ -42,5 +42,8 @@ uploads/
 review/
 *.bundle
 
+# UI Refresh harness 生成产物（源文件在 docs/ui-refresh/tools/，PNG 与 metrics 入库）
+docs/ui-refresh/**/evidence/*.html
+
 # 设计文档只在共享设计目录评审，不随代码分支提交
 M3-方案与验收用例.md

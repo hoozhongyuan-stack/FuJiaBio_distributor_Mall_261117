@@ -1,4 +1,4 @@
-<view class="page-plain">
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="brand">
     <view class="brand-title">订货</view>
     <view class="brand-sub">客户自助下单与业务员代客下单</view>
@@ -6,13 +6,44 @@
 
   <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
 
-  <view class="card" wx:if="{{checking}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- 8s 超时切 E6 -->
+  <view class="empty" wx:if="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
   </view>
 
-  <!-- 未登录：手机号直登（开发期） -->
+  <!-- 首屏骨架：按真实已登录首屏结构（身份卡 + 8 个 shortcuts 格位） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:elif="{{checking}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="sk-line-wrap sk-identity-code"><view class="skeleton sk-identity-code-bar"></view></view>
+          <view class="sk-line-wrap sk-identity-meta"><view class="skeleton sk-identity-meta-bar"></view></view>
+        </view>
+        <view class="skeleton sk-tag"></view>
+      </view>
+    </view>
+    <view class="shortcuts">
+      <view class="entry" wx:for="{{[1, 2, 3, 4, 5, 6, 7, 8]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-entry-icon"></view>
+        <view class="entry-name entry-name-skeleton"><view class="skeleton sk-entry-name"></view></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 未登录：E4 整页引导 + 手机号直登（开发期） -->
   <block wx:elif="{{!loggedIn}}">
+    <view class="empty empty--inline login-guide">
+      <view class="empty__icon empty-glyph">登</view>
+      <view class="empty__title">登录后查看专属采购价</view>
+      <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+    </view>
     <view class="card">
       <view class="card-title">手机号登录</view>
       <input
@@ -25,7 +56,7 @@
       />
       <view class="muted login-tip">开发期用手机号直接建立客户会话，生产环境由微信授权登录。</view>
       <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
-        {{loggingIn ? '登录中…' : '登录'}}
+        {{loggingIn ? '登录中…' : '立即登录'}}
       </view>
     </view>
     <view class="error-box" wx:if="{{errorMessage}}">
@@ -47,7 +78,7 @@
       <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
     </view>
 
-    <view class="entries">
+    <view class="shortcuts">
       <view class="entry" bindtap="goMarketing">
         <view class="entry-icon">活</view>
         <view class="entry-name">活动首页</view>

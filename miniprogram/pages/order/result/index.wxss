@@ -1,38 +1,119 @@
 .result-head {
   text-align: center;
   padding: 48rpx 24rpx;
+  background: linear-gradient(135deg, var(--color-workbench-hero-from), var(--color-workbench-hero-to));
+  color: var(--color-text-inverse);
 }
 
 .result-status {
-  font-size: 32rpx;
-  font-weight: 600;
+  padding: 6rpx 20rpx;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  font-weight: var(--font-weight-medium);
   margin-bottom: 20rpx;
 }
 
 .result-amount {
-  font-size: 56rpx;
-  font-weight: 700;
-  color: var(--color-text-price);
+  color: var(--color-text-inverse);
+  font-size: var(--font-price-lg-size);
+  line-height: var(--font-price-lg-line-height);
+  font-weight: var(--font-price-lg-weight);
   margin-bottom: 8rpx;
 }
 
+.result-label {
+  color: var(--color-workbench-hero-text-muted);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+/* 骨架与真实首屏同构：结果头 / 4 字段行 / 操作占位 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-result-status-wrap {
+  height: 50rpx;
+  justify-content: center;
+  margin-bottom: 20rpx;
+}
+
+.sk-result-status {
+  width: 120rpx;
+  height: 50rpx;
+  border-radius: var(--radius-pill);
+}
+
+.sk-result-amount-wrap {
+  height: 64rpx;
+  justify-content: center;
+  margin-bottom: 8rpx;
+}
+
+.sk-result-amount {
+  width: 200rpx;
+  height: 56rpx;
+}
+
+.sk-result-label-wrap {
+  height: 34rpx;
+  justify-content: center;
+}
+
+.sk-result-label {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-result-label-line {
+  height: 34rpx;
+}
+
+.sk-result-label-bar {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-result-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-result-value-line--first {
+  height: 38rpx;
+}
+
+.sk-result-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-result-action {
+  height: 80rpx;
+  width: 100%;
+}
+
 .order-no {
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   color: var(--color-text-link);
 }
 
 .pay-hint {
   background: var(--color-bg-warning-soft);
   color: var(--color-text-warning);
-  border-radius: 12rpx;
+  border-radius: var(--radius-input);
   padding: 20rpx 24rpx;
-  font-size: 26rpx;
-  margin-bottom: 20rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: var(--layout-section-gap);
 }
 
 .actions {
   display: flex;
   flex-direction: column;
   gap: 20rpx;
-  margin-top: 24rpx;
+  margin-top: var(--layout-section-gap);
 }

@@ -1,13 +1,91 @@
-<view class="page">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retryLoad">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：按真实首屏卡片结构（地址卡 / 商品明细卡 / 优惠券卡），不画底部操作条 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading || skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="acting" wx:if="{{actingCompany}}">
+      <view class="sk-line-wrap sk-acting"><view class="skeleton sk-acting-bar"></view></view>
+    </view>
+
+    <view class="card">
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value"><view class="skeleton sk-value-bar"></view></view>
+      </view>
+      <view class="divider"></view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value"><view class="skeleton sk-value-bar sk-value-bar--short"></view></view>
+      </view>
+      <view class="sk-line-wrap addr-detail sk-addr-detail"><view class="skeleton sk-addr-bar"></view></view>
+    </view>
+
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="goods-row">
+        <view class="col goods-main">
+          <view class="sk-line-wrap sk-goods-name"><view class="skeleton sk-goods-name-bar"></view></view>
+          <view class="sk-line-wrap sk-goods-spec"><view class="skeleton sk-goods-spec-bar"></view></view>
+        </view>
+        <view class="sk-line-wrap sk-goods-amount"><view class="skeleton sk-goods-amount-bar"></view></view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-count"><view class="skeleton sk-coupon-count-bar"></view></view>
+      </view>
+      <view class="coupon">
+        <view class="sk-line-wrap sk-coupon-face"><view class="skeleton sk-coupon-face-bar"></view></view>
+        <view class="col coupon-main">
+          <view class="sk-line-wrap sk-coupon-name"><view class="skeleton sk-coupon-name-bar"></view></view>
+          <view class="sk-line-wrap sk-coupon-meta">
+            <view class="skeleton sk-coupon-meta-bar"></view>
+            <view class="skeleton sk-coupon-meta-bar sk-coupon-meta-bar--short"></view>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 
-  <block wx:if="{{!loadError}}">
+  <!-- E6：8s 超时或网络异常（整页） -->
+  <view class="empty" wx:elif="{{timedOut || (loadError && loadErrorKind === 'network')}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- 业务态：无可用仓库 / 不可结算 / 不展示价格，不套用 E6 网络文案 -->
+  <view class="empty empty--inline" wx:elif="{{loadError}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">{{loadErrorTitle}}</view>
+    <view class="empty__desc">{{loadError}}</view>
+    <view class="empty__link" bindtap="retryLoad">重新加载</view>
+  </view>
+
+  <!-- 首次报价失败：网络异常走 E6，业务校验走页面内提示 -->
+  <view class="empty" wx:elif="{{!quote && errorMessage && quoteErrorKind === 'network'}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryQuote">重新加载</view>
+    <view class="muted load-error-detail">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+  <view class="empty empty--inline" wx:elif="{{!quote && errorMessage}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">报价暂不可用</view>
+    <view class="empty__desc">{{errorMessage}}</view>
+    <view class="empty__link" bindtap="retryQuote">重新试算</view>
+  </view>
+
+  <block wx:else>
     <view class="acting" wx:if="{{actingCompany}}">代客下单：{{actingCompany}}</view>
 
     <view class="card">
@@ -41,7 +119,7 @@
           <view class="goods-name">{{item.product_name}}</view>
           <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
         </view>
-        <view class="goods-amount">¥{{item.line_amount_text}}</view>
+        <view class="goods-amount num">¥{{item.line_amount_text}}</view>
       </view>
     </view>
 
@@ -54,7 +132,7 @@
         <view class="card-title">优惠券</view>
         <view class="muted">已选 {{selectedCouponCount}} 张</view>
       </view>
-      <view class="muted" wx:if="{{coupons.length === 0}}">暂无可用券</view>
+      <view class="muted" wx:if="{{coupons.length === 0}}">还没有可用券</view>
       <view
         class="coupon {{item.selected ? 'coupon-selected' : ''}} {{item.disabled && !item.selected ? 'coupon-disabled' : ''}}"
         wx:for="{{coupons}}"
@@ -62,7 +140,7 @@
         data-id="{{item.coupon_instance_id}}"
         bindtap="onCouponTap"
       >
-        <view class="coupon-face">¥{{item.face_text}}</view>
+        <view class="coupon-face num">¥{{item.face_text}}</view>
         <view class="col coupon-main">
           <view class="coupon-name">{{item.name}}</view>
           <view class="muted">{{item.threshold_text}} · 有效期至 {{item.expires_text}}</view>
@@ -75,7 +153,7 @@
         <view class="divider"></view>
         <view class="row-line" wx:for="{{quoteCoupons}}" wx:key="sort_no">
           <view>{{item.name}}（第 {{item.sort_no}} 顺位）</view>
-          <view class="discount">-¥{{item.discount_text}}</view>
+          <view class="discount num">-¥{{item.discount_text}}</view>
         </view>
       </block>
     </view>
@@ -115,15 +193,15 @@
     <view class="card">
       <view class="row-line">
         <view>商品合计</view>
-        <view>¥{{goodsAmountText}}</view>
+        <view class="num">¥{{goodsAmountText}}</view>
       </view>
       <view class="row-line">
         <view>优惠</view>
-        <view class="discount">-¥{{discountAmountText}}</view>
+        <view class="discount num">-¥{{discountAmountText}}</view>
       </view>
       <view class="row-line">
         <view class="strong">应付</view>
-        <view class="price">¥{{payableText}}</view>
+        <view class="price num">¥{{payableText}}</view>
       </view>
       <view class="row-line" wx:if="{{minOrderGapText}}">
         <view class="gap">{{minOrderGapText}}</view>
@@ -142,10 +220,10 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{!loadError}}">
+  <view class="bar" wx:if="{{!loading && !loadError && !timedOut && quote}}">
     <view class="bar-total">
       <view class="muted">应付</view>
-      <view class="price total">¥{{payableText}}</view>
+      <view class="price total price-lg num">¥{{payableText}}</view>
     </view>
     <view class="btn btn-primary {{submitting || quoting ? 'btn-disabled' : ''}}" bindtap="onSubmit">
       {{submitting ? '提交中…' : (quoting ? '试算中…' : '提交订单')}}
