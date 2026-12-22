@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use tracing::info;
 
 use crate::config::{Config, PaymentConfig, PaymentGatewayKind};
-use crate::router::build_router;
+use crate::router::{build_metrics_router, build_router};
 use crate::state::AppState;
 
 /// 按配置构造支付网关。
@@ -99,6 +99,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let _exporter = crate::worker::spawn_export_jobs(&state, std::time::Duration::from_secs(3));
     // M5-05：归档批次 worker 循环（每 5 秒认领 pending 批次）。
     let _archiver = crate::worker::spawn_archive_jobs(&state, std::time::Duration::from_secs(5));
+    // G5-5：metrics 使用独立监听（默认仅回环），不挂主业务路由，避免匿名聚合查询暴露公网。
+    let metrics_app = build_metrics_router(state.clone());
+    let metrics_listener = TcpListener::bind(config.metrics_bind).await?;
+    info!(addr = %config.metrics_bind, "metrics 服务已启动（默认仅回环；仅聚合指标）");
+    let metrics_task = tokio::spawn(async move {
+        if let Err(error) = axum::serve(metrics_listener, metrics_app).await {
+            tracing::error!(error = %error, "metrics 服务异常退出");
+        }
+    });
+
     let app = build_router(state);
 
     let listener = TcpListener::bind(config.bind).await?;
@@ -108,6 +118,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    metrics_task.abort();
     info!("HTTP 服务已退出");
     Ok(())
 }

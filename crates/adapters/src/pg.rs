@@ -93,6 +93,10 @@ enum SchemaState {
 pub struct PgAdapter {
     /// 仅适配器层内部可见（含迁移器）：业务层只能经工作单元与 repository 端口访问。
     pub(crate) pool: PgPool,
+    /// G5-5 监控快照短 TTL 缓存（互斥锁兼作单飞，避免匿名抓取放大聚合查询）。
+    monitoring_cache: std::sync::Arc<
+        tokio::sync::Mutex<Option<(std::time::Instant, crate::monitoring::MonitoringSnapshot)>>,
+    >,
 }
 
 impl PgAdapter {
@@ -103,7 +107,10 @@ impl PgAdapter {
             .acquire_timeout(Duration::from_secs(3))
             .connect(database_url)
             .await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            monitoring_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+        })
     }
 
     /// 惰性连接：进程启动不因数据库不可用而退出，由 readiness 反映真实状态。
@@ -112,7 +119,10 @@ impl PgAdapter {
             .max_connections(max_connections)
             .acquire_timeout(Duration::from_secs(3))
             .connect_lazy(database_url)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            monitoring_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+        })
     }
 
     /// 工作单元（事务入口）。事务边界由用例层决定。
@@ -219,19 +229,41 @@ impl PgAdapter {
     }
 
     /// G5-5 监控快照：只读聚合现有业务表/审计表，供 `/metrics` 输出。
+    ///
+    /// 短 TTL 缓存 + 互斥单飞：并发抓取只执行一轮聚合查询，其余等待并复用结果；
+    /// `cache_ttl` 为 0 时禁用缓存命中（仍更新缓存），供真库用例验证数据变化。
     pub async fn monitoring_snapshot(
         &self,
         timeout: Duration,
         policy: &crate::monitoring::MonitoringPolicy,
         notification_events: &[&str],
+        cache_ttl: Duration,
     ) -> Result<crate::monitoring::MonitoringSnapshot, sqlx::Error> {
-        crate::monitoring::fetch_snapshot_with_timeout(
+        let mut guard = self.monitoring_cache.lock().await;
+        if !cache_ttl.is_zero() {
+            if let Some((fetched_at, snapshot)) = guard.as_ref() {
+                if fetched_at.elapsed() < cache_ttl {
+                    return Ok(snapshot.clone());
+                }
+            }
+        }
+        let snapshot = crate::monitoring::fetch_snapshot_with_timeout(
             &self.pool,
             timeout,
             policy,
             notification_events,
         )
-        .await
+        .await?;
+        *guard = Some((std::time::Instant::now(), snapshot.clone()));
+        Ok(snapshot)
+    }
+
+    /// G5-5 readiness 独立探测：只看数据库连通与 schema 版本，不依赖监控聚合。
+    pub async fn monitoring_readiness(
+        &self,
+        timeout: Duration,
+    ) -> crate::monitoring::MonitoringReadiness {
+        crate::monitoring::fetch_readiness(&self.pool, timeout).await
     }
 
     pub async fn close(&self) {

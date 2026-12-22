@@ -1,5 +1,5 @@
 //! G5-5 监控与告警（真实数据库）：制造 outbox 积压/失败、通知发送失败、
-//! 导出失败/超时、归档失败/回收、403 峰值等场景，验证 `/metrics` 输出可被规则消费。
+//! 导出失败/超时、归档失败/回收、报表最新重算年龄、403 峰值等场景，验证 `/metrics` 输出可被规则消费。
 //!
 //! 运行方式（CI sqlx job 注入）：
 //! ```bash
@@ -9,23 +9,31 @@
 //! fail-closed：未设置 `B2B_TEST_DATABASE_URL` 时显式失败（不得静默跳过）。
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
-use b2b_app::{AppState, build_router};
+use b2b_app::{AppState, build_metrics_router, build_router};
 use b2b_core::ShopTimeZone;
 use http_body_util::BodyExt;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0)
         .to_string()
+}
+
+fn now_epoch_seconds() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 fn short_tag(tag: &str) -> &str {
@@ -41,9 +49,8 @@ fn metric_value(body: &str, prefix: &str) -> f64 {
         .unwrap_or_else(|_| panic!("指标 {prefix} 值无法解析"))
 }
 
-#[tokio::test]
-async fn metrics_without_database_reports_scrape_failure() {
-    let response = build_router(AppState::without_database())
+async fn fetch_metrics(router: Router) -> String {
+    let response = router
         .oneshot(
             Request::builder()
                 .uri("/metrics")
@@ -53,13 +60,45 @@ async fn metrics_without_database_reports_scrape_failure() {
         .await
         .expect("metrics 请求");
     assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        content_type.starts_with("text/plain"),
+        "content-type 应为 Prometheus 文本：{content_type}"
+    );
     let body = response
         .into_body()
         .collect()
         .await
         .expect("读取 metrics 响应")
         .to_bytes();
-    let body = String::from_utf8(body.to_vec()).expect("metrics 应为 UTF-8");
+    String::from_utf8(body.to_vec()).expect("metrics 应为 UTF-8")
+}
+
+#[tokio::test]
+async fn metrics_route_is_isolated_and_reports_scrape_failure_without_database() {
+    let state = AppState::without_database();
+    let main = build_router(state.clone());
+    let response = main
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("主路由 /metrics 请求");
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "主业务路由不得暴露 /metrics（必须走独立 metrics 监听）"
+    );
+
+    let body = fetch_metrics(build_metrics_router(state)).await;
     assert_eq!(metric_value(&body, "b2b_metrics_scrape_success "), 0.0);
     assert_eq!(metric_value(&body, "b2b_db_up "), 0.0);
     assert_eq!(metric_value(&body, "b2b_health_ready "), 0.0);
@@ -80,6 +119,22 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
     let tag = format!("g55{}", run_suffix());
     let tiny = short_tag(&tag).to_owned();
+
+    // 清理历史 G5-5 报表夹具，避免失败重跑后残留影响最新 rebuilt_at。
+    sqlx::query(
+        "DELETE FROM report_daily_orders
+         WHERE warehouse_id IN (SELECT id FROM warehouses WHERE code LIKE 'G55WH%')",
+    )
+    .execute(&pool)
+    .await
+    .expect("清理历史日订单报表夹具");
+    sqlx::query(
+        "DELETE FROM report_daily_stock
+         WHERE warehouse_id IN (SELECT id FROM warehouses WHERE code LIKE 'G55WH%')",
+    )
+    .execute(&pool)
+    .await
+    .expect("清理历史日库存报表夹具");
 
     // 最小客户夹具（通知发送尝试/未触达外键依赖 customers）。
     let level_id: i64 = sqlx::query_scalar(
@@ -197,6 +252,21 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     .expect("种导出超时任务");
 
     // 场景 4：归档批次失败 + running 超时 + 回收审计。
+    // 先确定性清理历史遗留 G5-5 running 批次，避免 ON CONFLICT 静默跳过断言。
+    let pre_cleaned = sqlx::query(
+        "UPDATE archive_batches
+         SET status = 'failed', error = 'g5-5 测试清理历史 running',
+             finished_at = now(), processing_at = NULL, updated_at = now()
+         WHERE batch_no LIKE 'G55ARCSTALE%' AND status IN ('pending', 'running')",
+    )
+    .execute(&pool)
+    .await
+    .expect("清理历史 G5-5 running 归档批次")
+    .rows_affected();
+    assert!(
+        pre_cleaned <= 1,
+        "同一时间只应存在一个 G55ARCSTALE active 批次，实际清理 {pre_cleaned}"
+    );
     sqlx::query(
         "INSERT INTO archive_batches
            (batch_no, archive_type, retention_months, cutoff_at, status, error,
@@ -208,19 +278,23 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     .execute(&pool)
     .await
     .expect("种归档失败批次");
+    let stale_batch_no = format!("G55ARCSTALE{tag}");
     let stale_inserted = sqlx::query(
         "INSERT INTO archive_batches
            (batch_no, archive_type, retention_months, cutoff_at, status,
             started_at, processing_at, updated_at)
          VALUES ($1, 'stock', 24, now() - interval '2 years', 'running',
-                 now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours')
-         ON CONFLICT (archive_type) WHERE status IN ('pending', 'running') DO NOTHING",
+                 now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours')",
     )
-    .bind(format!("G55ARCSTALE{tag}"))
+    .bind(&stale_batch_no)
     .execute(&pool)
     .await
     .expect("种归档超时批次")
     .rows_affected();
+    assert_eq!(
+        stale_inserted, 1,
+        "G55ARCSTALE 应实际插入 1 行（不得被 ON CONFLICT 静默跳过）"
+    );
     sqlx::query(
         "INSERT INTO audit_logs (action, object_type, object_id, result, after_data)
          VALUES ('archive.reclaimed', 'archive_batch', 1, 'ok', '{}'::jsonb)",
@@ -229,7 +303,7 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     .await
     .expect("种归档回收审计");
 
-    // 场景 5：报表快照行 + 重算/确认审计。
+    // 场景 5：报表快照行（旧历史行 + 最新重算行）+ 重算/确认审计。
     let warehouse_id: i64 = sqlx::query_scalar(
         "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'G5-5监控仓', false) RETURNING id",
     )
@@ -237,11 +311,14 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     .fetch_one(&pool)
     .await
     .expect("种仓库");
+    // 历史业务日旧行 rebuilt_at=5h 前；另一历史业务日行 rebuilt_at=now()。
+    // 若语义错用 MAX(now()-rebuilt_at)（最旧行年龄），age 会 >= 5h；正确语义应接近 0。
     sqlx::query(
         "INSERT INTO report_daily_orders
            (business_date, warehouse_id, order_count, gross_amount_cent, discount_cent,
             net_received_cent, sale_cost, gross_profit, rebuilt_at)
-         VALUES (CURRENT_DATE, $1, 0, 0, 0, 0, 0, 0, now())",
+         VALUES (CURRENT_DATE - 2, $1, 0, 0, 0, 0, 0, 0, now() - interval '5 hours'),
+                (CURRENT_DATE - 1, $1, 0, 0, 0, 0, 0, 0, now())",
     )
     .bind(warehouse_id)
     .execute(&pool)
@@ -251,7 +328,8 @@ async fn metrics_endpoint_exposes_actionable_signals() {
         "INSERT INTO report_daily_stock
            (business_date, warehouse_id, in_qty, out_qty, net_qty, closing_qty,
             closing_cost_value, rebuilt_at)
-         VALUES (CURRENT_DATE, $1, 0, 0, 0, 0, 0, now())",
+         VALUES (CURRENT_DATE - 2, $1, 0, 0, 0, 0, 0, now() - interval '5 hours'),
+                (CURRENT_DATE - 1, $1, 0, 0, 0, 0, 0, now())",
     )
     .bind(warehouse_id)
     .execute(&pool)
@@ -280,16 +358,16 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     .await
     .expect("种 access.denied 审计");
 
-    let state = b2b_app::AppState::new(
+    let state = AppState::new(
         Some(Arc::clone(&adapter)),
         Duration::from_millis(500),
         ShopTimeZone::default_cn(),
         b2b_app::config::Environment::Development,
-    );
-    let router = b2b_app::build_router(state);
-
-    let health = router
-        .clone()
+    )
+    // 关闭短缓存以便在同一用例内验证数据变化（默认 10s 缓存由单测覆盖）。
+    .with_metrics_cache_ttl(Duration::ZERO);
+    let main_router = build_router(state.clone());
+    let health = main_router
         .oneshot(
             Request::builder()
                 .uri("/health/ready")
@@ -300,33 +378,7 @@ async fn metrics_endpoint_exposes_actionable_signals() {
         .expect("readiness 请求");
     assert_eq!(health.status(), StatusCode::OK, "readiness 应返回 200");
 
-    let response = router
-        .oneshot(
-            Request::builder()
-                .uri("/metrics")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .expect("metrics 请求");
-    assert_eq!(response.status(), StatusCode::OK);
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_owned();
-    assert!(
-        content_type.starts_with("text/plain"),
-        "content-type 应为 Prometheus 文本：{content_type}"
-    );
-    let body = response
-        .into_body()
-        .collect()
-        .await
-        .expect("读取 metrics 响应")
-        .to_bytes();
-    let body = String::from_utf8(body.to_vec()).expect("metrics 应为 UTF-8");
+    let body = fetch_metrics(build_metrics_router(state.clone())).await;
 
     assert_eq!(metric_value(&body, "b2b_metrics_scrape_success "), 1.0);
     assert_eq!(metric_value(&body, "b2b_health_ready "), 1.0);
@@ -386,18 +438,98 @@ async fn metrics_endpoint_exposes_actionable_signals() {
             "b2b_archive_batches_reclaimed_window{window=\"5m\"} "
         ) >= 1.0
     );
-    if stale_inserted > 0 {
-        assert!(metric_value(&body, "b2b_archive_batches_stale_running ") >= 1.0);
-    }
-
-    assert!(metric_value(&body, "b2b_report_daily_orders_rows ") >= 1.0);
-    assert!(metric_value(&body, "b2b_report_daily_stock_rows ") >= 1.0);
     assert!(
-        metric_value(
-            &body,
-            "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds "
-        ) > 0.0
+        metric_value(&body, "b2b_archive_batches_stale_running ") >= 1.0,
+        "本次实际插入的 running 归档批次必须被计入 stale_running"
     );
+
+    // 报表最新重算年龄：age = now() - MAX(rebuilt_at)，与 timestamp 自洽，且不被 5h 前旧行主导。
+    assert!(metric_value(&body, "b2b_report_daily_orders_rows ") >= 2.0);
+    assert!(metric_value(&body, "b2b_report_daily_stock_rows ") >= 2.0);
+    let orders_ts = metric_value(
+        &body,
+        "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds ",
+    );
+    let orders_age = metric_value(&body, "b2b_report_daily_orders_latest_rebuilt_age_seconds ");
+    let stock_ts = metric_value(
+        &body,
+        "b2b_report_daily_stock_latest_rebuilt_timestamp_seconds ",
+    );
+    let stock_age = metric_value(&body, "b2b_report_daily_stock_latest_rebuilt_age_seconds ");
+    assert!(orders_ts > 0.0 && stock_ts > 0.0);
+    assert!(
+        orders_age < 60.0,
+        "最新重算年龄应接近 0，不应是 5h 前最旧行年龄：{orders_age}"
+    );
+    assert!(
+        stock_age < 60.0,
+        "最新重算年龄应接近 0，不应是 5h 前最旧行年龄：{stock_age}"
+    );
+    let now = now_epoch_seconds();
+    assert!(
+        (now - orders_ts - orders_age).abs() <= 30.0,
+        "日订单 age({orders_age}) 应与 now - timestamp({}) 自洽",
+        now - orders_ts
+    );
+    assert!(
+        (now - stock_ts - stock_age).abs() <= 30.0,
+        "日库存 age({stock_age}) 应与 now - timestamp({}) 自洽",
+        now - stock_ts
+    );
+
+    // 无重算时年龄随时间增长（缓存已关闭，sleep 后重新抓取）。
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let body_later = fetch_metrics(build_metrics_router(state.clone())).await;
+    let orders_age_later = metric_value(
+        &body_later,
+        "b2b_report_daily_orders_latest_rebuilt_age_seconds ",
+    );
+    assert!(
+        orders_age_later > orders_age,
+        "未刷新 rebuilt_at 时最新重算年龄应随时间增长：{orders_age} -> {orders_age_later}"
+    );
+    let orders_ts_later = metric_value(
+        &body_later,
+        "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds ",
+    );
+    assert!(
+        (orders_ts_later - orders_ts).abs() < 1.0,
+        "未重算时 timestamp 不应变化"
+    );
+
+    // 模拟历史业务日重算刷新 rebuilt_at=now()：最新重算年龄应回落，而不是持续单调增长。
+    sqlx::query(
+        "UPDATE report_daily_orders SET rebuilt_at = now()
+         WHERE warehouse_id = $1 AND business_date = CURRENT_DATE - 1",
+    )
+    .bind(warehouse_id)
+    .execute(&pool)
+    .await
+    .expect("模拟历史业务日重算刷新 rebuilt_at");
+    let body_rebuilt = fetch_metrics(build_metrics_router(state.clone())).await;
+    let orders_age_rebuilt = metric_value(
+        &body_rebuilt,
+        "b2b_report_daily_orders_latest_rebuilt_age_seconds ",
+    );
+    let orders_ts_rebuilt = metric_value(
+        &body_rebuilt,
+        "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds ",
+    );
+    assert!(
+        orders_age_rebuilt < orders_age_later && orders_age_rebuilt < 10.0,
+        "历史业务日重算后最新重算年龄应回落：{orders_age_later} -> {orders_age_rebuilt}"
+    );
+    assert!(
+        orders_ts_rebuilt >= orders_ts_later,
+        "重算后 timestamp 应刷新为当前时间"
+    );
+    let now_rebuilt = now_epoch_seconds();
+    assert!(
+        (now_rebuilt - orders_ts_rebuilt - orders_age_rebuilt).abs() <= 30.0,
+        "重算后 age({orders_age_rebuilt}) 应与 now - timestamp({}) 自洽",
+        now_rebuilt - orders_ts_rebuilt
+    );
+
     assert!(metric_value(&body, "b2b_report_rebuild_success_window{window=\"5m\"} ") >= 1.0);
     assert!(
         metric_value(
@@ -408,7 +540,20 @@ async fn metrics_endpoint_exposes_actionable_signals() {
 
     assert!(metric_value(&body, "b2b_access_denied_window{window=\"5m\"} ") >= 3.0);
 
-    // 清理允许删除的夹具行（audit_logs / archive_batches 只追加，保留供追溯）。
+    // 清理夹具：删除可删行；归档批次无 DELETE 权限，确定性地将本次 running 批次转 failed，
+    // 避免遗留 active 批次影响重跑（历史遗留由用例开头的 pre-clean 兜底）。
+    let cleaned = sqlx::query(
+        "UPDATE archive_batches
+         SET status = 'failed', error = 'g5-5 测试结束清理',
+             finished_at = now(), processing_at = NULL, updated_at = now()
+         WHERE batch_no = $1 AND status IN ('pending', 'running')",
+    )
+    .bind(&stale_batch_no)
+    .execute(&pool)
+    .await
+    .expect("清理归档超时批次")
+    .rows_affected();
+    assert_eq!(cleaned, 1, "测试结束应实际回收 1 个 G55ARCSTALE 批次");
     sqlx::query("DELETE FROM export_jobs WHERE job_no LIKE $1")
         .bind(format!("G55EXP%{tag}"))
         .execute(&pool)

@@ -111,6 +111,8 @@ impl std::fmt::Debug for PaymentConfig {
 pub struct Config {
     /// 监听地址，默认 `0.0.0.0:8080`。
     pub bind: SocketAddr,
+    /// 独立 metrics 监听地址，默认 `127.0.0.1:9090`（只回环；需要内网抓取时显式覆盖）。
+    pub metrics_bind: SocketAddr,
     /// 运行环境（`APP_ENV`，默认 development）。
     pub environment: Environment,
     /// 数据库连接串（含口令，只从环境注入）。
@@ -140,6 +142,8 @@ impl Config {
                 .map_err(|err| ConfigError::Invalid("APP_BIND", err.to_string()))?,
             Err(_) => SocketAddr::from(([0, 0, 0, 0], 8080)),
         };
+
+        let metrics_bind = resolve_metrics_bind(std::env::var("METRICS_BIND_ADDR").ok())?;
 
         let environment = match std::env::var("APP_ENV").as_deref() {
             Ok("production") | Ok("prod") => Environment::Production,
@@ -202,6 +206,7 @@ impl Config {
 
         Ok(Self {
             bind,
+            metrics_bind,
             environment,
             database_url,
             db_max_connections,
@@ -211,6 +216,17 @@ impl Config {
             trust_gateway_request_id,
             payment: resolve_payment_config(environment, |key| std::env::var(key).ok())?,
         })
+    }
+}
+
+/// metrics 监听默认只绑定回环，避免匿名聚合查询暴露到公网/局域网。
+fn resolve_metrics_bind(raw: Option<String>) -> Result<SocketAddr, ConfigError> {
+    match raw {
+        Some(value) if !value.trim().is_empty() => value
+            .trim()
+            .parse::<SocketAddr>()
+            .map_err(|err| ConfigError::Invalid("METRICS_BIND_ADDR", err.to_string())),
+        _ => Ok(SocketAddr::from(([127, 0, 0, 1], 9090))),
     }
 }
 
@@ -381,6 +397,7 @@ impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
             .field("bind", &self.bind)
+            .field("metrics_bind", &self.metrics_bind)
             .field("environment", &self.environment)
             .field("database_url", &redact_database_url(&self.database_url))
             .field("db_max_connections", &self.db_max_connections)
@@ -411,6 +428,7 @@ mod tests {
         // 只验证默认值构造路径，不依赖进程环境（CI 上环境变量可能已被外部设置）。
         let config = Config {
             bind: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            metrics_bind: SocketAddr::from(([127, 0, 0, 1], 9090)),
             environment: Environment::Development,
             database_url: "postgres://b2b_app@127.0.0.1:5432/b2b".to_owned(),
             db_max_connections: 24,
@@ -430,6 +448,7 @@ mod tests {
     fn sample_config(database_url: &str) -> Config {
         Config {
             bind: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            metrics_bind: SocketAddr::from(([127, 0, 0, 1], 9090)),
             environment: Environment::Production,
             database_url: database_url.to_owned(),
             db_max_connections: 24,
@@ -439,6 +458,19 @@ mod tests {
             trust_gateway_request_id: false,
             payment: local_payment(),
         }
+    }
+
+    #[test]
+    fn metrics_bind_defaults_to_loopback_and_validates_override() {
+        assert_eq!(
+            resolve_metrics_bind(None).expect("默认 metrics 地址"),
+            SocketAddr::from(([127, 0, 0, 1], 9090))
+        );
+        assert_eq!(
+            resolve_metrics_bind(Some("127.0.0.1:9191".to_owned())).expect("覆盖 metrics 地址"),
+            SocketAddr::from(([127, 0, 0, 1], 9191))
+        );
+        assert!(resolve_metrics_bind(Some("not-an-addr".to_owned())).is_err());
     }
 
     #[test]

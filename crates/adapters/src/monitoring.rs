@@ -2,6 +2,11 @@
 //!
 //! 只做 `SELECT`，不新建表、不写业务数据；所有阈值参数由调用方传入，
 //! 本模块不读取环境变量、不输出任何连接串或业务明细。
+//!
+//! 性能约束（G5-5 复评 P2-7/P2-9）：
+//! - 快照收敛为 8 条只读 SQL（审计表仅 1 次窗口聚合），彼此独立分组并发执行；
+//! - 调用方经 `PgAdapter::monitoring_snapshot` 做短 TTL 缓存 + 互斥单飞，避免匿名抓取放大查询；
+//! - readiness（数据库连通 + schema 版本）与快照聚合分离，聚合失败不伪装成 readiness 不可用。
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -27,9 +32,15 @@ impl Default for MonitoringPolicy {
     }
 }
 
+/// readiness 信号：只看数据库连通与 schema 版本，不依赖监控聚合查询是否成功。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MonitoringReadiness {
+    pub db_up: bool,
+    pub schema_version: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MonitoringSnapshot {
-    pub schema_version: Option<i64>,
     pub outbox: OutboxMetrics,
     pub notifications: NotificationMetrics,
     pub exports: ExportMetrics,
@@ -134,29 +145,56 @@ pub struct AccessDeniedMetrics {
     pub w24h: i64,
 }
 
+#[derive(Debug, Clone, Default)]
+struct AuditWindows {
+    archive_reclaimed_w5m: i64,
+    archive_reclaimed_w1h: i64,
+    archive_reclaimed_w24h: i64,
+    report_rebuilt_w5m: i64,
+    report_rebuilt_w1h: i64,
+    report_rebuilt_w24h: i64,
+    snapshot_confirmed_w5m: i64,
+    snapshot_confirmed_w1h: i64,
+    snapshot_confirmed_w24h: i64,
+    access_denied: AccessDeniedMetrics,
+}
+
 /// 采集一次监控快照；任一查询失败或超时均返回错误，由调用方把
-/// `b2b_metrics_scrape_success` / `b2b_health_ready` 置 0，不输出半截假数据。
+/// `b2b_metrics_scrape_success` 置 0，不输出半截假数据（readiness 独立探测）。
 pub async fn fetch_snapshot(
     pool: &PgPool,
     policy: &MonitoringPolicy,
     notification_events: &[&str],
 ) -> Result<MonitoringSnapshot, sqlx::Error> {
-    let schema_version = fetch_schema_version(pool).await?;
-    let outbox = fetch_outbox(pool, notification_events).await?;
-    let notifications = fetch_notifications(pool).await?;
-    let exports = fetch_exports(pool, policy).await?;
-    let archives = fetch_archives(pool, policy).await?;
-    let reports = fetch_reports(pool).await?;
-    let access_denied = fetch_access_denied(pool).await?;
+    let (outbox, notifications, exports, archives, reports, audit) = tokio::try_join!(
+        fetch_outbox(pool, notification_events),
+        fetch_notifications(pool),
+        fetch_exports(pool, policy),
+        fetch_archives(pool, policy),
+        fetch_reports(pool),
+        fetch_audit_windows(pool),
+    )?;
 
     Ok(MonitoringSnapshot {
-        schema_version,
         outbox,
         notifications,
         exports,
-        archives,
-        reports,
-        access_denied,
+        archives: ArchiveMetrics {
+            reclaimed_w5m: audit.archive_reclaimed_w5m,
+            reclaimed_w1h: audit.archive_reclaimed_w1h,
+            reclaimed_w24h: audit.archive_reclaimed_w24h,
+            ..archives
+        },
+        reports: ReportMetrics {
+            rebuild_success_w5m: audit.report_rebuilt_w5m,
+            rebuild_success_w1h: audit.report_rebuilt_w1h,
+            rebuild_success_w24h: audit.report_rebuilt_w24h,
+            snapshot_confirmed_w5m: audit.snapshot_confirmed_w5m,
+            snapshot_confirmed_w1h: audit.snapshot_confirmed_w1h,
+            snapshot_confirmed_w24h: audit.snapshot_confirmed_w24h,
+            ..reports
+        },
+        access_denied: audit.access_denied,
     })
 }
 
@@ -172,18 +210,34 @@ pub async fn fetch_snapshot_with_timeout(
         .unwrap_or_else(|_| Err(sqlx::Error::PoolTimedOut))
 }
 
-async fn fetch_schema_version(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
-    let has_table: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
-    if !has_table {
-        return Ok(None);
-    }
-    let version: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM schema_migrations")
-        .fetch_one(pool)
-        .await?;
-    Ok(version)
+/// 轻量 readiness 探测：不依赖 8 条监控聚合 SQL；任一失败按对应信号置位。
+pub async fn fetch_readiness(pool: &PgPool, timeout: Duration) -> MonitoringReadiness {
+    let probe = async {
+        let has_table: bool =
+            match sqlx::query_scalar("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
+                .fetch_one(pool)
+                .await
+            {
+                Ok(value) => value,
+                Err(_) => return MonitoringReadiness::default(),
+            };
+        let schema_version = if has_table {
+            sqlx::query_scalar::<_, Option<i64>>("SELECT max(version) FROM schema_migrations")
+                .fetch_one(pool)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        MonitoringReadiness {
+            db_up: true,
+            schema_version,
+        }
+    };
+    tokio::time::timeout(timeout, probe)
+        .await
+        .unwrap_or_default()
 }
 
 async fn fetch_outbox(
@@ -262,14 +316,14 @@ async fn fetch_notifications(pool: &PgPool) -> Result<NotificationMetrics, sqlx:
         r#"
         SELECT
             status,
-            gateway,
+            CASE WHEN gateway IN ('local', 'wechat') THEN gateway ELSE 'other' END AS gateway,
             count(*)::bigint AS current,
             count(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::bigint AS w5m,
             count(*) FILTER (WHERE created_at >= now() - interval '1 hour')::bigint AS w1h,
             count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS w24h
         FROM notification_send_attempts
-        GROUP BY status, gateway
-        ORDER BY gateway, status
+        GROUP BY 1, 2
+        ORDER BY 2, 1
         "#,
     )
     .fetch_all(pool)
@@ -341,21 +395,11 @@ async fn fetch_exports(
     pool: &PgPool,
     policy: &MonitoringPolicy,
 ) -> Result<ExportMetrics, sqlx::Error> {
-    let status_rows = sqlx::query(
-        "SELECT status, count(*)::bigint AS event_count FROM export_jobs GROUP BY status",
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut by_status = BTreeMap::new();
-    for row in status_rows {
-        let status: String = row.try_get("status")?;
-        let count: i64 = row.try_get("event_count")?;
-        by_status.insert(status, count);
-    }
-
-    let row = sqlx::query(
+    let rows = sqlx::query(
         r#"
         SELECT
+            status,
+            count(*)::bigint AS status_count,
             count(*) FILTER (
                 WHERE status = 'failed' AND finished_at >= now() - interval '5 minutes'
             )::bigint AS failed_w5m,
@@ -391,46 +435,44 @@ async fn fetch_exports(
                 0
             )::double precision AS oldest_running_age
         FROM export_jobs
+        GROUP BY status
         "#,
     )
     .bind(policy.export_max_attempts)
     .bind(policy.export_stale_seconds as f64)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
 
-    Ok(ExportMetrics {
-        by_status,
-        failed_w5m: row.try_get("failed_w5m")?,
-        failed_w1h: row.try_get("failed_w1h")?,
-        failed_w24h: row.try_get("failed_w24h")?,
-        retry_exhausted: row.try_get("retry_exhausted")?,
-        retry_exhausted_w5m: row.try_get("retry_exhausted_w5m")?,
-        retry_exhausted_w1h: row.try_get("retry_exhausted_w1h")?,
-        retry_exhausted_w24h: row.try_get("retry_exhausted_w24h")?,
-        stale_running: row.try_get("stale_running")?,
-        oldest_running_age_seconds: row.try_get::<f64, _>("oldest_running_age")?.max(0.0),
-    })
+    let mut metrics = ExportMetrics::default();
+    for row in rows {
+        let status: String = row.try_get("status")?;
+        let count: i64 = row.try_get("status_count")?;
+        metrics.by_status.insert(status, count);
+        metrics.failed_w5m += row.try_get::<i64, _>("failed_w5m")?;
+        metrics.failed_w1h += row.try_get::<i64, _>("failed_w1h")?;
+        metrics.failed_w24h += row.try_get::<i64, _>("failed_w24h")?;
+        metrics.retry_exhausted += row.try_get::<i64, _>("retry_exhausted")?;
+        metrics.retry_exhausted_w5m += row.try_get::<i64, _>("retry_exhausted_w5m")?;
+        metrics.retry_exhausted_w1h += row.try_get::<i64, _>("retry_exhausted_w1h")?;
+        metrics.retry_exhausted_w24h += row.try_get::<i64, _>("retry_exhausted_w24h")?;
+        metrics.stale_running += row.try_get::<i64, _>("stale_running")?;
+        let oldest: f64 = row.try_get("oldest_running_age")?;
+        if oldest.is_finite() {
+            metrics.oldest_running_age_seconds = metrics.oldest_running_age_seconds.max(oldest);
+        }
+    }
+    Ok(metrics)
 }
 
 async fn fetch_archives(
     pool: &PgPool,
     policy: &MonitoringPolicy,
 ) -> Result<ArchiveMetrics, sqlx::Error> {
-    let status_rows = sqlx::query(
-        "SELECT status, count(*)::bigint AS event_count FROM archive_batches GROUP BY status",
-    )
-    .fetch_all(pool)
-    .await?;
-    let mut by_status = BTreeMap::new();
-    for row in status_rows {
-        let status: String = row.try_get("status")?;
-        let count: i64 = row.try_get("event_count")?;
-        by_status.insert(status, count);
-    }
-
-    let row = sqlx::query(
+    let rows = sqlx::query(
         r#"
         SELECT
+            status,
+            count(*)::bigint AS status_count,
             count(*) FILTER (
                 WHERE status = 'failed' AND finished_at >= now() - interval '5 minutes'
             )::bigint AS failed_w5m,
@@ -450,119 +492,122 @@ async fn fetch_archives(
                 0
             )::double precision AS oldest_running_age
         FROM archive_batches
+        GROUP BY status
         "#,
     )
     .bind(policy.archive_stale_seconds as f64)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
 
-    let reclaimed = sqlx::query(
-        r#"
-        SELECT
-            count(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::bigint AS w5m,
-            count(*) FILTER (WHERE created_at >= now() - interval '1 hour')::bigint AS w1h,
-            count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS w24h
-        FROM audit_logs
-        WHERE action = 'archive.reclaimed'
-        "#,
-    )
-    .fetch_one(pool)
-    .await?;
-
-    Ok(ArchiveMetrics {
-        by_status,
-        failed_w5m: row.try_get("failed_w5m")?,
-        failed_w1h: row.try_get("failed_w1h")?,
-        failed_w24h: row.try_get("failed_w24h")?,
-        reclaimed_w5m: reclaimed.try_get("w5m")?,
-        reclaimed_w1h: reclaimed.try_get("w1h")?,
-        reclaimed_w24h: reclaimed.try_get("w24h")?,
-        stale_running: row.try_get("stale_running")?,
-        oldest_running_age_seconds: row.try_get::<f64, _>("oldest_running_age")?.max(0.0),
-    })
+    let mut metrics = ArchiveMetrics::default();
+    for row in rows {
+        let status: String = row.try_get("status")?;
+        let count: i64 = row.try_get("status_count")?;
+        metrics.by_status.insert(status, count);
+        metrics.failed_w5m += row.try_get::<i64, _>("failed_w5m")?;
+        metrics.failed_w1h += row.try_get::<i64, _>("failed_w1h")?;
+        metrics.failed_w24h += row.try_get::<i64, _>("failed_w24h")?;
+        metrics.stale_running += row.try_get::<i64, _>("stale_running")?;
+        let oldest: f64 = row.try_get("oldest_running_age")?;
+        if oldest.is_finite() {
+            metrics.oldest_running_age_seconds = metrics.oldest_running_age_seconds.max(oldest);
+        }
+    }
+    Ok(metrics)
 }
 
 async fn fetch_reports(pool: &PgPool) -> Result<ReportMetrics, sqlx::Error> {
-    let orders = sqlx::query(
+    // 最新一次重算距今 = now() - MAX(rebuilt_at)，不是 MAX(now() - rebuilt_at)（最旧行年龄）。
+    let rows = sqlx::query(
         r#"
         SELECT
+            'daily_orders' AS kind,
             count(*)::bigint AS row_count,
             COALESCE(EXTRACT(EPOCH FROM MAX(rebuilt_at)), 0)::bigint AS latest_rebuilt,
-            COALESCE(MAX(EXTRACT(EPOCH FROM (now() - rebuilt_at))), 0)::double precision AS latest_age
+            COALESCE(EXTRACT(EPOCH FROM (now() - MAX(rebuilt_at))), 0)::double precision AS latest_age
         FROM report_daily_orders
-        "#,
-    )
-    .fetch_one(pool)
-    .await?;
-    let stock = sqlx::query(
-        r#"
+        UNION ALL
         SELECT
+            'daily_stock' AS kind,
             count(*)::bigint AS row_count,
             COALESCE(EXTRACT(EPOCH FROM MAX(rebuilt_at)), 0)::bigint AS latest_rebuilt,
-            COALESCE(MAX(EXTRACT(EPOCH FROM (now() - rebuilt_at))), 0)::double precision AS latest_age
+            COALESCE(EXTRACT(EPOCH FROM (now() - MAX(rebuilt_at))), 0)::double precision AS latest_age
         FROM report_daily_stock
         "#,
     )
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
 
-    let rebuild = sqlx::query(
-        r#"
-        SELECT
-            count(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::bigint AS w5m,
-            count(*) FILTER (WHERE created_at >= now() - interval '1 hour')::bigint AS w1h,
-            count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS w24h
-        FROM audit_logs
-        WHERE action = 'report.rebuilt'
-        "#,
-    )
-    .fetch_one(pool)
-    .await?;
-    let snapshot = sqlx::query(
-        r#"
-        SELECT
-            count(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::bigint AS w5m,
-            count(*) FILTER (WHERE created_at >= now() - interval '1 hour')::bigint AS w1h,
-            count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS w24h
-        FROM audit_logs
-        WHERE action = 'report.snapshot_confirmed'
-        "#,
-    )
-    .fetch_one(pool)
-    .await?;
-
-    Ok(ReportMetrics {
-        daily_orders_rows: orders.try_get("row_count")?,
-        daily_orders_latest_rebuilt_epoch: orders.try_get("latest_rebuilt")?,
-        daily_orders_latest_rebuilt_age_seconds: orders.try_get::<f64, _>("latest_age")?.max(0.0),
-        daily_stock_rows: stock.try_get("row_count")?,
-        daily_stock_latest_rebuilt_epoch: stock.try_get("latest_rebuilt")?,
-        daily_stock_latest_rebuilt_age_seconds: stock.try_get::<f64, _>("latest_age")?.max(0.0),
-        rebuild_success_w5m: rebuild.try_get("w5m")?,
-        rebuild_success_w1h: rebuild.try_get("w1h")?,
-        rebuild_success_w24h: rebuild.try_get("w24h")?,
-        snapshot_confirmed_w5m: snapshot.try_get("w5m")?,
-        snapshot_confirmed_w1h: snapshot.try_get("w1h")?,
-        snapshot_confirmed_w24h: snapshot.try_get("w24h")?,
-    })
+    let mut metrics = ReportMetrics::default();
+    for row in rows {
+        let kind: String = row.try_get("kind")?;
+        let row_count: i64 = row.try_get("row_count")?;
+        let latest_rebuilt: i64 = row.try_get("latest_rebuilt")?;
+        let latest_age: f64 = row.try_get::<f64, _>("latest_age")?.max(0.0);
+        match kind.as_str() {
+            "daily_orders" => {
+                metrics.daily_orders_rows = row_count;
+                metrics.daily_orders_latest_rebuilt_epoch = latest_rebuilt;
+                metrics.daily_orders_latest_rebuilt_age_seconds = latest_age;
+            }
+            "daily_stock" => {
+                metrics.daily_stock_rows = row_count;
+                metrics.daily_stock_latest_rebuilt_epoch = latest_rebuilt;
+                metrics.daily_stock_latest_rebuilt_age_seconds = latest_age;
+            }
+            _ => {}
+        }
+    }
+    Ok(metrics)
 }
 
-async fn fetch_access_denied(pool: &PgPool) -> Result<AccessDeniedMetrics, sqlx::Error> {
-    let row = sqlx::query(
+/// 单次扫描 `audit_logs` 同时得到归档回收、报表重算/确认、access.denied 的 5m/1h/24h 窗口。
+async fn fetch_audit_windows(pool: &PgPool) -> Result<AuditWindows, sqlx::Error> {
+    let rows = sqlx::query(
         r#"
         SELECT
+            action,
             count(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::bigint AS w5m,
             count(*) FILTER (WHERE created_at >= now() - interval '1 hour')::bigint AS w1h,
             count(*) FILTER (WHERE created_at >= now() - interval '24 hours')::bigint AS w24h
         FROM audit_logs
-        WHERE action = 'access.denied'
+        WHERE action IN (
+                'archive.reclaimed', 'report.rebuilt', 'report.snapshot_confirmed', 'access.denied'
+            )
+          AND created_at >= now() - interval '24 hours'
+        GROUP BY action
         "#,
     )
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(AccessDeniedMetrics {
-        w5m: row.try_get("w5m")?,
-        w1h: row.try_get("w1h")?,
-        w24h: row.try_get("w24h")?,
-    })
+
+    let mut audit = AuditWindows::default();
+    for row in rows {
+        let action: String = row.try_get("action")?;
+        let w5m: i64 = row.try_get("w5m")?;
+        let w1h: i64 = row.try_get("w1h")?;
+        let w24h: i64 = row.try_get("w24h")?;
+        match action.as_str() {
+            "archive.reclaimed" => {
+                audit.archive_reclaimed_w5m = w5m;
+                audit.archive_reclaimed_w1h = w1h;
+                audit.archive_reclaimed_w24h = w24h;
+            }
+            "report.rebuilt" => {
+                audit.report_rebuilt_w5m = w5m;
+                audit.report_rebuilt_w1h = w1h;
+                audit.report_rebuilt_w24h = w24h;
+            }
+            "report.snapshot_confirmed" => {
+                audit.snapshot_confirmed_w5m = w5m;
+                audit.snapshot_confirmed_w1h = w1h;
+                audit.snapshot_confirmed_w24h = w24h;
+            }
+            "access.denied" => {
+                audit.access_denied = AccessDeniedMetrics { w5m, w1h, w24h };
+            }
+            _ => {}
+        }
+    }
+    Ok(audit)
 }

@@ -135,6 +135,8 @@ pub struct AppState {
     payment_notify_url: Option<String>,
     /// outbox 租约 owner：启动时生成的实例唯一 id（uuid + 主机名），不随 PID 复用。
     outbox_owner: String,
+    /// G5-5 metrics 抓取缓存 TTL；`None` 时读 `METRICS_CACHE_TTL_SECONDS`（默认 10s）。
+    pub(crate) metrics_cache_ttl: Option<Duration>,
 }
 
 impl AppState {
@@ -326,6 +328,7 @@ impl AppState {
             payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
             payment_notify_url: None,
             outbox_owner: worker_owner_id(),
+            metrics_cache_ttl: None,
         }
     }
 
@@ -357,6 +360,13 @@ impl AppState {
     #[must_use]
     pub fn with_trusted_gateway_request_id(mut self, trusted: bool) -> Self {
         self.trust_gateway_request_id = trusted;
+        self
+    }
+
+    /// 显式覆盖 `/metrics` 抓取缓存 TTL（`Duration::ZERO` 关闭缓存，供真库用例验证数据变化）。
+    #[must_use]
+    pub fn with_metrics_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.metrics_cache_ttl = Some(ttl);
         self
     }
 

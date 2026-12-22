@@ -71,6 +71,9 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       APP_BIND: 0.0.0.0:8080
+      # G5-5：metrics 独立监听，默认仅回环；同网络 Prometheus 抓取时由运维显式改为
+      # 0.0.0.0:9090 并只暴露在内部 compose 网络，禁止映射到宿主机公网。
+      METRICS_BIND_ADDR: 127.0.0.1:9090
       APP_ENV: production
       SHOP_TZ_OFFSET_MINUTES: 480
       # 应用只用最小权限登录角色 b2b_login（仅被授予 b2b_app），不得用 POSTGRES_USER

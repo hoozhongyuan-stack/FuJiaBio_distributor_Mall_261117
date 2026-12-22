@@ -780,7 +780,6 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready))
-        .route("/metrics", get(monitoring::metrics))
         .nest(API_PREFIX, api)
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())
@@ -790,6 +789,13 @@ pub fn build_router(state: AppState) -> Router {
                 async move { request_id::attach_with(header, trust_inbound, request, next).await }
             },
         ))
+        .with_state(state)
+}
+
+/// 独立 metrics 监听路由（默认只绑定回环地址；不挂到主业务路由/Nginx 公网入口）。
+pub fn build_metrics_router(state: AppState) -> Router {
+    Router::new()
+        .route("/metrics", get(monitoring::metrics))
         .with_state(state)
 }
 

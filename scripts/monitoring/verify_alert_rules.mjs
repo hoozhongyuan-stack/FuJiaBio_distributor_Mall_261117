@@ -52,6 +52,18 @@ const sampleKey = (metric, labels) =>
     .map((key) => `${key}=${JSON.stringify(String(labels[key]))}`)
     .join(",")}}`;
 
+const nowEpoch = Number(scenariosDoc.now_epoch ?? Math.floor(Date.now() / 1000));
+const derivedAgeMetrics = [
+  [
+    "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds",
+    "b2b_report_daily_orders_latest_rebuilt_age_seconds",
+  ],
+  [
+    "b2b_report_daily_stock_latest_rebuilt_timestamp_seconds",
+    "b2b_report_daily_stock_latest_rebuilt_age_seconds",
+  ],
+];
+
 function mergeSamples(baseline, overrides) {
   const map = new Map();
   for (const sample of baseline) {
@@ -67,6 +79,18 @@ function mergeSamples(baseline, overrides) {
       labels: sample.labels ?? {},
       value: Number(sample.value),
     });
+  }
+  // 年龄不再由场景外部常量喂入：统一由 latest_rebuilt_timestamp 与固定 now_epoch 推导，
+  // 与真库查询 now() - MAX(rebuilt_at) 语义一致。
+  for (const [timestampMetric, ageMetric] of derivedAgeMetrics) {
+    const timestampSample = map.get(sampleKey(timestampMetric, {}));
+    if (timestampSample) {
+      map.set(sampleKey(ageMetric, {}), {
+        metric: ageMetric,
+        labels: {},
+        value: Math.max(0, nowEpoch - timestampSample.value),
+      });
+    }
   }
   return [...map.values()];
 }
@@ -149,8 +173,19 @@ function evaluateExpr(expr, samples) {
   }
 }
 
-// 静态检查：规则表达式中出现的指标名必须在基线样本中存在。
+// 静态检查：规则表达式中出现的指标名必须在基线样本中存在（或由 timestamp 推导的 age 指标）。
 const baselineMetrics = new Set(scenariosDoc.baseline.map((sample) => sample.metric));
+if (!baselineMetrics.has("up")) {
+  console.error("场景基线缺少 Prometheus target `up` 样本（target-down 规则需要）");
+  process.exit(1);
+}
+for (const [timestampMetric, ageMetric] of derivedAgeMetrics) {
+  if (!baselineMetrics.has(timestampMetric)) {
+    console.error(`场景基线缺少时间戳指标：${timestampMetric}（无法推导 ${ageMetric}）`);
+    process.exit(1);
+  }
+  baselineMetrics.add(ageMetric);
+}
 const exprMetricRegex = /\b(b2b_[a-z0-9_]+)\b/g;
 const missing = new Set();
 for (const rule of rules) {

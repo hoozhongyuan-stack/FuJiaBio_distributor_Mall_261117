@@ -192,15 +192,28 @@ impl ReportWorkflow {
         }
         .await;
         if let Err(error) = &result {
-            b2b_core::observability::record_report_rebuild_failure();
-            warn!(
-                signal = "report.rebuild.failed",
-                report_type,
-                date_from = %date_from,
-                date_to = %date_to,
-                error = %error,
-                "报表重算失败"
-            );
+            let summary = sanitize_failure(error, "报表重算失败");
+            if is_expected_rebuild_rejection(error) {
+                // 幂等键冲突 / 已确认快照期间 409 属正常业务拒绝，不计入故障指标，避免误报 critical。
+                info!(
+                    signal = "report.rebuild.rejected",
+                    report_type,
+                    date_from = %date_from,
+                    date_to = %date_to,
+                    reason = %summary,
+                    "报表重算被业务规则拒绝（不计入故障）"
+                );
+            } else {
+                b2b_core::observability::record_report_rebuild_failure();
+                warn!(
+                    signal = "report.rebuild.failed",
+                    report_type,
+                    date_from = %date_from,
+                    date_to = %date_to,
+                    error = %summary,
+                    "报表重算失败"
+                );
+            }
         }
         match result {
             Ok((body, replayed)) => {
@@ -911,7 +924,7 @@ impl ReportWorkflow {
         if let Err(error) = generated {
             crate::invoice::remove_stored_file(&temp_key);
             crate::invoice::remove_stored_file(&storage_key);
-            let summary = sanitize_failure(&error);
+            let summary = sanitize_failure(&error, "生成导出文件失败");
             warn!(
                 signal = "export.job.failed",
                 job_no = %job.job_no,
@@ -1370,19 +1383,28 @@ fn csv_line(fields: &[String]) -> String {
     line
 }
 
-fn sanitize_failure(error: &AppError) -> String {
+/// 幂等键冲突 / 已确认快照期间 409 是预期业务结果，不进入 `report.rebuild.failed` 故障指标。
+fn is_expected_rebuild_rejection(error: &AppError) -> bool {
+    matches!(
+        error,
+        AppError::IdempotencyKeyReused | AppError::StateConflict { .. }
+    )
+}
+
+/// 复用导出失败已有的脱敏摘要：只保留校验字段/安全错误类别，不落 `Internal` 原文。
+fn sanitize_failure(error: &AppError, context: &str) -> String {
     let summary = match error {
         AppError::Validation(details) => details
             .iter()
             .map(|detail| format!("{}:{}", detail.field, detail.reason))
             .collect::<Vec<_>>()
             .join("; "),
-        AppError::Internal(_) => "生成导出文件失败（内部错误）".to_owned(),
-        other => format!("导出失败（{other:?}）"),
+        AppError::Internal(_) => format!("{context}（内部错误）"),
+        other => format!("{context}（{other:?}）"),
     };
     let mut text = summary.trim().to_owned();
     if text.is_empty() {
-        text = "导出失败".to_owned();
+        text = context.to_owned();
     }
     if text.chars().count() > 500 {
         text = text.chars().take(500).collect();
@@ -1411,6 +1433,45 @@ async fn finish<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expected_rebuild_rejections_are_not_failures() {
+        assert!(is_expected_rebuild_rejection(
+            &AppError::IdempotencyKeyReused
+        ));
+        assert!(is_expected_rebuild_rejection(&AppError::StateConflict {
+            current_status: "confirmed".to_owned(),
+            allowed_actions: Vec::new(),
+        }));
+        assert!(!is_expected_rebuild_rejection(&AppError::Internal(
+            "db down".to_owned()
+        )));
+        assert!(!is_expected_rebuild_rejection(&AppError::Validation(vec![
+            FieldError::new("date_from", "invalid")
+        ])));
+    }
+
+    #[test]
+    fn sanitize_failure_reuses_redacted_summary_and_context() {
+        assert_eq!(
+            sanitize_failure(
+                &AppError::Internal("secret detail".to_owned()),
+                "报表重算失败"
+            ),
+            "报表重算失败（内部错误）"
+        );
+        assert_eq!(
+            sanitize_failure(&AppError::IdempotencyKeyReused, "报表重算失败"),
+            "报表重算失败（IdempotencyKeyReused）"
+        );
+        assert_eq!(
+            sanitize_failure(
+                &AppError::Validation(vec![FieldError::new("date_from", "invalid")]),
+                "报表重算失败"
+            ),
+            "date_from:invalid"
+        );
+    }
 
     #[test]
     fn csv_line_uses_csv_text_for_text_columns_and_keeps_numbers_raw() {

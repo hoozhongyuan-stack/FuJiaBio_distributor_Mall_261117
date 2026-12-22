@@ -15,5 +15,5 @@ pub mod telemetry;
 pub mod worker;
 
 pub use config::Config;
-pub use router::build_router;
+pub use router::{build_metrics_router, build_router};
 pub use state::AppState;

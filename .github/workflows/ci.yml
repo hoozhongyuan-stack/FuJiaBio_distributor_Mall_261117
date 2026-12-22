@@ -148,6 +148,13 @@ jobs:
       - name: G5-5 告警规则离线验证
         run: node scripts/monitoring/verify_alert_rules.mjs
 
+      # G5-5：用 Prometheus 官方 promtool 校验规则语法/结构（固定镜像 tag，不依赖正则子集求值器）。
+      - name: G5-5 promtool check rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/monitoring/prometheus/rules:/rules:ro" \
+            prom/prometheus:v2.55.1 check rules /rules/g5-5.yml
+
       # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
       - name: 库存表名越层检查（B8）
         run: |
@@ -885,6 +892,10 @@ jobs:
           echo "$rendered" | grep -q 'attachments'          || { echo "::error::缺少附件卷"; exit 1; }
           echo "$rendered" | grep -q 'b2b_login'            || { echo "::error::应用必须用 b2b_login 连库"; exit 1; }
           echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式声明 APP_ENV=production"; exit 1; }
+          # G5-5：metrics 独立监听默认只回环；Nginx 公网入口必须显式拒绝 /metrics。
+          echo "$rendered" | grep -q 'METRICS_BIND_ADDR: 127.0.0.1:9090' || { echo "::error::compose 的 METRICS_BIND_ADDR 默认必须为回环 127.0.0.1:9090"; exit 1; }
+          grep -A4 'location = /metrics' deploy/nginx/nginx.conf | grep -q 'return 403' || { echo "::error::Nginx 必须显式拒绝 /metrics"; exit 1; }
+          grep -q 'location \^~ /metrics/' deploy/nginx/nginx.conf || { echo "::error::Nginx 必须拒绝 /metrics/ 子路径"; exit 1; }
           # P0-1：迁移只能有一条路径——一次性 migrate 服务；initdb 不得再挂 0001
           echo "$rendered" | grep -q 'b2b-migrate'                       || { echo "::error::缺少一次性 migrate 服务"; exit 1; }
           echo "$rendered" | grep -q 'service_completed_successfully'    || { echo "::error::app 必须等 migrate 成功后再起"; exit 1; }

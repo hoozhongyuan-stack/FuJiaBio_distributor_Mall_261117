@@ -7,14 +7,41 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::time::Duration;
 
-use b2b_adapters::monitoring::{MonitoringPolicy, MonitoringSnapshot};
+use b2b_adapters::monitoring::{MonitoringPolicy, MonitoringReadiness, MonitoringSnapshot};
 use b2b_core::observability::ProcessCounters;
 
 const OUTBOX_CLASSES: [&str; 2] = ["notification", "other"];
 const EXPORT_STATUSES: [&str; 4] = ["pending", "running", "succeeded", "failed"];
 const ARCHIVE_STATUSES: [&str; 4] = ["pending", "running", "completed", "failed"];
 const GATEWAY_MODES: [&str; 3] = ["success", "failure", "disabled"];
+const DEFAULT_METRICS_CACHE_TTL_SECONDS: u64 = 10;
+
+/// 抓取缓存 TTL：`METRICS_CACHE_TTL_SECONDS`（默认 10s；0 表示每次重新聚合）。
+#[must_use]
+pub fn cache_ttl_from_env() -> Duration {
+    cache_ttl_from_lookup(|key| std::env::var(key).ok())
+}
+
+fn cache_ttl_from_lookup<F>(lookup: F) -> Duration
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let seconds = lookup("METRICS_CACHE_TTL_SECONDS")
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_METRICS_CACHE_TTL_SECONDS);
+    Duration::from_secs(seconds)
+}
+
+/// `gateway` 标签白名单归一：只允许固定枚举，未知值一律归为 `other`，避免高基数/注入。
+fn normalize_gateway(raw: &str) -> &'static str {
+    match raw {
+        "local" => "local",
+        "wechat" => "wechat",
+        _ => "other",
+    }
+}
 
 /// 从环境变量读取与 worker 一致的策略参数（`/metrics` 输出阈值辅助指标）。
 #[must_use]
@@ -50,6 +77,7 @@ where
 #[must_use]
 pub fn render_prometheus(
     snapshot: Option<&MonitoringSnapshot>,
+    readiness: MonitoringReadiness,
     counters: ProcessCounters,
     scrape_ok: bool,
     expected_schema: i64,
@@ -57,10 +85,11 @@ pub fn render_prometheus(
     policy: &MonitoringPolicy,
 ) -> String {
     let mut out = String::with_capacity(4096);
-    let schema_version = snapshot.and_then(|s| s.schema_version).unwrap_or(0);
-    let schema_ok = scrape_ok && schema_version >= expected_schema;
-    let health_ready = scrape_ok && schema_ok;
-    let db_up = scrape_ok;
+    let schema_version = readiness.schema_version.unwrap_or(0);
+    let db_up = readiness.db_up;
+    let schema_ok = db_up && schema_version >= expected_schema;
+    // readiness 只看数据库连通 + schema 达标，不依赖 8 条监控聚合 SQL 是否全部成功。
+    let health_ready = db_up && schema_ok;
 
     push_metric(
         &mut out,
@@ -75,14 +104,14 @@ pub fn render_prometheus(
     push_scalar(
         &mut out,
         "b2b_metrics_scrape_success",
-        "指标采集是否成功（1=成功，0=数据库查询失败/超时）",
+        "监控聚合是否成功（1=成功，0=聚合查询失败/超时；不影响 readiness）",
         "gauge",
         u8::from(scrape_ok),
     );
     push_scalar(
         &mut out,
         "b2b_db_up",
-        "数据库只读监控查询是否可用（1=可用，0=不可用）",
+        "数据库连通探测（独立于监控聚合；1=可用，0=不可用）",
         "gauge",
         u8::from(db_up),
     );
@@ -232,8 +261,8 @@ fn render_notifications(out: &mut String, snapshot: &MonitoringSnapshot) {
     let mut windowed = Vec::new();
     let mut gateways: BTreeSet<String> = BTreeSet::new();
     for row in &snapshot.notifications.attempts {
-        gateways.insert(row.gateway.clone());
-        let gateway = escape_label(&row.gateway);
+        let gateway = normalize_gateway(&row.gateway);
+        gateways.insert(gateway.to_owned());
         let status = escape_label(&row.status);
         current.push(format!(
             "b2b_notification_send_attempts{{status=\"{status}\",gateway=\"{gateway}\"}} {}",
@@ -320,7 +349,7 @@ fn render_notifications(out: &mut String, snapshot: &MonitoringSnapshot) {
             let mut sent = 0i64;
             let mut failed = 0i64;
             for row in &snapshot.notifications.attempts {
-                if row.gateway != gateway {
+                if normalize_gateway(&row.gateway) != gateway.as_str() {
                     continue;
                 }
                 let value = match idx {
@@ -341,8 +370,7 @@ fn render_notifications(out: &mut String, snapshot: &MonitoringSnapshot) {
                 0.0
             };
             gateway_ratio.push(format!(
-                "b2b_subscribe_gateway_error_ratio{{gateway=\"{}\",window=\"{window}\"}} {}",
-                escape_label(&gateway),
+                "b2b_subscribe_gateway_error_ratio{{gateway=\"{gateway}\",window=\"{window}\"}} {}",
                 fmt_number(ratio)
             ));
         }
@@ -750,9 +778,15 @@ mod tests {
         OutboxStatusRow, ReportMetrics,
     };
 
+    fn ready() -> MonitoringReadiness {
+        MonitoringReadiness {
+            db_up: true,
+            schema_version: Some(21),
+        }
+    }
+
     fn sample_snapshot() -> MonitoringSnapshot {
         MonitoringSnapshot {
-            schema_version: Some(21),
             outbox: OutboxMetrics {
                 rows: vec![
                     OutboxStatusRow {
@@ -886,7 +920,15 @@ mod tests {
             subscribe_gateway_requests_total: 5,
             subscribe_gateway_errors_total: 1,
         };
-        let body = render_prometheus(Some(&snapshot), counters, true, 21, "0.1.0", &policy());
+        let body = render_prometheus(
+            Some(&snapshot),
+            ready(),
+            counters,
+            true,
+            21,
+            "0.1.0",
+            &policy(),
+        );
 
         for expected in [
             "b2b_build_info{version=\"0.1.0\"} 1",
@@ -934,29 +976,57 @@ mod tests {
     }
 
     #[test]
-    fn scrape_failure_marks_unhealthy_but_keeps_process_counters() {
+    fn scrape_failure_does_not_mark_readiness_down() {
         let counters = ProcessCounters {
             access_denied_total: 3,
             report_rebuild_failures_total: 1,
             subscribe_gateway_requests_total: 2,
             subscribe_gateway_errors_total: 1,
         };
-        let body = render_prometheus(None, counters, false, 21, "0.1.0", &policy());
+        // 数据库连通与 schema 正常，仅监控聚合失败：readiness 仍为 1，聚合失败单独出指标。
+        let body = render_prometheus(None, ready(), counters, false, 21, "0.1.0", &policy());
+        assert!(body.contains("b2b_metrics_scrape_success 0"));
+        assert!(body.contains("b2b_db_up 1"));
+        assert!(body.contains("b2b_health_ready 1"));
+        assert!(body.contains("b2b_schema_version 21"));
+        assert!(body.contains("b2b_schema_ok 1"));
+        assert!(body.contains("b2b_access_denied_total 3"));
+        assert!(!body.contains("b2b_outbox_events{"));
+    }
+
+    #[test]
+    fn database_down_marks_not_ready_but_keeps_process_counters() {
+        let counters = ProcessCounters {
+            access_denied_total: 3,
+            ..ProcessCounters::default()
+        };
+        let body = render_prometheus(
+            None,
+            MonitoringReadiness::default(),
+            counters,
+            false,
+            21,
+            "0.1.0",
+            &policy(),
+        );
         assert!(body.contains("b2b_metrics_scrape_success 0"));
         assert!(body.contains("b2b_db_up 0"));
         assert!(body.contains("b2b_health_ready 0"));
         assert!(body.contains("b2b_schema_version 0"));
         assert!(body.contains("b2b_schema_ok 0"));
         assert!(body.contains("b2b_access_denied_total 3"));
-        assert!(!body.contains("b2b_outbox_events{"));
     }
 
     #[test]
     fn outdated_schema_marks_not_ready() {
-        let mut snapshot = sample_snapshot();
-        snapshot.schema_version = Some(20);
+        let snapshot = sample_snapshot();
+        let readiness = MonitoringReadiness {
+            db_up: true,
+            schema_version: Some(20),
+        };
         let body = render_prometheus(
             Some(&snapshot),
+            readiness,
             ProcessCounters::default(),
             true,
             21,
@@ -968,6 +1038,58 @@ mod tests {
         assert!(body.contains("b2b_schema_ok 0"));
         assert!(body.contains("b2b_health_ready 0"));
         assert!(body.contains("b2b_metrics_scrape_success 1"));
+    }
+
+    #[test]
+    fn unknown_gateway_is_normalized_to_other() {
+        let mut snapshot = sample_snapshot();
+        snapshot
+            .notifications
+            .attempts
+            .push(NotificationAttemptRow {
+                status: "sent".to_owned(),
+                gateway: "evil\"gateway".to_owned(),
+                current: 1,
+                w5m: 1,
+                w1h: 1,
+                w24h: 1,
+            });
+        let body = render_prometheus(
+            Some(&snapshot),
+            ready(),
+            ProcessCounters::default(),
+            true,
+            21,
+            "0.1.0",
+            &policy(),
+        );
+        assert!(
+            body.contains("b2b_notification_send_attempts{status=\"sent\",gateway=\"other\"} 1")
+        );
+        assert!(
+            body.contains("b2b_subscribe_gateway_error_ratio{gateway=\"other\",window=\"5m\"} 0")
+        );
+        assert!(!body.contains("evil"));
+    }
+
+    #[test]
+    fn cache_ttl_parses_env_with_zero_disable_and_default() {
+        assert_eq!(
+            cache_ttl_from_lookup(|_| None),
+            Duration::from_secs(DEFAULT_METRICS_CACHE_TTL_SECONDS)
+        );
+        assert_eq!(
+            cache_ttl_from_lookup(
+                |key| (key == "METRICS_CACHE_TTL_SECONDS").then(|| "0".to_owned())
+            ),
+            Duration::ZERO
+        );
+        assert_eq!(
+            cache_ttl_from_lookup(
+                |key| (key == "METRICS_CACHE_TTL_SECONDS").then(|| "abc".to_owned())
+            ),
+            Duration::from_secs(DEFAULT_METRICS_CACHE_TTL_SECONDS)
+        );
     }
 
     #[test]

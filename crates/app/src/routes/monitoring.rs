@@ -1,9 +1,11 @@
 //! `GET /metrics`：Prometheus 文本格式最小指标端点（G5-5）。
 //!
-//! 仅部署在应用内网端口，不经 Nginx 对外暴露；只输出聚合计数与固定标签，
-//! 不包含客户、订单、文件路径、IP、连接串或密钥。数据库不可用时仍返回 200
-//! 与 `b2b_metrics_scrape_success 0` / `b2b_health_ready 0`，便于告警规则区分
-//! 「进程存活但依赖异常」；真实就绪探针仍以 `/health/ready` 为准。
+//! 部署约束：只挂载在独立 metrics 监听（默认 `127.0.0.1:9090`，见 `server.rs`），
+//! 不在主业务路由与 Nginx 公网入口暴露；只输出聚合计数与固定枚举标签，
+//! 不包含客户、订单、文件路径、IP、连接串或密钥。
+//!
+//! 故障语义：readiness（`b2b_db_up`/`b2b_health_ready`/`b2b_schema_*`）独立探测，
+//! 不依赖监控聚合；聚合失败只置 `b2b_metrics_scrape_success 0`，不伪装成 readiness 不可用。
 
 use std::time::Duration;
 
@@ -11,15 +13,21 @@ use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use b2b_adapters::migrate::EXPECTED_SCHEMA_VERSION;
+use b2b_adapters::monitoring::MonitoringReadiness;
 use b2b_core::observability::process_counters;
 
-use crate::monitoring::{policy_from_env, render_prometheus};
+use crate::monitoring::{cache_ttl_from_env, policy_from_env, render_prometheus};
 use crate::state::AppState;
 
 const METRICS_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
     let policy = policy_from_env();
+    let cache_ttl = state.metrics_cache_ttl.unwrap_or_else(cache_ttl_from_env);
+    let readiness = match state.database() {
+        Some(pg) => pg.monitoring_readiness(METRICS_TIMEOUT).await,
+        None => MonitoringReadiness::default(),
+    };
     let snapshot = match state.database() {
         Some(pg) => {
             match pg
@@ -27,6 +35,7 @@ pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
                     METRICS_TIMEOUT,
                     &policy,
                     &crate::worker::NOTIFICATION_EVENTS,
+                    cache_ttl,
                 )
                 .await
             {
@@ -42,6 +51,7 @@ pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
     let scrape_ok = snapshot.is_some();
     let body = render_prometheus(
         snapshot.as_ref(),
+        readiness,
         process_counters(),
         scrape_ok,
         EXPECTED_SCHEMA_VERSION,

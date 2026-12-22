@@ -1,4 +1,20 @@
 groups:
+  - name: g5-5-target
+    interval: 30s
+    rules:
+      - alert: G5_5_TargetDown
+        expr: up{job="b2b-app-metrics"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: b2b-app
+          team: platform-placeholder
+          owner: oncall-placeholder
+        annotations:
+          summary: "b2b-app metrics 抓取目标不可达"
+          description: "Prometheus 无法抓取独立 metrics 监听（进程挂掉、端口/网络策略异常或监听绑定变更）；进程存活类指标也会缺失，优先按 target-down 处置。"
+          runbook: "docs/G5-5-监控与告警运维手册.md#1-平台健康与-schema"
+
   - name: g5-5-platform-health
     interval: 30s
     rules:

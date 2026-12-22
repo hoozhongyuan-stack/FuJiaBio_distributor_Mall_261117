@@ -1,5 +1,7 @@
 {
+  "now_epoch": 1700000000,
   "baseline": [
+    { "metric": "up", "labels": { "job": "b2b-app-metrics" }, "value": 1 },
     { "metric": "b2b_metrics_scrape_success", "labels": {}, "value": 1 },
     { "metric": "b2b_health_ready", "labels": {}, "value": 1 },
     { "metric": "b2b_schema_ok", "labels": {}, "value": 1 },
@@ -63,8 +65,8 @@
     { "metric": "b2b_report_rebuild_failures_total", "labels": {}, "value": 0 },
     { "metric": "b2b_report_daily_orders_rows", "labels": {}, "value": 10 },
     { "metric": "b2b_report_daily_stock_rows", "labels": {}, "value": 10 },
-    { "metric": "b2b_report_daily_orders_latest_rebuilt_age_seconds", "labels": {}, "value": 120 },
-    { "metric": "b2b_report_daily_stock_latest_rebuilt_age_seconds", "labels": {}, "value": 120 },
+    { "metric": "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds", "labels": {}, "value": 1699999880 },
+    { "metric": "b2b_report_daily_stock_latest_rebuilt_timestamp_seconds", "labels": {}, "value": 1699999880 },
 
     { "metric": "b2b_access_denied_window", "labels": { "window": "5m" }, "value": 0 },
     { "metric": "b2b_access_denied_window", "labels": { "window": "1h" }, "value": 0 },
@@ -157,13 +159,22 @@
       "name": "report_rebuild_failure_and_stale",
       "overrides": [
         { "metric": "b2b_report_rebuild_failures_total", "labels": {}, "value": 2 },
-        { "metric": "b2b_report_daily_orders_latest_rebuilt_age_seconds", "labels": {}, "value": 100000 },
+        { "metric": "b2b_report_daily_orders_latest_rebuilt_timestamp_seconds", "labels": {}, "value": 1699900000 },
         { "metric": "b2b_report_daily_stock_rows", "labels": {}, "value": 0 }
       ],
       "expected_alerts": [
         "G5_5_ReportRebuildFailures",
         "G5_5_ReportDailyOrdersStale",
         "G5_5_ReportDailyStockEmpty"
+      ]
+    },
+    {
+      "name": "target_down",
+      "overrides": [
+        { "metric": "up", "labels": { "job": "b2b-app-metrics" }, "value": 0 }
+      ],
+      "expected_alerts": [
+        "G5_5_TargetDown"
       ]
     },
     {
