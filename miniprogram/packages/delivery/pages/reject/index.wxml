@@ -1,6 +1,6 @@
 <view class="page-plain">
   <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
-  <view class="empty" wx:if="{{loadError}}">
+  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
@@ -8,6 +8,19 @@
     <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
+
+  <!-- E7：网络断开（表单离线不用 E6 文案） -->
+  <block wx:elif="{{loadError && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
 
   <block wx:elif="{{result}}">
     <view class="card">

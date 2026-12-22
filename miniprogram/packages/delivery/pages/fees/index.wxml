@@ -19,6 +19,7 @@
         </view>
       </view>
       <view class="sk-line-wrap sk-tip-line"><view class="skeleton sk-tip-bar"></view></view>
+      <view class="sk-line-wrap sk-tip-line sk-tip-line--next"><view class="skeleton sk-tip-bar sk-tip-bar--short"></view></view>
       <view class="skeleton skeleton--block sk-settle-btn"></view>
     </view>
 
@@ -95,7 +96,7 @@
           <view class="summary-label">待结</view>
         </view>
       </view>
-      <view class="muted settle-tip">M3 只计提配送费，结算单与提成结算归 M4；已结恒为 0。</view>
+      <view class="muted settle-tip">当前仅展示配送费计提，结算与提成暂未开放；已结恒为 0。</view>
       <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
     </view>
 

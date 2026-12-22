@@ -1,6 +1,6 @@
 <view class="page">
   <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
-  <view class="empty" wx:if="{{loadError}}">
+  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
@@ -8,6 +8,19 @@
     <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
+
+  <!-- E7：网络断开（表单离线不用 E6 文案） -->
+  <block wx:elif="{{loadError && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
 
   <block wx:elif="{{result}}">
     <!-- 签收成功结果 -->
@@ -53,6 +66,33 @@
         value="{{signerName}}"
         bindinput="onSignerInput"
       />
+    </view>
+
+    <view class="card">
+      <view class="card-title">签收凭证（选填）</view>
+      <view class="proofs" wx:if="{{proofPath}}">
+        <view class="proof">
+          <image
+            class="proof-image"
+            src="{{proofPath}}"
+            mode="aspectFill"
+            bindtap="onPreviewProof"
+          ></image>
+          <view class="proof-remove" wx:if="{{!uploadingProof}}" bindtap="onRemoveProof">移除</view>
+        </view>
+      </view>
+      <view
+        class="btn btn-plain btn-small {{uploadingProof ? 'btn-disabled' : ''}}"
+        bindtap="onChooseProof"
+      >{{uploadingProof ? '上传中…' : proofPath ? '重新选择图片' : '选择图片并上传'}}</view>
+      <view class="hint">仅支持 JPG / PNG，单张不超过 5MB；上传不等于财务收到原件。</view>
+      <view class="field-error" wx:if="{{proofError}}">{{proofError}}</view>
+      <view class="empty__link" wx:if="{{proofRequestId}}" bindtap="copyProofRequestId">复制 request_id：{{proofRequestId}}</view>
+      <view
+        class="btn btn-plain btn-small retry-proof"
+        wx:if="{{proofError && proofPath && proofKey && !uploadingProof}}"
+        bindtap="onRetryProof"
+      >重试上传</view>
     </view>
 
     <view class="card">
@@ -149,7 +189,7 @@
       <view class="price total num">{{deliveryFeeText}}</view>
     </view>
     <view
-      class="btn btn-primary {{submitting || !canSign ? 'btn-disabled' : ''}}"
+      class="btn btn-primary {{submitting || uploadingProof || !canSign ? 'btn-disabled' : ''}}"
       bindtap="onSubmit"
     >
       {{submitting ? '提交中…' : '确认签收'}}

@@ -176,6 +176,10 @@
   width: 190rpx;
 }
 
+.sk-value-bar--9 {
+  width: 120rpx;
+}
+
 .sk-card-title {
   height: 44rpx;
   margin-bottom: var(--space-2);
@@ -218,6 +222,15 @@
 
 .sk-route-desc-bar--short {
   width: 84%;
+}
+
+.sk-history-empty {
+  padding: 12rpx 0;
+}
+
+.sk-history-empty-bar {
+  width: 140rpx;
+  height: 38rpx;
 }
 
 .sk-history-row {

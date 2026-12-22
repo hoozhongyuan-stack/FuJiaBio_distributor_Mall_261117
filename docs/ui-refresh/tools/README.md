@@ -10,7 +10,7 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 | `build-admin-theme-harness.mjs` | 读取 `admin/src/styles/tokens.css` + `theme.css`，生成表格/空态/卡片/分页/打印预览例外的量取页 |
 | `build-s3-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 页面 wxss，生成 S3 11 页（骨架/空态/内容态）+ 三页状态文字对照 harness HTML |
 | `capture-s3-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S3/evidence/` 的 13 张 PNG 与 `mini-s3-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
-| `build-s4-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 配送 8 页 wxss，生成 S4 harness（骨架/空态 E1–E3/E6/E7/内容态/表单页 + 状态胶囊 vs 纯文字对照） |
+| `build-s4-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 配送 8 页 wxss，生成 S4 返工 harness（骨架/空态 E1–E3/E6/E7/内容态、交接历史 0/1/≥2 条自适应、异常行等高、筛选排序搜索/计数行、凭证上传与失败态、表单离线 E7 + 状态胶囊 vs 纯文字对照） |
 | `capture-s4-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S4/evidence/` 的 9 张 PNG 与 `mini-s4-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
 
 ## 复现

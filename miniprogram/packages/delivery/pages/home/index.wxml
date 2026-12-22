@@ -57,7 +57,7 @@
     <view class="empty__icon empty-glyph">配</view>
     <view class="empty__title">当前身份不能接单配送</view>
     <view class="empty__desc">仅配送员可进入配送工作台，请切换配送员身份后重试</view>
-    <view class="empty__action" bindtap="goBack">回到工作台</view>
+    <view class="empty__action" bindtap="goBack">回到首页</view>
   </view>
 
   <block wx:elif="{{loaded}}">

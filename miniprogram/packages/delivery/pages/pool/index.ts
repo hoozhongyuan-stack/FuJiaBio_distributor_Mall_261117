@@ -4,10 +4,20 @@
  * 按 C17 不脱敏展示客户公司、收货人、电话与详细地址；抢单幂等键在同一次重试中复用，
  * 409 读响应体顶层 `current_status` / `allowed_actions` 刷新列表（不猜状态）。
  * 停用身份由请求层统一提示「配送身份已停用」并退出任务页。
+ *
+ * 仓库筛选、4 种排序（综合/距离近/配送费高/送达早）、关键词搜索与可抢单计数行
+ * 均在前端基于既有字段完成；`estimated_delivery_fee_cent` 按契约映射，缺失时为「—」。
  */
 
 import { DeliveryTask, fetchDeliveryTasks, grabTask } from '../../../../utils/api'
-import { DatasetEvent } from '../../../../utils/events'
+import {
+  filterByKeyword,
+  filterByWarehouse,
+  POOL_SORT_OPTIONS,
+  sortPoolItems,
+  warehouseOptionsOf,
+} from '../../../../utils/delivery'
+import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, slotText } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
@@ -16,7 +26,9 @@ import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 interface PoolTaskView {
   task_no: string
+  order_no: string
   customer_company: string
+  warehouse_name: string
   receiver: string
   receiver_phone: string
   receiver_address: string
@@ -24,12 +36,25 @@ interface PoolTaskView {
   slot_text: string
   box_text: string
   weight_text: string
+  distance_text: string
+  estimated_fee_text: string
   receivable_text: string
   is_cod: boolean
+  search_text: string
+  distance_km: number | null
+  eta_minutes: number | null
+  estimated_fee_cent: number | null
+  expected_slot: string | null
 }
 
 interface PoolData {
+  allItems: PoolTaskView[]
   items: PoolTaskView[]
+  keyword: string
+  warehouseOptions: string[]
+  warehouseIndex: number
+  sortOptions: typeof POOL_SORT_OPTIONS
+  sortIndex: number
   loading: boolean
   loaded: boolean
   grabbingTaskNo: string
@@ -55,9 +80,19 @@ function isOfflineError(error: unknown): boolean {
 }
 
 function toView(task: DeliveryTask): PoolTaskView {
+  const feeCent =
+    task.estimated_delivery_fee_cent === undefined ? null : task.estimated_delivery_fee_cent
+  const estimatedFeeText = feeCent === null ? '—' : `¥${fenToYuan(feeCent)}`
+  const distanceParts: string[] = []
+  if (task.distance_km !== null) distanceParts.push(`约 ${task.distance_km} km`)
+  if (task.eta_minutes !== null) distanceParts.push(`${task.eta_minutes} 分钟`)
+  const distanceText = distanceParts.length === 0 ? '距离未知' : distanceParts.join(' · ')
+  const slot = task.expected_slot
   return {
     task_no: task.task_no,
+    order_no: task.order_no,
     customer_company: task.customer_company,
+    warehouse_name: task.warehouse_name,
     receiver: task.receiver,
     receiver_phone: task.receiver_phone,
     receiver_address: task.receiver_address,
@@ -65,15 +100,37 @@ function toView(task: DeliveryTask): PoolTaskView {
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
+    distance_text: distanceText,
+    estimated_fee_text: estimatedFeeText,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
+    search_text: [
+      task.task_no,
+      task.order_no,
+      task.customer_company,
+      task.warehouse_name,
+      task.receiver,
+      task.receiver_phone,
+      task.receiver_address,
+      task.delivery_area === null ? '' : task.delivery_area,
+    ].join(' '),
+    distance_km: task.distance_km,
+    eta_minutes: task.eta_minutes,
+    estimated_fee_cent: feeCent,
+    expected_slot: slot,
   }
 }
 
 Page({
   data: {
+    allItems: [],
     items: [],
+    keyword: '',
+    warehouseOptions: ['全部仓库'],
+    warehouseIndex: 0,
+    sortOptions: POOL_SORT_OPTIONS,
+    sortIndex: 0,
     loading: false,
     loaded: false,
     grabbingTaskNo: '',
@@ -97,6 +154,47 @@ Page({
 
   onPullDownRefresh() {
     void this.load(true).then(() => wx.stopPullDownRefresh())
+  },
+
+  applyFilters() {
+    const options = this.data.warehouseOptions
+    const warehouse = this.data.warehouseIndex <= 0 ? '' : options[this.data.warehouseIndex] ?? ''
+    const sortKey = POOL_SORT_OPTIONS[this.data.sortIndex]?.key ?? 'default'
+    const rows = sortPoolItems(
+      filterByKeyword(filterByWarehouse(this.data.allItems, warehouse), this.data.keyword),
+      sortKey,
+    )
+    this.setData({ items: rows })
+  },
+
+  onKeywordInput(event: InputEvent) {
+    this.setData({ keyword: event.detail.value })
+    this.applyFilters()
+  },
+
+  onSearch() {
+    this.applyFilters()
+  },
+
+  onWarehouseChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    const index = Number(event.detail.value)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= this.data.warehouseOptions.length) {
+      return
+    }
+    this.setData({ warehouseIndex: index })
+    this.applyFilters()
+  },
+
+  onSortTap(event: DatasetEvent<{ index: number }>) {
+    const index = event.currentTarget.dataset.index
+    if (!Number.isSafeInteger(index) || index < 0 || index >= POOL_SORT_OPTIONS.length) return
+    this.setData({ sortIndex: index })
+    this.applyFilters()
+  },
+
+  clearFilter() {
+    this.setData({ keyword: '', warehouseIndex: 0, sortIndex: 0 })
+    this.applyFilters()
   },
 
   async load(reset: boolean, keepError = false) {
@@ -139,13 +237,32 @@ Page({
     try {
       const tasks = await fetchDeliveryTasks({ scope: 'pool' })
       if (showSkeleton && gate.isTimedOut()) return
-      const rows = reset ? tasks.map(toView) : this.data.items.concat(tasks.map(toView))
+      const incoming = tasks.map(toView)
+      const allItems = reset ? incoming : this.data.allItems.concat(incoming)
+      const options = warehouseOptionsOf(allItems)
+      const warehouseIndex = Math.min(this.data.warehouseIndex, options.length - 1)
+      const warehouse = warehouseIndex <= 0 ? '' : options[warehouseIndex]
+      const sortKey = POOL_SORT_OPTIONS[this.data.sortIndex]?.key ?? 'default'
+      const rows = sortPoolItems(
+        filterByKeyword(filterByWarehouse(allItems, warehouse), this.data.keyword),
+        sortKey,
+      )
       if (showSkeleton) {
-        this.setData({ items: rows, loadError: '', noticeMessage: '' })
+        this.setData({
+          allItems,
+          items: rows,
+          warehouseOptions: options,
+          warehouseIndex,
+          loadError: '',
+          noticeMessage: '',
+        })
         gate.finish()
       } else {
         this.setData({
+          allItems,
           items: rows,
+          warehouseOptions: options,
+          warehouseIndex,
           loading: false,
           loaded: true,
           loadError: '',

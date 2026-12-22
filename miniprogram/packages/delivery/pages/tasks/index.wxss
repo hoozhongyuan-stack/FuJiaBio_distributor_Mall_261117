@@ -2,6 +2,17 @@
   padding-bottom: 48rpx;
 }
 
+.search {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.search-input {
+  flex: 1;
+}
+
 .task-cell {
   display: block;
 }
@@ -35,7 +46,7 @@
   word-break: break-all;
 }
 
-/* 骨架与真实 .cell 同构：公司/状态行 42rpx + 3 行辅助 + 底部任务号/金额行 */
+/* 骨架与真实 .cell 同构：公司/状态行 42rpx + 4 行辅助（含预估配送费）+ 异常行 + 底部行 */
 .sk-line-wrap {
   display: flex;
   align-items: center;
@@ -73,6 +84,18 @@
 
 .sk-line-bar--mid {
   width: 66%;
+}
+
+/* 异常行骨架与内容 `tag tag-warn` 行等高 */
+.sk-abnormal {
+  height: 42rpx;
+  margin-top: 8rpx;
+}
+
+.sk-abnormal-bar {
+  width: 240rpx;
+  height: 40rpx;
+  border-radius: var(--radius-tag);
 }
 
 .sk-foot {

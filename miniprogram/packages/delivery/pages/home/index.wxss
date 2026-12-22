@@ -19,7 +19,7 @@
   max-width: 100%;
   height: 40rpx;
   line-height: 40rpx;
-  font-size: var(--font-body-strong-size);
+  font-size: var(--font-page-title-size);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
   overflow: hidden;

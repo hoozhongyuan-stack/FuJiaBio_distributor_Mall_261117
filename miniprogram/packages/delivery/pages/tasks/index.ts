@@ -1,13 +1,14 @@
 /**
  * 我的配送：待配送 / 配送中 / 异常 / 已签收 4 Tab。
  *
- * 数据来源 `GET /delivery-tasks?scope=mine&status=`；每个 Tab 独立空态，
- * 切 Tab 保留当前选中项；异常 Tab 展示带 `abnormal_reason` 的本人任务（如异常重派）。
- * 默认「待配送」无数据走 E1；按状态筛选无结果走 E2（清空筛选回到待配送）。
+ * 数据来源 `GET /delivery-tasks?scope=mine&status=`；关键词搜索（订单号/任务号/门店/地址）
+ * 在前端基于当前 Tab 已拉取数据完成；默认「待配送」无数据走 E1，按状态/关键词筛选无结果走 E2
+ * （清空筛选条件回到待配送）。
  */
 
 import { DeliveryTask, fetchDeliveryTasks } from '../../../../utils/api'
-import { DatasetEvent } from '../../../../utils/events'
+import { filterByKeyword } from '../../../../utils/delivery'
+import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, deliveryTaskStatusTone, slotText } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
@@ -40,15 +41,19 @@ interface TaskView {
   slot_text: string
   box_text: string
   weight_text: string
+  estimated_fee_text: string
   receivable_text: string
   is_cod: boolean
   abnormal_reason: string
+  search_text: string
 }
 
 interface TasksData {
   tabs: TabItem[]
   activeTab: TabKey
   emptyText: string
+  keyword: string
+  allItems: TaskView[]
   items: TaskView[]
   loading: boolean
   loaded: boolean
@@ -75,6 +80,10 @@ function emptyTitleOf(tab: TabKey): string {
 }
 
 function toView(task: DeliveryTask): TaskView {
+  const estimatedFeeText =
+    task.estimated_delivery_fee_cent === undefined
+      ? '—'
+      : `¥${fenToYuan(task.estimated_delivery_fee_cent)}`
   return {
     task_no: task.task_no,
     customer_company: task.customer_company,
@@ -82,17 +91,25 @@ function toView(task: DeliveryTask): TaskView {
     receiver_phone: task.receiver_phone,
     receiver_address: task.receiver_address,
     status_text: deliveryTaskStatusText(task.status),
-    status_tone:
-      task.abnormal_reason !== null && task.abnormal_reason !== ''
-        ? 'exception'
-        : deliveryTaskStatusTone(task.status),
+    status_tone: deliveryTaskStatusTone(task.status),
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
+    estimated_fee_text: estimatedFeeText,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
     abnormal_reason: task.abnormal_reason === null ? '' : task.abnormal_reason,
+    search_text: [
+      task.task_no,
+      task.order_no,
+      task.customer_company,
+      task.receiver,
+      task.receiver_phone,
+      task.receiver_address,
+      task.warehouse_name,
+      task.delivery_area === null ? '' : task.delivery_area,
+    ].join(' '),
   }
 }
 
@@ -101,6 +118,8 @@ Page({
     tabs: TABS,
     activeTab: 'pending_delivery',
     emptyText: emptyTitleOf('pending_delivery'),
+    keyword: '',
+    allItems: [],
     items: [],
     loading: false,
     loaded: false,
@@ -123,6 +142,19 @@ Page({
     void this.load().then(() => wx.stopPullDownRefresh())
   },
 
+  onKeywordInput(event: InputEvent) {
+    this.setData({ keyword: event.detail.value })
+    this.applyKeyword()
+  },
+
+  onSearch() {
+    this.applyKeyword()
+  },
+
+  applyKeyword() {
+    this.setData({ items: filterByKeyword(this.data.allItems, this.data.keyword) })
+  },
+
   onTab(event: DatasetEvent<{ tab: TabKey }>) {
     const tab = event.currentTarget.dataset.tab
     if (tab === this.data.activeTab) return
@@ -130,6 +162,7 @@ Page({
     this.setData({
       activeTab: tab,
       emptyText: emptyTitleOf(tab),
+      allItems: [],
       items: [],
       loaded: false,
       errorMessage: '',
@@ -143,6 +176,8 @@ Page({
     this.setData({
       activeTab: tab,
       emptyText: emptyTitleOf(tab),
+      keyword: '',
+      allItems: [],
       items: [],
       loaded: false,
       errorMessage: '',
@@ -198,12 +233,13 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null || this.data.activeTab !== tab) return
-      const rows = tasks.map(toView)
+      const allItems = tasks.map(toView)
+      const rows = filterByKeyword(allItems, this.data.keyword)
       if (showSkeleton) {
-        this.setData({ items: rows })
+        this.setData({ allItems, items: rows })
         gate.finish()
       } else {
-        this.setData({ items: rows, loading: false, loaded: true })
+        this.setData({ allItems, items: rows, loading: false, loaded: true })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return

@@ -53,6 +53,7 @@ interface DetailView {
   slot_text: string
   box_text: string
   weight_text: string
+  estimated_fee_text: string
   receivable_text: string
   is_cod: boolean
   abnormal_reason: string
@@ -78,6 +79,8 @@ interface DetailData {
   noticeMessage: string
   errorKind: string
   forbidden: boolean
+  /** 交接历史骨架条数：0=单行占位（等待派单），N=N 条历史行；首屏默认 0。 */
+  historySkeletonRows: number
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -142,6 +145,10 @@ function toView(task: CourierTaskDetail): DetailView {
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
+    estimated_fee_text:
+      task.estimated_delivery_fee_cent === undefined
+        ? '—'
+        : `¥${fenToYuan(task.estimated_delivery_fee_cent)}`,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -176,6 +183,7 @@ Page({
     noticeMessage: '',
     errorKind: '',
     forbidden: false,
+    historySkeletonRows: 0,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -222,7 +230,15 @@ Page({
     }
     this.setData(
       keepError
-        ? { loading: true, timedOut: false, skeletonSlow: false, loadError: '', noticeMessage: '', errorKind: '' }
+        ? {
+            loading: true,
+            timedOut: false,
+            skeletonSlow: false,
+            loadError: '',
+            noticeMessage: '',
+            errorKind: '',
+            forbidden: false,
+          }
         : {
             loading: true,
             timedOut: false,
@@ -230,6 +246,7 @@ Page({
             loadError: '',
             noticeMessage: '',
             errorKind: '',
+            forbidden: false,
             errorMessage: '',
             requestId: '',
           },
@@ -239,10 +256,23 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       const view = toView(task)
       if (showSkeleton) {
-        this.setData({ detail: view, loadError: '', noticeMessage: '' })
+        this.setData({
+          detail: view,
+          historySkeletonRows: view.transfers.length,
+          loadError: '',
+          noticeMessage: '',
+          forbidden: false,
+        })
         gate.finish()
       } else {
-        this.setData({ detail: view, loading: false, loadError: '', noticeMessage: '' })
+        this.setData({
+          detail: view,
+          historySkeletonRows: view.transfers.length,
+          loading: false,
+          loadError: '',
+          noticeMessage: '',
+          forbidden: false,
+        })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return

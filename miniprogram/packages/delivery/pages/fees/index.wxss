@@ -167,9 +167,17 @@
   margin-top: 16rpx;
 }
 
+.sk-tip-line--next {
+  margin-top: 0;
+}
+
 .sk-tip-bar {
   width: 92%;
   height: 24rpx;
+}
+
+.sk-tip-bar--short {
+  width: 58%;
 }
 
 .sk-settle-btn {

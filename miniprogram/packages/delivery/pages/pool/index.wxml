@@ -17,10 +17,11 @@
     <view class="cell task-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
       <view class="row">
         <view class="sk-line-wrap sk-company"><view class="skeleton sk-company-bar"></view></view>
-        <view class="skeleton skeleton--block sk-tag"></view>
+        <view class="skeleton sk-tag"></view>
       </view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
       <view class="row task-meta">
         <view class="sk-line-wrap sk-meta"><view class="skeleton sk-meta-bar"></view></view>
         <view class="skeleton skeleton--block sk-grab-btn"></view>
@@ -51,13 +52,6 @@
     </view>
   </block>
 
-  <!-- E1：暂时没有可抢订单（下拉刷新，不给跳转按钮） -->
-  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
-    <view class="empty__icon empty-glyph">抢</view>
-    <view class="empty__title">暂时没有可抢订单</view>
-    <view class="empty__desc">下拉刷新，新任务会出现在这里</view>
-  </view>
-
   <block wx:elif="{{loaded}}">
     <!-- 有缓存内容时静默刷新失败：保留列表 + 顶部提示条 -->
     <view class="notice-bar" wx:if="{{noticeMessage}}">
@@ -66,24 +60,78 @@
       <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
 
-    <view class="cell task-cell" wx:for="{{items}}" wx:key="task_no">
-      <view class="row">
-        <view class="company">{{item.customer_company}}</view>
-        <view class="tag num" wx:if="{{item.is_cod}}">货到付款 {{item.receivable_text}}</view>
-        <view class="tag num" wx:else>{{item.receivable_text}}</view>
-      </view>
-      <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
-      <view class="muted task-line">{{item.receiver_address}}<text wx:if="{{item.delivery_area}}"> · {{item.delivery_area}}</text></view>
-      <view class="row task-meta">
-        <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
-        <view
-          class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
-          data-task-no="{{item.task_no}}"
-          bindtap="onGrab"
+    <!-- 可抢单计数行 + 仓库筛选 + 关键词搜索 + 4 种排序（全部前端完成） -->
+    <view class="pool-toolbar">
+      <view class="row pool-head">
+        <view class="pool-count">可抢订单 · <text class="num">{{items.length}}</text></view>
+        <picker
+          class="warehouse-picker"
+          mode="selector"
+          range="{{warehouseOptions}}"
+          value="{{warehouseIndex}}"
+          bindchange="onWarehouseChange"
         >
-          {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
-        </view>
+          <view class="picker-value">{{warehouseOptions[warehouseIndex]}} ⌄</view>
+        </picker>
+      </view>
+      <view class="search">
+        <input
+          class="input search-input"
+          confirm-type="search"
+          placeholder="搜索任务号/订单号/门店/地址"
+          value="{{keyword}}"
+          bindinput="onKeywordInput"
+          bindconfirm="onSearch"
+        />
+        <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+      </view>
+      <view class="sort-tabs">
+        <view
+          class="sort-tab {{sortIndex === index ? 'sort-tab--active' : ''}}"
+          wx:for="{{sortOptions}}"
+          wx:key="key"
+          data-index="{{index}}"
+          bindtap="onSortTap"
+        >{{item.label}}</view>
       </view>
     </view>
+
+    <!-- E1：暂时没有可抢订单（下拉刷新，不给跳转按钮） -->
+    <view class="empty" wx:if="{{allItems.length === 0}}">
+      <view class="empty__icon empty-glyph">抢</view>
+      <view class="empty__title">暂时没有可抢订单</view>
+      <view class="empty__desc">下拉刷新，新任务会出现在这里</view>
+    </view>
+
+    <!-- E2：筛选/搜索无结果（清空筛选停留本页重置） -->
+    <view class="empty" wx:elif="{{items.length === 0}}">
+      <view class="empty__icon empty-glyph">抢</view>
+      <view class="empty__title">没有符合条件的订单</view>
+      <view class="empty__desc">试试调整关键词、仓库或排序条件</view>
+      <view class="empty__action" bindtap="clearFilter">清空筛选条件</view>
+    </view>
+
+    <block wx:else>
+      <view class="cell task-cell" wx:for="{{items}}" wx:key="task_no">
+        <view class="row">
+          <view class="company">{{item.customer_company}}</view>
+          <view class="tag num" wx:if="{{item.is_cod}}">货到付款 {{item.receivable_text}}</view>
+          <view class="tag num" wx:else>{{item.receivable_text}}</view>
+        </view>
+        <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
+        <view class="muted task-line">{{item.receiver_address}}<text wx:if="{{item.delivery_area}}"> · {{item.delivery_area}}</text></view>
+        <view class="muted task-line">{{item.distance_text}} · 预估配送费 {{item.estimated_fee_text}}</view>
+        <view class="row task-meta">
+          <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
+          <view
+            class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
+            data-task-no="{{item.task_no}}"
+            bindtap="onGrab"
+          >
+            {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
+          </view>
+        </view>
+      </view>
+    </block>
   </block>
 </view>

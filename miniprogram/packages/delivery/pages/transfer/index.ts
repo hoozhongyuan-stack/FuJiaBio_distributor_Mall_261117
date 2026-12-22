@@ -36,11 +36,20 @@ interface IncomingView {
   time_text: string
 }
 
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
+}
+
 interface TransferData {
   taskNo: string
   loading: boolean
   detailLoaded: boolean
   loadError: string
+  errorKind: string
   requestId: string
   candidates: CandidateView[]
   candidateIndex: number
@@ -63,6 +72,7 @@ Page({
     loading: false,
     detailLoaded: false,
     loadError: '',
+    errorKind: '',
     requestId: '',
     candidates: [],
     candidateIndex: 0,
@@ -92,8 +102,14 @@ Page({
   async load(keepError = false) {
     this.setData(
       keepError
-        ? { loadError: '', loading: this.data.taskNo !== '' }
-        : { loadError: '', errorMessage: '', requestId: '', loading: this.data.taskNo !== '' },
+        ? { loadError: '', errorKind: '', loading: this.data.taskNo !== '' }
+        : {
+            loadError: '',
+            errorKind: '',
+            errorMessage: '',
+            requestId: '',
+            loading: this.data.taskNo !== '',
+          },
     )
     if (this.data.taskNo !== '') {
       try {
@@ -116,6 +132,7 @@ Page({
         this.setData({
           loading: false,
           detailLoaded: false,
+          errorKind: isOfflineError(error) ? 'offline' : 'failed',
           loadError: view.message,
           requestId: view.request_id,
         })
@@ -132,7 +149,7 @@ Page({
       this.setData({
         incomingLoading: false,
         incomingLoaded: true,
-        loadError: '',
+        errorKind: '',
         incoming: rows.map((item) => ({
           request_id: item.request_id,
           task_no: item.task_no,
@@ -144,10 +161,12 @@ Page({
     } catch (error) {
       if (isSessionTerminated(error)) return
       const view = describeError(error)
+      // 待确认列表失败只做内联错误框，不整页遮住申请转单表单。
       this.setData({
         incomingLoading: false,
         incomingLoaded: false,
-        loadError: view.message,
+        errorKind: isOfflineError(error) ? 'offline' : 'failed',
+        errorMessage: view.message,
         requestId: view.request_id,
       })
     }

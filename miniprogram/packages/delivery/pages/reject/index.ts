@@ -24,12 +24,21 @@ interface RejectResultView {
   return_inbound_no: string
 }
 
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
+}
+
 interface RejectData {
   taskNo: string
   loading: boolean
   taskStatusText: string
   taskStatusTone: string
   loadError: string
+  errorKind: string
   requestId: string
   reason: string
   action: RejectAction
@@ -47,6 +56,7 @@ Page({
     taskStatusText: '',
     taskStatusTone: '',
     loadError: '',
+    errorKind: '',
     requestId: '',
     reason: '',
     action: 'retry',
@@ -68,18 +78,24 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, loadError: '', requestId: '' })
+    this.setData({ loading: true, loadError: '', errorKind: '', requestId: '' })
     try {
       const detail = await fetchCourierTask(this.data.taskNo)
       this.setData({
         loading: false,
+        errorKind: '',
         taskStatusText: deliveryTaskStatusText(detail.status),
         taskStatusTone: deliveryTaskStatusTone(detail.status),
       })
     } catch (error) {
       if (isSessionTerminated(error)) return
       const view = describeError(error)
-      this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      this.setData({
+        loading: false,
+        errorKind: isOfflineError(error) ? 'offline' : 'failed',
+        loadError: view.message,
+        requestId: view.request_id,
+      })
     }
   },
 

@@ -4,6 +4,8 @@
  * - 实收数量按行调整后实时试算，展示「本次计费数量 / 本次计费金额」（与正式签收同一算法）；
  * - 回收抵扣仅 COD 可用，合计不得超过原应收；实收 + 回收抵扣 = 原应收；
  * - 试算失败显示「试算失败，请稍后重试」；
+ * - 签收凭证（选填）：选图 → 读字节 → 魔数识别 MIME → `POST /files` → 回填 `proof_file_id`；
+ *   上传失败保留该图幂等键，重试复用同一把键；支持预览与移除；
  * - 提交按钮点击即禁用，幂等键在同一次重试中复用；409 读顶层刷新，422 按 `details[].field`
  *   定位到行（`items[i].qty_received` / `recovery_items[i].*`）。
  */
@@ -14,7 +16,9 @@ import {
   fetchSignPreview,
   SignPreview,
   signTask,
+  uploadProofFile,
 } from '../../../../utils/api'
+import { detectImageMime, isUploadSizeAllowed } from '../../../../utils/aftersale'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText } from '../../../../utils/format'
 import { fenToYuan, yuanToFen } from '../../../../utils/money'
@@ -59,9 +63,16 @@ interface SignData {
   taskNo: string
   loading: boolean
   loadError: string
+  errorKind: string
   canSign: boolean
   requestId: string
   signerName: string
+  proofFileId: number | null
+  proofPath: string
+  proofKey: string
+  proofError: string
+  proofRequestId: string
+  uploadingProof: boolean
   items: SignItemView[]
   recovery: RecoveryView[]
   isCod: boolean
@@ -104,14 +115,29 @@ function parseNonNegativeInt(raw: string): number | null {
   return Number.isSafeInteger(value) ? value : null
 }
 
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
+}
+
 Page({
   data: {
     taskNo: '',
     loading: true,
     loadError: '',
+    errorKind: '',
     canSign: true,
     requestId: '',
     signerName: '',
+    proofFileId: null,
+    proofPath: '',
+    proofKey: '',
+    proofError: '',
+    proofRequestId: '',
+    uploadingProof: false,
     items: [],
     recovery: [],
     isCod: false,
@@ -151,8 +177,21 @@ Page({
   async loadDetail(keepError = false) {
     this.setData(
       keepError
-        ? { loading: true }
-        : { loading: true, loadError: '', requestId: '', errorMessage: '', fieldErrors: [] },
+        ? { loading: true, errorKind: '' }
+        : {
+            loading: true,
+            loadError: '',
+            errorKind: '',
+            requestId: '',
+            errorMessage: '',
+            fieldErrors: [],
+            proofFileId: null,
+            proofPath: '',
+            proofKey: '',
+            proofError: '',
+            proofRequestId: '',
+            uploadingProof: false,
+          },
     )
     try {
       const detail: CourierTaskDetail = await fetchCourierTask(this.data.taskNo)
@@ -194,7 +233,12 @@ Page({
     } catch (error) {
       if (isSessionTerminated(error)) return
       const view = describeError(error)
-      this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      this.setData({
+        loading: false,
+        errorKind: isOfflineError(error) ? 'offline' : 'failed',
+        loadError: view.message,
+        requestId: view.request_id,
+      })
     }
   },
 
@@ -268,6 +312,109 @@ Page({
     this.setData({ signerName: event.detail.value })
   },
 
+  onChooseProof() {
+    if (this.data.uploadingProof) return
+    wx.chooseImage({
+      count: 1,
+      sizeType: ['compressed'],
+      sourceType: ['album', 'camera'],
+      success: (res) => {
+        const file = res.tempFiles[0]
+        if (file === undefined) return
+        this.setData({
+          proofPath: file.path,
+          proofFileId: null,
+          proofKey: newIdempotencyKey('sign-proof'),
+          proofError: '',
+          proofRequestId: '',
+        })
+        void this.uploadProof(file.path)
+      },
+    })
+  },
+
+  async uploadProof(path: string) {
+    if (path === '') return
+    const key =
+      this.data.proofKey !== '' && this.data.proofPath === path
+        ? this.data.proofKey
+        : newIdempotencyKey('sign-proof')
+    let raw: string | ArrayBuffer
+    try {
+      raw = wx.getFileSystemManager().readFileSync(path)
+    } catch {
+      this.setData({ uploadingProof: false, proofError: '读取图片失败，请重试', proofKey: '' })
+      return
+    }
+    if (typeof raw === 'string') {
+      this.setData({ uploadingProof: false, proofError: '读取图片失败，请重试', proofKey: '' })
+      return
+    }
+    const bytes = new Uint8Array(raw)
+    const mime = detectImageMime(bytes)
+    if (mime === null) {
+      this.setData({ uploadingProof: false, proofError: '只支持 JPG / PNG 图片', proofKey: '' })
+      return
+    }
+    if (!isUploadSizeAllowed(bytes.byteLength)) {
+      this.setData({ uploadingProof: false, proofError: '图片大小不能超过 5MB', proofKey: '' })
+      return
+    }
+    this.setData({ uploadingProof: true, proofError: '', proofRequestId: '', proofKey: key })
+    try {
+      const uploaded = await uploadProofFile(raw, mime, key)
+      this.setData({
+        uploadingProof: false,
+        proofFileId: uploaded.id,
+        proofPath: path,
+        proofKey: '',
+        proofError: '',
+        proofRequestId: '',
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) {
+        this.setData({ uploadingProof: false })
+        return
+      }
+      const view = describeError(error)
+      // 网络/5xx 保留同一把幂等键，重试同一张图复用。
+      this.setData({
+        uploadingProof: false,
+        proofPath: path,
+        proofFileId: null,
+        proofKey: key,
+        proofError: view.message,
+        proofRequestId: view.request_id,
+      })
+    }
+  },
+
+  onRetryProof() {
+    if (this.data.uploadingProof || this.data.proofPath === '' || this.data.proofKey === '') return
+    void this.uploadProof(this.data.proofPath)
+  },
+
+  onRemoveProof() {
+    if (this.data.uploadingProof) return
+    this.setData({
+      proofFileId: null,
+      proofPath: '',
+      proofKey: '',
+      proofError: '',
+      proofRequestId: '',
+    })
+  },
+
+  onPreviewProof() {
+    if (this.data.proofPath === '') return
+    wx.previewImage({ urls: [this.data.proofPath], current: this.data.proofPath })
+  },
+
+  copyProofRequestId() {
+    if (this.data.proofRequestId === '') return
+    wx.setClipboardData({ data: this.data.proofRequestId })
+  },
+
   onQtyInput(event: DatasetEvent<{ index: number }>) {
     const index = event.currentTarget.dataset.index
     const raw = event.detail.value
@@ -325,6 +472,10 @@ Page({
 
   async onSubmit() {
     if (this.data.submitting || !this.data.canSign || this.data.result !== null) return
+    if (this.data.uploadingProof) {
+      this.setData({ errorMessage: '签收凭证上传中，请稍候' })
+      return
+    }
     // 点击即禁用，避免重复提交。
     this.setData({ submitting: true, errorMessage: '', requestId: '', fieldErrors: [] })
 
@@ -380,6 +531,7 @@ Page({
           recovery_items: recoveryItems,
           actual_collected_cent: actualCent,
           pay_channel: payChannel,
+          proof_file_id: this.data.proofFileId,
         },
         key,
       )

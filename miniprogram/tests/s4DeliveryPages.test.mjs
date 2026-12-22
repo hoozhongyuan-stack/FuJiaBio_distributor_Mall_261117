@@ -49,7 +49,10 @@ const wxState = {
   redirectTo: [],
   reLaunch: [],
   clipboard: [],
+  previewImage: [],
   stopPullDown: 0,
+  fileBytes: null,
+  chooseFiles: [],
 }
 
 globalThis.wx = {
@@ -67,6 +70,16 @@ globalThis.wx = {
     wxState.stopPullDown = 1
   },
   pageScrollTo: () => {},
+  previewImage: (options) => wxState.previewImage.push(options),
+  chooseImage: (options) => {
+    if (typeof options.success === 'function') options.success({ tempFiles: wxState.chooseFiles })
+  },
+  getFileSystemManager: () => ({
+    readFileSync: () => {
+      if (wxState.fileBytes instanceof Error) throw wxState.fileBytes
+      return wxState.fileBytes
+    },
+  }),
   request: () => {
     throw new Error('页面不得直接调用 wx.request')
   },
@@ -80,7 +93,10 @@ function resetWxState() {
   wxState.redirectTo = []
   wxState.reLaunch = []
   wxState.clipboard = []
+  wxState.previewImage = []
   wxState.stopPullDown = 0
+  wxState.fileBytes = null
+  wxState.chooseFiles = []
 }
 
 function makeRequestStub() {
@@ -188,6 +204,7 @@ function makeTask(overrides = {}) {
     distance_km: 4.2,
     eta_minutes: 15,
     receivable_cent: 1000,
+    estimated_delivery_fee_cent: 2400,
     courier_id: 1,
     courier_name: '李四',
     courier_phone: '13800000001',
@@ -870,6 +887,431 @@ test('sign：加载失败进整页 E6；空签收人不调用签收接口；无�
   assert.equal(page.data.loading, false)
 })
 
+// ---------- 返工：前端筛选/排序/搜索、凭证上传、骨架自适应与存活变异断言 ----------
+
+test('pool：仓库筛选、4 种排序、关键词搜索、可抢单计数行均前端完成', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const poolTasks = [
+    makeTask({ task_no: 'SH-A', customer_company: '甲便利店', warehouse_name: '深圳仓', distance_km: 8, eta_minutes: 20, estimated_delivery_fee_cent: 3000, expected_slot: 'pm' }),
+    makeTask({ task_no: 'SH-B', customer_company: '乙超市', warehouse_name: '东莞仓', distance_km: 2, eta_minutes: 30, estimated_delivery_fee_cent: 5000, expected_slot: 'am' }),
+    makeTask({ task_no: 'SH-C', customer_company: '丙商行', warehouse_name: '深圳仓', distance_km: null, eta_minutes: 10, estimated_delivery_fee_cent: undefined, expected_slot: 'am' }),
+  ]
+  const { api } = makeApi({ fetchDeliveryTasks: async () => poolTasks })
+  const page = loadPage('packages/delivery/pages/pool/index.ts', { api })
+  page.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.items.length, 3)
+  assert.equal(page.data.allItems.length, 3)
+  assert.deepEqual(page.data.warehouseOptions, ['全部仓库', '深圳仓', '东莞仓'])
+  assert.equal(page.data.items[0].estimated_fee_text, '¥30.00')
+  assert.equal(page.data.items[1].estimated_fee_text, '¥50.00')
+  assert.equal(page.data.items[2].estimated_fee_text, '—')
+
+  // 4 种排序：综合 / 距离近 / 配送费高 / 送达早（空值排最后）
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-A', 'SH-B', 'SH-C'])
+  page.onSortTap({ currentTarget: { dataset: { index: 1 } } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-B', 'SH-A', 'SH-C'])
+  page.onSortTap({ currentTarget: { dataset: { index: 2 } } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-B', 'SH-A', 'SH-C'])
+  page.onSortTap({ currentTarget: { dataset: { index: 3 } } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-C', 'SH-B', 'SH-A'])
+
+  // 仓库筛选
+  page.onSortTap({ currentTarget: { dataset: { index: 0 } } })
+  page.onWarehouseChange({ detail: { value: '1' } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-A', 'SH-C'])
+
+  // 关键词搜索（门店/任务号/地址）
+  page.clearFilter()
+  page.onKeywordInput({ detail: { value: '丙商行' } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-C'])
+  page.onKeywordInput({ detail: { value: '不存在' } })
+  assert.equal(page.data.items.length, 0)
+  assert.equal(page.data.allItems.length, 3, '筛选无结果但可抢总单数仍保留')
+  page.clearFilter()
+  assert.equal(page.data.keyword, '')
+  assert.equal(page.data.warehouseIndex, 0)
+  assert.equal(page.data.sortIndex, 0)
+  assert.equal(page.data.items.length, 3)
+})
+
+test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应覆盖新 Tab', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const first = deferred()
+  let calls = 0
+  const { api } = makeApi({
+    fetchDeliveryTasks: async (query) => {
+      calls += 1
+      if (calls === 1) return first.promise
+      if (query.status === 'delivering') {
+        return [makeTask({ task_no: 'SH-NEW', status: 'delivering', customer_company: '乙超市' })]
+      }
+      return [makeTask({ task_no: 'SH-P', customer_company: '甲便利店' })]
+    },
+  })
+  const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
+  page.onShow()
+  await flush()
+  page.onTab({ currentTarget: { dataset: { tab: 'delivering' } } })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.activeTab, 'delivering')
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.items[0].task_no, 'SH-NEW')
+
+  // 旧 Tab 的迟到响应不得覆盖当前 Tab
+  first.resolve([makeTask({ task_no: 'SH-OLD', status: 'pending_delivery' })])
+  await flush()
+  await flush()
+  assert.equal(page.data.activeTab, 'delivering')
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.items[0].task_no, 'SH-NEW')
+
+  // 关键词搜索在已加载数据上过滤；clearFilter 清关键词并回到待配送
+  page.onKeywordInput({ detail: { value: '乙超市' } })
+  assert.equal(page.data.items.length, 1)
+  page.onKeywordInput({ detail: { value: '不存在' } })
+  assert.equal(page.data.items.length, 0)
+  assert.equal(page.data.allItems.length, 1)
+  page.clearFilter()
+  assert.equal(page.data.keyword, '')
+  assert.equal(page.data.activeTab, 'pending_delivery')
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.items[0].task_no, 'SH-P')
+})
+
+test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随真实条数；预估配送费映射', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let mode = 'forbidden'
+  let detailPayload = makeDetail({ transfers: [] })
+  const { api } = makeApi({
+    fetchCourierTask: async () => {
+      if (mode === 'forbidden') {
+        const error = new Error('没有权限执行该操作')
+        error.status = 403
+        throw error
+      }
+      return detailPayload
+    },
+  })
+  const page = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(page.data.forbidden, true)
+
+  // 每次 load 开始即重置 forbidden，重试成功不再停留在 E3
+  mode = 'ok'
+  page.retry()
+  assert.equal(page.data.forbidden, false, 'load 开始必须重置 forbidden')
+  await flush()
+  assert.equal(page.data.skeletonState, 'loading')
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.forbidden, false)
+  assert.equal(page.data.detail.task_no, 'SH20261215001')
+  assert.equal(page.data.detail.estimated_fee_text, '¥24.00')
+  assert.equal(page.data.historySkeletonRows, 0, '0 条交接历史对应单行骨架')
+
+  // 1 条 / ≥2 条：骨架条数按真实条数渲染
+  const one = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  detailPayload = makeDetail({ transfers: makeDetail().transfers.slice(0, 1) })
+  one.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(one.data.historySkeletonRows, 1)
+
+  const two = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  detailPayload = makeDetail()
+  two.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(two.data.historySkeletonRows, 2)
+
+  // 预估配送费字段缺失（R12 成本不可见）时显示「—」
+  const hidden = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  detailPayload = makeDetail({ estimated_delivery_fee_cent: undefined, transfers: [] })
+  hidden.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(hidden.data.detail.estimated_fee_text, '—')
+})
+
+test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 resolve 旧请求不改状态', async (t) => {
+  setupTimers(t)
+
+  // pool
+  resetWxState()
+  const poolDeferred = deferred()
+  const pool = loadPage('packages/delivery/pages/pool/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: () => poolDeferred.promise }).api,
+  })
+  pool.onShow()
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  poolDeferred.resolve([makeTask()])
+  await flush()
+  assert.equal(pool.data.timedOut, true)
+  assert.equal(pool.data.allItems.length, 0)
+  assert.equal(pool.data.items.length, 0)
+
+  // tasks
+  resetWxState()
+  const tasksDeferred = deferred()
+  const tasks = loadPage('packages/delivery/pages/tasks/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: () => tasksDeferred.promise }).api,
+  })
+  tasks.onShow()
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  tasksDeferred.resolve([makeTask()])
+  await flush()
+  assert.equal(tasks.data.timedOut, true)
+  assert.equal(tasks.data.allItems.length, 0)
+  assert.equal(tasks.data.items.length, 0)
+
+  // task/detail
+  resetWxState()
+  const detailDeferred = deferred()
+  const detail = loadPage('packages/delivery/pages/task/detail/index.ts', {
+    api: makeApi({ fetchCourierTask: () => detailDeferred.promise }).api,
+  })
+  detail.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  detailDeferred.resolve(makeDetail())
+  await flush()
+  assert.equal(detail.data.timedOut, true)
+  assert.equal(detail.data.detail, null)
+  assert.equal(detail.data.historySkeletonRows, 0)
+
+  // fees
+  resetWxState()
+  const feesDeferred = deferred()
+  const fees = loadPage('packages/delivery/pages/fees/index.ts', {
+    api: makeApi({ fetchDeliveryFees: () => feesDeferred.promise }).api,
+  })
+  fees.onLoad()
+  await flush()
+  t.mock.timers.tick(8000)
+  await flush()
+  feesDeferred.resolve(makeFees())
+  await flush()
+  assert.equal(fees.data.timedOut, true)
+  assert.equal(fees.data.items.length, 0)
+  assert.equal(fees.data.count, 0)
+})
+
+test('骨架失败分支走 gate.cancel 而非 finish：skeletonState 立即 done，不进入 exiting', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const { api } = makeApi({
+    fetchDeliveryTasks: async () => {
+      throw new Error('网络异常')
+    },
+  })
+  const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
+  page.onShow()
+  await flush()
+  assert.equal(page.data.skeletonState, 'done', '失败应直接 cancel 到 done')
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.loaded, false)
+  t.mock.timers.tick(140)
+  assert.equal(page.data.skeletonState, 'done', 'finish 才会先进入 exiting')
+  assert.equal(page.data.loaded, false)
+})
+
+test('sign：签收凭证上传失败保留幂等键重试，成功后预览/移除并提交 proof_file_id', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const uploads = []
+  let signCall = null
+  const { api } = makeApi({
+    fetchCourierTask: async () =>
+      makeDetail({
+        allowed_actions: ['sign'],
+        receivable_cent: 0,
+        items: [{ order_item_id: 11, product_name: '青屿小麦啤酒', spec_text: '500ml×12', unit_name: '箱', qty: 4 }],
+      }),
+    fetchSignPreview: async () => ({
+      task_no: 'SH20261215001',
+      order_no: 'XS20261215001',
+      receivable_cent: 0,
+      recovery_candidates: [],
+      billable_qty: [
+        { order_item_id: 11, qty: 4, unit_delivery_fee_cent: 200, delivery_fee_configured: true, delivery_fee_cent: 800 },
+      ],
+      delivery_fee_cent: 800,
+    }),
+    uploadProofFile: async (raw, mime, key) => {
+      uploads.push({ mime, key })
+      if (uploads.length === 1) {
+        const error = new Error('上传失败')
+        error.request_id = 'req-proof'
+        throw error
+      }
+      return { id: 77, mime, size_bytes: raw.byteLength, sha256: 'x', visibility: 'private', created_by: 1 }
+    },
+    signTask: async (taskNo, input, key) => {
+      signCall = { taskNo, input, key }
+      return {
+        order_no: 'XS20261215001',
+        order_status: 'completed',
+        recovery_cent: 0,
+        actual_collected_cent: 0,
+        delivery_fee_cent: 800,
+        billable_qty: [{ order_item_id: 11, qty: 4 }],
+        shortage_inbound_no: null,
+      }
+    },
+  })
+  const page = loadPage('packages/delivery/pages/sign/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(page.data.items.length, 1)
+
+  // 上传失败：保留凭证路径与幂等键，展示错误
+  wxState.fileBytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00]).buffer
+  wxState.chooseFiles = [{ path: '/tmp/proof.jpg' }]
+  page.onChooseProof()
+  await flush()
+  const retryKey = page.data.proofKey
+  assert.ok(retryKey !== '')
+  assert.equal(page.data.proofFileId, null)
+  assert.equal(page.data.proofPath, '/tmp/proof.jpg')
+  assert.equal(page.data.proofError, '上传失败')
+
+  // 重试复用同一把键并成功
+  page.onRetryProof()
+  await flush()
+  assert.equal(uploads.length, 2)
+  assert.equal(uploads[1].key, retryKey, '同一张图重试必须复用同一把幂等键')
+  assert.equal(uploads[1].mime, 'image/jpeg')
+  assert.equal(page.data.proofFileId, 77)
+  assert.equal(page.data.proofError, '')
+  assert.equal(page.data.proofKey, '')
+
+  // 预览
+  page.onPreviewProof()
+  assert.deepEqual(wxState.previewImage.at(-1).urls, ['/tmp/proof.jpg'])
+
+  // 提交携带 proof_file_id
+  page.setData({ signerName: '张三' })
+  await page.onSubmit()
+  assert.ok(signCall !== null)
+  assert.equal(signCall.input.proof_file_id, 77)
+
+  // 移除
+  page.result = null
+  page.setData({ result: null })
+  page.onRemoveProof()
+  assert.equal(page.data.proofFileId, null)
+  assert.equal(page.data.proofPath, '')
+  assert.equal(page.data.proofKey, '')
+})
+
+test('transfer：待确认失败用内联错误框不遮表单；详情失败 E6，离线 E7', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let detailMode = 'ok'
+  let incomingFail = false
+  const { api } = makeApi({
+    fetchCourierTask: async () => {
+      if (detailMode === 'offline') {
+        const error = new Error('网络已断开')
+        error.status = 0
+        throw error
+      }
+      if (detailMode === 'failed') throw new Error('网络异常')
+      return makeDetail()
+    },
+    fetchIncomingTransfers: async () => {
+      if (incomingFail) throw new Error('网络异常')
+      return []
+    },
+  })
+  const page = loadPage('packages/delivery/pages/transfer/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(page.data.detailLoaded, true)
+  assert.equal(page.data.incomingLoaded, true)
+
+  // 待确认列表失败：内联 errorMessage，loadError 为空（不整页 E6 遮住表单）
+  incomingFail = true
+  page.retry()
+  await flush()
+  assert.equal(page.data.loadError, '')
+  assert.equal(page.data.detailLoaded, true)
+  assert.equal(page.data.incomingLoaded, false)
+  assert.equal(page.data.errorMessage, '网络异常')
+
+  // 详情失败：有网 E6；断网 E7
+  const failed = loadPage('packages/delivery/pages/transfer/index.ts', { api })
+  detailMode = 'failed'
+  incomingFail = false
+  failed.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(failed.data.loadError, '网络异常')
+  assert.equal(failed.data.errorKind, 'failed')
+
+  const offline = loadPage('packages/delivery/pages/transfer/index.ts', { api })
+  detailMode = 'offline'
+  offline.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(offline.data.loadError, '网络已断开')
+  assert.equal(offline.data.errorKind, 'offline')
+})
+
+test('reject：离线错误走 E7 errorKind；列表与详情状态色统一', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const offlineError = new Error('网络已断开')
+  offlineError.status = 0
+  const { api } = makeApi({
+    fetchCourierTask: async () => {
+      throw offlineError
+    },
+  })
+  const reject = loadPage('packages/delivery/pages/reject/index.ts', { api })
+  reject.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(reject.data.errorKind, 'offline')
+  assert.equal(reject.data.loadError, '网络已断开')
+
+  // 异常原因不改变列表/详情状态色（均按任务状态 delivering）
+  const abnormalTask = makeTask({ status: 'delivering', abnormal_reason: '破损' })
+  const tasks = loadPage('packages/delivery/pages/tasks/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: async () => [abnormalTask] }).api,
+  })
+  tasks.onTab({ currentTarget: { dataset: { tab: 'delivering' } } })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(tasks.data.items[0].status_tone, 'delivering')
+
+  const detail = loadPage('packages/delivery/pages/task/detail/index.ts', {
+    api: makeApi({ fetchCourierTask: async () => makeDetail({ status: 'delivering', abnormal_reason: '破损' }) }).api,
+  })
+  detail.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(detail.data.detail.status_tone, 'delivering')
+})
+
 // ---------- 静态验收守卫 ----------
 
 test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表单无骨架/既有锚点', () => {
@@ -891,7 +1333,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
     assert.ok(!/#[0-9a-fA-F]{3,6}/.test(read(`${base}.wxss`)), `${base}.wxss 不应出现硬编码十六进制色`)
   }
 
-  // 3 个表单页：无骨架节点、整页 E6、提交中按钮 loading
+  // 3 个表单页：无骨架节点、整页 E6/E7、提交中按钮 loading
   const formPages = [`${delivery}/sign/index`, `${delivery}/transfer/index`, `${delivery}/reject/index`]
   for (const base of formPages) {
     const wxml = read(`${base}.wxml`)
@@ -901,42 +1343,94 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
     assert.ok(wxml.includes('内容没加载出来'), `${base}.wxml 缺整页 E6 主文案`)
     assert.ok(wxml.includes('网络正常时重试一次通常能恢复'), `${base}.wxml 缺 E6 辅助文案`)
     assert.ok(wxml.includes('>重新加载<'), `${base}.wxml 缺 E6 主操作`)
+    assert.ok(wxml.includes('网络已断开'), `${base}.wxml 缺表单离线 E7 主文案`)
+    assert.ok(wxml.includes('检查网络后下拉刷新，已加载的内容仍可查看'), `${base}.wxml 缺表单离线 E7 辅助文案`)
+    assert.ok(wxml.includes("errorKind !== 'offline'"), `${base}.wxml 离线不得滥用 E6 文案`)
     assert.ok(!/#[0-9a-fA-F]{3,6}/.test(read(`${base}.wxss`)), `${base}.wxss 不应出现硬编码十六进制色`)
   }
 
   // 空态文案与主操作逐字
   const poolWxml = read(`${delivery}/pool/index.wxml`)
+  const poolWxss = read(`${delivery}/pool/index.wxss`)
+  const poolTs = read(`${delivery}/pool/index.ts`)
   assert.ok(poolWxml.includes('暂时没有可抢订单'))
   assert.ok(poolWxml.includes('下拉刷新，新任务会出现在这里'))
-  const poolE1 = poolWxml.slice(poolWxml.indexOf('暂时没有可抢订单'), poolWxml.indexOf('<block wx:elif="{{loaded}}">'))
+  assert.ok(poolWxml.includes('没有符合条件的订单'))
+  assert.ok(poolWxml.includes('可抢订单'))
+  assert.ok(poolWxml.includes('bindchange="onWarehouseChange"'))
+  assert.ok(poolWxml.includes('bindtap="onSortTap"'))
+  assert.ok(poolWxml.includes('bindinput="onKeywordInput"'))
+  assert.ok(poolWxml.includes('bindtap="clearFilter"'))
+  assert.ok(poolTs.includes('POOL_SORT_OPTIONS'))
+  assert.ok(poolWxml.includes('class="skeleton sk-tag"'), 'pool 骨架 tag 圆角收敛为标签圆角')
+  assert.ok(poolWxss.includes('border-radius: var(--radius-tag)'))
+  const poolE1Start = poolWxml.indexOf('暂时没有可抢订单')
+  const poolE1End = poolWxml.indexOf('<view class="empty" wx:elif', poolE1Start)
+  const poolE1 = poolWxml.slice(poolE1Start, poolE1End)
+  assert.ok(poolE1End > poolE1Start)
   assert.ok(!poolE1.includes('empty__action'), 'pool E1 不给跳转按钮')
+
+  const deliveryUtils = read('utils/delivery.ts')
+  for (const label of ['综合', '距离近', '配送费高', '送达早']) {
+    assert.ok(deliveryUtils.includes(label), `前端排序缺少 ${label}`)
+  }
 
   const tasksWxml = read(`${delivery}/tasks/index.wxml`)
   const tasksTs = read(`${delivery}/tasks/index.ts`)
+  const tasksWxss = read(`${delivery}/tasks/index.wxss`)
   assert.ok(tasksTs.includes('还没有待配送任务'))
-  assert.ok(tasksTs.includes('没有符合条件的任务'))
+  assert.ok(tasksWxml.includes('没有符合条件的任务'))
   assert.ok(tasksWxml.includes('清空筛选条件'))
   assert.ok(tasksWxml.includes('去抢单'))
   assert.ok(tasksWxml.includes('bindtap="clearFilter"'))
   assert.ok(tasksWxml.includes('bindtap="goPool"'))
+  assert.ok(tasksWxml.includes('搜索订单号/任务号/门店/地址'))
+  assert.ok(tasksWxml.includes('bindinput="onKeywordInput"'))
+  assert.ok(tasksWxml.includes('sk-abnormal'), '异常行需要独立骨架行')
+  assert.ok(tasksWxss.includes('.sk-abnormal'), '异常行骨架样式缺失')
+  assert.ok(tasksWxml.includes('预估配送费'))
 
   const detailWxml = read(`${delivery}/task/detail/index.wxml`)
+  const detailWxss = read(`${delivery}/task/detail/index.wxss`)
+  const detailTs = read(`${delivery}/task/detail/index.ts`)
   assert.ok(detailWxml.includes('这单不属于你的配送任务'))
   assert.ok(detailWxml.includes('转单完成后由新配送员负责，可在工作台查看自己的任务'))
   assert.ok(detailWxml.includes('>回到工作台<'))
   assert.ok(detailWxml.includes('route8'))
   assert.ok(detailWxml.includes('route-dot--pick'))
   assert.ok(detailWxml.includes('route-dot--drop'))
+  assert.ok(detailWxml.includes('预估配送费'))
+  assert.ok(detailWxml.includes('historySkeletonRows === 0'))
+  assert.ok(detailWxml.includes('historySkeletonRows === 1'))
+  assert.ok(detailWxml.includes('sk-history-empty'))
+  assert.ok(detailWxss.includes('.sk-history-empty'))
+  assert.ok(detailTs.includes('historySkeletonRows'))
+  assert.ok(detailTs.includes('forbidden: false'), 'task/detail 每次 load 必须重置 forbidden')
+  assert.ok(detailTs.includes('estimated_fee_text'))
 
   const feesWxml = read(`${delivery}/fees/index.wxml`)
   assert.ok(feesWxml.includes('本月还没有签收单'))
   assert.ok(feesWxml.includes('切换月份'))
   assert.ok(feesWxml.includes('empty-month-picker'))
+  assert.ok(feesWxml.includes('当前仅展示配送费计提'))
+  assert.ok(!feesWxml.includes('M3') && !feesWxml.includes('M4'), 'fees 页面不得出现 M3/M4 内部术语')
 
   const homeWxml = read(`${delivery}/home/index.wxml`)
+  const homeWxss = read(`${delivery}/home/index.wxss`)
   assert.ok(homeWxml.includes('当前身份不能接单配送'))
-  assert.ok(homeWxml.includes('>回到工作台<'))
-  assert.ok(homeWxml.includes('指标'))
+  assert.ok(homeWxml.includes('>回到首页<'))
+  assert.ok(!homeWxml.includes('>回到工作台<'))
+  assert.ok(homeWxss.includes('font-size: var(--font-page-title-size)'), '工作台指标数字层级需加强')
+
+  // 「回到工作台」全分包只保留一个去向（任务详情 E3 → 配送员工作台）
+  const allWxml = [...skeletonPages, ...formPages].map((base) => read(`${base}.wxml`)).join('\n')
+  assert.equal((allWxml.match(/>回到工作台</g) || []).length, 1)
+
+  // 预估配送费与凭证字段映射（客户端类型补齐，不再登记为契约缺口）
+  const apiTs = read('utils/api.ts')
+  assert.ok(apiTs.includes('estimated_delivery_fee_cent?: number'))
+  assert.ok(apiTs.includes('proof_file_id?: number | null'))
+  assert.ok(apiTs.includes('payload.proof_file_id'))
 
   // 状态标签定稿规则：胶囊只挂 .tag--status；纯文字只用 .status-tone--*
   assert.ok(tasksWxml.includes('tag--status status-tone--{{item.status_tone}}'), '我的配送状态胶囊需显式 .tag--status')
@@ -993,6 +1487,13 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(signWxml.includes('bindtap="onSubmit"'))
   assert.ok(signWxml.includes('bindtap="goFees"'))
   assert.ok(signWxml.includes('本次计费金额') && signWxml.includes('回收抵扣（仅货到付款）'))
+  assert.ok(signWxml.includes('签收凭证（选填）'))
+  assert.ok(signWxml.includes('bindtap="onChooseProof"'))
+  assert.ok(signWxml.includes('bindtap="onRemoveProof"'))
+  assert.ok(signWxml.includes('bindtap="onPreviewProof"'))
+  assert.ok(signWxml.includes('bindtap="onRetryProof"'))
+  assert.ok(signWxml.includes('bindtap="copyProofRequestId"'))
+  assert.ok(read(`${delivery}/sign/index.ts`).includes('proof_file_id: this.data.proofFileId'))
 
   const transferWxml = read(`${delivery}/transfer/index.wxml`)
   assert.ok(transferWxml.includes("{{submitting ? '提交中…' : '提交转单申请'}}"))

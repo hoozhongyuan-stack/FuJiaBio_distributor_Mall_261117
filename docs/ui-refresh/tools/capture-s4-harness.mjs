@@ -21,14 +21,14 @@ const EVIDENCE = path.join(ROOT, 'docs/ui-refresh/S4/evidence')
 const CHROME = process.env.CHROME_BIN || '/opt/google/chrome/chrome'
 
 const PAGES = [
-  { name: 'mini-s4-home', size: '1620,1120' },
-  { name: 'mini-s4-pool', size: '2020,1080' },
-  { name: 'mini-s4-tasks', size: '1620,1080' },
-  { name: 'mini-s4-task-detail', size: '1620,1260' },
-  { name: 'mini-s4-fees', size: '1620,1280' },
-  { name: 'mini-s4-sign', size: '860,1280' },
-  { name: 'mini-s4-transfer', size: '860,980' },
-  { name: 'mini-s4-reject', size: '860,1020' },
+  { name: 'mini-s4-home', size: '1620,1160' },
+  { name: 'mini-s4-pool', size: '2380,1280' },
+  { name: 'mini-s4-tasks', size: '2020,1260' },
+  { name: 'mini-s4-task-detail', size: '2020,1420' },
+  { name: 'mini-s4-fees', size: '1620,1320' },
+  { name: 'mini-s4-sign', size: '1620,1520' },
+  { name: 'mini-s4-transfer', size: '1620,1080' },
+  { name: 'mini-s4-reject', size: '1240,1120' },
   { name: 'mini-s4-status-label', size: '1240,620' },
 ]
 

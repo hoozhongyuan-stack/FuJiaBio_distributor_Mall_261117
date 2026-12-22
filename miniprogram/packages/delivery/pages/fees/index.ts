@@ -1,8 +1,8 @@
 /**
  * 我的配送费：`GET /couriers/me/delivery-fees?month=YYYY-MM`。
  *
- * 展示本月签收单量、配送费、已结/待结与逐单计费依据；M3 只计提不结算，
- * `settled_cent` 恒为 0，结算入口归 M4（置灰提示）。
+ * 展示本月签收单量、配送费、已结/待结与逐单计费依据；当前仅展示计提、不结算，
+ * `settled_cent` 恒为 0，结算入口暂未开放（置灰提示）。
  */
 
 import { fetchDeliveryFees } from '../../../../utils/api'
@@ -187,6 +187,6 @@ Page({
   },
 
   onSettle() {
-    wx.showToast({ title: '结算入口将在 M4 开放', icon: 'none' })
+    wx.showToast({ title: '结算入口暂未开放', icon: 'none' })
   },
 })
