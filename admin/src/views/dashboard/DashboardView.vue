@@ -225,7 +225,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 96px;
+  height: 100px;
   box-sizing: border-box;
   padding: var(--layout-card-padding);
   background: var(--color-bg-container);
@@ -236,13 +236,13 @@ onMounted(() => {
 .skeleton-label {
   display: block;
   width: 48%;
-  height: 12px;
+  height: 18px;
 }
 
 .skeleton-count {
   display: block;
   width: 64%;
-  height: 20px;
+  height: 32px;
 }
 
 @media (max-width: 1100px) {

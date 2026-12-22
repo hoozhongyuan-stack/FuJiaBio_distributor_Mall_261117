@@ -866,7 +866,7 @@ onMounted(load)
         <el-tab-pane label="往来对账" name="reconciliation" />
       </el-tabs>
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -886,7 +886,7 @@ onMounted(load)
       <template v-else>
         <el-table
  v-if="activeTab === 'orders'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="orders-table">
@@ -974,7 +974,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'receipts'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="receipts-table">
@@ -1036,7 +1036,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'returns'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="returns-table">
@@ -1100,7 +1100,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'payments'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="payments-table">
@@ -1149,7 +1149,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'settlements'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="settlements-table">
@@ -1226,7 +1226,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'suppliers'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="suppliers-table">
@@ -1276,7 +1276,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" data-test="reconciliation-table">
+        <el-table v-else :data="items" v-loading="loading" data-test="reconciliation-table">
           <el-table-column label="供应商 id" width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>

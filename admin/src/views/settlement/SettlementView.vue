@@ -551,7 +551,7 @@ onMounted(load)
         data-test="ledger-coverage"
       />
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -569,7 +569,7 @@ onMounted(load)
       </el-empty>
 
       <template v-else>
-        <el-table v-if="isSettlementTab" :data="items" data-test="settlements-table">
+        <el-table v-if="isSettlementTab" :data="items" v-loading="loading" data-test="settlements-table">
           <el-table-column label="结算单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'settlement_no') }}</template>
           </el-table-column>
@@ -666,7 +666,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'commission-items'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="commission-items-table">
@@ -695,7 +695,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'delivery-fee-items'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="delivery-fee-items-table">
@@ -724,7 +724,7 @@ onMounted(load)
 
         <el-table
  v-else-if="activeTab === 'customers'"
- :data="items"
+ :data="items" v-loading="loading"
 
 
  data-test="customers-table">
@@ -747,7 +747,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" data-test="couriers-table">
+        <el-table v-else :data="items" v-loading="loading" data-test="couriers-table">
           <el-table-column label="配送员 id" width="110">
             <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
           </el-table-column>

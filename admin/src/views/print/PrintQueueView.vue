@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -22,7 +22,6 @@ import {
 } from '@/views/orders/filters'
 import {
   describePrintQueueError,
-  printQueueEmptyText,
   summarizeBatchResult,
 } from './printQueue'
 
@@ -47,6 +46,21 @@ const skeletonColumns = [
 ]
 
 const filters = ref<OrderFilters>(defaultPrintQueueFilters())
+const hasActiveFilters = computed(() => {
+  const f = filters.value
+  return Boolean(
+    f.orderNo.trim() ||
+      f.dateRange.length > 0 ||
+      f.company.trim() ||
+      f.phone.trim() ||
+      f.salespersonId.trim() ||
+      f.warehouseId.trim() ||
+      f.paymentMethod ||
+      f.status !== 'pending_print' ||
+      f.printStatus ||
+      f.codOverdue,
+  )
+})
 const page = ref(1)
 const total = ref(0)
 const items = ref<OrderSummary[]>([])
@@ -182,7 +196,7 @@ onMounted(async () => {
         class="notice"
       />
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
 
@@ -206,10 +220,17 @@ onMounted(async () => {
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>{{ printQueueEmptyText() }}</p>
-          <p class="el-empty__desc">试试调整订单状态或日期范围后再查询</p>
+          <template v-if="hasActiveFilters">
+            <p>没有符合条件的订单</p>
+            <p class="el-empty__desc">试试调整订单状态或日期范围</p>
+          </template>
+          <template v-else>
+            <p>还没有待打印订单</p>
+            <p class="el-empty__desc">订单出库前会进入待打印队列</p>
+          </template>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选条件</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>
@@ -225,9 +246,11 @@ onMounted(async () => {
         </div>
 
         <el-table
- :data="items"
- row-key="order_no"
- @selection-change="onSelectionChange">
+          :data="items"
+          v-loading="loading"
+          row-key="order_no"
+          @selection-change="onSelectionChange"
+        >
           <el-table-column v-if="canPrint" type="selection" width="46" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column prop="company_name" label="客户公司" min-width="150" show-overflow-tooltip />

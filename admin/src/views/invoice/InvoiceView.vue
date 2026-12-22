@@ -427,7 +427,7 @@ onMounted(search)
     <el-card shadow="never">
       <el-tabs v-model="activeTab">
         <el-tab-pane label="开票申请" name="applications">
-          <TableSkeleton v-if="appLoading" :rows="8" :columns="applicationSkeletonColumns" />
+          <TableSkeleton v-if="appLoading && applications.length === 0" :rows="8" :columns="applicationSkeletonColumns" />
           <el-alert v-else-if="appForbidden" type="error" :closable="false" show-icon :title="appForbidden" />
           <el-alert v-else-if="appError" type="error" :closable="false" show-icon :title="appError" />
           <el-empty v-else-if="applications.length === 0">
@@ -438,12 +438,7 @@ onMounted(search)
             <el-button type="primary" @click="resetFilters">清空筛选</el-button>
           </el-empty>
           <template v-else>
-            <el-table
- :data="applications"
-
-
- row-key="application_no"
- data-test="applications-table">
+            <el-table :data="applications" v-loading="appLoading" row-key="application_no" data-test="applications-table">
               <el-table-column prop="application_no" label="申请号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column prop="title_name" label="抬头" min-width="160" show-overflow-tooltip />
@@ -509,7 +504,7 @@ onMounted(search)
         </el-tab-pane>
 
         <el-tab-pane label="发票" name="invoices">
-          <TableSkeleton v-if="invLoading" :rows="8" :columns="invoiceSkeletonColumns" />
+          <TableSkeleton v-if="invLoading && invoices.length === 0" :rows="8" :columns="invoiceSkeletonColumns" />
           <el-alert v-else-if="invForbidden" type="error" :closable="false" show-icon :title="invForbidden" />
           <el-alert v-else-if="invError" type="error" :closable="false" show-icon :title="invError" />
           <el-empty v-else-if="invoices.length === 0">
@@ -520,7 +515,7 @@ onMounted(search)
             <el-button type="primary" @click="resetFilters">清空筛选</el-button>
           </el-empty>
           <template v-else>
-            <el-table :data="invoices" row-key="invoice_no" data-test="invoices-table">
+            <el-table :data="invoices" v-loading="invLoading" row-key="invoice_no" data-test="invoices-table">
               <el-table-column prop="invoice_no" label="发票号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="类型" width="90">

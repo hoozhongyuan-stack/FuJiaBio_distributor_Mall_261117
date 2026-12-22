@@ -552,7 +552,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <TableSkeleton v-if="loading" :rows="5" :columns="couponSkeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="5" :columns="couponSkeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -570,7 +570,7 @@ onMounted(async () => {
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" row-key="coupon_id">
+        <el-table :data="items" v-loading="loading" row-key="coupon_id">
           <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
           <el-table-column label="类型" width="90">
             <template #default="{ row }">{{ couponKindLabel(row.kind) }}</template>
@@ -738,7 +738,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <TableSkeleton v-if="batchLoading" :rows="5" :columns="batchSkeletonColumns" />
+      <TableSkeleton v-if="batchLoading && batches.length === 0" :rows="5" :columns="batchSkeletonColumns" />
 
       <el-alert
         v-else-if="batchError"
@@ -763,7 +763,7 @@ onMounted(async () => {
       </el-empty>
 
       <template v-else>
-        <el-table :data="batches" row-key="batch_no">
+        <el-table :data="batches" v-loading="batchLoading" row-key="batch_no">
           <el-table-column prop="batch_no" label="批次号" width="180" />
           <el-table-column prop="coupon_id" label="券 ID" width="80" align="right" />
           <el-table-column label="目标" min-width="160" show-overflow-tooltip>

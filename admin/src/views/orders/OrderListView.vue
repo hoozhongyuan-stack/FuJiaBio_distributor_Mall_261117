@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -48,6 +48,21 @@ const error = ref<ApiError | null>(null)
 
 const canCancel = hasPermission('order.edit')
 const canRefundAndClose = hasPermission('refund.execute')
+const hasActiveFilters = computed(() => {
+  const f = filters.value
+  return Boolean(
+    f.orderNo.trim() ||
+      f.dateRange.length > 0 ||
+      f.company.trim() ||
+      f.phone.trim() ||
+      f.salespersonId.trim() ||
+      f.warehouseId.trim() ||
+      f.paymentMethod ||
+      f.status ||
+      f.printStatus ||
+      f.codOverdue,
+  )
+})
 /** 最近一次 409 的顶层动作集（按订单号记）：出库 / 取消被拒时由后端给出。 */
 const conflictActions = ref<Record<string, string[]>>({})
 
@@ -201,7 +216,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert
         v-else-if="error"
@@ -223,14 +238,21 @@ onMounted(async () => {
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>当前条件下没有订单</p>
-          <p class="el-empty__desc">试试调整订单状态、渠道或日期范围后再查询</p>
+          <template v-if="hasActiveFilters">
+            <p>没有符合条件的订单</p>
+            <p class="el-empty__desc">试试调整订单状态或日期范围</p>
+          </template>
+          <template v-else>
+            <p>还没有订单</p>
+            <p class="el-empty__desc">新订单提交后会显示在这里</p>
+          </template>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选条件</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" row-key="order_no" @row-click="openDetail">
+        <el-table :data="items" v-loading="loading" row-key="order_no" @row-click="openDetail">
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="下单时间" width="170">
             <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>

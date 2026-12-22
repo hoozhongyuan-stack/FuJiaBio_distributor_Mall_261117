@@ -650,7 +650,7 @@ onMounted(() => {
           </div>
         </template>
 
-        <TableSkeleton v-if="pagesLoading" :rows="8" :columns="pageSkeletonColumns" />
+        <TableSkeleton v-if="pagesLoading && pages.length === 0" :rows="8" :columns="pageSkeletonColumns" />
         <el-empty v-else-if="pages.length === 0">
           <template #description>
             <p>还没有微页面</p>
@@ -658,7 +658,7 @@ onMounted(() => {
           </template>
           <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
         </el-empty>
-        <el-table v-else :data="pages" row-key="page_id">
+        <el-table v-else :data="pages" v-loading="pagesLoading" row-key="page_id">
           <el-table-column prop="page_id" label="ID" width="70" />
           <el-table-column prop="slug" label="slug" min-width="140" />
           <el-table-column prop="title" label="标题" min-width="160" />
@@ -723,7 +723,7 @@ onMounted(() => {
           </el-button>
         </div>
 
-        <TableSkeleton v-if="materialsLoading" :rows="8" :columns="materialSkeletonColumns" />
+        <TableSkeleton v-if="materialsLoading && materials.length === 0" :rows="8" :columns="materialSkeletonColumns" />
         <el-empty v-else-if="materials.length === 0">
           <template #description>
             <p>还没有素材</p>
@@ -731,7 +731,7 @@ onMounted(() => {
           </template>
           <el-button type="primary" @click="loadMaterials">刷新</el-button>
         </el-empty>
-        <el-table v-else :data="materials" row-key="material_id">
+        <el-table v-else :data="materials" v-loading="materialsLoading" row-key="material_id">
           <el-table-column prop="material_id" label="ID" width="70" />
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column label="类型" width="90">
@@ -767,7 +767,7 @@ onMounted(() => {
           </div>
         </template>
 
-        <TableSkeleton v-if="slotsLoading" :rows="8" :columns="slotSkeletonColumns" />
+        <TableSkeleton v-if="slotsLoading && slots.length === 0" :rows="8" :columns="slotSkeletonColumns" />
         <el-empty v-else-if="slots.length === 0">
           <template #description>
             <p>还没有{{ currentResourceLabel }}</p>
@@ -775,7 +775,7 @@ onMounted(() => {
           </template>
           <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
         </el-empty>
-        <el-table v-else :data="slots" row-key="id">
+        <el-table v-else :data="slots" v-loading="slotsLoading" row-key="id">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="title" label="标题" min-width="160" />
           <el-table-column label="链接" min-width="180">
@@ -937,7 +937,7 @@ onMounted(() => {
 
     <el-dialog v-model="pickerVisible" title="选择图片素材" width="660px">
       <el-alert v-if="pickerError" type="error" :closable="false" :title="pickerError" />
-      <TableSkeleton v-if="pickerLoading" :rows="5" :columns="pickerSkeletonColumns" />
+      <TableSkeleton v-if="pickerLoading && pickerMaterials.length === 0" :rows="5" :columns="pickerSkeletonColumns" />
       <el-empty
         v-else-if="pickerMaterials.length === 0"
         description="素材库暂无图片素材，请先在「素材库」页签上传"

@@ -415,6 +415,12 @@ body {
   padding-right: var(--table-cell-padding-x-edge);
 }
 
+/* 右对齐列（金额/数量/统计数字）统一等宽数字：与 `.num` 同口径 */
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) th.el-table__cell.is-right .cell,
+:is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) td.el-table__cell.is-right .cell {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
 /* 表内标签/链接按钮/复选框不撑高行：保持单行 44px（含 12px 上下内边距 + 20px 行高） */
 :is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-tag,
 :is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) .cell .el-button.is-link {

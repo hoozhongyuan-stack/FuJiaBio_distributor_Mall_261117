@@ -520,23 +520,23 @@ watch(
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
             <el-table-column prop="order_count" label="订单数" width="90" />
-            <el-table-column label="货款(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.gross_amount_cent) }}</template>
+            <el-table-column label="货款(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.gross_amount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="优惠(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.discount_cent) }}</template>
+            <el-table-column label="优惠(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.discount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="净收(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.net_received_cent) }}</template>
+            <el-table-column label="净收(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="退款(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.refund_cent) }}</template>
+            <el-table-column label="退款(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.refund_cent) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="销售成本(元)" width="140">
-              <template #default="{ row }">{{ decimalYuanText(row.sale_cost) }}</template>
+            <el-table-column v-if="costVisible" label="销售成本(元)" width="140" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="毛利(元)" width="130">
-              <template #default="{ row }">{{ decimalYuanText(row.gross_profit) }}</template>
+            <el-table-column v-if="costVisible" label="毛利(元)" width="130" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.gross_profit) }}</span></template>
             </el-table-column>
             </el-table>
           </template>
@@ -563,12 +563,12 @@ watch(
             <el-table-column prop="business_date" label="业务日" width="120" />
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
-            <el-table-column prop="in_qty" label="入库数量" width="100" />
-            <el-table-column prop="out_qty" label="出库数量" width="100" />
-            <el-table-column prop="net_qty" label="净变动" width="100" />
-            <el-table-column prop="closing_qty" label="期末数量" width="100" />
-            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160">
-              <template #default="{ row }">{{ decimalYuanText(row.closing_cost_value) }}</template>
+            <el-table-column prop="in_qty" label="入库数量" width="100" align="right" />
+            <el-table-column prop="out_qty" label="出库数量" width="100" align="right" />
+            <el-table-column prop="net_qty" label="净变动" width="100" align="right" />
+            <el-table-column prop="closing_qty" label="期末数量" width="100" align="right" />
+            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.closing_cost_value) }}</span></template>
             </el-table-column>
             </el-table>
           </template>
@@ -638,14 +638,14 @@ watch(
               <template #default="{ row }">{{ row.warehouse_id ?? '全店' }}</template>
             </el-table-column>
             <el-table-column prop="row_count" label="行数" width="80" />
-            <el-table-column label="净收(元)" width="120">
-              <template #default="{ row }">{{ formatCent(row.total_net_received_cent) }}</template>
+            <el-table-column label="净收(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.total_net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="销售成本(元)" width="140">
-              <template #default="{ row }">{{ decimalYuanText(row.total_sale_cost) }}</template>
+            <el-table-column label="销售成本(元)" width="140" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column label="毛利(元)" width="120">
-              <template #default="{ row }">{{ decimalYuanText(row.total_gross_profit) }}</template>
+            <el-table-column label="毛利(元)" width="120" align="right">
+              <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_gross_profit) }}</span></template>
             </el-table-column>
             <el-table-column prop="created_at" label="确认时间" min-width="180" />
           </el-table>

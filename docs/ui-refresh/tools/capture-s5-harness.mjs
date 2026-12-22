@@ -305,12 +305,19 @@ function collect(): void {
   const metric = document.querySelector('.card-count')
   if (metric) {
     const grid = document.querySelector('.cards')
+    const card = metric.closest('.metric-card')
+    const label = card?.querySelector('.card-label')
     out.metric = {
       fontSize: css(metric).fontSize,
       lineHeight: css(metric).lineHeight,
       fontWeight: css(metric).fontWeight,
       color: css(metric).color,
       gridColumns: grid ? css(grid).gridTemplateColumns.split(' ').filter(Boolean).length : null,
+      cardHeight: card ? rect(card).height : null,
+      labelHeight: label ? rect(label).height : null,
+      labelLineHeight: label ? css(label).lineHeight : null,
+      countHeight: rect(metric).height,
+      countLineHeight: css(metric).lineHeight,
     }
   }
 
@@ -320,6 +327,7 @@ function collect(): void {
     const count = document.querySelector('.skeleton-count')
     out.dashboardSkeleton = {
       cells: skeletonCells.length,
+      cardHeight: rect(skeletonCells[0]).height,
       labelHeight: label ? rect(label).height : null,
       countHeight: count ? rect(count).height : null,
     }

@@ -738,7 +738,7 @@ onMounted(load)
         <el-tab-pane label="损耗指标" name="loss" />
       </el-tabs>
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"
         type="error"
@@ -756,7 +756,7 @@ onMounted(load)
       </el-empty>
 
       <template v-else>
-        <el-table v-if="activeTab === 'counts'" :data="items" data-test="counts-table">
+        <el-table v-if="activeTab === 'counts'" :data="items" v-loading="loading" data-test="counts-table">
           <el-table-column label="盘点单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'count_no') }}</template>
           </el-table-column>
@@ -837,7 +837,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'tickets'" :data="items" data-test="tickets-table">
+        <el-table v-else-if="activeTab === 'tickets'" :data="items" v-loading="loading" data-test="tickets-table">
           <el-table-column label="工单 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
@@ -898,7 +898,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'transfers'" :data="items" data-test="transfers-table">
+        <el-table v-else-if="activeTab === 'transfers'" :data="items" v-loading="loading" data-test="transfers-table">
           <el-table-column label="调拨单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
@@ -967,7 +967,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'outbounds'" :data="items" data-test="outbounds-table">
+        <el-table v-else-if="activeTab === 'outbounds'" :data="items" v-loading="loading" data-test="outbounds-table">
           <el-table-column label="出库单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'outbound_no') }}</template>
           </el-table-column>
@@ -1016,7 +1016,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else-if="activeTab === 'in-transit'" :data="items" data-test="in-transit-table">
+        <el-table v-else-if="activeTab === 'in-transit'" :data="items" v-loading="loading" data-test="in-transit-table">
           <el-table-column label="调拨单号" width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
@@ -1034,7 +1034,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="items" data-test="loss-table">
+        <el-table v-else :data="items" v-loading="loading" data-test="loss-table">
           <el-table-column label="仓库 id" width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>

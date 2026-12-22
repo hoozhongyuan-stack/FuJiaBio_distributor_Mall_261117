@@ -249,6 +249,11 @@ function openOrder(): void {
   void router.push({ name: 'order-detail', params: { orderNo: detail.value.order_no } })
 }
 
+function copyRequestId(requestId: string): void {
+  void navigator.clipboard?.writeText(requestId)
+  ElMessage.success('request_id 已复制')
+}
+
 onMounted(load)
 </script>
 
@@ -286,6 +291,11 @@ onMounted(load)
         <p class="el-empty__desc">
           {{ error.message }}（{{ error.code }}）
           <span v-if="error.requestId"> · request_id：{{ error.requestId }}</span>
+        </p>
+        <p v-if="error.requestId" class="request-id-actions">
+          <el-button link type="primary" size="small" @click="copyRequestId(error.requestId)">
+            复制 request_id
+          </el-button>
         </p>
       </template>
       <el-button type="primary" @click="load">重新加载</el-button>
@@ -630,6 +640,10 @@ onMounted(load)
   display: flex;
   gap: 12px;
   font-size: var(--font-caption-size);
+}
+
+.request-id-actions {
+  margin: 4px 0 0;
 }
 
 .inner-table {

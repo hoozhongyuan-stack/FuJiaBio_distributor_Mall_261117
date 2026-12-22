@@ -121,7 +121,7 @@ function screenshot(url, png, size) {
     '--disable-gpu',
     '--hide-scrollbars',
     '--force-prefers-reduced-motion',
-    '--virtual-time-budget=3000',
+    '--virtual-time-budget=12000',
     `--window-size=${size}`,
     `--screenshot=${png}`,
     url,
@@ -134,7 +134,7 @@ function dumpDom(url, size, extraArgs = []) {
     '--no-sandbox',
     '--disable-gpu',
     '--hide-scrollbars',
-    '--virtual-time-budget=3000',
+    '--virtual-time-budget=12000',
     `--window-size=${size}`,
     ...extraArgs,
     '--dump-dom',
@@ -231,7 +231,7 @@ async function main() {
       }
     }
 
-    // Dashboard 骨架 4×96px 卡片 / scope 卡外 / 间距 16（S5 遗留修正）
+    // Dashboard 骨架 4×100px 等高卡（与内容卡逐项一致）/ scope 卡外 / 间距 16（S6 复评返工修正）
     if (!ONLY || ONLY.has('dashboard')) {
       const dashboardUrl = `${DEV_URL}/s6-harness.html?page=dashboard&state=content`
       metrics['s6-dashboard'] = readMetrics(dumpDom(dashboardUrl, size1366), 's6-dashboard')
@@ -247,6 +247,16 @@ async function main() {
       capture('s6-order-detail-payment-empty', 'order-detail-payment-empty', 'pay-empty', {
         shot: EXTRA_SCREENSHOTS.has('s6-order-detail-payment-empty'),
       })
+    }
+
+    // E1/E2 与支付文案状态收口（仅 metrics，不增加 PNG 数量）
+    for (const item of [
+      { key: 's6-order-list-filtered-empty', page: 'order-list-filtered', state: 'empty' },
+      { key: 's6-print-queue-filtered-empty', page: 'print-queue-filtered', state: 'empty' },
+      { key: 's6-order-detail-cancelled', page: 'order-detail-cancelled', state: 'cancelled' },
+    ]) {
+      if (ONLY && !ONLY.has(item.page)) continue
+      capture(item.key, item.page, item.state, { shot: false })
     }
 
     fs.writeFileSync(path.join(EVIDENCE, 's6-metrics.json'), JSON.stringify(metrics, null, 2))

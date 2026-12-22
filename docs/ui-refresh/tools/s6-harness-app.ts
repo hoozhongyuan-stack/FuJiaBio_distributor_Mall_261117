@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, nextTick } from 'vue'
 import { createMemoryHistory } from 'vue-router'
 import ElementPlus from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
@@ -93,10 +93,14 @@ const orderSummary = {
   print_count: 0,
 }
 
-const orderDetail = (paidCent: number) => ({
+const orderDetail = (
+  paidCent: number,
+  status = 'pending_outbound',
+  customerStatus = 'pending_shipment',
+) => ({
   order_no: 'XS202612210001',
-  status: 'pending_outbound',
-  customer_status: 'pending_shipment',
+  status,
+  customer_status: customerStatus,
   channel: 'mini',
   payment_method: 'online',
   warehouse_id: 3,
@@ -537,7 +541,9 @@ window.fetch = (async (input: RequestInfo | URL) => {
     return jsonResponse(paged([orderSummary]))
   }
   if (apiPath === '/orders/XS202612210001') {
-    return jsonResponse(orderDetail(state === 'pay-empty' ? 0 : 11000))
+    if (state === 'cancelled') return jsonResponse(orderDetail(0, 'cancelled', 'cancelled'))
+    if (state === 'pay-empty') return jsonResponse(orderDetail(0, 'pending_payment', 'pending_payment'))
+    return jsonResponse(orderDetail(11000))
   }
   if (apiPath === '/admin/print-jobs') return jsonResponse(metaPaged([printJob]))
   if (apiPath === '/orders/XS202612210001/delivery-note') return jsonResponse(printView)
@@ -623,9 +629,15 @@ document.head.appendChild(stableIcon)
 
 const pathMap: Record<string, { path: string; query?: Record<string, string> }> = {
   'order-list': { path: '/orders' },
+  'order-list-filtered': { path: '/orders', query: { status: 'completed', company: '无结果' } },
   'print-queue': { path: '/orders', query: { tab: 'to_print' } },
+  'print-queue-filtered': {
+    path: '/orders',
+    query: { tab: 'to_print', status: 'pending_print', print_status: 'failed', company: '无结果' },
+  },
   'order-detail': { path: '/orders/XS202612210001' },
   'order-detail-payment-empty': { path: '/orders/XS202612210001' },
+  'order-detail-cancelled': { path: '/orders/XS202612210001' },
   'print-workbench': { path: '/print/workbench', query: { job: '101' } },
   'delivery-task-list': { path: '/delivery/tasks' },
   'delivery-task-detail': { path: '/delivery/tasks/PT202612210001' },
@@ -743,6 +755,8 @@ function collect(): void {
     const first = dashboardCards[0]
     const grid = document.querySelector('.cards')
     const scope = document.querySelector('.skeleton-scope')
+    const label = first.querySelector('.skeleton-label')
+    const count = first.querySelector('.skeleton-count')
     out.dashboardSkeleton = {
       count: dashboardCards.length,
       height: rect(first).height,
@@ -750,10 +764,44 @@ function collect(): void {
       borderRadius: css(first).borderTopLeftRadius,
       borderColor: css(first).borderTopColor,
       background: css(first).backgroundColor,
+      paddingTop: css(first).paddingTop,
+      paddingBottom: css(first).paddingBottom,
+      borderTopWidth: css(first).borderTopWidth,
+      rowGap: css(first).rowGap,
+      labelHeight: label ? rect(label).height : null,
+      countHeight: count ? rect(count).height : null,
       gridGap: grid ? css(grid).rowGap : null,
       gridColumns: grid ? css(grid).gridTemplateColumns.split(' ').filter(Boolean).length : null,
       scopeInsideCard: scope ? Boolean(scope.closest('.el-card')) : null,
       cardsInsideCard: grid ? Boolean(grid.closest('.el-card')) : null,
+    }
+  }
+
+  const dashboardContentCards = Array.from(
+    document.querySelectorAll('.el-card.metric-card'),
+  ) as HTMLElement[]
+  if (dashboardContentCards.length > 0) {
+    const first = dashboardContentCards[0]
+    const label = first.querySelector('.card-label')
+    const count = first.querySelector('.card-count')
+    const body = first.querySelector('.el-card__body')
+    out.dashboardContent = {
+      count: dashboardContentCards.length,
+      height: rect(first).height,
+      width: rect(first).width,
+      borderRadius: css(first).borderTopLeftRadius,
+      borderColor: css(first).borderTopColor,
+      background: css(first).backgroundColor,
+      paddingTop: css(first).paddingTop,
+      paddingBottom: css(first).paddingBottom,
+      bodyPaddingTop: body ? css(body).paddingTop : null,
+      bodyPaddingBottom: body ? css(body).paddingBottom : null,
+      borderTopWidth: css(first).borderTopWidth,
+      labelHeight: label ? rect(label).height : null,
+      labelLineHeight: label ? css(label).lineHeight : null,
+      countHeight: count ? rect(count).height : null,
+      countLineHeight: count ? css(count).lineHeight : null,
+      countMarginTop: count ? css(count).marginTop : null,
     }
   }
 
@@ -859,10 +907,70 @@ const router = createAdminRouter(createMemoryHistory())
 const app = createApp(App)
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
+const CONTENT_READY_SELECTORS: Record<string, string> = {
+  'order-list': '.el-table tbody tr',
+  'order-list-filtered': '.el-table tbody tr',
+  'print-queue': '.el-table tbody tr',
+  'print-queue-filtered': '.el-table tbody tr',
+  'order-detail': '.order-detail .el-card .card-header',
+  'order-detail-payment-empty': '.order-detail .el-card .card-header',
+  'order-detail-cancelled': '.order-detail .el-card .card-header',
+  'print-workbench': '.print-workbench .preview .sheet',
+  'delivery-task-list': '.el-table tbody tr',
+  'delivery-task-detail': '.task-detail .el-card .card-header',
+  'cash-collections': '.el-table tbody tr',
+  'paper-receipts': '.el-table tbody tr',
+  'after-sales': '.el-table tbody tr',
+  invoices: '.el-table tbody tr',
+  purchase: '.el-table tbody tr',
+  'stock-ops': '.el-table tbody tr',
+  settlement: '.el-table tbody tr',
+  coupons: '.el-table tbody tr',
+  decoration: '.el-table tbody tr',
+  reports: '.el-table tbody tr',
+  archive: '.el-table tbody tr',
+  dashboard: '.metric-card .card-label',
+}
+
+function isVisible(el: Element): boolean {
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0
+}
+
+function hasVisibleEmpty(): boolean {
+  return Array.from(document.querySelectorAll('.el-empty')).some(isVisible)
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 10000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) {
+      console.warn(`s6-harness: ready condition timeout (page=${page}, state=${state})`)
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  }
+}
+
+async function runWhenReady(): Promise<void> {
+  await nextTick()
+  if (state === 'loading') {
+    await waitFor(() =>
+      Boolean(document.querySelector('.table-skeleton, .skeleton-metric, .skeleton')),
+    )
+  } else if (state === 'empty') {
+    await waitFor(hasVisibleEmpty)
+  } else {
+    const selector = CONTENT_READY_SELECTORS[page] ?? '.page-title'
+    await waitFor(() => Boolean(document.querySelector(selector)))
+  }
+  await nextTick()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  collect()
+  document.documentElement.dataset.harnessReady = '1'
+}
+
 router.push({ path: target.path, query: target.query ?? {} }).then(() => {
   app.mount('#app')
-  setTimeout(() => {
-    collect()
-    document.documentElement.dataset.harnessReady = '1'
-  }, 400)
+  void runWhenReady()
 })

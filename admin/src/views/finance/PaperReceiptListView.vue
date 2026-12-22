@@ -217,7 +217,7 @@ onMounted(load)
         </div>
       </template>
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
 
@@ -242,7 +242,7 @@ onMounted(load)
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" row-key="note_no">
+        <el-table :data="items" v-loading="loading" row-key="note_no">
           <el-table-column prop="note_no" label="送货单号" width="160" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="配送员" width="110">

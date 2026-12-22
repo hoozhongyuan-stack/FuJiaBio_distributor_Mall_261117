@@ -3214,11 +3214,17 @@
     },
     "dashboardSkeleton": {
       "count": 4,
-      "height": 96,
+      "height": 100,
       "width": 267.5,
       "borderRadius": "12px",
       "borderColor": "rgb(231, 235, 242)",
       "background": "rgb(255, 255, 255)",
+      "paddingTop": "20px",
+      "paddingBottom": "20px",
+      "borderTopWidth": "1px",
+      "rowGap": "8px",
+      "labelHeight": 18,
+      "countHeight": 32,
       "gridGap": "16px",
       "gridColumns": 4,
       "scopeInsideCard": false,
@@ -3250,11 +3256,17 @@
     },
     "dashboardSkeleton": {
       "count": 4,
-      "height": 96,
+      "height": 100,
       "width": 267.5,
       "borderRadius": "12px",
       "borderColor": "rgb(231, 235, 242)",
       "background": "rgb(255, 255, 255)",
+      "paddingTop": "20px",
+      "paddingBottom": "20px",
+      "borderTopWidth": "1px",
+      "rowGap": "8px",
+      "labelHeight": 18,
+      "countHeight": 32,
       "gridGap": "16px",
       "gridColumns": 4,
       "scopeInsideCard": false,
@@ -3289,6 +3301,24 @@
       "borderRadius": "12px",
       "borderColor": "rgb(231, 235, 242)",
       "boxShadow": "none"
+    },
+    "dashboardContent": {
+      "count": 4,
+      "height": 100,
+      "width": 267.5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "background": "rgb(255, 255, 255)",
+      "paddingTop": "0px",
+      "paddingBottom": "0px",
+      "bodyPaddingTop": "20px",
+      "bodyPaddingBottom": "20px",
+      "borderTopWidth": "1px",
+      "labelHeight": 18,
+      "labelLineHeight": "18px",
+      "countHeight": 32,
+      "countLineHeight": "32px",
+      "countMarginTop": "8px"
     },
     "visibleEmptyTexts": [],
     "visibleHints": [],
@@ -3337,10 +3367,10 @@
       "actionHeight": 32,
       "actionMinWidth": "96px",
       "hasPrimaryAction": true,
-      "text": "当前条件下没有订单 试试调整订单状态、渠道或日期范围后再查询 清空筛选"
+      "text": "还没有订单 新订单提交后会显示在这里 刷新"
     },
     "visibleEmptyTexts": [
-      "当前条件下没有订单 试试调整订单状态、渠道或日期范围后再查询 清空筛选"
+      "还没有订单 新订单提交后会显示在这里 刷新"
     ],
     "visibleHints": [
       "共 0 条 · 数据范围由后端注入"
@@ -3390,10 +3420,10 @@
       "actionHeight": 32,
       "actionMinWidth": "96px",
       "hasPrimaryAction": true,
-      "text": "当前条件下没有待打印订单 试试调整订单状态或日期范围后再查询 清空筛选"
+      "text": "还没有待打印订单 订单出库前会进入待打印队列 刷新"
     },
     "visibleEmptyTexts": [
-      "当前条件下没有待打印订单 试试调整订单状态或日期范围后再查询 清空筛选"
+      "还没有待打印订单 订单出库前会进入待打印队列 刷新"
     ],
     "visibleHints": [
       "共 0 条 · 仅人工确认出纸才算已打印"
@@ -4135,6 +4165,189 @@
       "只读派生 + 操作入口（由后端 allowed_actions 决定）",
       "动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」； 未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。",
       "尚未发起支付",
+      "系统",
+      "系统"
+    ],
+    "descriptions": {
+      "labelFontSize": "14px",
+      "labelFontWeight": "500",
+      "labelBg": "rgb(250, 251, 253)",
+      "contentFontSize": "14px",
+      "contentFontWeight": "400"
+    },
+    "sectionGap": 24
+  },
+  "s6-order-list-filtered-empty": {
+    "page": "order-list-filtered",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "没有符合条件的订单 试试调整订单状态或日期范围 清空筛选条件"
+    },
+    "visibleEmptyTexts": [
+      "没有符合条件的订单 试试调整订单状态或日期范围 清空筛选条件"
+    ],
+    "visibleHints": [
+      "共 0 条 · 数据范围由后端注入"
+    ],
+    "sectionGap": 24
+  },
+  "s6-print-queue-filtered-empty": {
+    "page": "print-queue-filtered",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "待打印队列"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "没有符合条件的订单 试试调整订单状态或日期范围 清空筛选条件"
+    },
+    "visibleEmptyTexts": [
+      "没有符合条件的订单 试试调整订单状态或日期范围 清空筛选条件"
+    ],
+    "visibleHints": [
+      "共 0 条 · 仅人工确认出纸才算已打印"
+    ],
+    "sectionGap": 24
+  },
+  "s6-order-detail-cancelled": {
+    "page": "order-detail-cancelled",
+    "state": "cancelled",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单详情"
+    },
+    "card": {
+      "count": 6,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [
+      "本单未使用优惠券"
+    ],
+    "visibleHints": [
+      "只读派生 + 操作入口（由后端 allowed_actions 决定）",
+      "动作按后端 allowed_actions 渲染：未出库且未收款才可「取消订单」，已出库只走「取消并退货入库」； 未出库订单发生任何退款后出库与取消都会被拒绝，只能用「退款并关单」收口。",
       "系统",
       "系统"
     ],

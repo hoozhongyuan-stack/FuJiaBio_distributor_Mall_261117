@@ -852,7 +852,7 @@ onMounted(async () => {
     <el-card shadow="never">
       <el-tabs v-model="activeTab">
         <el-tab-pane label="售后单" name="after-sales">
-          <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+          <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
           <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
           <el-empty v-else-if="items.length === 0">
@@ -863,7 +863,7 @@ onMounted(async () => {
             <el-button type="primary" @click="resetFilters">清空筛选</el-button>
           </el-empty>
           <template v-else>
-            <el-table :data="items" row-key="after_sale_no" data-test="after-sales-table">
+            <el-table :data="items" v-loading="loading" row-key="after_sale_no" data-test="after-sales-table">
               <el-table-column prop="after_sale_no" label="售后单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="客户" min-width="140" show-overflow-tooltip>
@@ -947,7 +947,7 @@ onMounted(async () => {
         </el-tab-pane>
 
         <el-tab-pane label="退款单" name="refunds">
-          <TableSkeleton v-if="refundLoading" :rows="8" :columns="refundSkeletonColumns" />
+          <TableSkeleton v-if="refundLoading && refunds.length === 0" :rows="8" :columns="refundSkeletonColumns" />
           <el-alert v-else-if="refundForbidden" type="error" :closable="false" show-icon :title="refundForbidden" />
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
           <el-empty v-else-if="refunds.length === 0">
@@ -958,7 +958,7 @@ onMounted(async () => {
             <el-button type="primary" @click="resetFilters">清空筛选</el-button>
           </el-empty>
           <template v-else>
-            <el-table :data="refunds" row-key="refund_no" data-test="refunds-table">
+            <el-table :data="refunds" v-loading="refundLoading" row-key="refund_no" data-test="refunds-table">
               <el-table-column prop="refund_no" label="退款单号" width="170" />
               <el-table-column prop="order_no" label="订单号" width="170" />
               <el-table-column label="渠道" width="110">

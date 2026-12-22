@@ -51,6 +51,19 @@ const detail = ref<OrderDetail | null>(null)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
 const actionLoading = ref(false)
+const showPaymentHint = computed(() => {
+  const current = detail.value
+  if (!current || current.paid_cent !== 0) return false
+  if (current.payment_method === 'cod') {
+    return (
+      current.status !== 'cancelled' &&
+      current.status !== 'closed' &&
+      current.status !== 'completed' &&
+      current.customer_status !== 'cancelled'
+    )
+  }
+  return current.status === 'pending_payment' || current.customer_status === 'pending_payment'
+})
 
 /** 最近一次订单维度 409 的顶层状态与动作集（出库 / 取消 / 取消单被拒时由后端给出）。 */
 const conflict = ref<ConflictInfo | null>(null)
@@ -578,7 +591,7 @@ onMounted(load)
             <AmountCell :cent="detail.refunded_cent" />
           </el-descriptions-item>
         </el-descriptions>
-        <p v-if="detail.paid_cent === 0" class="hint">
+        <p v-if="showPaymentHint" class="hint">
           {{ detail.payment_method === 'cod' ? '货到付款：签收时代收' : '尚未发起支付' }}
         </p>
       </el-card>

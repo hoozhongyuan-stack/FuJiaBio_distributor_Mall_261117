@@ -438,14 +438,14 @@ watch(
             <el-table-column prop="customer_name" label="客户" min-width="140" />
             <el-table-column prop="warehouse_name" label="仓库" min-width="140" />
             <el-table-column prop="status" label="状态" width="110" />
-            <el-table-column label="应付(元)" width="110">
-              <template #default="{ row }">{{ formatCent(row.payable_cent) }}</template>
+            <el-table-column label="应付(元)" width="110" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.payable_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="实付(元)" width="110">
-              <template #default="{ row }">{{ formatCent(row.paid_cent) }}</template>
+            <el-table-column label="实付(元)" width="110" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.paid_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="已退(元)" width="110">
-              <template #default="{ row }">{{ formatCent(row.refunded_cent) }}</template>
+            <el-table-column label="已退(元)" width="110" align="right">
+              <template #default="{ row }"><span class="num">{{ formatCent(row.refunded_cent) }}</span></template>
             </el-table-column>
             <el-table-column prop="placed_at" label="下单时间" min-width="190" />
           </el-table>
@@ -503,14 +503,14 @@ watch(
             <el-table-column prop="product_name" label="商品" min-width="140" />
             <el-table-column prop="kind" label="类型" width="130" />
             <el-table-column prop="qty_delta" label="数量变动" width="100" />
-            <el-table-column label="单位成本(元)" width="140">
+            <el-table-column label="单位成本(元)" width="140" align="right">
               <template #default="{ row }">
-                {{ row.unit_cost === null ? '—' : decimalYuanText(row.unit_cost) }}
+                <span class="num">{{ row.unit_cost === null ? '—' : decimalYuanText(row.unit_cost) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="金额(元)" width="130">
+            <el-table-column label="金额(元)" width="130" align="right">
               <template #default="{ row }">
-                {{ row.amount_delta === null ? '—' : decimalYuanText(row.amount_delta) }}
+                <span class="num">{{ row.amount_delta === null ? '—' : decimalYuanText(row.amount_delta) }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="created_at" label="发生时间" min-width="190" />
