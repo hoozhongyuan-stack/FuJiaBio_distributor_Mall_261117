@@ -10,7 +10,9 @@ import { DeliveryTask, fetchDeliveryTasks, grabTask } from '../../../../utils/ap
 import { DatasetEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, slotText } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError, isSessionTerminated, newIdempotencyKey } from '../../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 interface PoolTaskView {
   task_no: string
@@ -35,6 +37,21 @@ interface PoolData {
   grabKeyTaskNo: string
   errorMessage: string
   requestId: string
+  loadError: string
+  noticeMessage: string
+  errorKind: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
+}
+
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
 }
 
 function toView(task: DeliveryTask): PoolTaskView {
@@ -47,7 +64,7 @@ function toView(task: DeliveryTask): PoolTaskView {
     delivery_area: task.delivery_area === null ? '' : task.delivery_area,
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
-    weight_text: task.estimated_weight_kg === null ? '暂无' : `${task.estimated_weight_kg} kg`,
+    weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -64,9 +81,17 @@ Page({
     grabKeyTaskNo: '',
     errorMessage: '',
     requestId: '',
+    loadError: '',
+    noticeMessage: '',
+    errorKind: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as PoolData,
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     void this.load(true)
   },
 
@@ -76,18 +101,83 @@ Page({
 
   async load(reset: boolean, keepError = false) {
     if (this.data.loading) return
-    this.setData(keepError ? { loading: true } : { loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        // 仅成功退场才置 loaded：失败/超时后保持 E6，重试时重新进入骨架。
+        if (this.data.loadError === '' && !this.data.timedOut) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData(
+      keepError
+        ? { loading: true, timedOut: false, skeletonSlow: false, loadError: '', noticeMessage: '', errorKind: '' }
+        : {
+            loading: true,
+            timedOut: false,
+            skeletonSlow: false,
+            loadError: '',
+            noticeMessage: '',
+            errorKind: '',
+            errorMessage: '',
+            requestId: '',
+          },
+    )
     try {
       const tasks = await fetchDeliveryTasks({ scope: 'pool' })
-      this.setData({
-        items: reset ? tasks.map(toView) : this.data.items.concat(tasks.map(toView)),
-        loading: false,
-        loaded: true,
-      })
+      if (showSkeleton && gate.isTimedOut()) return
+      const rows = reset ? tasks.map(toView) : this.data.items.concat(tasks.map(toView))
+      if (showSkeleton) {
+        this.setData({ items: rows, loadError: '', noticeMessage: '' })
+        gate.finish()
+      } else {
+        this.setData({
+          items: rows,
+          loading: false,
+          loaded: true,
+          loadError: '',
+          noticeMessage: '',
+          errorMessage: keepError ? this.data.errorMessage : '',
+          requestId: keepError ? this.data.requestId : '',
+        })
+      }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, loaded: false, errorMessage: view.message, requestId: view.request_id })
+      const errorKind = isOfflineError(error) ? 'offline' : 'failed'
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          loaded: false,
+          skeletonState: 'done',
+          errorKind,
+          loadError: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留列表 + 顶部提示条。
+        this.setData({
+          loading: false,
+          errorKind,
+          noticeMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
   },
 

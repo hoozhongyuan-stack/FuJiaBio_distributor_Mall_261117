@@ -1,33 +1,66 @@
+.month-row {
+  min-height: var(--layout-tap-target-min);
+}
+
 .month-title {
   margin-bottom: 0;
 }
 
+.month-picker {
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
+}
+
 .picker-value {
   color: var(--color-text-link);
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.summary-hero {
+  margin-top: 8rpx;
+}
+
+.summary-total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }
 
 .summary-grid {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 20rpx;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
 }
 
 .summary-cell {
-  width: 25%;
+  min-width: 0;
   text-align: center;
-  padding: 8rpx 0;
 }
 
 .summary-num {
-  font-size: 34rpx;
-  font-weight: 700;
-  margin-bottom: 6rpx;
+  height: 44rpx;
+  line-height: 44rpx;
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.summary-label {
+  height: 32rpx;
+  line-height: 32rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
 }
 
 .settle-tip {
   margin: 16rpx 0;
-  line-height: 1.5;
+  line-height: var(--font-caption-line-height);
 }
 
 .list-title {
@@ -42,7 +75,147 @@
   margin-top: 8rpx;
 }
 
-/* C9：列表价用主文本色；汇总指标 .summary-num.price 保留价格色 */
+/* C9：列表价用主文本色 */
 .fee-cell .price {
   color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* E1 主操作：外层 picker 提供 88rpx 触控区，内层按钮沿用 empty action 尺寸 */
+.empty-month-picker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: var(--layout-tap-target-min);
+}
+
+.empty-month-action {
+  margin-top: 0;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实首屏同构：汇总卡（月份行 + 主金额 + 3 指标 + 提示 2 行 + 按钮）+ 明细 2 行 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-month-title {
+  height: 44rpx;
+}
+
+.sk-month-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.sk-month-picker {
+  height: 44rpx;
+}
+
+.sk-month-picker-bar {
+  width: 130rpx;
+  height: 28rpx;
+}
+
+.sk-hero-label {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-hero-label-bar {
+  width: 140rpx;
+  height: 24rpx;
+}
+
+.sk-hero-value {
+  height: 52rpx;
+}
+
+.sk-hero-value-bar {
+  width: 220rpx;
+  height: 40rpx;
+}
+
+.sk-summary-num {
+  height: 44rpx;
+  justify-content: center;
+}
+
+.sk-summary-num-bar {
+  width: 96rpx;
+  height: 32rpx;
+}
+
+.sk-summary-label {
+  height: 32rpx;
+  justify-content: center;
+}
+
+.sk-summary-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-tip-line {
+  height: 34rpx;
+  margin-top: 16rpx;
+}
+
+.sk-tip-bar {
+  width: 92%;
+  height: 24rpx;
+}
+
+.sk-settle-btn {
+  width: 100%;
+  height: 66rpx;
+  margin-top: 16rpx;
+}
+
+.sk-list-title {
+  height: 44rpx;
+}
+
+.sk-list-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.sk-fee-task {
+  height: 42rpx;
+}
+
+.sk-fee-task-bar {
+  width: 220rpx;
+  height: 28rpx;
+}
+
+.sk-fee-amount {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-fee-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-fee-line {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-fee-line-bar {
+  width: 66%;
+  height: 24rpx;
+}
+
+.sk-fee-line-bar--short {
+  width: 52%;
 }

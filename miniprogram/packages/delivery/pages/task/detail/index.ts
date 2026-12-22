@@ -1,20 +1,28 @@
 /**
  * 配送任务详情（`GET /delivery-tasks/{task_no}`）。
  *
- * 展示任务概要、收货信息、交接历史（空态「等待派单」）与签收明细；
+ * 展示任务概要、路线、收货信息、交接历史（空态「等待派单」）与签收明细；
  * 操作按钮按后端 `allowed_actions` 渲染（开始配送 / 转单 / 异常 / 签收）。
  * 开始配送带幂等键（重试复用同一把），409 读顶层 `current_status` / `allowed_actions` 刷新。
  */
 
 import { CourierTaskDetail, fetchCourierTask, startTask } from '../../../../../utils/api'
-import { deliveryTaskStatusText, formatDateTime, slotText, transferStatusText } from '../../../../../utils/format'
+import {
+  deliveryTaskStatusText,
+  deliveryTaskStatusTone,
+  formatDateTime,
+  slotText,
+  transferStatusText,
+} from '../../../../../utils/format'
 import { fenToYuan } from '../../../../../utils/money'
+import { getReduceMotion } from '../../../../../utils/reduceMotion'
 import {
   describeError,
   isApiError,
   isSessionTerminated,
   newIdempotencyKey,
 } from '../../../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../../utils/skeleton'
 
 interface TransferView {
   request_id: number
@@ -34,12 +42,14 @@ interface DetailView {
   task_no: string
   order_no: string
   status_text: string
+  status_tone: string
   warehouse_name: string
   customer_company: string
   receiver: string
   receiver_phone: string
   receiver_address: string
   delivery_area: string
+  route_meta: string
   slot_text: string
   box_text: string
   weight_text: string
@@ -64,6 +74,22 @@ interface DetailData {
   startKey: string
   errorMessage: string
   requestId: string
+  loadError: string
+  noticeMessage: string
+  errorKind: string
+  forbidden: boolean
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
+}
+
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
 }
 
 function toView(task: CourierTaskDetail): DetailView {
@@ -98,19 +124,24 @@ function toView(task: CourierTaskDetail): DetailView {
                   )
                   .join('、'),
         }
+  const routeParts: string[] = []
+  if (task.distance_km !== null) routeParts.push(`约 ${task.distance_km} km`)
+  if (task.eta_minutes !== null) routeParts.push(`${task.eta_minutes} 分钟`)
   return {
     task_no: task.task_no,
     order_no: task.order_no,
     status_text: deliveryTaskStatusText(task.status),
+    status_tone: deliveryTaskStatusTone(task.status),
     warehouse_name: task.warehouse_name,
     customer_company: task.customer_company,
     receiver: task.receiver,
     receiver_phone: task.receiver_phone,
     receiver_address: task.receiver_address,
     delivery_area: task.delivery_area === null ? '—' : task.delivery_area,
+    route_meta: routeParts.join(' · '),
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
-    weight_text: task.estimated_weight_kg === null ? '暂无' : `${task.estimated_weight_kg} kg`,
+    weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -141,19 +172,28 @@ Page({
     startKey: '',
     errorMessage: '',
     requestId: '',
+    loadError: '',
+    noticeMessage: '',
+    errorKind: '',
+    forbidden: false,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as DetailData,
 
   onLoad(query: Record<string, string | undefined>) {
     const taskNo = query.task_no === undefined ? '' : decodeURIComponent(query.task_no)
-    this.setData({ taskNo })
+    this.setData({ taskNo, reduceMotion: getReduceMotion() })
     if (taskNo === '') {
-      this.setData({ loading: false, errorMessage: '缺少任务号' })
+      this.setData({ loading: false, loadError: '缺少任务号' })
       return
     }
     void this.load()
   },
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     if (this.data.taskNo !== '' && this.data.detail !== null) {
       void this.load()
     }
@@ -164,14 +204,84 @@ Page({
   },
 
   async load(keepError = false) {
-    this.setData(keepError ? { loading: true } : { loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = this.data.detail === null
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData(
+      keepError
+        ? { loading: true, timedOut: false, skeletonSlow: false, loadError: '', noticeMessage: '', errorKind: '' }
+        : {
+            loading: true,
+            timedOut: false,
+            skeletonSlow: false,
+            loadError: '',
+            noticeMessage: '',
+            errorKind: '',
+            errorMessage: '',
+            requestId: '',
+          },
+    )
     try {
       const task = await fetchCourierTask(this.data.taskNo)
-      this.setData({ loading: false, detail: toView(task) })
+      if (showSkeleton && gate.isTimedOut()) return
+      const view = toView(task)
+      if (showSkeleton) {
+        this.setData({ detail: view, loadError: '', noticeMessage: '' })
+        gate.finish()
+      } else {
+        this.setData({ detail: view, loading: false, loadError: '', noticeMessage: '' })
+      }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (showSkeleton && gate.isTimedOut()) return
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        // 越权/不存在统一 E3，不暴露「任务不存在」。
+        if (showSkeleton) gate.cancel()
+        this.setData({
+          forbidden: true,
+          detail: null,
+          loading: false,
+          loadError: '',
+          noticeMessage: '',
+          errorMessage: '',
+          requestId: '',
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+        })
+        return
+      }
       const view = describeError(error)
-      this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      const errorKind = isOfflineError(error) ? 'offline' : 'failed'
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          skeletonState: 'done',
+          errorKind,
+          loadError: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
+        this.setData({
+          loading: false,
+          errorKind,
+          noticeMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
   },
 
@@ -241,5 +351,10 @@ Page({
     wx.navigateTo({
       url: `/packages/delivery/pages/sign/index?task_no=${encodeURIComponent(this.data.taskNo)}`,
     })
+  },
+
+  /** E3 出口：回到配送员工作台。 */
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
   },
 })

@@ -1,4 +1,5 @@
-<view class="page-plain">
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 抢单动作错误（保留后端文案与 request_id） -->
   <view class="error-box" wx:if="{{errorMessage}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
@@ -7,38 +8,82 @@
     </view>
   </view>
 
-  <!-- 5 行骨架 -->
-  <block wx:if="{{loading && items.length === 0}}">
-    <view class="cell" wx:for="{{[1, 2, 3, 4, 5]}}" wx:key="*this">
-      <view class="skeleton-line"></view>
-      <view class="skeleton-line short"></view>
-    </view>
-  </block>
-
-  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
-    <view class="empty-icon">抢</view>
-    <view>暂无可抢任务</view>
-    <view class="muted empty-tip">下拉可刷新</view>
-  </view>
-
-  <view class="cell task-cell" wx:for="{{items}}" wx:key="task_no">
-    <view class="row">
-      <view class="company">{{item.customer_company}}</view>
-      <view class="tag" wx:if="{{item.is_cod}}">货到付款 {{item.receivable_text}}</view>
-      <view class="tag tag-grey" wx:else>{{item.receivable_text}}</view>
-    </view>
-    <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
-    <view class="muted task-line">{{item.receiver_address}}</view>
-    <view class="muted task-line" wx:if="{{item.delivery_area}}">区域：{{item.delivery_area}}</view>
-    <view class="row task-meta">
-      <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
-      <view
-        class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
-        data-task-no="{{item.task_no}}"
-        bindtap="onGrab"
-      >
-        {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
+  <!-- 首屏骨架：按真实 .cell 同构分行（仅列表区域） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !loadError && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell task-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-company"><view class="skeleton sk-company-bar"></view></view>
+        <view class="skeleton skeleton--block sk-tag"></view>
+      </view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+      <view class="row task-meta">
+        <view class="sk-line-wrap sk-meta"><view class="skeleton sk-meta-bar"></view></view>
+        <view class="skeleton skeleton--block sk-grab-btn"></view>
       </view>
     </view>
   </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || (loadError && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E1：暂时没有可抢订单（下拉刷新，不给跳转按钮） -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
+    <view class="empty__icon empty-glyph">抢</view>
+    <view class="empty__title">暂时没有可抢订单</view>
+    <view class="empty__desc">下拉刷新，新任务会出现在这里</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="cell task-cell" wx:for="{{items}}" wx:key="task_no">
+      <view class="row">
+        <view class="company">{{item.customer_company}}</view>
+        <view class="tag num" wx:if="{{item.is_cod}}">货到付款 {{item.receivable_text}}</view>
+        <view class="tag num" wx:else>{{item.receivable_text}}</view>
+      </view>
+      <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
+      <view class="muted task-line">{{item.receiver_address}}<text wx:if="{{item.delivery_area}}"> · {{item.delivery_area}}</text></view>
+      <view class="row task-meta">
+        <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
+        <view
+          class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
+          data-task-no="{{item.task_no}}"
+          bindtap="onGrab"
+        >
+          {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
+        </view>
+      </view>
+    </view>
+  </block>
 </view>

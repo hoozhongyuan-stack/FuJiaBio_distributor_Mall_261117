@@ -8,8 +8,10 @@
 import { fetchDeliveryFees } from '../../../../utils/api'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
 import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 interface FeeItemView {
   task_no: string
@@ -30,6 +32,19 @@ interface FeesData {
   items: FeeItemView[]
   errorMessage: string
   requestId: string
+  errorKind: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
+}
+
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
 }
 
 function currentMonth(): string {
@@ -50,10 +65,20 @@ Page({
     items: [],
     errorMessage: '',
     requestId: '',
+    errorKind: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as FeesData,
 
   onLoad() {
+    this.setData({ reduceMotion: getReduceMotion() })
     void this.load()
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onPullDownRefresh() {
@@ -69,13 +94,42 @@ Page({
 
   async load() {
     const request = beginRequest(this.data.loadSeq)
-    this.setData({ loadSeq: request.seq, loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        // 仅成功退场才置 loaded：失败/超时后保持 E6，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loadSeq: request.seq,
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorKind: '',
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const fees = await fetchDeliveryFees(this.data.month)
+      if (showSkeleton && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
-      this.setData({
-        ...settled,
+      const patch = {
         count: fees.items.length,
         totalText: `¥${fenToYuan(fees.total_cent)}`,
         settledText: `¥${fenToYuan(fees.settled_cent)}`,
@@ -86,13 +140,40 @@ Page({
           signed_at_text: formatDateTime(item.signed_at),
           fee_text: `¥${fenToYuan(item.delivery_fee_cent)}`,
         })),
-      })
+      }
+      if (showSkeleton) {
+        this.setData(patch)
+        gate.finish()
+      } else {
+        this.setData({ ...patch, loading: false, loaded: true })
+      }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (showSkeleton && gate.isTimedOut()) return
       const settled = settleFailure(request.seq, this.data.loadSeq)
       if (settled === null) return
       const view = describeError(error)
-      this.setData({ ...settled, errorMessage: view.message, requestId: view.request_id })
+      const errorKind = isOfflineError(error) ? 'offline' : 'failed'
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          loaded: false,
+          skeletonState: 'done',
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留汇总与明细 + 顶部提示条。
+        this.setData({
+          loading: false,
+          loaded: true,
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
   },
 

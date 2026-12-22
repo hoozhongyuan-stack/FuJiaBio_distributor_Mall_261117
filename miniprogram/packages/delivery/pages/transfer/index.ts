@@ -1,7 +1,7 @@
 /**
  * 转单页：
  * - 申请转单：从任务详情带入 `task_no`，可选对象来自任务详情 `transfer_candidates`
- *   （无可选配送员提示「暂无可转单对象」），提交 `POST /delivery-tasks/{task_no}/transfer-requests`；
+ *   （无可选配送员提示「没有可转单的配送员」），提交 `POST /delivery-tasks/{task_no}/transfer-requests`；
  * - 待我确认：`GET /couriers/me/transfer-requests`，接受/拒绝走
  *   `POST /transfer-requests/{id}/accept|reject`。
  * 幂等键在同一次重试中复用；409 读顶层 `current_status` / `allowed_actions` 后刷新。
@@ -119,6 +119,7 @@ Page({
           loadError: view.message,
           requestId: view.request_id,
         })
+        return
       }
     }
     await this.loadIncoming()
@@ -131,6 +132,7 @@ Page({
       this.setData({
         incomingLoading: false,
         incomingLoaded: true,
+        loadError: '',
         incoming: rows.map((item) => ({
           request_id: item.request_id,
           task_no: item.task_no,
@@ -145,7 +147,7 @@ Page({
       this.setData({
         incomingLoading: false,
         incomingLoaded: false,
-        errorMessage: view.message,
+        loadError: view.message,
         requestId: view.request_id,
       })
     }
@@ -179,7 +181,7 @@ Page({
     }
     const candidate = this.data.candidates[this.data.candidateIndex]
     if (candidate === undefined) {
-      wx.showToast({ title: '暂无可转单对象', icon: 'none' })
+      wx.showToast({ title: '没有可转单的配送员', icon: 'none' })
       return
     }
     const reason = this.data.reason.trim()

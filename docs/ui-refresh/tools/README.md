@@ -10,6 +10,8 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 | `build-admin-theme-harness.mjs` | 读取 `admin/src/styles/tokens.css` + `theme.css`，生成表格/空态/卡片/分页/打印预览例外的量取页 |
 | `build-s3-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 页面 wxss，生成 S3 11 页（骨架/空态/内容态）+ 三页状态文字对照 harness HTML |
 | `capture-s3-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S3/evidence/` 的 13 张 PNG 与 `mini-s3-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
+| `build-s4-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 配送 8 页 wxss，生成 S4 harness（骨架/空态 E1–E3/E6/E7/内容态/表单页 + 状态胶囊 vs 纯文字对照） |
+| `capture-s4-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S4/evidence/` 的 9 张 PNG 与 `mini-s4-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
 
 ## 复现
 
@@ -24,6 +26,10 @@ node docs/ui-refresh/tools/build-mini-harness.mjs
 node docs/ui-refresh/tools/capture-s3-harness.mjs
 node docs/ui-refresh/tools/build-s3-harness.mjs
 
+# 小程序 S4 harness（配送分包 8 页 + 状态标签证明，生成 S4/evidence/*.png 与 mini-s4-metrics.json）
+node docs/ui-refresh/tools/capture-s4-harness.mjs
+node docs/ui-refresh/tools/build-s4-harness.mjs
+
 # PC 后台主题 harness（产物可写到任意临时路径）
 node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harness.html
 /opt/google/chrome/chrome --headless=new --no-sandbox --disable-gpu \
@@ -33,4 +39,4 @@ node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harnes
 
 Chrome 默认路径 `/opt/google/chrome/chrome`，可用环境变量 `CHROME_BIN` 覆盖；每个 harness 页面内嵌
 `#harness-metrics`（`display:none`），用 `--dump-dom` 可读取全部量取值。
-`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；生成的 `.html` 均不随库提交。
+`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；`docs/ui-refresh/S4/evidence/` 只提交 PNG 与 `mini-s4-metrics.json`（9 张 PNG，约 1.3 MB）；生成的 `.html` 均不随库提交。

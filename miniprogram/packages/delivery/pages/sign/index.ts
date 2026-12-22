@@ -3,7 +3,7 @@
  *
  * - 实收数量按行调整后实时试算，展示「本次计费数量 / 本次计费金额」（与正式签收同一算法）；
  * - 回收抵扣仅 COD 可用，合计不得超过原应收；实收 + 回收抵扣 = 原应收；
- * - 试算失败显示「暂无法计算，请稍后重试」；
+ * - 试算失败显示「试算失败，请稍后重试」；
  * - 提交按钮点击即禁用，幂等键在同一次重试中复用；409 读顶层刷新，422 按 `details[].field`
  *   定位到行（`items[i].qty_received` / `recovery_items[i].*`）。
  */
@@ -247,7 +247,7 @@ Page({
         void this.loadDetail(true)
         return
       }
-      this.setData({ previewError: '暂无法计算，请稍后重试' })
+      this.setData({ previewError: '试算失败，请稍后重试' })
     }
   },
 

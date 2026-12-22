@@ -1,21 +1,80 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
 .task-cell {
   display: block;
 }
 
 .company {
-  font-size: 30rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 
 .task-line {
   margin-top: 8rpx;
-  line-height: 1.5;
 }
 
 .task-meta {
   margin-top: 16rpx;
+  gap: 16rpx;
 }
 
-.empty-tip {
-  margin-top: 12rpx;
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实 .cell 同构：公司行 42rpx + 两行辅助 + 底部动作行 66rpx */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-company {
+  height: 42rpx;
+}
+
+.sk-company-bar {
+  width: 240rpx;
+  height: 28rpx;
+}
+
+.sk-tag {
+  width: 140rpx;
+  height: 40rpx;
+  flex: none;
+}
+
+.sk-line {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-line-bar--short {
+  width: 56%;
+}
+
+.sk-meta {
+  height: 34rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.sk-meta-bar {
+  width: 62%;
+  height: 24rpx;
+}
+
+.sk-grab-btn {
+  width: 120rpx;
+  height: 66rpx;
+  flex: none;
 }

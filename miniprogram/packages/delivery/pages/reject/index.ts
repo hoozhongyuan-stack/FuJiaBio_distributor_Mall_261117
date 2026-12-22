@@ -7,7 +7,7 @@
 
 import { fetchCourierTask, rejectTask } from '../../../../utils/api'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
-import { deliveryTaskStatusText } from '../../../../utils/format'
+import { deliveryTaskStatusText, deliveryTaskStatusTone } from '../../../../utils/format'
 import {
   describeError,
   isApiError,
@@ -20,6 +20,7 @@ type RejectAction = 'retry' | 'return'
 interface RejectResultView {
   title: string
   status_text: string
+  status_tone: string
   return_inbound_no: string
 }
 
@@ -27,6 +28,7 @@ interface RejectData {
   taskNo: string
   loading: boolean
   taskStatusText: string
+  taskStatusTone: string
   loadError: string
   requestId: string
   reason: string
@@ -43,6 +45,7 @@ Page({
     taskNo: '',
     loading: false,
     taskStatusText: '',
+    taskStatusTone: '',
     loadError: '',
     requestId: '',
     reason: '',
@@ -71,6 +74,7 @@ Page({
       this.setData({
         loading: false,
         taskStatusText: deliveryTaskStatusText(detail.status),
+        taskStatusTone: deliveryTaskStatusTone(detail.status),
       })
     } catch (error) {
       if (isSessionTerminated(error)) return
@@ -82,7 +86,10 @@ Page({
   async syncStatus() {
     try {
       const detail = await fetchCourierTask(this.data.taskNo)
-      this.setData({ taskStatusText: deliveryTaskStatusText(detail.status) })
+      this.setData({
+        taskStatusText: deliveryTaskStatusText(detail.status),
+        taskStatusTone: deliveryTaskStatusTone(detail.status),
+      })
     } catch {
       // 刷新状态失败不阻断错误提示，下一次进入会重新拉取。
     }
@@ -136,6 +143,7 @@ Page({
         result: {
           title: action === 'return' ? '已登记整单拒收，退回仓库待验收' : '已登记异常，任务回到待配送',
           status_text: deliveryTaskStatusText(response.task.status),
+          status_tone: deliveryTaskStatusTone(response.task.status),
           return_inbound_no:
             response.return_inbound_no === null ? '' : response.return_inbound_no,
         },
@@ -150,6 +158,8 @@ Page({
           submitting: false,
           rejectKey: '',
           taskStatusText: current === '' ? this.data.taskStatusText : deliveryTaskStatusText(current),
+          taskStatusTone:
+            current === '' ? this.data.taskStatusTone : deliveryTaskStatusTone(current),
         })
         wx.showToast({
           title: retryable
