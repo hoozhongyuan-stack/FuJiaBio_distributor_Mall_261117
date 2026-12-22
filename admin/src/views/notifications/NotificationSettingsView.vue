@@ -144,13 +144,22 @@ onMounted(() => {
 
 <template>
   <div class="notification-settings-view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">通知设置</h1>
+        <p class="page-desc">通知开关与本地订阅网关（不接真微信）</p>
+      </div>
+      <div class="page-actions">
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
+    </div>
+
     <el-alert
       v-if="forbidden"
       type="error"
       :closable="false"
       show-icon
       title="无权限访问通知设置（需要 notification.manage 授权）"
-      style="margin-bottom: 12px"
     />
     <el-alert
       v-if="errorMessage"
@@ -158,16 +167,10 @@ onMounted(() => {
       :closable="false"
       show-icon
       :title="errorMessage"
-      style="margin-bottom: 12px"
     />
 
     <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>通知开关与本地订阅网关（不接真微信）</span>
-          <el-button @click="load">刷新</el-button>
-        </div>
-      </template>
+      <template #header>通知开关</template>
       <el-form label-width="150px">
         <el-form-item label="站内通知">
           <el-checkbox v-model="settings.inapp_enabled">开启站内通知</el-checkbox>
@@ -188,13 +191,13 @@ onMounted(() => {
       </el-form>
     </el-card>
 
-    <el-card shadow="never" style="margin-top: 12px">
+    <el-card shadow="never">
       <template #header>通知模板（9 节点；{{ '{' + '{' }}字段{{ '}' + '}' }} 取事件 payload）</template>
-      <el-skeleton v-if="loading" :rows="4" animated />
-      <el-table v-else :data="templates" border stripe row-key="node">
-        <el-table-column prop="node" label="节点" min-width="160" />
-        <el-table-column prop="title" label="标题" min-width="140" />
-        <el-table-column prop="body_template" label="正文模板" min-width="240" />
+      <el-skeleton v-if="loading" :rows="5" animated />
+      <el-table v-else-if="templates.length > 0" :data="templates" row-key="node">
+        <el-table-column prop="node" label="节点" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="title" label="标题" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="body_template" label="正文模板" min-width="240" show-overflow-tooltip />
         <el-table-column label="类型" width="100">
           <template #default="{ row }">{{ row.custom ? '自定义' : '内置默认' }}</template>
         </el-table-column>
@@ -204,15 +207,22 @@ onMounted(() => {
           </template>
         </el-table-column>
       </el-table>
+      <el-empty v-else>
+        <template #description>
+          <p>还没有通知模板</p>
+          <p class="el-empty__desc">模板由后端 9 个节点提供，可刷新重新拉取</p>
+        </template>
+        <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+      </el-empty>
     </el-card>
 
-    <el-card shadow="never" style="margin-top: 12px">
+    <el-card shadow="never">
       <template #header>人工重发通知</template>
       <div class="resend-row">
         <el-input v-model="resendId" placeholder="通知 ID" style="width: 200px" />
         <el-button type="primary" @click="resend">重发通知</el-button>
       </div>
-      <el-alert v-if="resendError" type="error" :closable="false" :title="resendError" style="margin-top: 8px" />
+      <el-alert v-if="resendError" type="error" :closable="false" :title="resendError" class="resend-alert" />
       <div v-if="resendResult" class="resend-result">
         重发结果：{{ resendResult.status }}（原因：{{ resendResult.reason || '无' }}，发送记录
         #{{ resendResult.attempt_id }}）
@@ -247,11 +257,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.card-header {
+.notification-settings-view {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
 }
+
 
 .resend-row {
   display: flex;
@@ -259,9 +270,14 @@ onMounted(() => {
   align-items: center;
 }
 
+.resend-alert {
+  margin-top: 8px;
+}
+
 .resend-result {
   margin-top: 8px;
-  font-size: 13px;
-  color: #374151;
+  color: var(--color-text-secondary);
+  font-size: var(--font-table-size);
+  line-height: var(--font-table-line-height);
 }
 </style>

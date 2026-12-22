@@ -1,0 +1,916 @@
+{
+  "admin-guard-redirect": {
+    "guardRedirectedToLogin": true,
+    "note": "真实构建产物、无后端、无令牌访问 /dashboard；路由守卫重定向到 /login?redirect=/dashboard"
+  },
+  "s5-shell-dashboard-1366": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "工作台",
+      "breadcrumb": "订货后台 / 工作台"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "metric": {
+      "fontSize": "24px",
+      "lineHeight": "32px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "gridColumns": 4
+    }
+  },
+  "s5-shell-dashboard-1920": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 993
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "工作台",
+      "breadcrumb": "订货后台 / 工作台"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "metric": {
+      "fontSize": "24px",
+      "lineHeight": "32px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "gridColumns": 4
+    }
+  },
+  "s5-dashboard-skeleton": {
+    "page": "dashboard",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "工作台",
+      "breadcrumb": "订货后台 / 工作台"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "dashboardSkeleton": {
+      "cells": 4,
+      "labelHeight": 12,
+      "countHeight": 20
+    },
+    "skeleton": {
+      "itemCount": 9,
+      "height": 79
+    }
+  },
+  "s5-dashboard-empty": {
+    "page": "dashboard",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "工作台",
+      "breadcrumb": "订货后台 / 工作台"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "当前账号无可用的工作台待办模块权限 如需开通待办模块权限，请联系管理员 刷新"
+    }
+  },
+  "s5-forbidden": {
+    "page": "forbidden",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": null,
+      "activeMenuColor": null,
+      "activeMenuFontWeight": null,
+      "activeMenuText": null,
+      "breadcrumb": "订货后台 / 无权访问"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "无权访问该页面 当前账号缺少页面所需的授权项；如需开通请联系管理员。 request_id：req-harness-403 复制 回到工作台 返回订单管理"
+    }
+  },
+  "s5-notification": {
+    "page": "notification",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 1093
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "通知设置",
+      "breadcrumb": "订货后台 / 通知设置"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "通知设置"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset"
+    }
+  },
+  "s5-notification-skeleton": {
+    "page": "notification",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "通知设置",
+      "breadcrumb": "订货后台 / 通知设置"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "通知设置"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "skeleton": {
+      "itemCount": 6,
+      "height": 207
+    }
+  },
+  "s5-notification-empty": {
+    "page": "notification",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "通知设置",
+      "breadcrumb": "订货后台 / 通知设置"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "通知设置"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "还没有通知模板 模板由后端 9 个节点提供，可刷新重新拉取 刷新"
+    }
+  },
+  "s5-print-settings": {
+    "page": "print",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 1093
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "打印设置",
+      "breadcrumb": "订货后台 / 打印设置"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "打印设置与版式校准"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "还没有校准样张 点击「测试打印」生成一份不绑定订单的样张 测试打印"
+    }
+  },
+  "s5-print-settings-skeleton": {
+    "page": "print",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "打印设置",
+      "breadcrumb": "订货后台 / 打印设置"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "打印设置与版式校准"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "skeleton": {
+      "itemCount": 6,
+      "height": 207
+    }
+  },
+  "s5-couriers": {
+    "page": "couriers",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "配送员档案",
+      "breadcrumb": "订货后台 / 配送员档案"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送员档案"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset"
+    }
+  },
+  "s5-couriers-skeleton": {
+    "page": "couriers",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "配送员档案",
+      "breadcrumb": "订货后台 / 配送员档案"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送员档案"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "skeleton": {
+      "itemCount": 9,
+      "height": 318
+    }
+  },
+  "s5-couriers-empty": {
+    "page": "couriers",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "配送员档案",
+      "breadcrumb": "订货后台 / 配送员档案"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "配送员档案"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "还没有配送员 新建档案后即可分配配送任务 新建配送员"
+    }
+  },
+  "s5-recovery": {
+    "page": "recovery",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "回收商品",
+      "breadcrumb": "订货后台 / 回收商品"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "回收商品维护"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset"
+    }
+  },
+  "s5-recovery-skeleton": {
+    "page": "recovery",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "回收商品",
+      "breadcrumb": "订货后台 / 回收商品"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "回收商品维护"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "skeleton": {
+      "itemCount": 9,
+      "height": 318
+    }
+  },
+  "s5-recovery-empty": {
+    "page": "recovery",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 813
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "shell": {
+      "asideWidth": 200,
+      "asideBg": "rgb(255, 255, 255)",
+      "asideBorderRight": "rgb(237, 240, 245)",
+      "brandHeight": 72,
+      "brandFontSize": "20px",
+      "brandFontWeight": "600",
+      "headerHeight": 64,
+      "headerBg": "rgb(255, 255, 255)",
+      "mainPadding": [
+        "24px",
+        "24px",
+        "24px",
+        "24px"
+      ],
+      "activeMenuBg": "rgb(240, 244, 252)",
+      "activeMenuColor": "rgb(21, 70, 176)",
+      "activeMenuFontWeight": "500",
+      "activeMenuText": "回收商品",
+      "breadcrumb": "订货后台 / 回收商品"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "回收商品维护"
+    },
+    "card": {
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "text": "还没有回收商品 签收时无法登记回收抵扣 新建回收商品"
+    }
+  }
+}

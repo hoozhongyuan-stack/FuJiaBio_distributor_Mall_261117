@@ -213,6 +213,43 @@ body {
   font-weight: var(--font-weight-medium);
 }
 
+/* ---- 页面头部：标题 20/28/600、说明 13/20；页面根节点用 flex + section-gap ---- */
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.page-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-display-size);
+  font-weight: var(--font-display-weight);
+  line-height: var(--font-display-line-height);
+}
+
+.page-desc {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---- 骨架：沿用 Element Plus 呼吸底色，映射到设计 token ---- */
+.el-skeleton {
+  --el-skeleton-color: var(--color-border-subtle);
+  --el-skeleton-to-color: var(--color-bg-header);
+}
+
 /* ---- 卡片：12px 圆角、1px 边框、无默认阴影 ---- */
 .el-card {
   --el-card-border-color: var(--color-border-default);
@@ -285,6 +322,12 @@ body {
   padding-right: var(--table-cell-padding-x-edge);
 }
 
+/* 表内标签/链接按钮不撑高行：保持单行 44px（含 12px 上下内边距 + 20px 行高） */
+.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .cell .el-tag,
+.app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table) .cell .el-button.is-link {
+  vertical-align: top;
+}
+
 /* 斑马纹关闭（--table-zebra-enabled: false） */
 .app-root[data-platform="admin"] .el-table:not(.preview-table):not(.result-table).el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
   background: var(--color-table-row-bg);
@@ -317,9 +360,38 @@ body {
   color: var(--color-text-secondary);
 }
 
+/* 线性图标（72px / 1.5px 描边 / neutral-400），隐藏 Element 默认彩色插画 */
 .el-empty__image {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: var(--empty-icon-size);
+  height: var(--empty-icon-size);
   color: var(--empty-icon-color);
+}
+
+.el-empty__image > svg,
+.el-empty__image > img {
+  display: none;
+}
+
+.el-empty__image::before {
+  content: '';
+  width: 52px;
+  height: 40px;
+  box-sizing: border-box;
+  border: var(--empty-icon-stroke) solid var(--empty-icon-color);
+  border-radius: 8px;
+}
+
+.el-empty__image::after {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: var(--empty-icon-stroke);
+  border-radius: 1px;
+  background: var(--empty-icon-color);
 }
 
 .el-empty__description {
@@ -361,6 +433,7 @@ body {
 
 .el-empty--inline .el-empty__image {
   width: var(--empty-icon-size-inline);
+  height: var(--empty-icon-size-inline);
 }
 
 /* ---- 分页：32px 控件、12px 字号、56px 条 ---- */

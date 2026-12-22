@@ -127,21 +127,22 @@ onMounted(load)
 
 <template>
   <div class="courier-list">
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>配送员档案</span>
-          <div class="header-actions">
-            <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
-              <el-option label="在用" value="active" />
-              <el-option label="已停用" value="disabled" />
-            </el-select>
-            <el-button type="primary" @click="openCreate">新建配送员</el-button>
-          </div>
-        </div>
-      </template>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">配送员档案</h1>
+        <p class="page-desc">维护配送员档案与启停状态</p>
+      </div>
+      <div class="page-actions">
+        <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
+          <el-option label="在用" value="active" />
+          <el-option label="已停用" value="disabled" />
+        </el-select>
+        <el-button type="primary" @click="openCreate">新建配送员</el-button>
+      </div>
+    </div>
 
-      <el-skeleton v-if="loading" :rows="5" animated />
+    <el-card shadow="never">
+      <el-skeleton v-if="loading" :rows="8" animated />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -150,11 +151,15 @@ onMounted(load)
         </div>
       </el-alert>
 
-      <el-empty v-else-if="items.length === 0" description="还没有配送员">
+      <el-empty v-else-if="items.length === 0">
+        <template #description>
+          <p>还没有配送员</p>
+          <p class="el-empty__desc">新建档案后即可分配配送任务</p>
+        </template>
         <el-button type="primary" @click="openCreate">新建配送员</el-button>
       </el-empty>
 
-      <el-table v-else :data="items" border stripe row-key="courier_id">
+      <el-table v-else :data="items" row-key="courier_id">
         <el-table-column prop="courier_id" label="编号" width="80" />
         <el-table-column prop="name" label="姓名" width="120" />
         <el-table-column prop="phone" label="手机号" width="140" />
@@ -176,7 +181,7 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column label="在途任务数" width="110" align="right">
-          <template #default="{ row }">{{ row.active_task_count }}</template>
+          <template #default="{ row }"><span class="num">{{ row.active_task_count }}</span></template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
@@ -214,21 +219,16 @@ onMounted(load)
 </template>
 
 <style scoped>
-.card-header {
+.courier-list {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
 }
 
-.header-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
 
 .error-body {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--font-caption-size);
 }
 </style>

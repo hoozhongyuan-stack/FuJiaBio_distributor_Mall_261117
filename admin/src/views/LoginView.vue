@@ -50,8 +50,13 @@ async function onSubmit(): Promise<void> {
 <template>
   <div class="login-page">
     <el-card class="login-card" shadow="never">
-      <h1 class="title">订货后台</h1>
-      <p class="subtitle">账号 + 口令登录</p>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">订</span>
+        <div>
+          <h1 class="title">订货后台</h1>
+          <p class="subtitle">账号 + 口令登录</p>
+        </div>
+      </div>
 
       <el-form
         ref="formRef"
@@ -89,26 +94,60 @@ async function onSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 100%;
+  min-height: 100%;
+  padding: var(--layout-page-gutter);
+  background: var(--color-bg-page);
+  box-sizing: border-box;
 }
 
 .login-card {
-  width: 360px;
-  padding: 8px 12px 20px;
+  width: 380px;
+  max-width: 100%;
+}
+
+.login-card :deep(.el-card__body) {
+  padding: 28px 28px 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-button);
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
 }
 
 .title {
-  margin: 8px 0 4px;
-  font-size: 20px;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-display-size);
+  font-weight: var(--font-display-weight);
+  line-height: var(--font-display-line-height);
 }
 
 .subtitle {
-  margin: 0 0 20px;
-  color: #8a919f;
-  font-size: 12px;
+  margin: 2px 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .submit {
   width: 100%;
+  height: var(--control-height-lg);
 }
 </style>

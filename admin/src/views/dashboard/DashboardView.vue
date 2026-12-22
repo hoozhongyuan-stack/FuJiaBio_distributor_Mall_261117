@@ -40,6 +40,16 @@ onMounted(() => {
 
 <template>
   <div class="dashboard-view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">工作台</h1>
+        <p class="page-desc">按模块权限裁剪、四维范围与成本双条件；只读</p>
+      </div>
+      <div class="page-actions">
+        <el-button :loading="loading" data-test="dashboard-refresh" @click="load">刷新</el-button>
+      </div>
+    </div>
+
     <el-alert
       v-if="forbidden"
       type="error"
@@ -47,127 +57,185 @@ onMounted(() => {
       show-icon
       title="无权限访问工作台（仅登录员工可用）"
       data-test="dashboard-forbidden"
-      style="margin-bottom: 12px"
     />
     <el-alert
-      v-if="errorMessage && !forbidden"
+      v-else-if="errorMessage && summary"
       type="error"
       :closable="false"
       :title="errorMessage"
       data-test="dashboard-error"
-      style="margin-bottom: 12px"
     />
-
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>工作台（按模块权限裁剪、四维范围与成本双条件；只读）</span>
-          <el-button :loading="loading" data-test="dashboard-refresh" @click="load">刷新</el-button>
-        </div>
+    <el-empty v-else-if="errorMessage">
+      <template #description>
+        <p>内容没加载出来</p>
+        <p class="el-empty__desc">{{ errorMessage }}</p>
       </template>
+      <el-button type="primary" :loading="loading" @click="load">重新加载</el-button>
+    </el-empty>
 
-      <div v-if="summary" data-test="dashboard-summary">
-        <div class="scope" data-test="dashboard-scope">
-          数据范围：{{ scopeText(summary.scope) }} · 统计业务日：{{ summary.as_of }}
-        </div>
-
-        <div v-if="summary.cards.length > 0" class="cards" data-test="dashboard-cards">
-          <el-card
-            v-for="card in summary.cards"
-            :key="card.key"
-            shadow="hover"
-            class="metric-card"
-            data-test="dashboard-card"
-            :data-key="card.key"
-          >
-            <div class="card-label">{{ card.label }}</div>
-            <div class="card-count">{{ card.count }}</div>
-          </el-card>
-        </div>
-        <el-alert
-          v-else
-          type="info"
-          :closable="false"
-          title="当前账号无可用的工作台待办模块权限"
-          data-test="dashboard-no-cards"
-          style="margin-bottom: 12px"
-        />
-
-        <el-card v-if="summary.metrics" shadow="never" class="metrics" data-test="dashboard-metrics">
-          <template #header>今日经营指标</template>
-          <div class="metric-row">
-            <span>今日订单数：{{ summary.metrics.today_order_count }}</span>
-            <span>今日净收：{{ formatCent(summary.metrics.today_net_received_cent) }} 元</span>
-            <span v-if="summary.cost_visible && summary.metrics.today_sale_cost !== null">
-              今日销售成本：{{ dashboardYuanText(summary.metrics.today_sale_cost) }} 元
-            </span>
-            <span v-if="summary.cost_visible && summary.metrics.today_gross_profit !== null">
-              今日毛利：{{ dashboardYuanText(summary.metrics.today_gross_profit) }} 元
-            </span>
+    <el-card
+      v-else-if="loading && !summary"
+      shadow="never"
+      class="skeleton-card"
+    >
+      <el-skeleton animated>
+        <template #template>
+          <div class="skeleton-scope">
+            <el-skeleton-item variant="text" class="skeleton-line-sm" />
           </div>
-          <el-alert
-            v-if="!summary.cost_visible"
-            type="info"
-            :closable="false"
-            title="成本字段已隐藏（需同时具备 cost.view 授权与权限组 can_view_cost）"
-            data-test="dashboard-cost-hidden"
-            style="margin-top: 8px"
-          />
+          <div class="cards">
+            <div v-for="n in 4" :key="n" class="metric-card skeleton-metric">
+              <el-skeleton-item variant="text" class="skeleton-label" />
+              <el-skeleton-item variant="h1" class="skeleton-count" />
+            </div>
+          </div>
+        </template>
+      </el-skeleton>
+    </el-card>
+
+    <div v-else-if="summary" class="summary" data-test="dashboard-summary">
+      <div class="scope" data-test="dashboard-scope">
+        数据范围：{{ scopeText(summary.scope) }} · 统计业务日：{{ summary.as_of }}
+      </div>
+
+      <div v-if="summary.cards.length > 0" class="cards" data-test="dashboard-cards">
+        <el-card
+          v-for="card in summary.cards"
+          :key="card.key"
+          shadow="never"
+          class="metric-card"
+          data-test="dashboard-card"
+          :data-key="card.key"
+        >
+          <div class="card-label">{{ card.label }}</div>
+          <div class="card-count num">{{ card.count }}</div>
         </el-card>
+      </div>
+      <el-empty v-else data-test="dashboard-no-cards">
+        <template #description>
+          <p>当前账号无可用的工作台待办模块权限</p>
+          <p class="el-empty__desc">如需开通待办模块权限，请联系管理员</p>
+        </template>
+        <el-button type="primary" :loading="loading" @click="load">刷新</el-button>
+      </el-empty>
+
+      <el-card v-if="summary.metrics" shadow="never" class="metrics" data-test="dashboard-metrics">
+        <template #header>今日经营指标</template>
+        <div class="metric-row">
+          <span>今日订单数：<span class="num">{{ summary.metrics.today_order_count }}</span></span>
+          <span>今日净收：<span class="num">{{ formatCent(summary.metrics.today_net_received_cent) }}</span> 元</span>
+          <span v-if="summary.cost_visible && summary.metrics.today_sale_cost !== null">
+            今日销售成本：<span class="num">{{ dashboardYuanText(summary.metrics.today_sale_cost) }}</span> 元
+          </span>
+          <span v-if="summary.cost_visible && summary.metrics.today_gross_profit !== null">
+            今日毛利：<span class="num">{{ dashboardYuanText(summary.metrics.today_gross_profit) }}</span> 元
+          </span>
+        </div>
         <el-alert
-          v-else
+          v-if="!summary.cost_visible"
           type="info"
           :closable="false"
-          title="无 order.view 权限：不返回今日经营指标"
-          data-test="dashboard-no-metrics"
-          style="margin-top: 12px"
+          title="成本字段已隐藏（需同时具备 cost.view 授权与权限组 can_view_cost）"
+          data-test="dashboard-cost-hidden"
+          class="metrics-alert"
         />
-      </div>
-    </el-card>
+      </el-card>
+      <el-alert
+        v-else
+        type="info"
+        :closable="false"
+        title="无 order.view 权限：不返回今日经营指标"
+        data-test="dashboard-no-metrics"
+      />
+    </div>
   </div>
 </template>
 
 <style scoped>
-.card-header {
+.dashboard-view {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .scope {
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: #4b5563;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--layout-grid-gap);
 }
 
 .metric-card {
-  width: 180px;
+  min-width: 0;
 }
 
 .card-label {
-  font-size: 13px;
-  color: #6b7280;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .card-count {
-  margin-top: 6px;
-  font-size: 22px;
-  font-weight: 600;
-  color: #111827;
+  margin-top: 8px;
+  color: var(--color-text-primary);
+  font-size: var(--font-metric-size);
+  font-weight: var(--font-metric-weight);
+  line-height: var(--font-metric-line-height);
+}
+
+.metrics-alert {
+  margin-top: 8px;
 }
 
 .metric-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
-  font-size: 14px;
-  color: #1f2937;
+  gap: 16px 24px;
+  color: var(--color-text-primary);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+
+.skeleton-scope {
+  margin-bottom: 16px;
+}
+
+.skeleton-line-sm {
+  width: 280px;
+  height: var(--font-caption-line-height);
+}
+
+.skeleton-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeleton-label {
+  width: 48%;
+  height: 12px;
+}
+
+.skeleton-count {
+  width: 64%;
+  height: 20px;
+}
+
+@media (max-width: 1100px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>
