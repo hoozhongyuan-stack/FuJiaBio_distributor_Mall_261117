@@ -37,7 +37,7 @@
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
-      <view class="sk-line-wrap sk-line sk-fee"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+      <view class="sk-line-wrap sk-line sk-fee" wx:if="{{showFee}}"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
       <view class="sk-line-wrap sk-line sk-abnormal" wx:if="{{activeTab === 'abnormal'}}">
         <view class="skeleton sk-abnormal-bar"></view>
       </view>
@@ -109,7 +109,7 @@
       <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
       <view class="muted task-line">{{item.receiver_address}}</view>
       <view class="muted task-line">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
-      <view class="muted task-line">预估配送费 {{item.estimated_fee_text}}</view>
+      <view class="muted task-line" wx:if="{{showFee}}">预估配送费 {{item.estimated_fee_text}}</view>
       <view class="task-line" wx:if="{{item.abnormal_reason}}">
         <text class="tag tag-warn">异常：{{item.abnormal_reason}}</text>
       </view>

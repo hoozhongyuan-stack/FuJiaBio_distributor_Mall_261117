@@ -100,6 +100,7 @@ function resetWxState() {
 }
 
 function makeRequestStub() {
+  let keySeq = 0
   return {
     describeError: (error) => ({
       message: error && error.message ? error.message : String(error),
@@ -107,7 +108,10 @@ function makeRequestStub() {
     }),
     isApiError: (error) => Boolean(error && typeof error.status === 'number'),
     isSessionTerminated: () => false,
-    newIdempotencyKey: (prefix) => `${prefix}-key-1`,
+    newIdempotencyKey: (prefix) => {
+      keySeq += 1
+      return `${prefix}-key-${keySeq}`
+    },
   }
 }
 
@@ -937,6 +941,49 @@ test('pool：仓库筛选、4 种排序、关键词搜索、可抢单计数行�
   assert.equal(page.data.warehouseIndex, 0)
   assert.equal(page.data.sortIndex, 0)
   assert.equal(page.data.items.length, 3)
+  assert.equal(page.data.showFee, true)
+  assert.deepEqual(page.data.sortOptions.map((item) => item.label), ['综合', '距离近', '配送费高', '送达早'])
+})
+
+test('费用全为 null 时：pool 隐藏预估配送费与「配送费高」排序；tasks/detail 隐藏费用行', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const noFeeTasks = [
+    makeTask({ task_no: 'SH-NF1', estimated_delivery_fee_cent: undefined }),
+    makeTask({ task_no: 'SH-NF2', estimated_delivery_fee_cent: undefined }),
+  ]
+  const pool = loadPage('packages/delivery/pages/pool/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: async () => noFeeTasks }).api,
+  })
+  pool.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(pool.data.loaded, true)
+  assert.equal(pool.data.showFee, false)
+  assert.deepEqual(pool.data.sortOptions.map((item) => item.label), ['综合', '距离近', '送达早'])
+  assert.equal(pool.data.items.length, 2)
+
+  const tasks = loadPage('packages/delivery/pages/tasks/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: async () => noFeeTasks }).api,
+  })
+  tasks.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(tasks.data.showFee, false)
+  assert.equal(tasks.data.items.length, 2)
+
+  // 空数据时也不留「配送费高」无效排序
+  const emptyPool = loadPage('packages/delivery/pages/pool/index.ts', {
+    api: makeApi({ fetchDeliveryTasks: async () => [] }).api,
+  })
+  emptyPool.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(emptyPool.data.showFee, false)
+  assert.deepEqual(emptyPool.data.sortOptions.map((item) => item.label), ['综合', '距离近', '送达早'])
 })
 
 test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应覆盖新 Tab', async (t) => {
@@ -1018,16 +1065,17 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
   assert.equal(page.data.forbidden, false)
   assert.equal(page.data.detail.task_no, 'SH20261215001')
   assert.equal(page.data.detail.estimated_fee_text, '¥24.00')
-  assert.equal(page.data.historySkeletonRows, 0, '0 条交接历史对应单行骨架')
+  assert.equal(page.data.detail.show_fee, true)
+  assert.deepEqual(page.data.historySkeletonRows, [], '0 条交接历史对应单行骨架（数组）')
 
-  // 1 条 / ≥2 条：骨架条数按真实条数渲染
+  // 1 条 / ≥2 条：data 里生成数组，≥2 条时骨架数组非空
   const one = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
   detailPayload = makeDetail({ transfers: makeDetail().transfers.slice(0, 1) })
   one.onLoad({ task_no: 'SH20261215001' })
   await flush()
   await flush()
   tickSkeletonExit(t)
-  assert.equal(one.data.historySkeletonRows, 1)
+  assert.deepEqual(one.data.historySkeletonRows, [1])
 
   const two = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
   detailPayload = makeDetail()
@@ -1035,9 +1083,11 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
   await flush()
   await flush()
   tickSkeletonExit(t)
-  assert.equal(two.data.historySkeletonRows, 2)
+  assert.ok(Array.isArray(two.data.historySkeletonRows))
+  assert.equal(two.data.historySkeletonRows.length, 2, '≥2 条历史骨架数组非空')
+  assert.deepEqual(two.data.historySkeletonRows, [1, 2])
 
-  // 预估配送费字段缺失（R12 成本不可见）时显示「—」
+  // 预估配送费字段缺失（R12 成本不可见）时隐藏费用行，文本回退「—」
   const hidden = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
   detailPayload = makeDetail({ estimated_delivery_fee_cent: undefined, transfers: [] })
   hidden.onLoad({ task_no: 'SH20261215001' })
@@ -1045,6 +1095,9 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
   await flush()
   tickSkeletonExit(t)
   assert.equal(hidden.data.detail.estimated_fee_text, '—')
+  assert.equal(hidden.data.detail.show_fee, false)
+  assert.equal(hidden.data.showFee, false)
+  assert.deepEqual(hidden.data.historySkeletonRows, [])
 })
 
 test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 resolve 旧请求不改状态', async (t) => {
@@ -1096,7 +1149,7 @@ test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 res
   await flush()
   assert.equal(detail.data.timedOut, true)
   assert.equal(detail.data.detail, null)
-  assert.equal(detail.data.historySkeletonRows, 0)
+  assert.deepEqual(detail.data.historySkeletonRows, [])
 
   // fees
   resetWxState()
@@ -1194,6 +1247,12 @@ test('sign：签收凭证上传失败保留幂等键重试，成功后预览/移
   assert.equal(page.data.proofPath, '/tmp/proof.jpg')
   assert.equal(page.data.proofError, '上传失败')
 
+  // proofPath 有值且 proofFileId === null（上传未成功）时禁用提交
+  page.setData({ signerName: '张三' })
+  await page.onSubmit()
+  assert.equal(signCall, null, '凭证上传未成功时不得提交签收')
+  assert.ok(page.data.errorMessage.includes('签收凭证'))
+
   // 重试复用同一把键并成功
   page.onRetryProof()
   await flush()
@@ -1208,7 +1267,7 @@ test('sign：签收凭证上传失败保留幂等键重试，成功后预览/移
   page.onPreviewProof()
   assert.deepEqual(wxState.previewImage.at(-1).urls, ['/tmp/proof.jpg'])
 
-  // 提交携带 proof_file_id
+  // 上传成功后提交携带 proof_file_id
   page.setData({ signerName: '张三' })
   await page.onSubmit()
   assert.ok(signCall !== null)
@@ -1362,8 +1421,19 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(poolWxml.includes('bindinput="onKeywordInput"'))
   assert.ok(poolWxml.includes('bindtap="clearFilter"'))
   assert.ok(poolTs.includes('POOL_SORT_OPTIONS'))
+  assert.ok(poolTs.includes('sortOptionsFor'))
   assert.ok(poolWxml.includes('class="skeleton sk-tag"'), 'pool 骨架 tag 圆角收敛为标签圆角')
   assert.ok(poolWxss.includes('border-radius: var(--radius-tag)'))
+  assert.ok(poolWxml.includes('wx:for="{{sortOptions}}"'), '排序项由 data.sortOptions 驱动')
+  assert.ok(poolWxml.includes('wx:if="{{showFee}}"'), '费用全 null 时隐藏预估配送费行')
+  assert.ok(
+    poolWxml.indexOf('class="pool-toolbar"') < poolWxml.indexOf('skeleton-host'),
+    'pool 工具栏必须在 loaded 分支外常驻（骨架期间同高占位，首屏零位移）',
+  )
+  assert.ok(
+    poolWxml.indexOf('class="pool-toolbar"') < poolWxml.indexOf('wx:elif="{{loaded}}"'),
+    'pool 工具栏必须在 loaded 外常驻',
+  )
   const poolE1Start = poolWxml.indexOf('暂时没有可抢订单')
   const poolE1End = poolWxml.indexOf('<view class="empty" wx:elif', poolE1Start)
   const poolE1 = poolWxml.slice(poolE1Start, poolE1End)
@@ -1389,6 +1459,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(tasksWxml.includes('sk-abnormal'), '异常行需要独立骨架行')
   assert.ok(tasksWxss.includes('.sk-abnormal'), '异常行骨架样式缺失')
   assert.ok(tasksWxml.includes('预估配送费'))
+  assert.ok(tasksWxml.includes('wx:if="{{showFee}}"'), 'tasks 费用全 null 时隐藏预估配送费行')
 
   const detailWxml = read(`${delivery}/task/detail/index.wxml`)
   const detailWxss = read(`${delivery}/task/detail/index.wxss`)
@@ -1400,13 +1471,17 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailWxml.includes('route-dot--pick'))
   assert.ok(detailWxml.includes('route-dot--drop'))
   assert.ok(detailWxml.includes('预估配送费'))
-  assert.ok(detailWxml.includes('historySkeletonRows === 0'))
-  assert.ok(detailWxml.includes('historySkeletonRows === 1'))
+  assert.ok(detailWxml.includes('wx:if="{{detail.show_fee}}"'), 'detail 费用缺失时隐藏预估配送费行')
+  assert.ok(detailWxml.includes('historySkeletonRows.length === 0'))
+  assert.ok(detailWxml.includes('wx:for="{{historySkeletonRows}}"'), '交接历史骨架由 data 数组驱动')
+  assert.ok(!detailWxml.includes('wx:for="{{[1, 2]}}"'), '交接历史不得写死 2 行')
   assert.ok(detailWxml.includes('sk-history-empty'))
   assert.ok(detailWxss.includes('.sk-history-empty'))
   assert.ok(detailTs.includes('historySkeletonRows'))
+  assert.ok(detailTs.includes('Array.from({ length: view.transfers.length }'))
   assert.ok(detailTs.includes('forbidden: false'), 'task/detail 每次 load 必须重置 forbidden')
   assert.ok(detailTs.includes('estimated_fee_text'))
+  assert.ok(detailTs.includes('show_fee'))
 
   const feesWxml = read(`${delivery}/fees/index.wxml`)
   assert.ok(feesWxml.includes('本月还没有签收单'))
@@ -1493,7 +1568,9 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(signWxml.includes('bindtap="onPreviewProof"'))
   assert.ok(signWxml.includes('bindtap="onRetryProof"'))
   assert.ok(signWxml.includes('bindtap="copyProofRequestId"'))
+  assert.ok(signWxml.includes('proofPath && proofFileId === null'), '凭证未上传成功时禁用提交按钮')
   assert.ok(read(`${delivery}/sign/index.ts`).includes('proof_file_id: this.data.proofFileId'))
+  assert.ok(read(`${delivery}/sign/index.ts`).includes('this.data.proofPath !== \'\' && this.data.proofFileId === null'))
 
   const transferWxml = read(`${delivery}/transfer/index.wxml`)
   assert.ok(transferWxml.includes("{{submitting ? '提交中…' : '提交转单申请'}}"))

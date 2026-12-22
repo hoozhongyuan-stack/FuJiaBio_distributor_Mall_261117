@@ -476,6 +476,10 @@ Page({
       this.setData({ errorMessage: '签收凭证上传中，请稍候' })
       return
     }
+    if (this.data.proofPath !== '' && this.data.proofFileId === null) {
+      this.setData({ errorMessage: '签收凭证尚未上传成功，请重试上传或移除后再提交' })
+      return
+    }
     // 点击即禁用，避免重复提交。
     this.setData({ submitting: true, errorMessage: '', requestId: '', fieldErrors: [] })
 

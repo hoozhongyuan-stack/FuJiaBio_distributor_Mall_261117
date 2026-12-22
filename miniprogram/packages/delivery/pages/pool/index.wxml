@@ -8,7 +8,43 @@
     </view>
   </view>
 
-  <!-- 首屏骨架：按真实 .cell 同构分行（仅列表区域） -->
+  <!-- 常驻工具栏：计数行 + 仓库筛选 + 关键词搜索 + 排序（与 tasks 常驻搜索框一致；骨架/内容/空态同高零位移） -->
+  <view class="pool-toolbar">
+    <view class="row pool-head">
+      <view class="pool-count">可抢订单 · <text class="num">{{items.length}}</text></view>
+      <picker
+        class="warehouse-picker"
+        mode="selector"
+        range="{{warehouseOptions}}"
+        value="{{warehouseIndex}}"
+        bindchange="onWarehouseChange"
+      >
+        <view class="picker-value">{{warehouseOptions[warehouseIndex]}} ⌄</view>
+      </picker>
+    </view>
+    <view class="search">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索任务号/订单号/门店/地址"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+    <view class="sort-tabs">
+      <view
+        class="sort-tab {{sortIndex === index ? 'sort-tab--active' : ''}}"
+        wx:for="{{sortOptions}}"
+        wx:key="key"
+        data-index="{{index}}"
+        bindtap="onSortTap"
+      >{{item.label}}</view>
+    </view>
+  </view>
+
+  <!-- 首屏骨架：按真实 .cell 同构分行（工具栏常驻，仅列表区骨架） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{!loaded && !timedOut && !loadError && skeletonState !== 'done'}}"
@@ -22,6 +58,7 @@
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
       <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
+      <view class="sk-line-wrap sk-line sk-fee" wx:if="{{showFee}}"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
       <view class="row task-meta">
         <view class="sk-line-wrap sk-meta"><view class="skeleton sk-meta-bar"></view></view>
         <view class="skeleton skeleton--block sk-grab-btn"></view>
@@ -60,42 +97,6 @@
       <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
 
-    <!-- 可抢单计数行 + 仓库筛选 + 关键词搜索 + 4 种排序（全部前端完成） -->
-    <view class="pool-toolbar">
-      <view class="row pool-head">
-        <view class="pool-count">可抢订单 · <text class="num">{{items.length}}</text></view>
-        <picker
-          class="warehouse-picker"
-          mode="selector"
-          range="{{warehouseOptions}}"
-          value="{{warehouseIndex}}"
-          bindchange="onWarehouseChange"
-        >
-          <view class="picker-value">{{warehouseOptions[warehouseIndex]}} ⌄</view>
-        </picker>
-      </view>
-      <view class="search">
-        <input
-          class="input search-input"
-          confirm-type="search"
-          placeholder="搜索任务号/订单号/门店/地址"
-          value="{{keyword}}"
-          bindinput="onKeywordInput"
-          bindconfirm="onSearch"
-        />
-        <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
-      </view>
-      <view class="sort-tabs">
-        <view
-          class="sort-tab {{sortIndex === index ? 'sort-tab--active' : ''}}"
-          wx:for="{{sortOptions}}"
-          wx:key="key"
-          data-index="{{index}}"
-          bindtap="onSortTap"
-        >{{item.label}}</view>
-      </view>
-    </view>
-
     <!-- E1：暂时没有可抢订单（下拉刷新，不给跳转按钮） -->
     <view class="empty" wx:if="{{allItems.length === 0}}">
       <view class="empty__icon empty-glyph">抢</view>
@@ -120,7 +121,8 @@
         </view>
         <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
         <view class="muted task-line">{{item.receiver_address}}<text wx:if="{{item.delivery_area}}"> · {{item.delivery_area}}</text></view>
-        <view class="muted task-line">{{item.distance_text}} · 预估配送费 {{item.estimated_fee_text}}</view>
+        <view class="muted task-line">{{item.distance_text}}</view>
+        <view class="muted task-line" wx:if="{{showFee}}">预估配送费 {{item.estimated_fee_text}}</view>
         <view class="row task-meta">
           <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
           <view

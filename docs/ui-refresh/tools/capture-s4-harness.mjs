@@ -22,8 +22,8 @@ const CHROME = process.env.CHROME_BIN || '/opt/google/chrome/chrome'
 
 const PAGES = [
   { name: 'mini-s4-home', size: '1620,1160' },
-  { name: 'mini-s4-pool', size: '2380,1280' },
-  { name: 'mini-s4-tasks', size: '2020,1260' },
+  { name: 'mini-s4-pool', size: '2780,1320' },
+  { name: 'mini-s4-tasks', size: '2380,1300' },
   { name: 'mini-s4-task-detail', size: '2020,1420' },
   { name: 'mini-s4-fees', size: '1620,1320' },
   { name: 'mini-s4-sign', size: '1620,1520' },

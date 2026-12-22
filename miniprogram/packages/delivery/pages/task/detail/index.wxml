@@ -19,9 +19,13 @@
         <view class="sk-line-wrap sk-status-line"><view class="skeleton sk-status-bar"></view></view>
         <view class="skeleton skeleton--block sk-tag"></view>
       </view>
-      <view class="row-line" wx:for="{{[1, 2, 3, 4, 5, 6, 7, 8, 9]}}" wx:key="*this">
+      <view class="row-line" wx:for="{{[1, 2, 3, 4, 5, 6, 7, 8]}}" wx:key="*this">
         <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
         <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--{{index + 1}}"></view></view>
+      </view>
+      <view class="row-line" wx:if="{{showFee}}">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--9"></view></view>
       </view>
     </view>
 
@@ -51,15 +55,8 @@
 
     <view class="card detail-skeleton">
       <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
-      <view class="sk-line-wrap sk-history-empty" wx:if="{{historySkeletonRows === 0}}">
+      <view class="sk-line-wrap sk-history-empty" wx:if="{{historySkeletonRows.length === 0}}">
         <view class="skeleton sk-history-empty-bar"></view>
-      </view>
-      <view class="sk-history-row" wx:elif="{{historySkeletonRows === 1}}">
-        <view class="skeleton sk-history-dot"></view>
-        <view class="col history-main">
-          <view class="sk-line-wrap sk-history-text"><view class="skeleton sk-history-text-bar"></view></view>
-          <view class="sk-line-wrap sk-history-time"><view class="skeleton sk-history-time-bar"></view></view>
-        </view>
       </view>
       <block wx:else>
         <view class="sk-history-row" wx:for="{{historySkeletonRows}}" wx:key="*this">
@@ -142,7 +139,7 @@
         <view class="muted">件数 / 估重</view>
         <view>{{detail.box_text}} · {{detail.weight_text}}</view>
       </view>
-      <view class="row-line">
+      <view class="row-line" wx:if="{{detail.show_fee}}">
         <view class="muted">预估配送费</view>
         <view class="num">{{detail.estimated_fee_text}}</view>
       </view>

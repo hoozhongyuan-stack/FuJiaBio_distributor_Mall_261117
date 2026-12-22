@@ -55,6 +55,7 @@ interface TasksData {
   keyword: string
   allItems: TaskView[]
   items: TaskView[]
+  showFee: boolean
   loading: boolean
   loaded: boolean
   loadSeq: number
@@ -121,6 +122,7 @@ Page({
     keyword: '',
     allItems: [],
     items: [],
+    showFee: false,
     loading: false,
     loaded: false,
     loadSeq: 0,
@@ -235,11 +237,12 @@ Page({
       if (settled === null || this.data.activeTab !== tab) return
       const allItems = tasks.map(toView)
       const rows = filterByKeyword(allItems, this.data.keyword)
+      const showFee = tasks.some((task) => task.estimated_delivery_fee_cent !== undefined)
       if (showSkeleton) {
-        this.setData({ allItems, items: rows })
+        this.setData({ allItems, items: rows, showFee })
         gate.finish()
       } else {
-        this.setData({ allItems, items: rows, loading: false, loaded: true })
+        this.setData({ allItems, items: rows, showFee, loading: false, loaded: true })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return

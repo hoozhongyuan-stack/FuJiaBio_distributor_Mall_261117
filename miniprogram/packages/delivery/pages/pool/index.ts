@@ -14,6 +14,7 @@ import {
   filterByKeyword,
   filterByWarehouse,
   POOL_SORT_OPTIONS,
+  PoolSortOption,
   sortPoolItems,
   warehouseOptionsOf,
 } from '../../../../utils/delivery'
@@ -53,8 +54,9 @@ interface PoolData {
   keyword: string
   warehouseOptions: string[]
   warehouseIndex: number
-  sortOptions: typeof POOL_SORT_OPTIONS
+  sortOptions: PoolSortOption[]
   sortIndex: number
+  showFee: boolean
   loading: boolean
   loaded: boolean
   grabbingTaskNo: string
@@ -77,6 +79,10 @@ function isOfflineError(error: unknown): boolean {
     typeof error === 'object' &&
     (error as { status?: unknown }).status === 0
   )
+}
+
+function sortOptionsFor(hasFee: boolean): PoolSortOption[] {
+  return POOL_SORT_OPTIONS.filter((option) => option.key !== 'fee' || hasFee)
 }
 
 function toView(task: DeliveryTask): PoolTaskView {
@@ -129,8 +135,10 @@ Page({
     keyword: '',
     warehouseOptions: ['全部仓库'],
     warehouseIndex: 0,
-    sortOptions: POOL_SORT_OPTIONS,
+    // 空数据 / 配送员端费用全为 null 时不留「配送费高」无效排序
+    sortOptions: sortOptionsFor(false),
     sortIndex: 0,
+    showFee: false,
     loading: false,
     loaded: false,
     grabbingTaskNo: '',
@@ -159,7 +167,7 @@ Page({
   applyFilters() {
     const options = this.data.warehouseOptions
     const warehouse = this.data.warehouseIndex <= 0 ? '' : options[this.data.warehouseIndex] ?? ''
-    const sortKey = POOL_SORT_OPTIONS[this.data.sortIndex]?.key ?? 'default'
+    const sortKey = this.data.sortOptions[this.data.sortIndex]?.key ?? 'default'
     const rows = sortPoolItems(
       filterByKeyword(filterByWarehouse(this.data.allItems, warehouse), this.data.keyword),
       sortKey,
@@ -187,7 +195,7 @@ Page({
 
   onSortTap(event: DatasetEvent<{ index: number }>) {
     const index = event.currentTarget.dataset.index
-    if (!Number.isSafeInteger(index) || index < 0 || index >= POOL_SORT_OPTIONS.length) return
+    if (!Number.isSafeInteger(index) || index < 0 || index >= this.data.sortOptions.length) return
     this.setData({ sortIndex: index })
     this.applyFilters()
   },
@@ -242,31 +250,35 @@ Page({
       const options = warehouseOptionsOf(allItems)
       const warehouseIndex = Math.min(this.data.warehouseIndex, options.length - 1)
       const warehouse = warehouseIndex <= 0 ? '' : options[warehouseIndex]
-      const sortKey = POOL_SORT_OPTIONS[this.data.sortIndex]?.key ?? 'default'
+      const showFee = allItems.some((item) => item.estimated_fee_cent !== null)
+      const sortOptions = sortOptionsFor(showFee)
+      const prevSortKey = this.data.sortOptions[this.data.sortIndex]?.key ?? 'default'
+      const matchedIndex = sortOptions.findIndex((option) => option.key === prevSortKey)
+      const sortIndex = matchedIndex >= 0 ? matchedIndex : 0
+      const sortKey = sortOptions[sortIndex]?.key ?? 'default'
       const rows = sortPoolItems(
         filterByKeyword(filterByWarehouse(allItems, warehouse), this.data.keyword),
         sortKey,
       )
+      const patch = {
+        allItems,
+        items: rows,
+        warehouseOptions: options,
+        warehouseIndex,
+        showFee,
+        sortOptions,
+        sortIndex,
+        loadError: '',
+        noticeMessage: '',
+      }
       if (showSkeleton) {
-        this.setData({
-          allItems,
-          items: rows,
-          warehouseOptions: options,
-          warehouseIndex,
-          loadError: '',
-          noticeMessage: '',
-        })
+        this.setData(patch)
         gate.finish()
       } else {
         this.setData({
-          allItems,
-          items: rows,
-          warehouseOptions: options,
-          warehouseIndex,
+          ...patch,
           loading: false,
           loaded: true,
-          loadError: '',
-          noticeMessage: '',
           errorMessage: keepError ? this.data.errorMessage : '',
           requestId: keepError ? this.data.requestId : '',
         })

@@ -54,6 +54,7 @@ interface DetailView {
   box_text: string
   weight_text: string
   estimated_fee_text: string
+  show_fee: boolean
   receivable_text: string
   is_cod: boolean
   abnormal_reason: string
@@ -79,8 +80,9 @@ interface DetailData {
   noticeMessage: string
   errorKind: string
   forbidden: boolean
-  /** 交接历史骨架条数：0=单行占位（等待派单），N=N 条历史行；首屏默认 0。 */
-  historySkeletonRows: number
+  /** 交接历史骨架数组：空数组=单行占位（等待派单），1 项=单条历史，N 项=N 条历史。 */
+  historySkeletonRows: number[]
+  showFee: boolean
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -149,6 +151,7 @@ function toView(task: CourierTaskDetail): DetailView {
       task.estimated_delivery_fee_cent === undefined
         ? '—'
         : `¥${fenToYuan(task.estimated_delivery_fee_cent)}`,
+    show_fee: task.estimated_delivery_fee_cent !== undefined,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -183,7 +186,8 @@ Page({
     noticeMessage: '',
     errorKind: '',
     forbidden: false,
-    historySkeletonRows: 0,
+    historySkeletonRows: [],
+    showFee: false,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -255,10 +259,12 @@ Page({
       const task = await fetchCourierTask(this.data.taskNo)
       if (showSkeleton && gate.isTimedOut()) return
       const view = toView(task)
+      const historySkeletonRows = Array.from({ length: view.transfers.length }, (_, index) => index + 1)
       if (showSkeleton) {
         this.setData({
           detail: view,
-          historySkeletonRows: view.transfers.length,
+          historySkeletonRows,
+          showFee: view.show_fee,
           loadError: '',
           noticeMessage: '',
           forbidden: false,
@@ -267,7 +273,8 @@ Page({
       } else {
         this.setData({
           detail: view,
-          historySkeletonRows: view.transfers.length,
+          historySkeletonRows,
+          showFee: view.show_fee,
           loading: false,
           loadError: '',
           noticeMessage: '',

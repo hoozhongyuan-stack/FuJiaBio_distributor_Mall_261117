@@ -251,8 +251,9 @@ const homeHtml = pageHtml({
 
 // ---------------- 2. pool ----------------
 
-function poolToolbar(count) {
-  return `<div class="pool-toolbar" data-measure="s4.pool.toolbar">
+function poolToolbar(count, withFee = false, measure = '') {
+  const sorts = withFee ? ['综合', '距离近', '配送费高', '送达早'] : ['综合', '距离近', '送达早']
+  return `<div class="pool-toolbar"${measure ? ` data-measure="${measure}"` : ''}>
     <div class="row pool-head">
       <div class="pool-count">可抢订单 · <span class="num">${count}</span></div>
       <div class="picker-value">全部仓库 ⌄</div>
@@ -262,16 +263,14 @@ function poolToolbar(count) {
       <div class="btn btn-primary btn-small">搜索</div>
     </div>
     <div class="sort-tabs">
-      <div class="sort-tab sort-tab--active">综合</div>
-      <div class="sort-tab">距离近</div>
-      <div class="sort-tab">配送费高</div>
-      <div class="sort-tab">送达早</div>
+      ${sorts.map((label, i) => `<div class="sort-tab${i === 0 ? ' sort-tab--active' : ''}">${label}</div>`).join('')}
     </div>
   </div>`
 }
 
-function poolSkeleton() {
+function poolSkeleton(withFee = false) {
   return `<div class="page-plain list-page">
+    ${poolToolbar(0, withFee, 's4.pool.skeleton.toolbar')}
     <div class="skeleton-host skeleton-host--loading">
       ${[1, 2]
         .map(
@@ -283,6 +282,7 @@ function poolSkeleton() {
         <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar"></div></div>
         <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar sk-line-bar--short"></div></div>
         <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar sk-line-bar--mid"></div></div>
+        ${withFee ? '<div class="sk-line-wrap sk-line sk-fee"><div class="skeleton sk-line-bar sk-line-bar--short"></div></div>' : ''}
         <div class="row task-meta">
           <div class="sk-line-wrap sk-meta"><div class="skeleton sk-meta-bar"></div></div>
           <div class="skeleton skeleton--block sk-grab-btn"></div>
@@ -294,14 +294,15 @@ function poolSkeleton() {
   </div>`
 }
 
-const poolContentCell = `<div class="cell task-cell" data-measure="s4.pool.content.cell">
+const poolContentCell = (withFee = false, measure = 's4.pool.content.cell') => `<div class="cell task-cell" data-measure="${measure}">
   <div class="row">
     <div class="company">甲便利店</div>
     <div class="tag num">货到付款 ¥10.00</div>
   </div>
   <div class="muted task-line">张三 · 13800000000</div>
   <div class="muted task-line">科技南路 16 号 · 南山区 · 科技园</div>
-  <div class="muted task-line">约 4.2 km · 15 分钟 · 预估配送费 ¥24.00</div>
+  <div class="muted task-line">约 4.2 km · 15 分钟</div>
+  ${withFee ? '<div class="muted task-line">预估配送费 ¥24.00</div>' : ''}
   <div class="row task-meta">
     <div class="muted">上午 · 4 件 · 估重 15 kg</div>
     <div class="btn btn-primary btn-small">抢单</div>
@@ -313,26 +314,26 @@ const poolHtml = pageHtml({
   pageCssList: ['miniprogram/packages/delivery/pages/pool/index.wxss'],
   frames: [
     {
-      title: '抢单大厅 · 首屏骨架（LIST 按真实 .cell 同构，tag 圆角收敛 8rpx）',
-      html: poolSkeleton(),
-      note: '仅列表区骨架；骨架行高与真实卡片相等（metrics skeleton.cell/content.cell），tag 圆角 4px=8rpx',
+      title: '抢单大厅 · 首屏骨架（工具栏常驻 + LIST 骨架，tag 圆角收敛 8rpx）',
+      html: poolSkeleton(false),
+      note: '工具栏在 loaded 分支外常驻（骨架/内容同高 138px），首屏列表零位移；费用全 null 隐藏配送费行与「配送费高」',
     },
     {
       title: '抢单大厅 · E1 暂时没有可抢订单（计数行 + 无跳转按钮）',
       html: `<div class="page-plain list-page">
-        ${poolToolbar(0)}
+        ${poolToolbar(0, false)}
         <div class="empty" data-measure="s4.pool.empty">
           ${emptyGlyph('抢')}
           <div class="empty__title">暂时没有可抢订单</div>
           <div class="empty__desc">下拉刷新，新任务会出现在这里</div>
         </div>
       </div>`,
-      note: 'E1 无 .empty__action 跳转按钮；筛选条与计数行保留',
+      note: 'E1 无 .empty__action 跳转按钮；常驻筛选条与计数行保留',
     },
     {
       title: '抢单大厅 · E2 筛选/搜索无结果（清空筛选条件）',
       html: `<div class="page-plain list-page">
-        ${poolToolbar(0)}
+        ${poolToolbar(0, false)}
         <div class="empty" data-measure="s4.pool.e2">
           ${emptyGlyph('抢')}
           <div class="empty__title">没有符合条件的订单</div>
@@ -340,32 +341,40 @@ const poolHtml = pageHtml({
           <div class="empty__action">清空筛选条件</div>
         </div>
       </div>`,
-      note: '仓库筛选/关键词搜索/4 种排序均在前端完成；无结果走 E2，停留本页重置',
+      note: '仓库筛选/关键词搜索/排序均在前端完成；无结果走 E2，停留本页重置',
     },
     {
       title: '抢单大厅 · E6 加载失败 / 8s 超时',
-      html: `<div class="page-plain list-page">${e6('s4.pool.e6')}</div>`,
-      note: '有网请求失败走 E6，重试重新进入骨架',
+      html: `<div class="page-plain list-page">${poolToolbar(0, false)}${e6('s4.pool.e6')}</div>`,
+      note: '工具栏常驻，有网请求失败走 E6，重试重新进入骨架',
     },
     {
       title: '抢单大厅 · E7 网络断开（顶部条 + 单动作）',
-      html: `<div class="page-plain list-page">${e7('s4.pool.e7')}</div>`,
+      html: `<div class="page-plain list-page">${poolToolbar(0, false)}${e7('s4.pool.e7')}</div>`,
       note: 'E7 与 E6 区分：status=0（本地无网）走 E7；顶部条只保留文案，动作只出现一次',
     },
     {
-      title: '抢单大厅 · 列表态（计数行/筛选/排序/预估配送费）',
+      title: '抢单大厅 · 列表态（费用全 null：3 排序，无预估配送费行）',
       html: `<div class="page-plain list-page">
-        ${poolToolbar(1)}
-        ${poolContentCell}
+        ${poolToolbar(1, false, 's4.pool.content.toolbar')}
+        ${poolContentCell(false, 's4.pool.content.cell')}
       </div>`,
-      note: '可抢单计数行 + 仓库筛选 + 关键词搜索 + 4 种排序；预估配送费受 R12 成本可见性限制，缺失显示「—」',
+      note: '配送员端费用全为 null：隐藏预估配送费行与「配送费高」排序；与骨架等高（metrics skeleton.cell/content.cell / toolbar）',
+    },
+    {
+      title: '抢单大厅 · 费用可见态（4 排序 + 预估配送费行）',
+      html: `<div class="page-plain list-page">
+        ${poolToolbar(1, true)}
+        ${poolContentCell(true, 's4.pool.content.cellFee')}
+      </div>`,
+      note: '仅当费用字段非空时展示「配送费高」排序与预估配送费行（R12 双条件满足的后台/成本可见会话）',
     },
   ],
 })
 
 // ---------------- 3. tasks ----------------
 
-function tasksSkeleton(withAbnormal = false, measure = 's4.tasks.skeleton.cell') {
+function tasksSkeleton(withAbnormal = false, withFee = false, measure = 's4.tasks.skeleton.cell') {
   return `<div class="cell task-cell" data-measure="${measure}">
     <div class="row">
       <div class="sk-line-wrap sk-company"><div class="skeleton sk-company-bar"></div></div>
@@ -374,7 +383,7 @@ function tasksSkeleton(withAbnormal = false, measure = 's4.tasks.skeleton.cell')
     <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar"></div></div>
     <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar sk-line-bar--short"></div></div>
     <div class="sk-line-wrap sk-line"><div class="skeleton sk-line-bar sk-line-bar--mid"></div></div>
-    <div class="sk-line-wrap sk-line sk-fee"><div class="skeleton sk-line-bar sk-line-bar--short"></div></div>
+    ${withFee ? '<div class="sk-line-wrap sk-line sk-fee"><div class="skeleton sk-line-bar sk-line-bar--short"></div></div>' : ''}
     ${withAbnormal ? '<div class="sk-line-wrap sk-line sk-abnormal"><div class="skeleton sk-abnormal-bar"></div></div>' : ''}
     <div class="row sk-foot">
       <div class="sk-line-wrap sk-foot-left"><div class="skeleton sk-foot-left-bar"></div></div>
@@ -383,7 +392,7 @@ function tasksSkeleton(withAbnormal = false, measure = 's4.tasks.skeleton.cell')
   </div>`
 }
 
-function tasksContentCell(withAbnormal = false, measure = 's4.tasks.content.cell') {
+function tasksContentCell(withAbnormal = false, withFee = false, measure = 's4.tasks.content.cell') {
   return `<div class="cell task-cell" data-measure="${measure}">
     <div class="row">
       <div class="company">甲便利店</div>
@@ -392,7 +401,7 @@ function tasksContentCell(withAbnormal = false, measure = 's4.tasks.content.cell
     <div class="muted task-line">张三 · 13800000000</div>
     <div class="muted task-line">科技南路 16 号</div>
     <div class="muted task-line">上午 · 4 件 · 估重 15 kg</div>
-    <div class="muted task-line">预估配送费 ¥24.00</div>
+    ${withFee ? '<div class="muted task-line">预估配送费 ¥24.00</div>' : ''}
     ${withAbnormal ? '<div class="task-line"><span class="tag tag-warn">异常：收货人暂时不在店内</span></div>' : ''}
     <div class="row task-line">
       <div class="muted">任务号 <span class="mono num">SH20261215001</span></div>
@@ -417,9 +426,9 @@ const tasksHtml = pageHtml({
     {
       title: '我的配送 · 首屏骨架（LIST 仅列表区，Tab 与搜索保持可点）',
       html: `<div class="page-plain list-page">${tasksTabs(0)}${tasksSearch}
-        <div class="skeleton-host skeleton-host--loading">${tasksSkeleton(false, 's4.tasks.skeleton.cell')}${tasksSkeleton(false, 's4.tasks.skeleton.cell2')}</div>
+        <div class="skeleton-host skeleton-host--loading">${tasksSkeleton(false, false, 's4.tasks.skeleton.cell')}${tasksSkeleton(false, false, 's4.tasks.skeleton.cell2')}</div>
       </div>`,
-      note: '骨架/内容单行等高（metrics s4.tasks.skeleton.cell / content.cell）；状态胶囊位 44rpx 高',
+      note: '骨架/内容单行等高（metrics s4.tasks.skeleton.cell / content.cell）；费用全 null 无预估配送费行',
     },
     {
       title: '我的配送 · E1 默认「待配送」无数据',
@@ -446,17 +455,25 @@ const tasksHtml = pageHtml({
       note: 'E2 与 E1 文案可区分；清空筛选停留本页重置回待配送，不改 URL',
     },
     {
-      title: '我的配送 · 列表态（状态胶囊 + 预估配送费）',
-      html: `<div class="page-plain list-page">${tasksTabs(0)}${tasksSearch}${tasksContentCell(false, 's4.tasks.content.cell')}</div>`,
+      title: '我的配送 · 列表态（状态胶囊；费用全 null 隐藏预估配送费行）',
+      html: `<div class="page-plain list-page">${tasksTabs(0)}${tasksSearch}${tasksContentCell(false, false, 's4.tasks.content.cell')}</div>`,
       note: '状态胶囊：配送中 solid 蓝底白字 / 8rpx 圆角；列表价主文本色',
     },
     {
       title: '我的配送 · 异常 Tab 骨架 vs 内容（异常行等高）',
       html: `<div class="page-plain list-page">${tasksTabs(2)}
-        <div class="skeleton-host skeleton-host--loading">${tasksSkeleton(true, 's4.tasks.skeleton.abnormal')}</div>
-        ${tasksContentCell(true, 's4.tasks.content.abnormal')}
+        <div class="skeleton-host skeleton-host--loading">${tasksSkeleton(true, false, 's4.tasks.skeleton.abnormal')}</div>
+        ${tasksContentCell(true, false, 's4.tasks.content.abnormal')}
       </div>`,
       note: '异常 Tab 额外异常行骨架与内容 tag-warn 行等高（metrics skeleton.abnormal / content.abnormal）',
+    },
+    {
+      title: '我的配送 · 费用可见时骨架 vs 内容（预估配送费行等高）',
+      html: `<div class="page-plain list-page">${tasksTabs(0)}
+        <div class="skeleton-host skeleton-host--loading">${tasksSkeleton(false, true, 's4.tasks.skeleton.fee')}</div>
+        ${tasksContentCell(false, true, 's4.tasks.content.fee')}
+      </div>`,
+      note: '仅当费用字段非空时展示预估配送费行（metrics skeleton.fee / content.fee 等高）',
     },
   ],
 })
@@ -499,7 +516,7 @@ function taskDetailSkeleton() {
           <div class="sk-line-wrap sk-status-line"><div class="skeleton sk-status-bar"></div></div>
           <div class="skeleton skeleton--block sk-tag"></div>
         </div>
-        ${[1, 2, 3, 4, 5, 6, 7, 8, 9]
+        ${[1, 2, 3, 4, 5, 6, 7, 8]
           .map(
             (i) => `<div class="row-line">
           <div class="sk-line-wrap sk-label-line"><div class="skeleton sk-label-bar"></div></div>
@@ -552,7 +569,6 @@ const detailContentCard1 = `<div class="card" data-measure="s4.detail.content.ca
   <div class="row-line"><div class="muted">仓库</div><div>深圳仓</div></div>
   <div class="row-line"><div class="muted">期望时段</div><div>上午</div></div>
   <div class="row-line"><div class="muted">件数 / 估重</div><div>4 件 · 15 kg</div></div>
-  <div class="row-line"><div class="muted">预估配送费</div><div class="num">¥24.00</div></div>
   <div class="row-line"><div class="muted">开始配送</div><div>—</div></div>
   <div class="row-line"><div class="muted">签收时间</div><div>—</div></div>
 </div>`
@@ -598,9 +614,9 @@ const taskDetailHtml = pageHtml({
   pageCssList: ['miniprogram/packages/delivery/pages/task/detail/index.wxss'],
   frames: [
     {
-      title: '任务详情 · 首屏骨架（状态卡 9 字段行 + 路线卡 + 交接历史默认 0 条单行）',
+      title: '任务详情 · 首屏骨架（状态卡 8 字段行 + 路线卡 + 交接历史默认 0 条单行）',
       html: taskDetailSkeleton(),
-      note: '三卡与内容逐项相等；默认「等待派单」交接历史 91px=91px，无固定 2 行上跳',
+      note: '三卡与内容逐项相等；费用全 null 隐藏预估配送费行；默认「等待派单」交接历史 91px=91px',
     },
     {
       title: '任务详情 · E6 加载失败 / 8s 超时',
@@ -618,13 +634,13 @@ const taskDetailHtml = pageHtml({
       note: '403 / 404 统一整页 E3，不暴露任务存在性；操作去向：配送员工作台',
     },
     {
-      title: '任务详情 · 内容态（纯文字状态 + route8 + 预估配送费 + 等待派单）',
+      title: '任务详情 · 内容态（纯文字状态 + route8 + 等待派单；费用全 null 隐藏费用行）',
       html: `<div class="page">
         ${detailContentCard1}
         ${detailContentCard2}
         <div class="card" data-measure="s4.detail.content.card3"><div class="card-title">交接历史</div><div class="empty-inline">等待派单</div></div>
       </div>`,
-      note: '状态文字只用 .status-tone--*（无胶囊）；预估配送费受 R12 成本可见性限制，缺失「—」',
+      note: '状态文字只用 .status-tone--*（无胶囊）；预估配送费受 R12 成本可见性限制，缺失隐藏整行',
     },
     {
       title: '交接历史骨架自适应（0/1/≥2 条骨架与内容等高）',

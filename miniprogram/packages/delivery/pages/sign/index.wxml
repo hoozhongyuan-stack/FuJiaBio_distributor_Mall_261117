@@ -189,7 +189,7 @@
       <view class="price total num">{{deliveryFeeText}}</view>
     </view>
     <view
-      class="btn btn-primary {{submitting || uploadingProof || !canSign ? 'btn-disabled' : ''}}"
+      class="btn btn-primary {{submitting || uploadingProof || (proofPath && proofFileId === null) || !canSign ? 'btn-disabled' : ''}}"
       bindtap="onSubmit"
     >
       {{submitting ? '提交中…' : '确认签收'}}
