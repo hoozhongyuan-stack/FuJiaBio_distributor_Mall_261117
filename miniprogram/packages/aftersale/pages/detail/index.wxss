@@ -1,6 +1,34 @@
 .status {
-  font-size: 34rpx;
-  font-weight: 700;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 骨架 DETAIL 形态：字段行按真实首屏模块数（售后单号/订单号/提交时间/类型） */
+.detail-skeleton {
+  padding: 0;
+  overflow: hidden;
+}
+
+.sk-detail-value-1 {
+  width: 64%;
+}
+
+.sk-detail-value-2 {
+  width: 58%;
+}
+
+.sk-detail-value-3 {
+  width: 52%;
+}
+
+.sk-detail-value-4 {
+  width: 44%;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }
 
 .link {
@@ -26,7 +54,8 @@
 }
 
 .item-name {
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   margin-bottom: 6rpx;
 }
 
@@ -50,7 +79,8 @@
 }
 
 .step-label {
-  font-size: 27rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .step-done .step-dot {
@@ -63,7 +93,7 @@
 
 .step-current .step-label {
   color: var(--color-brand-500);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .step-failed .step-dot {
@@ -84,6 +114,8 @@
   justify-content: space-between;
   padding: 16rpx 0;
   border-bottom: 1rpx solid var(--color-border-hairline);
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
 }
 
 .proof-row:last-child {

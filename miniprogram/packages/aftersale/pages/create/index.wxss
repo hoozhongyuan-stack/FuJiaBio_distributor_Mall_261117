@@ -3,6 +3,10 @@
   color: var(--color-text-warning);
 }
 
+.loading-hint {
+  margin-top: 16rpx;
+}
+
 .line {
   padding: 20rpx 0;
   border-bottom: 1rpx solid var(--color-border-hairline);
@@ -13,7 +17,8 @@
 }
 
 .line-name {
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   margin-bottom: 6rpx;
 }
 
@@ -22,7 +27,8 @@
 }
 
 .field-label {
-  font-size: 24rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
   color: var(--color-text-secondary);
   margin-bottom: 8rpx;
 }
@@ -30,7 +36,8 @@
 .field-error {
   margin-top: 8rpx;
   color: var(--color-text-danger);
-  font-size: 24rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .proofs {
@@ -47,24 +54,28 @@
 .proof-image {
   width: 180rpx;
   height: 180rpx;
-  border-radius: 12rpx;
+  border-radius: var(--radius-input);
   background: var(--color-bg-inset);
 }
 
 .proof-remove {
   margin-top: 8rpx;
   text-align: center;
-  font-size: 24rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
   color: var(--color-text-link);
 }
 
 .proof-pending-error {
   margin-top: 8rpx;
   color: var(--color-text-danger);
-  font-size: 22rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
   word-break: break-all;
 }
 
 .total {
-  font-size: 32rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }

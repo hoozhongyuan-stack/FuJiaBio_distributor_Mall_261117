@@ -35,6 +35,8 @@ Page({
     actingCompany: '',
     errorMessage: '',
     requestId: '',
+    noticeMessage: '',
+    noticeRequestId: '',
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
     reduceMotion: false,
@@ -100,18 +102,29 @@ Page({
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
         isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
+        noticeMessage: '',
+        noticeRequestId: '',
       })
       if (firstLoad) gate.finish()
     } catch (error) {
       if (firstLoad && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({
-        loaded: true,
-        loggedIn: false,
-        errorMessage: view.message,
-        requestId: view.request_id,
-      })
-      if (firstLoad) gate.finish()
+      if (firstLoad) {
+        this.setData({
+          loaded: true,
+          loggedIn: false,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+        gate.finish()
+        return
+      }
+      // 有缓存内容的 onShow 静默刷新失败：保留身份与内容，顶部提示条给出重试，不切回 E4 登录引导。
+      if (this.data.loggedIn) {
+        this.setData({ noticeMessage: view.message, noticeRequestId: view.request_id })
+        return
+      }
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
     }
   },
 
@@ -146,6 +159,8 @@ Page({
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
         isCourier: me.identity_kind === 'courier',
         actingCompany: '',
+        noticeMessage: '',
+        noticeRequestId: '',
         devMock: isDevMockSession(),
       })
       wx.showToast({ title: '登录成功', icon: 'success' })
@@ -169,6 +184,8 @@ Page({
       actingCompany: '',
       errorMessage: '',
       requestId: '',
+      noticeMessage: '',
+      noticeRequestId: '',
       devMock: isDevMockSession(),
     })
     wx.showToast({ title: '已退出登录', icon: 'none' })

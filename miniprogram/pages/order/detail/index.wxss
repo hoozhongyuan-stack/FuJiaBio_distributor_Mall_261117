@@ -1,6 +1,7 @@
 .status {
-  font-size: 34rpx;
-  font-weight: 700;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
 }
 
 .order-no {
@@ -9,6 +10,33 @@
 
 .action-hint {
   margin-top: 12rpx;
+}
+
+/* 骨架 DETAIL 形态：与真实首屏同宽，字段行按真实模块数（订单号/期望送达/支付截止/收货信息） */
+.detail-skeleton {
+  padding: 0;
+  overflow: hidden;
+}
+
+.sk-detail-value-1 {
+  width: 68%;
+}
+
+.sk-detail-value-2 {
+  width: 52%;
+}
+
+.sk-detail-value-3 {
+  width: 60%;
+}
+
+.sk-detail-value-4 {
+  width: 46%;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }
 
 .goods-row {
@@ -30,13 +58,15 @@
 }
 
 .goods-name {
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   margin-bottom: 6rpx;
 }
 
 .goods-amount {
   text-align: right;
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .discount {
@@ -76,19 +106,29 @@
 }
 
 .timeline-event {
-  font-size: 27rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   margin-bottom: 4rpx;
 }
 
 .pay-hint {
   background: var(--color-bg-warning-soft);
   color: var(--color-text-warning);
-  border-radius: 12rpx;
+  border-radius: var(--radius-input);
   padding: 20rpx 24rpx;
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   margin-bottom: 20rpx;
 }
 
+.price {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
 .total {
-  font-size: 32rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }

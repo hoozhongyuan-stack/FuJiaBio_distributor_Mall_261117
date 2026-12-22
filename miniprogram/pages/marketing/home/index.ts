@@ -11,22 +11,34 @@ import {
   MarketingLink,
   SlotView,
 } from '../../../utils/marketing'
-import { describeError } from '../../../utils/request'
+import { getReduceMotion } from '../../../utils/reduceMotion'
+import { describeError, isApiError } from '../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 Page({
   data: {
     loading: false,
+    loaded: false,
     degraded: false,
+    errorKind: '',
     errorMessage: '',
     requestId: '',
     banners: [] as Array<SlotView & { image_path: string }>,
     navItems: [] as Array<SlotView & { image_path: string }>,
     popupAds: [] as Array<SlotView & { image_path: string }>,
     pages: [] as Array<{ slug: string; title: string }>,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onLoad() {
     void this.load()
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onPullDownRefresh() {
@@ -34,37 +46,92 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false, loaded: true })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+      errorKind: '',
+    })
     try {
       const layout = await fetchHomeLayout()
+      if (showSkeleton && gate.isTimedOut()) return
       const view = buildHomeView(layout)
       const [banners, navItems, popupAds] = await Promise.all([
         hydrateImages(view.banners, downloadPublicImage),
         hydrateImages(view.navItems, downloadPublicImage),
         hydrateImages(view.popupAds, downloadPublicImage),
       ])
+      if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         loading: false,
         degraded: false,
+        errorKind: '',
         banners,
         navItems,
         popupAds,
         pages: view.pages,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      // 降级默认页：布局清空但页面结构保留，不拿旧缓存冒充最新配置。
-      this.setData({
-        loading: false,
-        degraded: true,
-        banners: [],
-        navItems: [],
-        popupAds: [],
-        pages: [],
-        errorMessage: view.message,
-        requestId: view.request_id,
-      })
+      const offline = isApiError(error) && error.status === 0
+      const errorKind = offline ? 'offline' : 'failed'
+      if (showSkeleton) {
+        // 降级默认页：布局清空但页面结构保留，不拿旧缓存冒充最新配置。
+        this.setData({
+          loading: false,
+          degraded: true,
+          errorKind,
+          banners: [],
+          navItems: [],
+          popupAds: [],
+          pages: [],
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+        gate.finish()
+      } else {
+        // 已有内容时静默刷新失败：保留内容 + 顶部提示条。
+        this.setData({
+          loading: false,
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
+  },
+
+  retry() {
+    void this.load()
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
   },
 
   onSlotTap(event: { currentTarget: { dataset: { scope?: string; index?: number } } }) {

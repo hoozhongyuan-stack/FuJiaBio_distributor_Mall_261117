@@ -1,27 +1,98 @@
-<view class="page-plain">
-  <view class="card">
-    <view class="row">
-      <view class="col">
-        <view class="strong">{{identityCode}}</view>
-        <view class="muted">业务员 · {{groupName}}</view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 形态（指标 4 格：40rpx 数字条 + 24rpx 标签条） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card salesman-skeleton-card">
+      <view class="skeleton-card">
+        <view class="skeleton skeleton-card__title"></view>
+        <view class="skeleton-card__metrics">
+          <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+            <view class="skeleton skeleton-card__metric-value"></view>
+            <view class="skeleton skeleton-card__metric-label"></view>
+          </view>
+        </view>
       </view>
-      <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
     </view>
-    <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
+    <view class="card">
+      <view class="skeleton skeleton-list__line"></view>
+      <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+    </view>
   </view>
 
-  <view class="entry" bindtap="goAssistCustomers">
-    <view class="entry-title">代客下单</view>
-    <view class="muted">选择客户后以其身份下单，价格、券、地址按客户口径计算</view>
+  <!-- E6：8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
   </view>
 
-  <view class="entry" bindtap="goOrders">
-    <view class="entry-title">我的订单</view>
-    <view class="muted">查看当前身份（或代客客户）的订单</view>
+  <!-- E3：身份停用 / 无代客权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">客</view>
+    <view class="empty__title">当前身份无法使用业务员工作台</view>
+    <view class="empty__desc">该身份已停用或没有代客权限，请切换账号后重试</view>
+    <view class="empty__action" bindtap="goIndex">回到首页</view>
   </view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
+  <view class="error-box" wx:elif="{{!loaded && errorMessage}}">
     <view>{{errorMessage}}</view>
-    <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    <view class="error-actions">
+      <view bindtap="retryLoad">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
   </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retryLoad">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="strong identity-code">{{identityCode}}</view>
+          <view class="muted">业务员 · {{groupName}}</view>
+        </view>
+        <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
+      </view>
+      <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
+    </view>
+
+    <view class="card">
+      <view class="metrics">
+        <view class="metric">
+          <view class="metric-value">{{identityCode || '—'}}</view>
+          <view class="metric-label">身份编码</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value">{{groupName || '—'}}</view>
+          <view class="metric-label">所属分组</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value">{{canAssist ? '可代客' : '不可代客'}}</view>
+          <view class="metric-label">代客权限</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value">{{actingCompany || '未选择'}}</view>
+          <view class="metric-label">当前代客</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="entry" bindtap="goAssistCustomers">
+      <view class="entry-title">代客下单</view>
+      <view class="muted">选择客户后以其身份下单，价格、券、地址按客户口径计算</view>
+    </view>
+
+    <view class="entry" bindtap="goOrders">
+      <view class="entry-title">我的订单</view>
+      <view class="muted">查看当前身份（或代客客户）的订单</view>
+    </view>
+  </block>
 </view>

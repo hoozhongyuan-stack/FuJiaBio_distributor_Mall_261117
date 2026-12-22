@@ -1,9 +1,18 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+.coupon-skeleton-card {
+  padding: 0;
+  overflow: hidden;
+}
+
 .coupon-card {
   display: flex;
   background: var(--color-bg-card);
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   overflow: hidden;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--space-2);
 }
 
 .coupon-face {
@@ -19,13 +28,15 @@
 }
 
 .face-value {
-  font-size: 40rpx;
-  font-weight: 700;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }
 
 .face-threshold {
   margin-top: 8rpx;
-  font-size: 22rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
   color: var(--color-text-warning);
   text-align: center;
 }
@@ -37,13 +48,15 @@
 }
 
 .coupon-name {
-  font-size: 29rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
   margin-bottom: 8rpx;
 }
 
 .reason {
   margin-top: 8rpx;
   color: var(--color-text-warning);
-  font-size: 24rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }

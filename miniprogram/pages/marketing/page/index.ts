@@ -7,54 +7,134 @@
 
 import { downloadPublicImage, fetchPublishedPage } from '../../../utils/api'
 import { buildRenderBlocks, hydrateBlockImages, RenderBlock } from '../../../utils/marketing'
+import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 Page({
   data: {
     loading: false,
+    loaded: false,
     degraded: false,
+    errorKind: '',
     errorMessage: '',
     requestId: '',
     slug: '',
     title: '',
     versionNo: 0,
     blocks: [] as RenderBlock[],
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onLoad(query: Record<string, string | undefined>) {
     const raw = query === undefined || query === null ? undefined : query.slug
     const slug = typeof raw === 'string' ? decodeURIComponent(raw).trim() : ''
     if (slug === '') {
-      this.setData({ degraded: true, errorMessage: '缺少页面标识' })
+      this.setData({ degraded: true, errorKind: 'invalid', errorMessage: '缺少页面标识', loading: false })
       return
     }
     this.setData({ slug })
     void this.load(slug)
   },
 
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
+  },
+
+  onPullDownRefresh() {
+    if (this.data.slug === '') {
+      wx.stopPullDownRefresh()
+      return
+    }
+    void this.load(this.data.slug).then(() => wx.stopPullDownRefresh())
+  },
+
   async load(slug: string) {
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false, loaded: true })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+      errorKind: '',
+    })
     try {
       const page = await fetchPublishedPage(slug)
+      if (showSkeleton && gate.isTimedOut()) return
       const blocks = await hydrateBlockImages(buildRenderBlocks(page.components), downloadPublicImage)
+      if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         loading: false,
         degraded: false,
+        errorKind: '',
         title: page.title,
         versionNo: page.version_no,
         blocks,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({
-        loading: false,
-        degraded: true,
-        title: '',
-        versionNo: 0,
-        blocks: [],
-        errorMessage: isApiError(error) && error.status === 404 ? '页面已下线或不存在' : view.message,
-        requestId: view.request_id,
-      })
+      const is404 = isApiError(error) && error.status === 404
+      const offline = isApiError(error) && error.status === 0
+      const errorKind = is404 ? 'offline-page' : offline ? 'offline' : 'failed'
+      const message = is404 ? '页面已下线或不存在' : view.message
+      if (showSkeleton || is404) {
+        this.setData({
+          loading: false,
+          degraded: true,
+          errorKind,
+          title: '',
+          versionNo: 0,
+          blocks: [],
+          errorMessage: message,
+          requestId: view.request_id,
+        })
+        if (showSkeleton) gate.finish()
+      } else {
+        this.setData({
+          loading: false,
+          errorKind,
+          errorMessage: message,
+          requestId: view.request_id,
+        })
+      }
     }
+  },
+
+  retry() {
+    if (this.data.slug !== '') void this.load(this.data.slug)
+  },
+
+  goHome() {
+    wx.reLaunch({ url: '/pages/marketing/home/index' })
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
   },
 })

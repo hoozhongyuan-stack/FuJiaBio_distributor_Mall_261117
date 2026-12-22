@@ -8,12 +8,14 @@
 import { Cart, fetchCart, removeCartItem, updateCartItem } from '../../../../../utils/api'
 import { CartRowView, summarizeCart } from '../../../../../utils/cart'
 import { DatasetEvent } from '../../../../../utils/events'
+import { getReduceMotion } from '../../../../../utils/reduceMotion'
 import { describeError } from '../../../../../utils/request'
 import {
   clearActingScope,
   getActingCustomerId,
   getActingCustomerProfile,
 } from '../../../../../utils/session'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../../utils/skeleton'
 
 type AssistCartData = {
   company: string
@@ -32,6 +34,10 @@ type AssistCartData = {
   blockReason: string
   priceVisible: boolean
   updatingItemId: number
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 Page({
@@ -52,9 +58,14 @@ Page({
     blockReason: '',
     priceVisible: true,
     updatingItemId: 0,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as AssistCartData,
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     const profile = getActingCustomerProfile()
     const acting = getActingCustomerId()
     this.setData({
@@ -75,9 +86,33 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        // 超时不标记 loaded，避免下拉重试时被当成有缓存内容而跳过骨架
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false, loaded: true })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const cart: Cart = await fetchCart()
+      if (showSkeleton && gate.isTimedOut()) return
       const summary = summarizeCart(cart)
       this.setData({
         rows: summary.rows,
@@ -87,12 +122,26 @@ Page({
         blocked: summary.blocked,
         blockReason: summary.block_reason,
         priceVisible: summary.price_visible,
-        loading: false,
-        loaded: true,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, loaded: true, errorMessage: view.message, requestId: view.request_id })
+      if (showSkeleton) {
+        this.setData({ errorMessage: view.message, requestId: view.request_id })
+        gate.finish()
+      } else {
+        this.setData({
+          loading: false,
+          loaded: true,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
   },
 
@@ -115,6 +164,7 @@ Page({
   },
 
   retry() {
+    this.setData({ loaded: false })
     void this.load()
   },
 

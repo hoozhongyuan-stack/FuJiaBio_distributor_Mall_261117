@@ -6,6 +6,12 @@
 
   <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
 
+  <!-- 有缓存内容的静默刷新失败：保留内容 + 顶部提示条，不切 E4 -->
+  <view class="notice-bar" wx:if="{{loggedIn && noticeMessage}}">
+    <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+    <view class="notice-bar__action" bindtap="retryLoad">重试</view>
+  </view>
+
   <!-- 8s 超时切 E6 -->
   <view class="empty" wx:if="{{timedOut}}">
     <view class="empty__icon empty-glyph">!</view>

@@ -1,18 +1,43 @@
-<view class="page">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：DETAIL 形态（480rpx 主块 + 36rpx 标题 + 4 组字段行，按真实首屏模块数） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{skeletonState !== 'done' && !timedOut && !forbidden && !loadError}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card detail-skeleton">
+      <view class="skeleton-detail">
+        <view class="skeleton skeleton--block skeleton-detail__hero"></view>
+        <view class="skeleton skeleton-detail__title"></view>
+        <view class="skeleton-detail__fields">
+          <view class="skeleton-detail__field" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+            <view class="skeleton skeleton-detail__label"></view>
+            <view class="skeleton skeleton-detail__value sk-detail-value-{{item}}"></view>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 
-  <view class="card" wx:if="{{loading && !order}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- E6：加载失败 / 8s 超时（整页） -->
+  <view class="empty" wx:elif="{{!order && !forbidden && (timedOut || loadError)}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <block wx:if="{{order}}">
+  <!-- E3：越权访问（不暴露订单存在性） -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">单</view>
+    <view class="empty__title">这单不属于你的订单</view>
+    <view class="empty__desc">该订单不在当前账号下，可在订单列表查看自己的订单</view>
+    <view class="empty__action" bindtap="goOrders">回到订单列表</view>
+  </view>
+
+  <block wx:elif="{{order}}">
     <view class="card">
       <view class="row">
         <view class="status status-tone--{{statusTone}}">{{statusText}}</view>
@@ -20,7 +45,7 @@
       </view>
       <view class="row-line order-no" bindtap="copyOrderNo">
         <view class="muted">订单号</view>
-        <view>{{orderNo}}（复制）</view>
+        <view class="mono num">{{orderNo}}（复制）</view>
       </view>
       <view class="row-line">
         <view class="muted">期望送达</view>
@@ -43,9 +68,9 @@
           <view class="tag tag-warn" wx:if="{{item.received_tag}}">{{item.received_tag}}</view>
         </view>
         <view class="col goods-amount">
-          <view>¥{{item.line_amount_text}}</view>
-          <view class="muted discount">优惠 -¥{{item.discount_text}}</view>
-          <view class="muted">实付 ¥{{item.net_text}}</view>
+          <view class="num">¥{{item.line_amount_text}}</view>
+          <view class="muted discount num">优惠 -¥{{item.discount_text}}</view>
+          <view class="muted num">实付 ¥{{item.net_text}}</view>
         </view>
       </view>
     </view>
@@ -54,30 +79,30 @@
       <view class="card-title">优惠明细</view>
       <view class="row-line" wx:for="{{coupons}}" wx:key="sort_no">
         <view>{{item.name}}（第 {{item.sort_no}} 顺位）</view>
-        <view class="discount">-¥{{item.discount_text}}</view>
+        <view class="discount num">-¥{{item.discount_text}}</view>
       </view>
     </view>
 
     <view class="card">
       <view class="row-line">
         <view>商品合计</view>
-        <view>¥{{goodsText}}</view>
+        <view class="num">¥{{goodsText}}</view>
       </view>
       <view class="row-line">
         <view>优惠</view>
-        <view class="discount">-¥{{discountText}}</view>
+        <view class="discount num">-¥{{discountText}}</view>
       </view>
       <view class="row-line">
         <view class="strong">应付</view>
-        <view class="price">¥{{payableText}}</view>
+        <view class="price num">¥{{payableText}}</view>
       </view>
       <view class="row-line">
         <view class="muted">已付</view>
-        <view>¥{{paidText}}</view>
+        <view class="num">¥{{paidText}}</view>
       </view>
       <view class="row-line">
         <view class="muted">已退款</view>
-        <view>¥{{refundedText}}</view>
+        <view class="num">¥{{refundedText}}</view>
       </view>
     </view>
 
@@ -143,7 +168,7 @@
   <view class="bar" wx:if="{{order}}">
     <view class="bar-total">
       <view class="muted">应付</view>
-      <view class="price total">¥{{payableText}}</view>
+      <view class="price total num">¥{{payableText}}</view>
     </view>
     <view class="row-gap">
       <view class="btn btn-danger btn-small {{canCancel ? '' : 'btn-disabled'}}" bindtap="onCancel">取消订单</view>
