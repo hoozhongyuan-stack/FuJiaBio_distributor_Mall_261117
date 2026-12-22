@@ -277,6 +277,8 @@ async function changePage(next: number): Promise<void> {
 }
 
 watch(activeTab, () => {
+  items.value = []
+  total.value = 0
   void search()
 })
 
@@ -1134,7 +1136,7 @@ onMounted(load)
             <template #default="{ row }">{{ dispositionLabel(rowText(row, 'disposition')) }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'counts' && costVisible()" label="单位成本" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'unit_cost') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'transfers'" label="调拨量" width="90" align="right">
             <template #default="{ row }">{{ rowNumber(row, 'qty') }}</template>
@@ -1146,19 +1148,19 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'in_transit_base') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="成本" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'unit_cost') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="金额" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'amount') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'amount') }}</span></template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'outbounds'" label="数量" width="90" align="right">
             <template #default="{ row }">{{ rowNumber(row, 'qty') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="单位成本" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'unit_cost') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="金额" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'amount') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'amount') }}</span></template>
           </el-table-column>
         </el-table>
 

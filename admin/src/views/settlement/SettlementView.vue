@@ -276,6 +276,8 @@ async function changePage(next: number): Promise<void> {
 }
 
 watch(activeTab, () => {
+  items.value = []
+  total.value = 0
   void search()
 })
 

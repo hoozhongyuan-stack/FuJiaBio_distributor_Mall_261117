@@ -131,8 +131,9 @@ async function changePage(next: number): Promise<void> {
 }
 
 async function resetFilters(): Promise<void> {
-  await router.replace({ query: {} })
+  filters.value = emptyFilters()
   page.value = 1
+  await router.replace({ query: {} })
   await load()
 }
 

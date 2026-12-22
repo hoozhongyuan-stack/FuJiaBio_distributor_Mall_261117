@@ -309,7 +309,7 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
 
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && jobs.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -328,7 +328,7 @@ onMounted(async () => {
 
       <template v-else>
         <el-table
- :data="jobs"
+ :data="jobs" v-loading="loading"
  row-key="job_id"
  highlight-current-row
  @row-click="selectJob">

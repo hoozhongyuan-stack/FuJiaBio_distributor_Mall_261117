@@ -334,6 +334,8 @@ async function changePage(next: number): Promise<void> {
 }
 
 watch(activeTab, () => {
+  items.value = []
+  total.value = 0
   void search()
 })
 
@@ -1414,7 +1416,7 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'qty_ordered') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'orders'" label="单价" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'unit_price_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'unit_price_cent')) }}</span></template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'orders'" label="待收" width="90" align="right">
             <template #default="{ row }">{{ rowNumber(row, 'open_base') }}</template>
@@ -1423,7 +1425,7 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'qty_base') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab !== 'orders'" label="金额" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'amount_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'amount_cent')) }}</span></template>
           </el-table-column>
           <el-table-column
  v-if="detailTab === 'receipts'"
@@ -1433,7 +1435,7 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'returnable_base') }}</template>
           </el-table-column>
           <el-table-column v-if="detailTab === 'returns' && costVisible()" label="成本" width="120" align="right">
-            <template #default="{ row }">{{ rowText(row, 'cost_value') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowText(row, 'cost_value') }}</span></template>
           </el-table-column>
         </el-table>
       </template>

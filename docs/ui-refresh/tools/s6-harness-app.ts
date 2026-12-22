@@ -915,7 +915,7 @@ const CONTENT_READY_SELECTORS: Record<string, string> = {
   'order-detail': '.order-detail .el-card .card-header',
   'order-detail-payment-empty': '.order-detail .el-card .card-header',
   'order-detail-cancelled': '.order-detail .el-card .card-header',
-  'print-workbench': '.print-workbench .preview .sheet',
+  'print-workbench': '.print-workbench .preview .preview-table tbody tr',
   'delivery-task-list': '.el-table tbody tr',
   'delivery-task-detail': '.task-detail .el-card .card-header',
   'cash-collections': '.el-table tbody tr',
