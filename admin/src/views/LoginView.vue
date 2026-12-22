@@ -51,9 +51,9 @@ async function onSubmit(): Promise<void> {
   <div class="login-page">
     <el-card class="login-card" shadow="never">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">订</span>
+        <span class="brand-mark" aria-hidden="true">青</span>
         <div>
-          <h1 class="title">订货后台</h1>
+          <h1 class="title">青屿订货</h1>
           <p class="subtitle">账号 + 口令登录</p>
         </div>
       </div>

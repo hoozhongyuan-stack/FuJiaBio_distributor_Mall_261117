@@ -110,6 +110,29 @@ describe('DashboardView 工作台（M5-05）', () => {
     expect(wrapper.find('[data-test="dashboard-metrics"]').exists()).toBe(false)
   })
 
+  it('刷新失败保留旧摘要与指标，展示 dashboard-error 通知并可重新加载恢复', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-test="dashboard-summary"]').exists()).toBe(true)
+
+    api.fetchDashboard.mockRejectedValueOnce(apiError(500, 'INTERNAL'))
+    await wrapper.find('[data-test="dashboard-refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="dashboard-summary"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-test="dashboard-card"]')).toHaveLength(5)
+    expect(wrapper.find('[data-test="dashboard-metrics"]').text()).toContain('684.00 元')
+    expect(wrapper.find('[data-test="dashboard-error"]').text()).toContain('请求失败')
+
+    api.fetchDashboard.mockResolvedValueOnce(summary())
+    const retry = wrapper.find('[data-test="dashboard-error"] button')
+    expect(retry.text()).toContain('重新加载')
+    await retry.trigger('click')
+    await flushPromises()
+    expect(api.fetchDashboard).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-test="dashboard-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="dashboard-summary"]').exists()).toBe(true)
+  })
+
   it('403 展示仅登录员工可用提示；刷新重新拉取', async () => {
     api.fetchDashboard.mockRejectedValueOnce(apiError(403, 'FORBIDDEN'))
     const wrapper = await mountView()

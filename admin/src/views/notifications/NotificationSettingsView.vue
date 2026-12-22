@@ -15,6 +15,15 @@ import type {
   NotificationSettings,
   NotificationTemplate,
 } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
+
+const skeletonColumns = [
+  { span: 160, bar: 70 },
+  { span: 140, bar: 65 },
+  { span: 240, bar: 85 },
+  { span: 100, bar: 55 },
+  { span: 100, bar: 45 },
+]
 
 const forbidden = ref(false)
 const errorMessage = ref('')
@@ -149,9 +158,6 @@ onMounted(() => {
         <h1 class="page-title">通知设置</h1>
         <p class="page-desc">通知开关与本地订阅网关（不接真微信）</p>
       </div>
-      <div class="page-actions">
-        <el-button :loading="loading" @click="load">刷新</el-button>
-      </div>
     </div>
 
     <el-alert
@@ -193,7 +199,7 @@ onMounted(() => {
 
     <el-card shadow="never">
       <template #header>通知模板（9 节点；{{ '{' + '{' }}字段{{ '}' + '}' }} 取事件 payload）</template>
-      <el-skeleton v-if="loading" :rows="5" animated />
+      <TableSkeleton v-if="loading" :rows="5" :columns="skeletonColumns" />
       <el-table v-else-if="templates.length > 0" :data="templates" row-key="node">
         <el-table-column prop="node" label="节点" min-width="160" show-overflow-tooltip />
         <el-table-column prop="title" label="标题" min-width="140" show-overflow-tooltip />

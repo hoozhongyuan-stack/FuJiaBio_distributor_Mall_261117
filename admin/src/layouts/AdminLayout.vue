@@ -89,7 +89,7 @@ onMounted(() => {
 <template>
   <el-container class="layout">
     <el-aside width="var(--layout-sidebar-width)" class="aside">
-      <div class="brand">订货后台</div>
+      <div class="brand">青屿订货</div>
       <el-menu :default-active="activePath" router class="menu">
         <el-menu-item v-for="item in navItems" :key="item.path" :index="item.path">
           {{ item.label }}
@@ -100,7 +100,7 @@ onMounted(() => {
     <el-container class="workspace">
       <el-header height="var(--layout-topbar-height)" class="header">
         <nav class="breadcrumb" aria-label="面包屑">
-          <span class="crumb-root">订货后台</span>
+          <span class="crumb-root">青屿订货</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
           <span class="crumb-current">{{ currentNavLabel }}</span>
         </nav>

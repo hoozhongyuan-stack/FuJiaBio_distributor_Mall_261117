@@ -215,10 +215,12 @@ window.fetch = (async (input: RequestInfo | URL) => {
   return jsonResponse({ code: 'NOT_FOUND', message: 'not found', request_id: 'req-harness' }, 404)
 }) as typeof window.fetch
 
-// 固定动画为静止态，保证 PNG 可复现（仅截图 harness，不影响真实页面样式）
-const freeze = document.createElement('style')
-freeze.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}'
-document.head.appendChild(freeze)
+// 截图固定 --force-prefers-reduced-motion（skeleton 媒体查询静止在 opacity 1），避免动画相位导致 PNG 变化；
+// metrics dump-dom 不加该参数以保留 animationName / duration，另单独抓取 reduced 模式指标。
+// loading 图标的旋转相位不属于本片验证项，harness 内固定其动画帧（不影响 .skeleton 呼吸）。
+const stableIcon = document.createElement('style')
+stableIcon.textContent = '.el-icon.is-loading{animation:none!important}'
+document.head.appendChild(stableIcon)
 
 const pathMap: Record<string, string> = {
   dashboard: '/dashboard',
@@ -322,11 +324,37 @@ function collect(): void {
     }
   }
 
-  const skeleton = document.querySelector('.el-skeleton')
-  if (skeleton) {
+  const skeletonEl = document.querySelector('.skeleton')
+  if (skeletonEl) {
+    const skeletonCss = css(skeletonEl)
     out.skeleton = {
-      itemCount: skeleton.querySelectorAll('.el-skeleton__item').length,
-      height: rect(skeleton).height,
+      count: document.querySelectorAll('.skeleton').length,
+      backgroundColor: skeletonCss.backgroundColor,
+      animationName: skeletonCss.animationName,
+      animationDuration: skeletonCss.animationDuration,
+      animationTimingFunction: skeletonCss.animationTimingFunction,
+      opacity: skeletonCss.opacity,
+      height: rect(skeletonEl).height,
+    }
+  }
+
+  const tableSkeleton = document.querySelector('.table-skeleton')
+  if (tableSkeleton) {
+    const head = tableSkeleton.querySelector('.table-skeleton__head')
+    const rows = tableSkeleton.querySelectorAll('.table-skeleton__row')
+    const firstRow = rows[0]
+    const firstBar = tableSkeleton.querySelector('.table-skeleton__bar')
+    out.tableSkeleton = {
+      height: rect(tableSkeleton).height,
+      headerHeight: head ? rect(head).height : null,
+      headerBg: head ? css(head).backgroundColor : null,
+      headerBoxShadow: head ? css(head).boxShadow : null,
+      rowCount: rows.length,
+      rowHeight: firstRow ? rect(firstRow).height : null,
+      columnCount: head ? head.children.length : null,
+      barBackground: firstBar ? css(firstBar).backgroundColor : null,
+      barAnimationName: firstBar ? css(firstBar).animationName : null,
+      barAnimationDuration: firstBar ? css(firstBar).animationDuration : null,
     }
   }
 
@@ -438,7 +466,7 @@ function screenshot(url, png, size) {
   ])
 }
 
-function dumpDom(url, size) {
+function dumpDom(url, size, extraArgs = []) {
   return runChrome([
     '--headless=new',
     '--no-sandbox',
@@ -446,6 +474,7 @@ function dumpDom(url, size) {
     '--hide-scrollbars',
     '--virtual-time-budget=3000',
     `--window-size=${size}`,
+    ...extraArgs,
     '--dump-dom',
     url,
   ])
@@ -517,12 +546,19 @@ async function main() {
 
     // 真实构建产物：登录页
     screenshot(`${PREVIEW_URL}/login`, path.join(EVIDENCE, 'admin-login.png'), '1366,900')
+    const loginDom = dumpDom(`${PREVIEW_URL}/login`, '1366,900')
+    metrics['admin-login'] = {
+      title: (loginDom.match(/<title>([\s\S]*?)<\/title>/) ?? [])[1]?.trim() ?? null,
+      brandVisible: loginDom.includes('青屿订货'),
+      loginFieldVisible: loginDom.includes('账号 + 口令登录'),
+    }
     // 真实构建产物：无令牌访问 /dashboard 被路由守卫拦下 → /login?redirect=/dashboard
     screenshot(`${PREVIEW_URL}/dashboard`, path.join(EVIDENCE, 'admin-guard-redirect.png'), '1366,900')
     const guardDom = dumpDom(`${PREVIEW_URL}/dashboard`, '1366,900')
     metrics['admin-guard-redirect'] = {
-      guardRedirectedToLogin: guardDom.includes('账号 + 口令登录') && guardDom.includes('订货后台'),
-      note: '真实构建产物、无后端、无令牌访问 /dashboard；路由守卫重定向到 /login?redirect=/dashboard',
+      guardRedirectedToLogin:
+        guardDom.includes('账号 + 口令登录') && guardDom.includes('青屿订货'),
+      note: '真实构建产物、无后端、无令牌访问 /dashboard；路由守卫重定向到 /login?redirect=/dashboard，渲染画面与登录页相同，故 PNG 与 admin-login.png 字节一致',
     }
 
     for (const item of HARNESS_PAGES) {
@@ -535,6 +571,12 @@ async function main() {
       const match = dom.match(/<pre id="harness-metrics"[^>]*>([\s\S]*?)<\/pre>/)
       if (!match) throw new Error(`${item.name}: missing #harness-metrics (ready=${ready})`)
       metrics[item.name] = JSON.parse(decodeHtml(match[1]))
+      if (item.state === 'loading') {
+        const reducedDom = dumpDom(url, item.size, ['--force-prefers-reduced-motion'])
+        const reducedMatch = reducedDom.match(/<pre id="harness-metrics"[^>]*>([\s\S]*?)<\/pre>/)
+        if (!reducedMatch) throw new Error(`${item.name}: missing reduced #harness-metrics`)
+        metrics[`${item.name}:reduced`] = JSON.parse(decodeHtml(reducedMatch[1]))
+      }
       console.log(`captured ${item.name}.png + metrics`)
     }
 

@@ -9,9 +9,18 @@ import {
 } from '@/api/delivery'
 import { ApiError } from '@/api/http'
 import type { RecoveryProduct } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { describeConflict } from '@/utils/errors'
 import { formatCent, yuanToFen } from '@/utils/money'
 import { recoveryStatusLabel } from '@/utils/status'
+
+const skeletonColumns = [
+  { span: 160, bar: 72 },
+  { span: 100, bar: 55 },
+  { span: 140, bar: 62 },
+  { span: 100, bar: 50 },
+  { span: 120, bar: 45 },
+]
 
 const statusFilter = ref('')
 const items = ref<RecoveryProduct[]>([])
@@ -141,7 +150,7 @@ onMounted(load)
     </div>
 
     <el-card shadow="never">
-      <el-skeleton v-if="loading" :rows="8" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">

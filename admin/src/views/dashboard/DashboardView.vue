@@ -59,13 +59,18 @@ onMounted(() => {
       data-test="dashboard-forbidden"
     />
     <el-alert
-      v-else-if="errorMessage && summary"
+      v-if="errorMessage && !forbidden && summary"
       type="error"
       :closable="false"
+      show-icon
       :title="errorMessage"
       data-test="dashboard-error"
-    />
-    <el-empty v-else-if="errorMessage">
+    >
+      <div class="error-actions">
+        <el-button link type="primary" :loading="loading" @click="load">重新加载</el-button>
+      </div>
+    </el-alert>
+    <el-empty v-else-if="errorMessage && !forbidden && !summary">
       <template #description>
         <p>内容没加载出来</p>
         <p class="el-empty__desc">{{ errorMessage }}</p>
@@ -74,26 +79,22 @@ onMounted(() => {
     </el-empty>
 
     <el-card
-      v-else-if="loading && !summary"
+      v-if="loading && !summary && !errorMessage && !forbidden"
       shadow="never"
       class="skeleton-card"
     >
-      <el-skeleton animated>
-        <template #template>
-          <div class="skeleton-scope">
-            <el-skeleton-item variant="text" class="skeleton-line-sm" />
-          </div>
-          <div class="cards">
-            <div v-for="n in 4" :key="n" class="metric-card skeleton-metric">
-              <el-skeleton-item variant="text" class="skeleton-label" />
-              <el-skeleton-item variant="h1" class="skeleton-count" />
-            </div>
-          </div>
-        </template>
-      </el-skeleton>
+      <div class="skeleton-scope">
+        <span class="skeleton skeleton-line-sm" />
+      </div>
+      <div class="cards">
+        <div v-for="n in 4" :key="n" class="metric-card skeleton-metric">
+          <span class="skeleton skeleton-label" />
+          <span class="skeleton skeleton-count" />
+        </div>
+      </div>
     </el-card>
 
-    <div v-else-if="summary" class="summary" data-test="dashboard-summary">
+    <div v-if="summary" class="summary" data-test="dashboard-summary">
       <div class="scope" data-test="dashboard-scope">
         数据范围：{{ scopeText(summary.scope) }} · 统计业务日：{{ summary.as_of }}
       </div>
@@ -198,6 +199,10 @@ onMounted(() => {
   margin-top: 8px;
 }
 
+.error-actions {
+  margin-top: 4px;
+}
+
 .metric-row {
   display: flex;
   flex-wrap: wrap;
@@ -207,14 +212,14 @@ onMounted(() => {
   line-height: var(--font-body-line-height);
 }
 
-
 .skeleton-scope {
   margin-bottom: 16px;
 }
 
 .skeleton-line-sm {
+  display: block;
   width: 280px;
-  height: var(--font-caption-line-height);
+  height: 14px;
 }
 
 .skeleton-metric {
@@ -224,11 +229,13 @@ onMounted(() => {
 }
 
 .skeleton-label {
+  display: block;
   width: 48%;
   height: 12px;
 }
 
 .skeleton-count {
+  display: block;
   width: 64%;
   height: 20px;
 }

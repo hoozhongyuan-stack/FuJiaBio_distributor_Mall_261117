@@ -5,6 +5,17 @@
    ============================================================================ */
 
 :root {
+  /* ---- PC 作用域接入规范骨架 token（规范原件仅在 wxapp 作用域声明，这里按同值映射） ---- */
+  --skeleton-base: #E9EEF7;
+  --skeleton-highlight: #F5F8FC;
+  --skeleton-opacity-min: 0.55;
+  --skeleton-opacity-max: 1;
+  --skeleton-static-opacity: 1;
+  --skeleton-duration: 1100ms;
+  --skeleton-easing: cubic-bezier(0.4, 0, 0.6, 1);
+  --skeleton-radius-text: 4px;
+  --skeleton-radius-block: 12px;
+
   /* ---- 品牌主色（只作用于 brand.*，状态色固定） ---- */
   --el-color-primary: var(--color-brand-500);
   /* --el-color-*-rgb 由 main.ts 从 --color-* token 运行时推导（见 element-rgb.ts），不在此硬编码 */
@@ -244,7 +255,8 @@ body {
   flex-wrap: wrap;
 }
 
-/* ---- 骨架：沿用 Element Plus 呼吸底色，映射到设计 token ---- */
+/* ---- 骨架：PC 作用域已接入规范 --skeleton-* token，S5 页面改用 tokens.css 的 .skeleton 基类
+   （底色 #E9EEF7、1100ms opacity 呼吸、prefers-reduced-motion 静止）；此处仅保留 Element 默认映射兜底 S6 存量页 ---- */
 .el-skeleton {
   --el-skeleton-color: var(--color-border-subtle);
   --el-skeleton-to-color: var(--color-bg-header);

@@ -5,8 +5,20 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCourier, fetchCouriers, setCourierStatus } from '@/api/delivery'
 import { ApiError } from '@/api/http'
 import type { Courier } from '@/api/types'
+import TableSkeleton from '@/components/TableSkeleton.vue'
 import { describeConflict } from '@/utils/errors'
 import { courierStatusLabel } from '@/utils/status'
+
+const skeletonColumns = [
+  { span: 80, bar: 58 },
+  { span: 120, bar: 70 },
+  { span: 140, bar: 78 },
+  { span: 180, bar: 82 },
+  { span: 100, bar: 55 },
+  { span: 100, bar: 55 },
+  { span: 110, bar: 45 },
+  { span: 120, bar: 45 },
+]
 
 const statusFilter = ref('')
 const items = ref<Courier[]>([])
@@ -142,7 +154,7 @@ onMounted(load)
     </div>
 
     <el-card shadow="never">
-      <el-skeleton v-if="loading" :rows="8" animated />
+      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">

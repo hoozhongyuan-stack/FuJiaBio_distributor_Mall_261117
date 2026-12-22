@@ -92,7 +92,15 @@ onMounted(load)
     </div>
 
     <el-card shadow="never" class="card">
-      <el-skeleton v-if="loading" :rows="5" animated />
+      <div v-if="loading" class="form-skeleton" role="status" aria-label="加载中">
+        <div v-for="n in 5" :key="n" class="form-skeleton__row">
+          <span class="skeleton form-skeleton__label" />
+          <span
+            class="skeleton form-skeleton__control"
+            :class="{ 'form-skeleton__control--area': n === 5 }"
+          />
+        </div>
+      </div>
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -180,6 +188,39 @@ onMounted(load)
 
 .form :deep(.el-form-item) {
   margin-bottom: 16px;
+}
+
+.form-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 720px;
+}
+
+.form-skeleton__row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 36px;
+}
+
+.form-skeleton__label {
+  display: block;
+  justify-self: end;
+  width: 72%;
+  height: 14px;
+}
+
+.form-skeleton__control {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: var(--radius-input);
+}
+
+.form-skeleton__control--area {
+  height: 60px;
 }
 
 .error-body {
