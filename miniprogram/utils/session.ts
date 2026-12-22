@@ -9,6 +9,8 @@
  */
 
 const TOKEN_KEY = 'b2b_token'
+/** 开发期假令牌独立存放，不写入 `b2b_token`、不覆盖真实会话。 */
+const DEV_MOCK_TOKEN_KEY = 'dev_mock_token'
 const ACTING_KEY = 'b2b_acting_customer_id'
 const ACTING_PROFILE_KEY = 'b2b_acting_customer_profile'
 
@@ -24,8 +26,10 @@ export interface ActingCustomerProfile {
 }
 
 let memoryToken: string | null = null
+let memoryDevMockToken: string | null = null
 let memoryActing: number | null = null
 let tokenLoaded = false
+let devMockTokenLoaded = false
 let actingLoaded = false
 
 /** 读取令牌；没有登录态时返回空字符串。 */
@@ -45,16 +49,41 @@ export function setToken(token: string): void {
   wx.setStorageSync(TOKEN_KEY, token)
 }
 
-/** 退出登录或会话失效时清掉令牌（不动代客范围，由 `clearActingScope` 负责）。 */
+/** 读取开发期 Mock 假令牌；没有时返回空字符串。 */
+export function getDevMockToken(): string {
+  if (!devMockTokenLoaded) {
+    const stored = wx.getStorageSync(DEV_MOCK_TOKEN_KEY)
+    memoryDevMockToken = typeof stored === 'string' && stored !== '' ? stored : null
+    devMockTokenLoaded = true
+  }
+  return memoryDevMockToken ?? ''
+}
+
+/** 开发期 Mock 登录成功后写入独立假令牌，不触碰真实令牌。 */
+export function setDevMockToken(token: string): void {
+  memoryDevMockToken = token
+  devMockTokenLoaded = true
+  wx.setStorageSync(DEV_MOCK_TOKEN_KEY, token)
+}
+
+/** 清理开发期 Mock 假令牌。 */
+export function clearDevMockToken(): void {
+  memoryDevMockToken = null
+  devMockTokenLoaded = true
+  wx.removeStorageSync(DEV_MOCK_TOKEN_KEY)
+}
+
+/** 退出登录或会话失效时清掉真实令牌与开发期假令牌（不动代客范围，由 `clearActingScope` 负责）。 */
 export function clearToken(): void {
   memoryToken = null
   tokenLoaded = true
   wx.removeStorageSync(TOKEN_KEY)
+  clearDevMockToken()
 }
 
-/** 是否有登录态（只看本地是否有令牌，是否有效由后端判定）。 */
+/** 是否有登录态（真实令牌或开发期假令牌；是否有效由请求层/后端判定）。 */
 export function hasToken(): boolean {
-  return getToken() !== ''
+  return getToken() !== '' || getDevMockToken() !== ''
 }
 
 /** 当前代客的客户 id；本人下单时为 null。 */

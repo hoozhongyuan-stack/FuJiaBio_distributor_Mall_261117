@@ -5,7 +5,7 @@
  * 金额字段一律是整数分（`*_cent`），需要展示时走 `utils/money`。
  */
 
-import { devMockLoginResult, devMockMeInfo, isDevMockEnabled } from './devMock'
+import { devMockLoginResult, devMockMeInfo, isDevMockEnabled, isDevMockSession } from './devMock'
 import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
 
 // ---------- 会话 ----------
@@ -44,7 +44,7 @@ export function miniLogin(phone: string): Promise<LoginResult> {
 }
 
 export function fetchMe(): Promise<MeInfo> {
-  if (isDevMockEnabled()) {
+  if (isDevMockSession()) {
     return Promise.resolve(devMockMeInfo())
   }
   return get<MeInfo>('/auth/me')

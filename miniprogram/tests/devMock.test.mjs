@@ -60,6 +60,16 @@ function installWx(options = {}) {
   } else if (options.envVersion !== undefined) {
     wx.getAccountInfoSync = () => ({ miniProgram: { envVersion: options.envVersion } })
   }
+  if (Object.prototype.hasOwnProperty.call(options, 'getApp')) {
+    if (options.getApp === null) {
+      delete globalThis.getApp
+    } else {
+      globalThis.getApp = options.getApp
+    }
+  } else {
+    const baseUrl = options.baseUrl === undefined ? '' : options.baseUrl
+    globalThis.getApp = () => ({ globalData: { baseUrl } })
+  }
   globalThis.wx = wx
   return { state, storage }
 }
@@ -111,12 +121,26 @@ test('devMock：仅 develop 启用，trial/release、缺失 API 与异常均 fai
   })
   assert.equal(mock.isDevMockEnabled(), false)
 
+  installWx({ envVersion: 'develop', baseUrl: 'https://api.example.test' })
+  assert.equal(mock.isDevMockEnabled(), false)
+
+  installWx({
+    envVersion: 'develop',
+    getApp: () => {
+      throw new Error('getApp unavailable')
+    },
+  })
+  assert.equal(mock.isDevMockEnabled(), false)
+
+  installWx({ envVersion: 'develop', getApp: null })
+  assert.equal(mock.isDevMockEnabled(), false)
+
   delete globalThis.wx
   assert.equal(mock.isDevMockEnabled(), false)
 })
 
 test('API：develop 下 miniLogin/fetchMe 返回假令牌与固定客户身份，不发真实请求', async () => {
-  installWx({ envVersion: 'develop' })
+  const { storage } = installWx({ envVersion: 'develop' })
   const { stub, calls } = makeRequestStub()
   const api = loadApi(stub)
 
@@ -124,6 +148,7 @@ test('API：develop 下 miniLogin/fetchMe 返回假令牌与固定客户身份�
   assert.equal(login.token, 'dev-mock-token')
   assert.equal(login.identity_id, 900001)
 
+  storage.set('dev_mock_token', login.token)
   const me = await api.fetchMe()
   assert.equal(me.user_id, 900001)
   assert.equal(me.identity_id, 900001)
@@ -151,7 +176,7 @@ test('登录页：develop 显示 Mock 标识，登录后进入登录后入口', 
   page.onShow()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(page.data.devMock, true)
-  assert.equal(page.data.devMockNotice, '开发期 Mock 登录，未连接后端')
+  assert.equal(page.data.devMockNotice, '开发期 Mock 登录（baseUrl 为空、未连接后端）')
   assert.equal(page.data.loggedIn, false)
 
   page.onPhoneInput({ detail: { value: '13800138000' } })
@@ -161,9 +186,16 @@ test('登录页：develop 显示 Mock 标识，登录后进入登录后入口', 
   assert.equal(page.data.identityCode, 'KHDEV000001')
   assert.equal(page.data.identityText, '客户')
   assert.equal(page.data.groupName, '开发期 Mock 客户')
-  assert.equal(storage.get('b2b_token'), 'dev-mock-token')
+  assert.equal(storage.has('b2b_token'), false)
+  assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
   assert.equal(calls.length, 0)
   assert.equal(state.toast.at(-1).title, '登录成功')
+
+  page.data.loggedIn = false
+  await page.refresh()
+  assert.equal(page.data.loggedIn, true)
+  assert.equal(page.data.identityCode, 'KHDEV000001')
+  assert.equal(calls.length, 0)
 
   page.goCart()
   assert.equal(state.navigate.at(-1).url, '/pages/cart/index')
@@ -229,4 +261,109 @@ test('API：develop 下其余接口保持真实请求，不扩大 Mock 面', asy
     calls.map((call) => `${call.method} ${call.path}`),
     ['GET /warehouses', 'GET /cart'],
   )
+})
+
+test('devMock：develop 但 baseUrl 非空时关闭，接口仍发真实请求且不复用 Mock 提示', async () => {
+  installWx({ envVersion: 'develop', baseUrl: 'https://api.example.test' })
+  const mock = loadTsModule(path.join(ROOT, 'utils/devMock.ts'))
+  assert.equal(mock.isDevMockEnabled(), false)
+
+  const { stub, calls } = makeRequestStub()
+  const api = loadApi(stub)
+  const login = await api.miniLogin('13800138000')
+  assert.equal(login.token, 'real-token')
+  const me = await api.fetchMe()
+  assert.equal(me.identity_code, 'KHREAL')
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/mini/login', '/auth/me'],
+  )
+
+  let captured = null
+  globalThis.Page = (config) => {
+    captured = config
+  }
+  loadTsModule(path.join(ROOT, 'pages/index/index.ts'), { 'utils/request': stub })
+  const page = { ...captured, data: structuredClone(captured.data) }
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch)
+  }
+  page.onShow()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(page.data.devMock, false)
+})
+
+test('API：develop 下存在真实令牌或假令牌不符时 fetchMe 走真实请求', async () => {
+  const cases = [
+    { realToken: 'real-token', mockToken: null },
+    { realToken: 'real-token', mockToken: 'dev-mock-token' },
+    { realToken: null, mockToken: 'not-dev-mock-token' },
+  ]
+
+  for (const item of cases) {
+    const { storage } = installWx({ envVersion: 'develop' })
+    if (item.realToken !== null) storage.set('b2b_token', item.realToken)
+    if (item.mockToken !== null) storage.set('dev_mock_token', item.mockToken)
+
+    const { stub, calls } = makeRequestStub()
+    const api = loadApi(stub)
+    const me = await api.fetchMe()
+
+    assert.equal(me.identity_code, 'KHREAL')
+    assert.deepEqual(
+      calls.map((call) => call.path),
+      ['/auth/me'],
+    )
+  }
+})
+
+test('会话：Mock 登录写 dev_mock_token，不覆盖已有真实 b2b_token', async () => {
+  const { storage } = installWx({ envVersion: 'develop' })
+  storage.set('b2b_token', 'real-token')
+  const { stub, calls } = makeRequestStub()
+
+  let captured = null
+  globalThis.Page = (config) => {
+    captured = config
+  }
+  loadTsModule(path.join(ROOT, 'pages/index/index.ts'), { 'utils/request': stub })
+  const page = { ...captured, data: structuredClone(captured.data) }
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch)
+  }
+
+  page.onPhoneInput({ detail: { value: '13800138000' } })
+  await page.onLogin()
+
+  assert.equal(storage.get('b2b_token'), 'real-token')
+  assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/me'],
+  )
+  assert.equal(page.data.loggedIn, true)
+  assert.equal(page.data.identityCode, 'KHREAL')
+})
+
+test('登录页：退出登录同时清理 b2b_token 与 dev_mock_token', () => {
+  const { storage } = installWx({ envVersion: 'develop' })
+  storage.set('b2b_token', 'real-token')
+  storage.set('dev_mock_token', 'dev-mock-token')
+  const { stub } = makeRequestStub()
+
+  let captured = null
+  globalThis.Page = (config) => {
+    captured = config
+  }
+  loadTsModule(path.join(ROOT, 'pages/index/index.ts'), { 'utils/request': stub })
+  const page = { ...captured, data: structuredClone(captured.data) }
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch)
+  }
+
+  page.onLogout()
+
+  assert.equal(storage.has('b2b_token'), false)
+  assert.equal(storage.has('dev_mock_token'), false)
+  assert.equal(page.data.loggedIn, false)
 })

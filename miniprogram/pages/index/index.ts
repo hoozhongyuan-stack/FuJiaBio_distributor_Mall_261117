@@ -6,7 +6,7 @@
  */
 
 import { fetchMe, miniLogin } from '../../utils/api'
-import { DEV_MOCK_NOTICE, isDevMockEnabled } from '../../utils/devMock'
+import { DEV_MOCK_NOTICE, DEV_MOCK_TOKEN, isDevMockEnabled } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
 import { describeError } from '../../utils/request'
@@ -15,6 +15,7 @@ import {
   clearToken,
   getActingCustomerProfile,
   hasToken,
+  setDevMockToken,
   setToken,
 } from '../../utils/session'
 
@@ -174,7 +175,11 @@ Page({
 /** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
 async function fetchMeAfterLogin(phone: string) {
   const result = await miniLogin(phone)
-  setToken(result.token)
+  if (result.token === DEV_MOCK_TOKEN) {
+    setDevMockToken(result.token)
+  } else {
+    setToken(result.token)
+  }
   // 换账号后不能沿用上一个客户的代客范围与缓存。
   clearActingScope()
   return fetchMe()
