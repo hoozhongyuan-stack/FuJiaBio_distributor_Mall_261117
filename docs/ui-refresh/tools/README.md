@@ -12,6 +12,7 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 | `capture-s3-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S3/evidence/` 的 13 张 PNG 与 `mini-s3-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
 | `build-s4-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 配送 8 页 wxss，生成 S4 末轮返工 harness（pool 常驻工具栏骨架/内容同高、费用全 null 隐藏配送费行与排序、tasks 异常行/费用行等高、交接历史 0/1/≥2 数组渲染、凭证上传/失败态、表单离线 E7、状态胶囊 vs 纯文字） |
 | `capture-s4-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S4/evidence/` 的 9 张 PNG 与 `mini-s4-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
+| `capture-s5-harness.mjs` | PC 后台 S5：真实构建 `vite preview` 截登录页与无令牌访问 `/dashboard` 被路由守卫跳转的页面；临时在 `admin/` 生成入口，用真实 Vue 组件 + Element Plus + tokens/theme 渲染并以 mock fetch 提供数据，生成 `docs/ui-refresh/S5/evidence/` 的 18 张 PNG 与 `s5-metrics.json`（均带 HARNESS 角标，不冒充真实后端截图；脚本结束自动清理临时入口） |
 
 ## 复现
 
@@ -29,6 +30,10 @@ node docs/ui-refresh/tools/build-s3-harness.mjs
 # 小程序 S4 harness（配送分包 8 页 + 状态标签证明，生成 S4/evidence/*.png 与 mini-s4-metrics.json）
 node docs/ui-refresh/tools/capture-s4-harness.mjs
 node docs/ui-refresh/tools/build-s4-harness.mjs
+
+# PC 后台 S5 harness（真实构建登录页 + 组件级 mock API harness；生成 S5/evidence/*.png 与 s5-metrics.json）
+# 前置：admin 依赖已安装；脚本会自动 npm run build，结束时清理临时 admin/s5-harness.html 与 admin/src/s5-harness.ts
+node docs/ui-refresh/tools/capture-s5-harness.mjs
 
 # PC 后台主题 harness（产物可写到任意临时路径）
 node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harness.html
