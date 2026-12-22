@@ -21,7 +21,9 @@ import {
 } from '../../../utils/format'
 import { fenTextOrDash } from '../../../utils/money'
 import { invokeWechatPay } from '../../../utils/payment'
+import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 interface OrderItemView {
   product_name: string
@@ -89,6 +91,12 @@ type DetailData = {
   payKey: string
   cancelKey: string
   payHint: string
+  noticeMessage: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
+  forbidden: boolean
 }
 
 Page({
@@ -131,6 +139,12 @@ Page({
     payKey: '',
     cancelKey: '',
     payHint: '',
+    noticeMessage: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
+    forbidden: false,
   } as DetailData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -143,19 +157,66 @@ Page({
     void this.load()
   },
 
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
+  },
+
   onPullDownRefresh() {
     void this.load().then(() => wx.stopPullDownRefresh())
   },
 
   async load() {
-    this.setData({ loading: true, loadError: '', requestId: '' })
+    const showSkeleton = this.data.order === null
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      loadError: '',
+      requestId: '',
+      timedOut: false,
+      skeletonSlow: false,
+      forbidden: false,
+      errorMessage: '',
+      noticeMessage: '',
+    })
     try {
       const order = await fetchOrder(this.data.orderNo)
+      if (showSkeleton && gate.isTimedOut()) return
       this.applyOrder(order)
-      this.setData({ loading: false })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        // 越权/不存在统一 E3，不暴露「订单不存在」。
+        this.setData({ forbidden: true, loading: false, loadError: '', requestId: '' })
+        if (showSkeleton) gate.finish()
+        return
+      }
       const view = describeError(error)
-      this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      if (showSkeleton) {
+        this.setData({ loadError: view.message, requestId: view.request_id })
+        gate.finish()
+      } else {
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条（可重试），不整块报错。
+        this.setData({ loading: false, noticeMessage: view.message })
+      }
     }
   },
 
@@ -249,6 +310,11 @@ Page({
     wx.navigateTo({
       url: `/packages/aftersale/pages/create/index?order_no=${encodeURIComponent(this.data.orderNo)}`,
     })
+  },
+
+  /** E3 出口：回到订单列表查看自己的订单。 */
+  goOrders() {
+    wx.navigateTo({ url: '/pages/order/list/index' })
   },
 
   /** 查看该订单的售后记录：带 order_no 打开「我的售后」，列表按订单过滤。 */

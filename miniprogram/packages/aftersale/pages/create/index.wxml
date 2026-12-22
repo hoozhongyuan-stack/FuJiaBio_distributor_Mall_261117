@@ -1,4 +1,4 @@
-<view class="page">
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="error-box" wx:if="{{loadError}}">
     <view>{{loadError}}</view>
     <view class="error-actions">
@@ -7,17 +7,13 @@
     </view>
   </view>
 
-  <view class="card" wx:if="{{loading && rows.length === 0}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
-  </view>
-
-  <block wx:if="{{!loadError && rows.length > 0}}">
+  <!-- 表单页不用骨架：进入即渲染，数据到达后回填；提交中只给按钮 loading -->
+  <block wx:if="{{!loadError}}">
     <view class="card">
       <view class="card-title">申请售后</view>
       <view class="row-line">
         <view class="muted">订单号</view>
-        <view bindtap="goOrder">{{orderNo}}</view>
+        <view class="mono num" bindtap="goOrder">{{orderNo}}</view>
       </view>
       <view class="row-line">
         <view class="muted">订单状态</view>
@@ -49,6 +45,7 @@
     <view class="card">
       <view class="card-title">商品与退款金额</view>
       <view class="muted">可申请数量 / 可退金额已扣除已退与处理中的售后。</view>
+      <view class="muted loading-hint" wx:if="{{loading && rows.length === 0}}">正在加载订单商品…</view>
       <view class="line" wx:for="{{rows}}" wx:key="order_item_id">
         <view class="line-name">{{item.product_name}}</view>
         <view class="muted">{{item.spec_text}} · {{item.unit_name}} · 订购 {{item.qty}} · 已退 {{item.returned_qty}}</view>
@@ -137,10 +134,10 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{!loadError && rows.length > 0}}">
+  <view class="bar" wx:if="{{!loadError}}">
     <view class="bar-total">
       <view class="muted">申请退款</view>
-      <view class="price total">¥{{refundTotalText}}</view>
+      <view class="price total num">¥{{refundTotalText}}</view>
     </view>
     <view
       class="btn btn-primary btn-small {{submitting || uploading || !canApply ? 'btn-disabled' : ''}}"

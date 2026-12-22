@@ -1,31 +1,72 @@
-<view class="page-plain">
-  <view class="card" wx:if="{{loading}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 形态（240rpx 图块 + 标题条 + 文字条） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !degraded && !timedOut && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card marketing-skeleton-card">
+      <view class="skeleton-card">
+        <view class="skeleton skeleton--block skeleton-card__block"></view>
+        <view class="skeleton skeleton-card__title"></view>
+        <view class="skeleton skeleton-list__line"></view>
+        <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+      </view>
+    </view>
   </view>
 
-  <block wx:else>
-    <view class="card" wx:if="{{degraded}}">
-      <view class="muted">{{errorMessage || '页面已下线或不存在，已展示默认页'}}</view>
+  <!-- E6：加载失败 / 8s 超时（整页） -->
+  <view class="empty" wx:elif="{{timedOut || (degraded && errorKind === 'failed')}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
+  <view wx:elif="{{degraded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </view>
+
+  <!-- 下线页 / 缺少标识：占位图文（规范未定义，补充） -->
+  <view class="card placeholder" wx:elif="{{degraded}}">
+    <view class="placeholder__icon">页</view>
+    <view class="placeholder__title">{{errorMessage || '页面已下线或不存在'}}</view>
+    <view class="muted">可返回活动首页查看其他活动</view>
+    <view class="placeholder__link" bindtap="goHome">返回活动首页</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
 
-    <block wx:else>
-      <view class="card">
-        <view class="card-title">{{title}}</view>
-      </view>
-      <view class="card" wx:for="{{blocks}}" wx:key="key">
-        <view class="block-title" wx:if="{{item.title}}">{{item.title}}</view>
-        <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
-        <image
-          wx:for="{{item.image_paths}}"
-          wx:for-item="path"
-          wx:key="*this"
-          class="block-image"
-          src="{{path}}"
-          mode="widthFix"
-        />
-        <view class="muted" wx:if="{{item.columns}}">每行 {{item.columns}} 列</view>
-      </view>
-    </block>
+    <view class="card">
+      <view class="card-title">{{title}}</view>
+    </view>
+    <view class="card" wx:for="{{blocks}}" wx:key="key">
+      <view class="block-title" wx:if="{{item.title}}">{{item.title}}</view>
+      <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
+      <image
+        wx:for="{{item.image_paths}}"
+        wx:for-item="path"
+        wx:key="*this"
+        class="block-image"
+        src="{{path}}"
+        mode="widthFix"
+      />
+      <view class="muted" wx:if="{{item.columns}}">每行 {{item.columns}} 列</view>
+    </view>
   </block>
 </view>

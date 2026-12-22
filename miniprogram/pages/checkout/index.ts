@@ -432,7 +432,10 @@ Page({
         this.setData({ loading: false })
       },
     )
-    if (retrySkeleton) gate.start()
+    if (retrySkeleton) {
+      this.setData({ timedOut: false, skeletonSlow: false })
+      gate.start()
+    }
     this.setData({
       quoteSeq: seq,
       quoting: true,
@@ -450,11 +453,13 @@ Page({
         expected_slot: this.currentSlot(),
       })
       if (seq !== this.data.quoteSeq) return
+      if (retrySkeleton && gate.isTimedOut()) return
       // 参数变了就换一把新的幂等键：旧键对应的是旧报价。
       this.setData({ quote, orderKey: newIdempotencyKey('order') })
       this.applyQuote(quote)
     } catch (error) {
       if (seq !== this.data.quoteSeq) return
+      if (retrySkeleton && gate.isTimedOut()) return
       if (isApiError(error) && error.details !== undefined) {
         this.setData({ fieldErrors: error.details })
       }

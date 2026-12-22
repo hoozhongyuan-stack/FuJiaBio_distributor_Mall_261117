@@ -70,6 +70,38 @@ export function fetchWarehouses(): Promise<Warehouse[]> {
   return get<Warehouse[]>('/warehouses')
 }
 
+// ---------- 商品目录（游客可访问，价格字段按资格脱敏） ----------
+
+export interface ProductSummary {
+  product_id: number
+  name: string
+  code: string
+  cover_url: string | null
+  status: string
+  sku_count: number
+  /** 未获准查看价格时后端不返回该字段。 */
+  price_range_cent?: {
+    min: number
+    max: number
+  }
+}
+
+export interface ProductListQuery {
+  category_id?: number
+  keyword?: string
+  page?: number
+  page_size?: number
+}
+
+export function fetchProducts(query: ProductListQuery): Promise<PageMeta<ProductSummary>> {
+  const data: Record<string, unknown> = {}
+  if (query.category_id !== undefined) data.category_id = query.category_id
+  if (query.keyword !== undefined && query.keyword !== '') data.keyword = query.keyword
+  if (query.page !== undefined) data.page = query.page
+  if (query.page_size !== undefined) data.page_size = query.page_size
+  return get<PageMeta<ProductSummary>>('/products', data)
+}
+
 // ---------- 购物车 ----------
 
 export interface CartItem {

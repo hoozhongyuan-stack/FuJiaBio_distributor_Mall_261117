@@ -5,8 +5,10 @@
  */
 
 import { fetchMe } from '../../../../utils/api'
-import { describeError } from '../../../../utils/request'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
+import { describeError, isApiError } from '../../../../utils/request'
 import { getActingCustomerProfile } from '../../../../utils/session'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 Page({
   data: {
@@ -16,33 +18,110 @@ Page({
     actingCompany: '',
     errorMessage: '',
     requestId: '',
+    loading: false,
+    loaded: false,
+    forbidden: false,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     void this.loadProfile()
+  },
+
+  onPullDownRefresh() {
+    void this.loadProfile().then(() => wx.stopPullDownRefresh())
   },
 
   async loadProfile() {
     const profile = getActingCustomerProfile()
     this.setData({ actingCompany: profile === null ? '' : profile.company_name })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        // 仅成功退场才置 loaded：失败后保持 E6，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.forbidden) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      forbidden: false,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const me = await fetchMe()
+      if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         canAssist: me.identity_kind !== 'customer',
         identityCode: me.identity_code,
         groupName: me.group_name === undefined ? '' : me.group_name,
-        errorMessage: '',
-        requestId: '',
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
+      if (isApiError(error) && error.status === 403) {
+        // 身份停用 / 无代客权限：整页 E3。
+        if (showSkeleton) gate.cancel()
+        this.setData({
+          forbidden: true,
+          loading: false,
+          errorMessage: '',
+          requestId: '',
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+        })
+        return
+      }
       const view = describeError(error)
-      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          skeletonState: 'done',
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
+        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      }
     }
+  },
+
+  retryLoad() {
+    void this.loadProfile()
   },
 
   copyRequestId() {
     if (this.data.requestId === '') return
     wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  goIndex() {
+    wx.reLaunch({ url: '/pages/index/index' })
   },
 
   goAssistCustomers() {

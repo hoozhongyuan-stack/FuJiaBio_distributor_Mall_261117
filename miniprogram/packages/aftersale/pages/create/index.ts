@@ -40,6 +40,7 @@ import {
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { formatDateTime, statusText } from '../../../../utils/format'
 import { fenToYuan, yuanToFen } from '../../../../utils/money'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import {
   describeError,
   isApiError,
@@ -126,6 +127,7 @@ type CreateData = {
   submitting: boolean
   submitKey: string
   refundTotalText: string
+  reduceMotion: boolean
 }
 
 const KINDS: KindOption[] = [
@@ -186,6 +188,7 @@ Page({
     submitting: false,
     submitKey: '',
     refundTotalText: '0.00',
+    reduceMotion: false,
   } as CreateData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -196,6 +199,10 @@ Page({
       return
     }
     void this.load()
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onPullDownRefresh() {

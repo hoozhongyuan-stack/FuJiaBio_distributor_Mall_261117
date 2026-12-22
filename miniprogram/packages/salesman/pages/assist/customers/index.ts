@@ -8,6 +8,7 @@
 import { CustomerSummary, fetchCustomers } from '../../../../../utils/api'
 import { DatasetEvent, InputEvent } from '../../../../../utils/events'
 import { customerProfileStatusText, paymentMethodText } from '../../../../../utils/format'
+import { getReduceMotion } from '../../../../../utils/reduceMotion'
 import { describeError } from '../../../../../utils/request'
 import {
   clearActingScope,
@@ -15,11 +16,13 @@ import {
   setActingCustomerId,
   setActingCustomerProfile,
 } from '../../../../../utils/session'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../../utils/skeleton'
 
 const PAGE_SIZE = 20
 
 interface CustomerView {
   customer_id: number
+  avatar_text: string
   company_name: string
   contact_name: string
   phone: string
@@ -30,6 +33,7 @@ interface CustomerView {
 
 type CustomersData = {
   keyword: string
+  keywordActive: boolean
   items: CustomerView[]
   page: number
   total: number
@@ -39,11 +43,16 @@ type CustomersData = {
   errorMessage: string
   requestId: string
   actingCustomerId: number
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 function toView(customer: CustomerSummary): CustomerView {
   return {
     customer_id: customer.customer_id,
+    avatar_text: customer.company_name.slice(0, 1),
     company_name: customer.company_name,
     contact_name: customer.contact_name,
     phone: customer.phone,
@@ -56,6 +65,7 @@ function toView(customer: CustomerSummary): CustomerView {
 Page({
   data: {
     keyword: '',
+    keywordActive: false,
     items: [],
     page: 0,
     total: 0,
@@ -65,12 +75,20 @@ Page({
     errorMessage: '',
     requestId: '',
     actingCustomerId: 0,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as CustomersData,
 
   onLoad() {
     const acting = getActingCustomerId()
     this.setData({ actingCustomerId: acting === null ? 0 : acting })
     void this.load(true)
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onReachBottom() {
@@ -82,7 +100,8 @@ Page({
   },
 
   onKeywordInput(event: InputEvent) {
-    this.setData({ keyword: event.detail.value })
+    const keyword = event.detail.value
+    this.setData({ keyword, keywordActive: keyword.trim() !== '' })
   },
 
   onSearch() {
@@ -93,13 +112,37 @@ Page({
     if (this.data.loading) return
     if (!reset && this.data.finished) return
     const page = reset ? 1 : this.data.page + 1
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = this.data.items.length === 0
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        // 超时不标记 loaded，下拉重试时仍走骨架。
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false, loaded: true })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const response = await fetchCustomers({
         keyword: this.data.keyword.trim(),
         page,
         page_size: PAGE_SIZE,
       })
+      if (showSkeleton && gate.isTimedOut()) return
       const rows = response.items.map(toView)
       const items = reset ? rows : this.data.items.concat(rows)
       this.setData({
@@ -107,12 +150,18 @@ Page({
         page,
         total: response.page.total,
         loaded: true,
-        loading: false,
         finished: rows.length === 0 || items.length >= response.page.total,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false, loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({ loading: false, loaded: true, errorMessage: view.message, requestId: view.request_id })
+      if (showSkeleton) gate.finish()
     }
   },
 
@@ -122,6 +171,15 @@ Page({
   },
 
   retry() {
+    void this.load(true)
+  },
+
+  goExpand() {
+    wx.showToast({ title: '拓客入口暂未开放，请联系管理员分配客户', icon: 'none' })
+  },
+
+  clearKeyword() {
+    this.setData({ keyword: '', keywordActive: false })
     void this.load(true)
   },
 

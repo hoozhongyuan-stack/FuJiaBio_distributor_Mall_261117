@@ -1,6 +1,103 @@
 .status {
-  font-size: 34rpx;
-  font-weight: 700;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 骨架按真实首屏卡片结构：状态卡 / 处理进度卡逐项同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-status-line {
+  height: 44rpx;
+}
+
+.sk-status-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-meta-line {
+  height: 34rpx;
+}
+
+.sk-meta-bar {
+  width: 200rpx;
+  height: 24rpx;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 200rpx;
+}
+
+.sk-value-bar--2 {
+  width: 132rpx;
+}
+
+.sk-value-bar--3 {
+  width: 156rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-step-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.sk-step-label {
+  height: 38rpx;
+}
+
+.sk-step-label-bar {
+  width: 140rpx;
+  height: 24rpx;
+}
+
+.sk-step-time {
+  height: 34rpx;
+}
+
+.sk-step-time-bar {
+  width: 180rpx;
+  height: 24rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }
 
 .link {
@@ -26,7 +123,8 @@
 }
 
 .item-name {
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   margin-bottom: 6rpx;
 }
 
@@ -34,6 +132,10 @@
   display: flex;
   gap: 16rpx;
   padding: 12rpx 0;
+}
+
+.sk-step {
+  align-items: flex-start;
 }
 
 .step-dot {
@@ -50,7 +152,8 @@
 }
 
 .step-label {
-  font-size: 27rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .step-done .step-dot {
@@ -63,7 +166,7 @@
 
 .step-current .step-label {
   color: var(--color-brand-500);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .step-failed .step-dot {
@@ -84,6 +187,8 @@
   justify-content: space-between;
   padding: 16rpx 0;
   border-bottom: 1rpx solid var(--color-border-hairline);
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
 }
 
 .proof-row:last-child {

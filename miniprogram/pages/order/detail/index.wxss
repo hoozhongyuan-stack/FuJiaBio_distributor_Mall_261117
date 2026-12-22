@@ -1,6 +1,7 @@
 .status {
-  font-size: 34rpx;
-  font-weight: 700;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
 }
 
 .order-no {
@@ -9,6 +10,126 @@
 
 .action-hint {
   margin-top: 12rpx;
+}
+
+/* 骨架按真实首屏卡片结构：状态卡 / 商品明细卡 / 金额卡逐项同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-status-line {
+  height: 44rpx;
+}
+
+.sk-status-bar {
+  width: 128rpx;
+  height: 32rpx;
+}
+
+.sk-meta-line {
+  height: 34rpx;
+}
+
+.sk-meta-bar {
+  width: 220rpx;
+  height: 24rpx;
+}
+
+.sk-row-first {
+  margin-top: 12rpx;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-label-bar--short {
+  width: 72rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-row-price .sk-value-line {
+  height: 52rpx;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 200rpx;
+}
+
+.sk-value-bar--2 {
+  width: 132rpx;
+}
+
+.sk-value-bar--3 {
+  width: 156rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-goods-name {
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.sk-goods-name-bar {
+  width: 60%;
+  height: 28rpx;
+}
+
+.sk-goods-line {
+  height: 34rpx;
+}
+
+.sk-goods-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-goods-line-bar--short {
+  width: 56%;
+}
+
+.sk-goods-amount {
+  height: 38rpx;
+  justify-content: flex-end;
+}
+
+.sk-goods-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-goods-amount-bar--short {
+  width: 76rpx;
+  height: 24rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }
 
 .goods-row {
@@ -30,13 +151,15 @@
 }
 
 .goods-name {
-  font-size: 28rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   margin-bottom: 6rpx;
 }
 
 .goods-amount {
   text-align: right;
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .discount {
@@ -76,19 +199,29 @@
 }
 
 .timeline-event {
-  font-size: 27rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   margin-bottom: 4rpx;
 }
 
 .pay-hint {
   background: var(--color-bg-warning-soft);
   color: var(--color-text-warning);
-  border-radius: 12rpx;
+  border-radius: var(--radius-input);
   padding: 20rpx 24rpx;
-  font-size: 26rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
   margin-bottom: 20rpx;
 }
 
+.price {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
 .total {
-  font-size: 32rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }

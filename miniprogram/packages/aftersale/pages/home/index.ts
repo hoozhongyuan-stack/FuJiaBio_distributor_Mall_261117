@@ -20,8 +20,10 @@ import {
 import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError } from '../../../../utils/request'
 import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 const PAGE_SIZE = 10
 
@@ -64,6 +66,10 @@ type ListData = {
   requestSeq: number
   /** 当前 loading 所属的 Tab key，用于避免同一 Tab 重复加载更多。 */
   loadingKey: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 const TABS: Tab[] = [{ key: '', label: '全部' }].concat(
@@ -94,6 +100,10 @@ function emptyStates(): Record<string, TabState> {
   return states
 }
 
+function emptyTextFor(tab: Tab): string {
+  return tab.key === '' ? '还没有售后申请' : `还没有${tab.label}售后`
+}
+
 Page({
   data: {
     tabs: TABS,
@@ -103,11 +113,15 @@ Page({
     loading: false,
     errorMessage: '',
     requestId: '',
-    emptyText: '暂无售后申请',
+    emptyText: '还没有售后申请',
     finished: false,
     orderNo: '',
     requestSeq: 0,
     loadingKey: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as ListData,
 
   onLoad(query?: Record<string, string | undefined>) {
@@ -118,6 +132,7 @@ Page({
   },
 
   onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
     const tab = this.data.tabs[this.data.activeIndex]
     if (tab === undefined) return
     const state = this.data.states[tab.key]
@@ -146,7 +161,7 @@ Page({
       activeIndex: index,
       items: state === undefined ? [] : state.items,
       finished: state === undefined ? false : state.finished,
-      emptyText: `暂无${tab.label}售后`,
+      emptyText: emptyTextFor(tab),
       errorMessage: '',
       requestId: '',
       loading: false,
@@ -169,10 +184,28 @@ Page({
 
     const page = reset ? 1 : state.page + 1
     const req = beginRequest(this.data.requestSeq)
+    const showSkeleton = this.data.items.length === 0
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
     this.setData({
       requestSeq: req.seq,
       loadingKey: tab.key,
       loading: req.loading,
+      timedOut: false,
+      skeletonSlow: false,
       errorMessage: '',
       requestId: '',
     })
@@ -183,6 +216,8 @@ Page({
         page,
         page_size: PAGE_SIZE,
       })
+      // 超时后迟到的响应不再落地（等下拉/重试开启新一轮 gate）。
+      if (showSkeleton && gate.isTimedOut()) return
       const settle = settleSuccess(req.seq, this.data.requestSeq)
       if (settle === null) return
       const rows = response.items.map(toRow)
@@ -200,7 +235,11 @@ Page({
         items: isActive ? merged : this.data.items,
         finished: isActive ? finished : this.data.finished,
       })
+      if (showSkeleton) {
+        gate.finish()
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const settle = settleFailure(req.seq, this.data.requestSeq)
       if (settle === null) return
       const view = describeError(error)
@@ -217,6 +256,7 @@ Page({
         errorMessage: view.message,
         requestId: view.request_id,
       })
+      if (showSkeleton) gate.finish()
     }
   },
 

@@ -116,6 +116,31 @@ page {
   color: var(--color-action-secondary-text);
 }
 
+/* 列表行内小按钮：自定义 token 样式，替代微信原生 button（原生 primary 为微信绿 + 5px 圆角） */
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 56rpx;
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  font-weight: var(--font-weight-medium);
+  box-sizing: border-box;
+}
+
+.mini-btn--primary {
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+}
+
+.mini-btn--plain {
+  background: var(--color-action-secondary-bg);
+  color: var(--color-action-secondary-text);
+}
+
 /* 小程序破坏性操作只用文字按钮 + 二次确认，不使用危险底色 */
 .btn-danger {
   background: transparent;
@@ -212,6 +237,41 @@ page {
 .reduce-motion .skeleton-line {
   animation: none;
   opacity: var(--skeleton-static-opacity);
+}
+
+/* 空态字符图标占位（仓库无线形图标资源，按计划 §8 决策 5 先用中性字符） */
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+/* 顶部提示条：E7 网络断开 / 静默刷新失败（保留已加载内容） */
+.notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--layout-section-gap);
+  padding: 16rpx 24rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.notice-bar__text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.notice-bar__action {
+  flex: none;
+  padding: 8rpx 0 8rpx 16rpx;
+  color: var(--color-text-link);
+  font-weight: var(--font-weight-medium);
 }
 
 /* 错误条 */

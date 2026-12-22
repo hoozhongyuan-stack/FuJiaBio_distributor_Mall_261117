@@ -1,20 +1,103 @@
-.acting-line {
-  margin-top: 16rpx;
-  padding-top: 16rpx;
-  border-top: 1rpx solid var(--color-border-hairline);
-  font-size: 26rpx;
-  color: var(--color-text-warning);
+.sales-head {
+  min-height: 44rpx;
+}
+
+.sales-title {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 骨架与真实首屏同构：标题行 + 指标 4 格 + 入口占位 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-sales-title {
+  height: 44rpx;
+}
+
+.sk-sales-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-sales-tag {
+  width: 120rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+/* 指标 4 格：数字条 40rpx + 标签条 24rpx，gap 12rpx；与真实值同高 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
+  text-align: center;
+}
+
+.metric-value {
+  max-width: 100%;
+  height: 40rpx;
+  line-height: 40rpx;
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.metric-label {
+  height: 24rpx;
+  line-height: 24rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
 }
 
 .entry {
   background: var(--color-bg-card);
-  border-radius: 16rpx;
-  padding: 28rpx 24rpx;
-  margin-bottom: 16rpx;
+  border-radius: var(--radius-card);
+  padding: var(--layout-card-padding);
+  margin-bottom: var(--layout-section-gap);
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
 }
 
 .entry-title {
-  font-size: 30rpx;
-  font-weight: 600;
+  height: 44rpx;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
   margin-bottom: 8rpx;
+}
+
+.sk-entry-title {
+  height: 44rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-entry-desc {
+  height: 34rpx;
+}
+
+.sk-entry-desc-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
 }

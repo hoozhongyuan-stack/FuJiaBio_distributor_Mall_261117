@@ -9,8 +9,10 @@ import { CouponInstanceItem, CouponListStatus, fetchCoupons } from '../../../uti
 import { DatasetEvent } from '../../../utils/events'
 import { couponStatusText, formatDateTime, thresholdText } from '../../../utils/format'
 import { fenToYuan } from '../../../utils/money'
+import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError } from '../../../utils/request'
 import { readScopedCache, writeScopedCache } from '../../../utils/session'
+import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 interface CouponView {
   coupon_instance_id: number
@@ -33,6 +35,10 @@ type CouponListData = {
   errorMessage: string
   requestId: string
   emptyText: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 const TABS: Array<{ key: CouponListStatus; label: string }> = [
@@ -40,6 +46,13 @@ const TABS: Array<{ key: CouponListStatus; label: string }> = [
   { key: 'used', label: '已使用' },
   { key: 'expired', label: '已过期' },
 ]
+
+/** E1 按 Tab 微调首句（规范 §04 优惠券；Tab 名与文案统一用「已使用」）。 */
+function emptyTextFor(status: CouponListStatus): string {
+  if (status === 'used') return '还没有已使用券'
+  if (status === 'expired') return '还没有已过期券'
+  return '还没有可用券'
+}
 
 function toView(item: CouponInstanceItem): CouponView {
   return {
@@ -68,11 +81,19 @@ Page({
     loading: false,
     errorMessage: '',
     requestId: '',
-    emptyText: '暂无可用券',
+    emptyText: '还没有可用券',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as CouponListData,
 
   onLoad() {
     void this.loadTab(0)
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onPullDownRefresh() {
@@ -86,7 +107,7 @@ Page({
     this.setData({
       activeIndex: index,
       items: this.data.lists[tab.key],
-      emptyText: `暂无${tab.label}券`,
+      emptyText: emptyTextFor(tab.key),
       errorMessage: '',
       requestId: '',
     })
@@ -108,20 +129,53 @@ Page({
       }
     }
 
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = this.data.items.length === 0
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
       const response = await fetchCoupons(tab.key)
+      if (showSkeleton && gate.isTimedOut()) return
       const views = response.items.map(toView)
       writeScopedCache(cacheKey(tab.key), views)
       this.setData({
         lists: { ...this.data.lists, [tab.key]: views },
         loaded: { ...this.data.loaded, [tab.key]: true },
         items: this.data.activeIndex === index ? views : this.data.items,
-        loading: false,
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loading: false })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      if (showSkeleton) {
+        this.setData({ errorMessage: view.message, requestId: view.request_id })
+        gate.finish()
+      } else {
+        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+      }
     }
   },
 
@@ -132,5 +186,9 @@ Page({
 
   retry() {
     void this.loadTab(this.data.activeIndex, true)
+  },
+
+  goIndex() {
+    wx.reLaunch({ url: '/pages/index/index' })
   },
 })

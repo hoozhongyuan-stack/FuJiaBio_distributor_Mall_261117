@@ -1,44 +1,88 @@
-<view class="page-plain">
-  <view class="card" wx:if="{{loading}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：LIST 形态（152rpx 行高 / 两行文字条），仅列表区 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card notify-skeleton-card">
+      <view class="skeleton-list">
+        <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+          <view class="skeleton-list__main">
+            <view class="skeleton skeleton-list__line"></view>
+            <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+          </view>
+          <view class="skeleton skeleton-list__amount"></view>
+        </view>
+      </view>
+    </view>
   </view>
 
-  <block wx:else>
-    <view class="card" wx:if="{{errorMessage}}">
-      <view class="muted">{{errorMessage}}</view>
-      <button size="mini" bindtap="load">重试</button>
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
+  <view wx:elif="{{!loaded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
 
     <view class="card">
       <view class="card-title">我的消息（未读 {{unread}}）</view>
-      <view wx:if="{{items.length === 0}}" class="muted">暂无通知</view>
+      <!-- E1：无消息时引导开启订阅消息 -->
+      <view class="empty empty--inline" wx:if="{{items.length === 0}}">
+        <view class="empty__icon empty-glyph">信</view>
+        <view class="empty__title">还没有消息</view>
+        <view class="empty__desc">开启订阅消息后，订单与售后进度会第一时间通知</view>
+        <view class="empty__action" bindtap="openSubscriptions">开启订阅消息</view>
+      </view>
       <view class="notify-item" wx:for="{{items}}" wx:key="notification_id">
         <view class="notify-head">
           <view class="notify-title">{{item.title}}</view>
-          <button
+          <view
             wx:if="{{!item.is_read}}"
-            size="mini"
+            class="mini-btn mini-btn--plain"
             data-id="{{item.notification_id}}"
             bindtap="markRead"
-          >标记已读</button>
+          >标记已读</view>
           <view wx:else class="muted">已读</view>
         </view>
         <view class="notify-body"><text selectable="{{true}}">{{item.body}}</text></view>
       </view>
     </view>
 
-    <view class="card">
+    <view class="card" id="subscription-settings">
       <view class="card-title">订阅设置（订阅即授权接收对应节点消息）</view>
       <view class="pref-item" wx:for="{{preferences}}" wx:key="node">
         <view class="pref-label">{{item.label}}</view>
-        <button
-          size="mini"
-          type="{{item.subscribed ? 'default' : 'primary'}}"
+        <view
+          class="mini-btn {{item.subscribed ? 'mini-btn--plain' : 'mini-btn--primary'}}"
           data-node="{{item.node}}"
           data-subscribed="{{item.subscribed}}"
           bindtap="togglePreference"
-        >{{item.subscribed ? '取消订阅' : '订阅'}}</button>
+        >{{item.subscribed ? '取消订阅' : '订阅'}}</view>
       </view>
     </view>
   </block>

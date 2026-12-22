@@ -6,6 +6,12 @@
 
   <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
 
+  <!-- 有缓存内容的静默刷新失败：保留内容 + 顶部提示条，不切 E4 -->
+  <view class="notice-bar" wx:if="{{loggedIn && noticeMessage}}">
+    <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+    <view class="notice-bar__action" bindtap="retryLoad">重试</view>
+  </view>
+
   <!-- 8s 超时切 E6 -->
   <view class="empty" wx:if="{{timedOut}}">
     <view class="empty__icon empty-glyph">!</view>
@@ -65,8 +71,33 @@
     </view>
   </block>
 
-  <!-- 已登录：身份 + 入口 -->
+  <!-- 已登录：搜索 / Banner / 身份与入口 / 热销推荐 -->
   <block wx:else>
+    <view class="search-bar">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索商品名称或规格"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+
+    <view class="banner-list" wx:if="{{banners.length > 0}}">
+      <view
+        class="banner"
+        wx:for="{{banners}}"
+        wx:key="id"
+        data-index="{{index}}"
+        bindtap="onBannerTap"
+      >
+        <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
+        <view class="banner-title">{{item.title}}</view>
+      </view>
+    </view>
+
     <view class="card">
       <view class="row">
         <view class="col">
@@ -111,6 +142,37 @@
         <view class="entry-icon">配</view>
         <view class="entry-name">配送工作台</view>
       </view>
+    </view>
+
+    <view class="section-head">
+      <view class="section-title">{{keyword === '' ? '热销推荐' : '搜索结果'}}</view>
+    </view>
+    <view class="product-grid" wx:if="{{productsLoading}}">
+      <view class="product-card" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block product-cover-skeleton"></view>
+        <view class="sk-line-wrap sk-product-name"><view class="skeleton sk-product-name-bar"></view></view>
+        <view class="sk-line-wrap sk-product-price"><view class="skeleton sk-product-price-bar"></view></view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:elif="{{productsError}}">
+      <view class="muted">商品加载失败：{{productsError}}</view>
+      <view class="product-retry" bindtap="retryProducts">重新加载</view>
+    </view>
+    <view class="product-grid" wx:elif="{{products.length > 0}}">
+      <view
+        class="product-card"
+        wx:for="{{products}}"
+        wx:key="product_id"
+        bindtap="onProductTap"
+      >
+        <image wx:if="{{item.cover_url}}" class="product-cover" src="{{item.cover_url}}" mode="aspectFill" />
+        <view wx:else class="product-cover product-cover--empty">商</view>
+        <view class="product-name">{{item.name}}</view>
+        <view class="product-price num">{{item.price_text}}</view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:else>
+      <view class="muted">{{keyword === '' ? '商品将在上架后显示在这里' : '没有符合条件的商品，试试调整关键词'}}</view>
     </view>
 
     <view class="logout" bindtap="onLogout">退出登录</view>

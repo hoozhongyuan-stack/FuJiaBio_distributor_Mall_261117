@@ -17,9 +17,77 @@
   display: block;
 }
 
+/* 骨架与真实 .cell 同构：72rpx 圆头像 + 名称 42rpx + 3 行辅助 34rpx（含 8rpx 间距），行高 228rpx = 114px */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-customer-avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sk-customer-name {
+  height: 42rpx;
+}
+
+.sk-customer-name-bar {
+  width: 58%;
+  height: 28rpx;
+}
+
+.sk-customer-meta {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-customer-meta-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-customer-meta-bar--short {
+  width: 46%;
+}
+
+.sk-customer-meta-bar--mid {
+  width: 60%;
+}
+
+.customer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 20rpx;
+}
+
+/* 客户列表头像：与 LIST 骨架 72rpx 圆头像同构 */
+.customer-avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.customer-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .customer-name {
-  font-size: 30rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
 }
 
 .customer-meta {

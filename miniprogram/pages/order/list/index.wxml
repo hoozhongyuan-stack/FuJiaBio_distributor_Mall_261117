@@ -39,7 +39,7 @@
     <view class="empty__action" bindtap="retry">重新加载</view>
   </view>
 
-  <view class="error-box" wx:elif="{{errorMessage}}">
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
       <view bindtap="retry">重新加载</view>
@@ -56,6 +56,12 @@
   </view>
 
   <block wx:else>
+    <!-- 有缓存内容的静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
     <view
       class="cell order-cell"
       wx:for="{{items}}"

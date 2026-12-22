@@ -88,8 +88,10 @@ export function createSkeletonGate(
         settled = true
         timedOut = true
         slowTimer = clearTimer(slowTimer)
-        hooks.onState('done')
+        // 先通知超时再落 done 状态：skeletonGateFor 据此区分「成功退场」与「超时切 E6」，
+        // 超时不得触发 onDone（否则会把 loaded/缓存标记置真，下拉重试时跳过骨架）。
         hooks.onTimeout()
+        hooks.onState('done')
       }, SKELETON_MAX_SHOW_MS)
     },
 
@@ -143,13 +145,18 @@ export function skeletonGateFor(
   const key = page as object
   let gate = pageGates.get(key)
   if (gate === undefined) {
+    let timedOut = false
     gate = createSkeletonGate({
       onState: (state) => {
+        if (state === 'loading') timedOut = false
         page.setData({ skeletonState: state })
-        if (state === 'done' && onDone !== undefined) onDone()
+        if (state === 'done' && !timedOut && onDone !== undefined) onDone()
       },
       onSlow: () => page.setData({ skeletonSlow: true }),
-      onTimeout,
+      onTimeout: () => {
+        timedOut = true
+        onTimeout()
+      },
     })
     pageGates.set(key, gate)
   }

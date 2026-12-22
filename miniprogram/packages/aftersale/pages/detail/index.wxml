@@ -1,30 +1,69 @@
-<view class="page">
-  <view class="error-box" wx:if="{{loadError}}">
-    <view>{{loadError}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：按真实首屏卡片结构重做（状态卡 151px + 处理进度卡；无 480rpx 无对应主块） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{skeletonState !== 'done' && !timedOut && !loadError}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card detail-skeleton">
+      <view class="row">
+        <view class="sk-line-wrap sk-status-line"><view class="skeleton sk-status-bar"></view></view>
+        <view class="sk-line-wrap sk-meta-line"><view class="skeleton sk-meta-bar"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--1"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--2"></view></view>
+      </view>
+      <view class="row-line">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--3"></view></view>
+      </view>
+    </view>
+
+    <view class="card detail-skeleton">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="step sk-step" wx:for="{{[1, 2, 3, 4, 5]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-step-dot"></view>
+        <view class="col step-main">
+          <view class="sk-line-wrap sk-step-label"><view class="skeleton sk-step-label-bar"></view></view>
+          <view class="sk-line-wrap sk-step-time" wx:if="{{index === 0}}"><view class="skeleton sk-step-time-bar"></view></view>
+        </view>
+      </view>
     </view>
   </view>
 
-  <view class="card" wx:if="{{loading && !detail}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- E6：加载失败 / 8s 超时（整页） -->
+  <view class="empty" wx:elif="{{!detail && (timedOut || loadError)}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <block wx:if="{{detail}}">
+  <block wx:elif="{{detail}}">
+    <view class="notice-bar" wx:if="{{loadError}}">
+      <view class="notice-bar__text">刷新失败：{{loadError}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
     <view class="card">
       <view class="row">
-        <view class="status status-tone--{{detail.status_tone}}">{{detail.status_text}}</view>
+        <view class="status status-tone--{{detail.status_tone}}">售后{{detail.status_text}}</view>
         <view class="muted">{{detail.kind_text}} · {{detail.initiator_text}}</view>
       </view>
       <view class="row-line">
         <view class="muted">售后单号</view>
-        <view>{{detail.after_sale_no}}</view>
+        <view class="mono num">{{detail.after_sale_no}}</view>
       </view>
       <view class="row-line" bindtap="goOrder">
         <view class="muted">订单号</view>
-        <view class="link">{{detail.order_no}}</view>
+        <view class="link mono num">{{detail.order_no}}</view>
       </view>
       <view class="row-line">
         <view class="muted">提交时间</view>
@@ -90,11 +129,11 @@
         <view class="muted">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
         <view class="row-line">
           <view class="muted">申请退款</view>
-          <view class="price">¥{{item.refund_text}}</view>
+          <view class="num">¥{{item.refund_text}}</view>
         </view>
         <view class="row-line" wx:if="{{item.received_visible}}">
           <view class="muted">实收 / 回库 / 破损</view>
-          <view>{{item.received_qty}} / {{item.restock_qty}} / {{item.damage_qty}}</view>
+          <view class="num">{{item.received_qty}} / {{item.restock_qty}} / {{item.damage_qty}}</view>
         </view>
       </view>
     </view>
@@ -116,12 +155,12 @@
       <view class="card-title">退款进度</view>
       <view class="row-line">
         <view class="muted">申请退款合计</view>
-        <view class="price">¥{{detail.refund_total_text}}</view>
+        <view class="price num">¥{{detail.refund_total_text}}</view>
       </view>
       <block wx:if="{{refund}}">
         <view class="row-line">
           <view class="muted">退款单号</view>
-          <view>{{refund.refund_no}}</view>
+          <view class="mono num">{{refund.refund_no}}</view>
         </view>
         <view class="row-line">
           <view class="muted">退款状态</view>
@@ -129,7 +168,7 @@
         </view>
         <view class="row-line">
           <view class="muted">退款金额</view>
-          <view>¥{{refund.amount_text}}</view>
+          <view class="num">¥{{refund.amount_text}}</view>
         </view>
         <view class="row-line" wx:if="{{refund.finished_text !== '—'}}">
           <view class="muted">完成时间</view>

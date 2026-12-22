@@ -1,15 +1,54 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+/* 骨架与真实券卡同构：左侧 200rpx 券面块 + 右侧券名/有效期/来源三行 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-coupon-face {
+  width: 200rpx;
+  flex-shrink: 0;
+  border-radius: 0;
+}
+
+.sk-coupon-name {
+  height: 42rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-coupon-name-bar {
+  width: 68%;
+  height: 28rpx;
+}
+
+.sk-coupon-meta {
+  height: 34rpx;
+}
+
+.sk-coupon-meta-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-coupon-meta-bar--short {
+  width: 52%;
+}
+
 .coupon-card {
   display: flex;
   background: var(--color-bg-card);
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   overflow: hidden;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--space-2);
 }
 
 .coupon-face {
   width: 200rpx;
   flex-shrink: 0;
-  background: var(--color-bg-danger-soft);
+  background: var(--color-bg-inset);
   color: var(--color-text-price);
   display: flex;
   flex-direction: column;
@@ -19,13 +58,15 @@
 }
 
 .face-value {
-  font-size: 40rpx;
-  font-weight: 700;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
 }
 
 .face-threshold {
   margin-top: 8rpx;
-  font-size: 22rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
   color: var(--color-text-warning);
   text-align: center;
 }
@@ -37,13 +78,15 @@
 }
 
 .coupon-name {
-  font-size: 29rpx;
-  font-weight: 600;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
   margin-bottom: 8rpx;
 }
 
 .reason {
   margin-top: 8rpx;
   color: var(--color-text-warning);
-  font-size: 24rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }

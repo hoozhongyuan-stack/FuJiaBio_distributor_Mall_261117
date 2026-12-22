@@ -12,8 +12,10 @@ import {
   NotificationPreference,
   updateSubscriptionPreference,
 } from '../../utils/api'
+import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError } from '../../utils/request'
 import { newIdempotencyKey } from '../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 
 const NODE_LABELS: Record<string, string> = {
   order_submitted: '订单提交',
@@ -27,18 +29,36 @@ const NODE_LABELS: Record<string, string> = {
   coupon_arrived: '优惠券到账',
 }
 
+function isOfflineError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { status?: unknown }).status === 0
+  )
+}
+
 Page({
   data: {
     loading: false,
+    loaded: false,
+    errorKind: '',
     errorMessage: '',
     requestId: '',
     items: [] as NotificationCenterItem[],
     unread: 0,
     preferences: [] as Array<NotificationPreference & { label: string }>,
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   },
 
   onLoad() {
     void this.load()
+  },
+
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
   },
 
   onPullDownRefresh() {
@@ -46,14 +66,44 @@ Page({
   },
 
   async load() {
-    this.setData({ loading: true, errorMessage: '', requestId: '' })
+    const showSkeleton = !this.data.loaded
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        // 仅成功退场才置 loaded：失败/超时后保持 E6/E7，重试时重新进入骨架。
+        if (this.data.errorMessage === '' && !this.data.timedOut) {
+          this.setData({ loading: false, loaded: true })
+        } else {
+          this.setData({ loading: false })
+        }
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+      errorKind: '',
+    })
     try {
       const [center, prefs] = await Promise.all([
         fetchNotifications(1, 50),
         fetchSubscriptionPreferences(),
       ])
+      if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         loading: false,
+        errorKind: '',
         items: center.items,
         unread: center.page.unread,
         preferences: prefs.items.map((item) => ({
@@ -61,14 +111,51 @@ Page({
           label: NODE_LABELS[item.node] ?? item.node,
         })),
       })
+      if (showSkeleton) {
+        gate.finish()
+      } else {
+        this.setData({ loaded: true })
+      }
     } catch (error) {
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
-      this.setData({
-        loading: false,
-        errorMessage: view.message,
-        requestId: view.request_id,
-      })
+      const errorKind = isOfflineError(error) ? 'offline' : 'failed'
+      if (showSkeleton) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          skeletonState: 'done',
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      } else {
+        // 有缓存内容时静默刷新失败：保留内容 + 顶部提示条。
+        this.setData({
+          loading: false,
+          errorKind,
+          errorMessage: view.message,
+          requestId: view.request_id,
+        })
+      }
     }
+  },
+
+  retry() {
+    void this.load()
+  },
+
+  openSubscriptions() {
+    if (typeof wx.pageScrollTo === 'function') {
+      wx.pageScrollTo({ selector: '#subscription-settings', duration: 300 })
+      return
+    }
+    wx.showToast({ title: '请在下方订阅设置中开启对应节点', icon: 'none' })
+  },
+
+  copyRequestId() {
+    if (this.data.requestId === '') return
+    wx.setClipboardData({ data: this.data.requestId })
   },
 
   async markRead(event: { currentTarget: { dataset: { id?: number } } }) {

@@ -36,12 +36,14 @@ import {
 import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
+import { getReduceMotion } from '../../../../utils/reduceMotion'
 import {
   describeError,
   isApiError,
   isSessionTerminated,
   newIdempotencyKey,
 } from '../../../../utils/request'
+import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 interface StepView {
   key: string
@@ -115,6 +117,10 @@ type DetailData = {
   canWithdraw: boolean
   withdrawing: boolean
   withdrawKey: string
+  reduceMotion: boolean
+  skeletonState: string
+  skeletonSlow: boolean
+  timedOut: boolean
 }
 
 function toItemViews(afterSale: AfterSale): ItemView[] {
@@ -210,6 +216,10 @@ Page({
     canWithdraw: false,
     withdrawing: false,
     withdrawKey: '',
+    reduceMotion: false,
+    skeletonState: 'loading',
+    skeletonSlow: false,
+    timedOut: false,
   } as DetailData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -223,18 +233,39 @@ Page({
     void this.load()
   },
 
+  onShow() {
+    this.setData({ reduceMotion: getReduceMotion() })
+  },
+
   onPullDownRefresh() {
     void this.load().then(() => wx.stopPullDownRefresh())
   },
 
   async load(keepError = false) {
+    const showSkeleton = this.data.detail === null
+    const gate = skeletonGateFor(
+      this as unknown as SkeletonHostPage,
+      () => {
+        this.setData({ loading: false, timedOut: true })
+      },
+      () => {
+        this.setData({ loading: false })
+      },
+    )
+    if (showSkeleton) {
+      gate.start()
+    } else {
+      gate.cancel()
+      this.setData({ skeletonState: 'done' })
+    }
     this.setData(
       keepError
-        ? { loading: true }
-        : { loading: true, loadError: '', errorMessage: '', requestId: '' },
+        ? { loading: true, timedOut: false, skeletonSlow: false }
+        : { loading: true, timedOut: false, skeletonSlow: false, loadError: '', errorMessage: '', requestId: '' },
     )
     try {
       const afterSale = await fetchAfterSale(this.data.afterSaleNo)
+      if (showSkeleton && gate.isTimedOut()) return
       // 进度优先用响应自带的退款摘要；仅在摘要缺失且带了 refund_no 参数时回查退款单。
       let refund: RefundView | null =
         afterSale.refund === null || afterSale.refund === undefined
@@ -248,12 +279,16 @@ Page({
           refund = null
         }
       }
+      if (showSkeleton && gate.isTimedOut()) return
       this.applyAfterSale(afterSale, refund)
       this.setData({ loading: false })
+      if (showSkeleton) gate.finish()
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (showSkeleton && gate.isTimedOut()) return
       const view = describeError(error)
       this.setData({ loading: false, loadError: view.message, requestId: view.request_id })
+      if (showSkeleton) gate.finish()
     }
   },
 

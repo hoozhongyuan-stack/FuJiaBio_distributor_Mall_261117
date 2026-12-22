@@ -1,13 +1,53 @@
-<view class="page-plain">
-  <view class="card" wx:if="{{loading}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 形态（240rpx 图块 + 4 列宫格），楼层逐块出 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !degraded && !timedOut && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card marketing-skeleton-card">
+      <view class="skeleton-card">
+        <view class="skeleton skeleton--block skeleton-card__block"></view>
+        <view class="skeleton-card__grid">
+          <view class="skeleton skeleton--block skeleton-card__cell" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this"></view>
+        </view>
+      </view>
+    </view>
+    <view class="card">
+      <view class="skeleton skeleton-card__title"></view>
+      <view class="skeleton skeleton-list__line"></view>
+      <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+    </view>
   </view>
 
-  <block wx:else>
-    <view class="card" wx:if="{{degraded}}">
-      <view class="muted">活动首页暂时不可用，已展示默认页</view>
-      <view class="muted" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+  <!-- E6：加载失败 / 8s 超时（整页） -->
+  <view class="empty" wx:elif="{{timedOut || (degraded && errorKind !== 'offline')}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 列表内空态，同屏只保留一个「重新加载」动作） -->
+  <view wx:elif="{{degraded && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
 
     <view class="banner-list" wx:if="{{banners.length > 0}}">
@@ -49,7 +89,7 @@
       >
         {{item.title}}
       </view>
-      <view class="muted" wx:if="{{pages.length === 0}}">暂无活动页面</view>
+      <view class="muted" wx:if="{{pages.length === 0}}">活动页面将在后台配置后显示</view>
     </view>
 
     <view class="popup-list" wx:if="{{popupAds.length > 0}}">
@@ -64,6 +104,13 @@
         <image wx:if="{{item.image_path}}" class="popup-image" src="{{item.image_path}}" mode="widthFix" />
         <view class="card-title">{{item.title}}</view>
       </view>
+    </view>
+
+    <!-- 后台未配置：占位图文（不是空态） -->
+    <view class="card placeholder" wx:if="{{banners.length === 0 && navItems.length === 0 && popupAds.length === 0 && pages.length === 0}}">
+      <view class="placeholder__icon">活</view>
+      <view class="placeholder__title">活动内容准备中</view>
+      <view class="muted">后台尚未配置活动首页，配置后会显示在这里</view>
     </view>
   </block>
 </view>

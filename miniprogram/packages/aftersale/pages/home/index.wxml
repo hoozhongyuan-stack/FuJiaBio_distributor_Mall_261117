@@ -1,5 +1,5 @@
-<view class="page-plain list-page">
-  <scroll-view class="tabs" scroll-x="true">
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <scroll-view class="tabs tabs--pill tabs--scroll" scroll-x="true">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"
       wx:for="{{tabs}}"
@@ -14,7 +14,36 @@
     <view class="order-filter-clear" bindtap="clearOrderFilter">查看全部</view>
   </view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
+  <!-- 首屏骨架：按真实 .cell 分行，仅列表区（Tab 与筛选保持可点） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{skeletonState !== 'done' && !timedOut && !errorMessage}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell after-sale-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-as-no"><view class="skeleton sk-as-no-bar"></view></view>
+        <view class="sk-line-wrap sk-as-status"><view class="skeleton sk-as-status-bar"></view></view>
+      </view>
+      <view class="sk-line-wrap sk-as-meta"><view class="skeleton sk-as-meta-bar"></view></view>
+      <view class="sk-line-wrap sk-as-items"><view class="skeleton sk-as-items-bar"></view></view>
+      <view class="row after-sale-foot">
+        <view class="sk-line-wrap sk-as-time"><view class="skeleton sk-as-time-bar"></view></view>
+        <view class="sk-line-wrap sk-as-amount"><view class="skeleton sk-as-amount-bar"></view></view>
+      </view>
+      <view class="sk-line-wrap sk-as-apply"><view class="skeleton skeleton--block sk-as-apply-bar"></view></view>
+    </view>
+  </view>
+
+  <!-- 8s 超时切 E6（保留 Tab 与筛选） -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
       <view bindtap="retry">重新加载</view>
@@ -22,42 +51,46 @@
     </view>
   </view>
 
-  <view class="cell" wx:if="{{loading && items.length === 0}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- E1 正常无数据：还没有售后申请 -->
+  <view class="empty" wx:elif="{{items.length === 0}}">
+    <view class="empty__icon empty-glyph">售</view>
+    <view class="empty__title">{{emptyText}}</view>
+    <view class="empty__desc">签收后可申请售后，进度会显示在这里</view>
+    <view class="empty__action" bindtap="goOrders">去我的订单申请</view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && !errorMessage && items.length === 0}}">
-    <view class="empty-icon">售</view>
-    <view>{{emptyText}}</view>
-    <view class="empty-action">
-      <view class="btn btn-plain btn-small" bindtap="goOrders">去我的订单申请</view>
+  <block wx:else>
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
     </view>
-  </view>
 
-  <view
-    class="cell after-sale-cell"
-    wx:for="{{items}}"
-    wx:key="after_sale_no"
-    data-no="{{item.after_sale_no}}"
-    bindtap="goDetail"
-  >
-    <view class="row">
-      <view class="after-sale-no">{{item.after_sale_no}}</view>
-      <view class="after-sale-status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
-    </view>
-    <view class="muted after-sale-meta">订单 {{item.order_no}} · {{item.kind_text}}</view>
-    <view class="after-sale-items">{{item.items_text}}</view>
-    <view class="row after-sale-foot">
-      <view class="muted">{{item.created_text}}</view>
-      <view class="price">¥{{item.refund_total_text}}</view>
-    </view>
     <view
-      class="btn btn-plain btn-small after-sale-apply"
-      data-order="{{item.order_no}}"
-      catchtap="goCreate"
-    >申请售后</view>
-  </view>
+      class="cell after-sale-cell"
+      wx:for="{{items}}"
+      wx:key="after_sale_no"
+      data-no="{{item.after_sale_no}}"
+      bindtap="goDetail"
+    >
+      <view class="row">
+        <view class="after-sale-no mono num">{{item.after_sale_no}}</view>
+        <view class="after-sale-status status-tone--{{item.status_tone}}">售后{{item.status_text}}</view>
+      </view>
+      <view class="muted after-sale-meta">订单 {{item.order_no}} · {{item.kind_text}}</view>
+      <view class="after-sale-items">{{item.items_text}}</view>
+      <view class="row after-sale-foot">
+        <view class="muted">{{item.created_text}}</view>
+        <view class="price num">¥{{item.refund_total_text}}</view>
+      </view>
+      <view class="after-sale-actions">
+        <view
+          class="after-sale-apply"
+          data-order="{{item.order_no}}"
+          catchtap="goCreate"
+        >申请售后</view>
+      </view>
+    </view>
 
-  <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+    <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+  </block>
 </view>

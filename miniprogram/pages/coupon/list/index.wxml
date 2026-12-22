@@ -1,4 +1,4 @@
-<view class="page-plain">
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="tabs tabs--pill">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"
@@ -9,7 +9,31 @@
     >{{item.label}}</view>
   </view>
 
-  <view class="error-box" wx:if="{{errorMessage}}">
+  <!-- 首屏骨架：与真实券卡同方向同构（左侧 200rpx 券面块 + 右侧券名/有效期/来源三行），仅列表区 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && items.length === 0}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="coupon-card coupon-skeleton" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="skeleton sk-coupon-face"></view>
+      <view class="col coupon-body">
+        <view class="sk-line-wrap sk-coupon-name"><view class="skeleton sk-coupon-name-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar sk-coupon-meta-bar--short"></view></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 8s 超时切 E6（保留 Tab） -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
     <view>{{errorMessage}}</view>
     <view class="error-actions">
       <view bindtap="retry">重新加载</view>
@@ -17,26 +41,32 @@
     </view>
   </view>
 
-  <view class="cell" wx:if="{{loading && items.length === 0}}">
-    <view class="skeleton-line"></view>
-    <view class="skeleton-line short"></view>
+  <!-- E1 正常无数据：按 Tab 微调首句，主操作去下单 -->
+  <view class="empty" wx:elif="{{items.length === 0}}">
+    <view class="empty__icon empty-glyph">券</view>
+    <view class="empty__title">{{emptyText}}</view>
+    <view class="empty__desc">领取或下单获得的优惠券会显示在这里</view>
+    <view class="empty__action" bindtap="goIndex">去下单</view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && items.length === 0}}">
-    <view class="empty-icon">券</view>
-    <view>{{emptyText}}</view>
-  </view>
+  <block wx:else>
+    <!-- 有缓存内容时静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
 
-  <view class="coupon-card" wx:for="{{items}}" wx:key="coupon_instance_id">
-    <view class="coupon-face">
-      <view class="face-value">¥{{item.face_text}}</view>
-      <view class="face-threshold">{{item.threshold_text}}</view>
+    <view class="coupon-card" wx:for="{{items}}" wx:key="coupon_instance_id">
+      <view class="coupon-face">
+        <view class="face-value num">¥{{item.face_text}}</view>
+        <view class="face-threshold">{{item.threshold_text}}</view>
+      </view>
+      <view class="col coupon-body">
+        <view class="coupon-name">{{item.name}}</view>
+        <view class="muted">有效期至 {{item.expires_text}}</view>
+        <view class="muted">{{item.source_text}} · {{item.status_text}}</view>
+        <view class="reason" wx:if="{{item.unavailable_reason}}">{{item.unavailable_reason}}</view>
+      </view>
     </view>
-    <view class="col coupon-body">
-      <view class="coupon-name">{{item.name}}</view>
-      <view class="muted">有效期至 {{item.expires_text}}</view>
-      <view class="muted">{{item.source_text}} · {{item.status_text}}</view>
-      <view class="reason" wx:if="{{item.unavailable_reason}}">{{item.unavailable_reason}}</view>
-    </view>
-  </view>
+  </block>
 </view>
