@@ -12,6 +12,11 @@ import ts from 'typescript'
 
 const baseRequire = createRequire(import.meta.url)
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
+/**
+ * 同一次模拟运行内复用 `utils/*` 模块实例（与小程序运行时单实例一致），
+ * 避免页面、API、session 各自持有独立内存缓存而掩盖真实时序问题。
+ */
+const moduleCache = new Map()
 
 function relKey(filePath) {
   return filePath.slice(ROOT.length).replace(/\\/g, '/').replace(/\.ts$/, '')
@@ -20,6 +25,8 @@ function relKey(filePath) {
 function loadTsModule(filePath, stubs = {}) {
   const key = relKey(filePath)
   if (Object.prototype.hasOwnProperty.call(stubs, key)) return stubs[key]
+  const cacheable = key.startsWith('utils/')
+  if (cacheable && moduleCache.has(key)) return moduleCache.get(key)
   const source = readFileSync(filePath, 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -32,10 +39,12 @@ function loadTsModule(filePath, stubs = {}) {
     return loadTsModule(resolved, stubs)
   }
   new Function('exports', 'require', 'module', outputText)(module.exports, requireFn, module)
+  if (cacheable) moduleCache.set(key, module.exports)
   return module.exports
 }
 
 function installWx(options = {}) {
+  moduleCache.clear()
   const storage = new Map()
   const state = { navigate: [], toast: [] }
   const wx = {
@@ -91,6 +100,10 @@ function loadAppConfig() {
 function makeRequestStub() {
   const calls = []
   const stub = {
+    describeError: (error) => ({
+      message: error && error.message ? error.message : String(error),
+      request_id: '',
+    }),
     post: async (urlPath, data) => {
       calls.push({ method: 'POST', path: urlPath, data })
       return { token: 'real-token', identity_id: 2, expires_in_seconds: 600 }
@@ -338,10 +351,22 @@ test('API：develop 下存在真实令牌或假令牌不符时 fetchMe 走真实
   }
 })
 
-test('会话：真实令牌残留时 Mock 登录成功并清理真实令牌', async () => {
+test('会话：真实令牌残留时 onShow 后 Mock 登录成功并清理真实令牌', async () => {
   const { storage } = installWx({ envVersion: 'develop' })
   storage.set('b2b_token', 'real-token')
   const { stub, calls } = makeRequestStub()
+  stub.get = async (urlPath, data) => {
+    calls.push({ method: 'GET', path: urlPath, data })
+    throw new Error('request:fail invalid url')
+  }
+  const api = loadApi(stub)
+  const devMock = loadTsModule(path.join(ROOT, 'utils/devMock.ts'))
+  let loginResult = null
+  const realMiniLogin = api.miniLogin
+  api.miniLogin = async (phone) => {
+    loginResult = await realMiniLogin(phone)
+    return loginResult
+  }
 
   let captured = null
   globalThis.Page = (config) => {
@@ -352,15 +377,29 @@ test('会话：真实令牌残留时 Mock 登录成功并清理真实令牌', as
   page.setData = function setData(patch) {
     Object.assign(this.data, patch)
   }
-  page.data.loggedIn = false
-  page.data.errorMessage = 'request:fail invalid url'
+
+  page.onShow()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/me'],
+  )
+  assert.equal(page.data.loggedIn, false)
+  assert.equal(page.data.errorMessage, 'request:fail invalid url')
+  assert.equal(page.data.devMock, false)
+  assert.equal(storage.get('b2b_token'), 'real-token')
 
   page.onPhoneInput({ detail: { value: '13800138000' } })
   await page.onLogin()
 
+  assert.notEqual(loginResult, null)
+  assert.equal(loginResult.token, devMock.DEV_MOCK_TOKEN)
   assert.equal(storage.has('b2b_token'), false)
-  assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')
-  assert.equal(calls.length, 0)
+  assert.equal(storage.get('dev_mock_token'), devMock.DEV_MOCK_TOKEN)
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/me'],
+  )
   assert.equal(page.data.loggedIn, true)
   assert.equal(page.data.errorMessage, '')
   assert.equal(page.data.identityCode, 'KHDEV000001')
@@ -396,6 +435,56 @@ test('启动迁移：baseUrl 非空时清理 dev_mock_token，真实令牌保留
   legacyApp.onLaunch()
   assert.equal(legacy.storage.has('b2b_token'), false)
   assert.equal(legacy.storage.has('dev_mock_token'), false)
+})
+
+test('API：develop 下无令牌时 fetchMe 必须走真实请求', async () => {
+  installWx({ envVersion: 'develop' })
+  const { stub, calls } = makeRequestStub()
+  const api = loadApi(stub)
+
+  const me = await api.fetchMe()
+
+  assert.equal(me.identity_code, 'KHREAL')
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/me'],
+  )
+})
+
+test('登录页：真实令牌存在时不显示 Mock 提示', async () => {
+  const { storage } = installWx({ envVersion: 'develop' })
+  storage.set('b2b_token', 'real-token')
+  const { stub, calls } = makeRequestStub()
+
+  let captured = null
+  globalThis.Page = (config) => {
+    captured = config
+  }
+  loadTsModule(path.join(ROOT, 'pages/index/index.ts'), { 'utils/request': stub })
+  const page = { ...captured, data: structuredClone(captured.data) }
+  page.setData = function setData(patch) {
+    Object.assign(this.data, patch)
+  }
+
+  page.onShow()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.equal(page.data.devMock, false)
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ['/auth/me'],
+  )
+})
+
+test('启动迁移：清理存储异常被 catch 后不崩溃', () => {
+  installWx({ envVersion: 'develop', baseUrl: 'https://api.example.test' })
+  const app = loadAppConfig()
+  app.globalData.baseUrl = 'https://api.example.test'
+  globalThis.wx.getStorageSync = () => {
+    throw new Error('storage unavailable')
+  }
+
+  assert.doesNotThrow(() => app.onLaunch())
 })
 
 test('登录页：退出登录同时清理 b2b_token 与 dev_mock_token', () => {
