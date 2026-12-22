@@ -12,7 +12,7 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 | `capture-s3-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S3/evidence/` 的 13 张 PNG 与 `mini-s3-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
 | `build-s4-harness.mjs` | 读取真实 `tokens.wxss` / `app.wxss` / 配送 8 页 wxss，生成 S4 末轮返工 harness（pool 常驻工具栏骨架/内容同高、费用全 null 隐藏配送费行与排序、tasks 异常行/费用行等高、交接历史 0/1/≥2 数组渲染、凭证上传/失败态、表单离线 E7、状态胶囊 vs 纯文字） |
 | `capture-s4-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S4/evidence/` 的 9 张 PNG 与 `mini-s4-metrics.json`（截图固定 `--force-prefers-reduced-motion`，重跑逐字节一致） |
-| `capture-s5-harness.mjs` | PC 后台 S5：真实构建 `vite preview` 截登录页与无令牌访问 `/dashboard` 被路由守卫跳转的页面；临时在 `admin/` 生成入口，用真实 Vue 组件 + Element Plus + tokens/theme 渲染并以 mock fetch 提供数据，生成 `docs/ui-refresh/S5/evidence/` 的 18 张 PNG 与 `s5-metrics.json`（均带 HARNESS 角标，不冒充真实后端截图；脚本结束自动清理临时入口） |
+| `capture-s5-harness.mjs` | PC 后台 S5：真实构建 `vite preview` 截登录页与无令牌访问 `/dashboard` 被路由守卫跳转的页面；临时在 `admin/` 生成入口，用真实 Vue 组件 + Element Plus + tokens/theme 渲染并以 mock fetch 提供数据，生成 `docs/ui-refresh/S5/evidence/` 的 18 张 PNG（实为 17 张不同图，见证据说明）与 `s5-metrics.json`（含骨架表格高度/动画与 reduced-motion 指标；均带 HARNESS 角标，不冒充真实后端截图；脚本结束自动清理临时入口） |
 
 ## 复现
 
@@ -44,4 +44,4 @@ node docs/ui-refresh/tools/build-admin-theme-harness.mjs /tmp/admin-theme-harnes
 
 Chrome 默认路径 `/opt/google/chrome/chrome`，可用环境变量 `CHROME_BIN` 覆盖；每个 harness 页面内嵌
 `#harness-metrics`（`display:none`），用 `--dump-dom` 可读取全部量取值。
-`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；`docs/ui-refresh/S4/evidence/` 只提交 PNG 与 `mini-s4-metrics.json`（9 张 PNG + metrics 共 1,326,230 字节）；生成的 `.html` 均不随库提交。
+`docs/ui-refresh/S2/evidence/` 只提交 PNG 与 `mini-s2-metrics.json`（< 1 MB）；`docs/ui-refresh/S3/evidence/` 只提交 PNG 与 `mini-s3-metrics.json`（13 张 PNG，约 1.27 MB，含首页提示条截图与 4 页补齐 metrics）；`docs/ui-refresh/S4/evidence/` 只提交 PNG 与 `mini-s4-metrics.json`（9 张 PNG + metrics 共 1,326,230 字节）；`docs/ui-refresh/S5/evidence/` 只提交 PNG 与 `s5-metrics.json`（18 张 PNG + metrics 共 1,127,964 字节；metrics 重跑逐字节一致，PNG 视觉一致，个别文本截图存在极少数像素单通道 ±1 抗锯齿抖动）；生成的 `.html` 均不随库提交。
