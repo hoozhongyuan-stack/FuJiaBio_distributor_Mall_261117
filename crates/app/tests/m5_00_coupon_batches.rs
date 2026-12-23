@@ -124,18 +124,25 @@ async fn enable_shop_payment(pool: &PgPool) {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let restore = {
-            let mut state = shop_state().lock().expect("支付开关守卫锁");
-            state.active = state.active.saturating_sub(1);
-            if state.active == 0 {
-                state.original.take()
-            } else {
-                None
+        let url = self.db_url.clone();
+        let _ = std::thread::spawn(move || {
+            // 与 enable_shop_payment 同一把锁，且覆盖到原值回写完成：避免「计数归零 → 另一用例
+            // 重新开通 → 旧 Drop 晚到回写把 online 关掉」的竞态。
+            let _setup = shop_setup_lock().blocking_lock();
+            let restore = {
+                let mut state = shop_state().lock().expect("支付开关守卫锁");
+                state.active = state.active.saturating_sub(1);
+                if state.active == 0 {
+                    state.original.take()
+                } else {
+                    None
+                }
+            };
+            if let Some((cod, online)) = restore {
+                restore_shop_settings_blocking(&url, cod, online);
             }
-        };
-        if let Some((cod, online)) = restore {
-            restore_shop_settings_blocking(&self.db_url, cod, online);
-        }
+        })
+        .join();
     }
 }
 
