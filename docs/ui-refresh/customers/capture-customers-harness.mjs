@@ -165,12 +165,14 @@ async function screenshot(cdp, file, width, height) {
 
 const SCENARIOS = [
   { key: 'list', page: 'list', state: 'content', shots: ['1366x900', '1920x1080'] },
-  { key: 'list-empty', page: 'list', state: 'empty', shots: ['1366x900'] },
-  { key: 'list-loading', page: 'list', state: 'loading', shots: ['1366x900'] },
+  { key: 'list-empty', page: 'list', state: 'empty', shots: ['1366x900', '1920x1080'] },
+  { key: 'list-loading', page: 'list', state: 'loading', shots: ['1366x900', '1920x1080'] },
   { key: 'list-detail', page: 'list', state: 'content', dialog: 'detail', shots: ['1366x900'] },
   { key: 'review', page: 'review', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'review-empty', page: 'review', state: 'empty', shots: ['1366x900'] },
   { key: 'review-dialog', page: 'review', state: 'content', dialog: 'review', shots: ['1366x900'] },
   { key: 'levels', page: 'levels', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'levels-empty', page: 'levels', state: 'empty', shots: ['1366x900'] },
   { key: 'levels-dialog', page: 'levels', state: 'content', dialog: 'create', shots: ['1366x900'] },
 ]
 

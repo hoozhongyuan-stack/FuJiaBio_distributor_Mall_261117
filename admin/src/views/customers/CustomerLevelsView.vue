@@ -214,71 +214,72 @@ onMounted(load)
         </el-empty>
       </div>
 
-      <el-table
-        v-else-if="!forbidden && !error"
-        :data="items"
-        v-loading="loading"
-        row-key="level_id"
-        data-test="levels-table"
-      >
-        <el-table-column prop="sort_no" label="排序" width="80" />
-        <el-table-column label="客户等级" min-width="180">
-          <template #default="{ row }">
-            <el-tag size="small">{{ row.name }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="已通过客户数" min-width="120">
-          <template #default="{ row }">
-            <span class="num">{{ row.customer_count }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="默认折扣" min-width="150">
-          <template #default="{ row }">{{ discountText(row.discount_bps) }}</template>
-        </el-table-column>
-        <el-table-column label="商品等级价引用" min-width="140">
-          <template #default="{ row }">
-            <span class="num">{{ row.level_price_count }}</span>
-            <span class="unit"> 条</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" min-width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.active ? 'success' : 'info'">
-              {{ row.active ? '已启用' : '已停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
-          <template #default="{ row }">
-            <div class="nowrap">
-              <el-button
-                v-if="canEdit()"
-                link
-                type="primary"
-                size="small"
-                data-test="level-edit"
-                @click="openEdit(row)"
-              >
-                编辑
-              </el-button>
-              <el-button
-                v-if="canEdit()"
-                link
-                :type="row.active ? 'danger' : 'primary'"
-                size="small"
-                data-test="level-toggle"
-                @click="toggleActive(row)"
-              >
-                {{ row.active ? '停用' : '启用' }}
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+      <template v-else-if="!forbidden && !error">
+        <el-table
+          :data="items"
+          v-loading="loading"
+          row-key="level_id"
+          data-test="levels-table"
+        >
+          <el-table-column prop="sort_no" label="排序" width="80" />
+          <el-table-column label="客户等级" min-width="180">
+            <template #default="{ row }">
+              <el-tag size="small">{{ row.name }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="已通过客户数" min-width="120">
+            <template #default="{ row }">
+              <span class="num">{{ row.customer_count }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="默认折扣" min-width="150">
+            <template #default="{ row }">{{ discountText(row.discount_bps) }}</template>
+          </el-table-column>
+          <el-table-column label="商品等级价引用" min-width="140">
+            <template #default="{ row }">
+              <span class="num">{{ row.level_price_count }}</span>
+              <span class="unit"> 条</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" min-width="100">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.active ? 'success' : 'info'">
+                {{ row.active ? '已启用' : '已停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="160" fixed="right">
+            <template #default="{ row }">
+              <div class="nowrap">
+                <el-button
+                  v-if="canEdit()"
+                  link
+                  type="primary"
+                  size="small"
+                  data-test="level-edit"
+                  @click="openEdit(row)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  v-if="canEdit()"
+                  link
+                  :type="row.active ? 'danger' : 'primary'"
+                  size="small"
+                  data-test="level-toggle"
+                  @click="toggleActive(row)"
+                >
+                  {{ row.active ? '停用' : '启用' }}
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
 
-      <div v-if="!forbidden && !error" class="list-pager">
-        <span class="pager-note">共 {{ items.length }} 个客户等级</span>
-      </div>
+        <div class="list-pager">
+          <span class="pager-note">共 {{ items.length }} 个客户等级</span>
+        </div>
+      </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑客户等级' : '新增客户等级'" width="480px">

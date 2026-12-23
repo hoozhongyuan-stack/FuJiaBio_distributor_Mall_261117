@@ -43,6 +43,12 @@ export function accountStatusText(status: string | null | undefined): string {
   return customerStatusLabel(status)
 }
 
+/** 客户管理账号状态筛选：只给正常/已停用；待审核与已驳回只在注册审核页处理。 */
+export const ACCOUNT_STATUS_FILTERS = [
+  { value: 'approved', label: '正常' },
+  { value: 'disabled', label: '已停用' },
+] as const
+
 /** 支付方式展示：cod=货到付款，online=在线支付；空集提示暂无可用方式。 */
 export function paymentMethodsText(methods: string[] | null | undefined): string {
   if (!methods || methods.length === 0) return '暂无可用方式'
@@ -89,7 +95,6 @@ export function formatDateTime(value: string | null | undefined): string {
 export interface ReviewFormState {
   decision: 'approve' | 'reject'
   levelId: number | null
-  salespersonId: string
   paymentMethods: string[]
   rejectReason: string
 }
@@ -108,12 +113,6 @@ export function reviewFormIssues(form: ReviewFormState): FieldIssue[] {
     }
     if (form.paymentMethods.length === 0) {
       issues.push({ field: 'payment_methods', reason: '至少选择一种支付方式' })
-    }
-    if (form.salespersonId.trim()) {
-      const id = Number(form.salespersonId.trim())
-      if (!Number.isInteger(id) || id <= 0) {
-        issues.push({ field: 'salesperson_id', reason: '业务员身份 ID 必须为正整数' })
-      }
     }
   } else if (!form.rejectReason.trim()) {
     issues.push({ field: 'reject_reason', reason: '驳回必须填写原因' })
@@ -195,7 +194,7 @@ export function salespersonText(row: Pick<CustomerSummary, 'salesperson_id'>): s
   return row.salesperson_id ? `#${row.salesperson_id}` : '未分配'
 }
 
-/** 客户展示名：公司名 + 门店简称。 */
-export function customerDisplayName(row: Pick<CustomerSummary, 'company_name' | 'store_short_name'>): string {
-  return row.store_short_name ? `${row.company_name} · ${row.store_short_name}` : row.company_name
+/** 账号操作可用性：仅已通过/已停用客户可启停或调等级；待审核/已驳回只在注册审核页处理。 */
+export function accountActionable(status: string | null | undefined): boolean {
+  return status === 'approved' || status === 'disabled'
 }
