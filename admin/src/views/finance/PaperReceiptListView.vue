@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
 import { ApiError } from '@/api/http'
 import type { PaperReceiptDetail, PaperReceiptPage, PaperReceiptSummary } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import ReceiptReceiveDialog from '@/components/finance/ReceiptReceiveDialog.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
@@ -177,45 +178,38 @@ onMounted(load)
 
 <template>
   <div class="paper-receipts">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">纸质回单核对</h1>
-        <p class="page-desc">按送货单聚合两联回单交回情况，缺联与欠款分列</p>
+    <PageHeader title="纸质回单核对" description="按送货单聚合两联回单交回情况，缺联与欠款分列" />
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="单号">
+            <el-input v-model="filters.noteNo" clearable placeholder="送货单号" style="width: 170px" />
+          </el-form-item>
+          <el-form-item label="配送员 id">
+            <el-input v-model="filters.courierId" clearable style="width: 100px" />
+          </el-form-item>
+          <el-form-item label="回单状态">
+            <el-select v-model="filters.status" clearable placeholder="全部" style="width: 130px">
+              <el-option label="待交回" value="pending" />
+              <el-option label="部分交回" value="partial" />
+              <el-option label="已收齐" value="received" />
+              <el-option label="缺联" value="missing" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+          </el-form-item>
+        </el-form>
       </div>
-    </div>
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="单号">
-          <el-input v-model="filters.noteNo" clearable placeholder="送货单号" style="width: 170px" />
-        </el-form-item>
-        <el-form-item label="配送员 id">
-          <el-input v-model="filters.courierId" clearable style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="回单状态">
-          <el-select v-model="filters.status" clearable placeholder="全部" style="width: 130px">
-            <el-option label="待交回" value="pending" />
-            <el-option label="部分交回" value="partial" />
-            <el-option label="已收齐" value="received" />
-            <el-option label="缺联" value="missing" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>纸质回单核对</span>
-          <span class="hint">
-            按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列
-          </span>
-        </div>
-      </template>
+      <div class="blockhead">
+        <span class="blockhead__title">纸质回单核对</span>
+        <span class="blockhead__hint">
+          按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列
+        </span>
+      </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
@@ -285,7 +279,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -372,32 +366,11 @@ onMounted(load)
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--font-caption-size);
-  line-height: var(--font-caption-line-height);
-}
-
 .error-body {
   display: flex;
   gap: 12px;
   align-items: center;
   font-size: var(--font-caption-size);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 
 .detail-summary {
