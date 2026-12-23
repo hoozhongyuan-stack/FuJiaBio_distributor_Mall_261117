@@ -19,6 +19,7 @@ const page = params.get('page') ?? 'purchase'
 const state = params.get('state') ?? 'content'
 const tab = params.get('tab') ?? ''
 const openDrawer = params.get('drawer') === '1'
+const withLedger = params.get('ledger') === '1'
 
 localStorage.setItem('b2b_admin_token', 'harness-token')
 
@@ -151,6 +152,14 @@ const courierReconciliation = {
   outstanding_cent: 26_400,
 }
 
+const ledger = {
+  covered_from: '2026-01-01',
+  backfilled_at: null,
+  backfilled: false,
+  period_covered: false,
+  note: '2026-01-01 之前的代收按日汇总入账，逐事件明细不可回溯',
+}
+
 window.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input), location.origin)
   const apiPath = url.pathname.replace(/^\/api\/v1/, '')
@@ -217,7 +226,9 @@ window.fetch = (async (input: RequestInfo | URL) => {
   if (apiPath === '/admin/commission/items') return jsonResponse(paged([]))
   if (apiPath === '/admin/delivery-fee/items') return jsonResponse(paged([]))
   if (apiPath === '/admin/reconciliations/customers') return jsonResponse(paged([]))
-  if (apiPath === '/admin/reconciliations/couriers') return jsonResponse(paged([courierReconciliation]))
+  if (apiPath === '/admin/reconciliations/couriers') {
+    return jsonResponse({ ...paged([courierReconciliation]), ...(withLedger ? { ledger } : {}) })
+  }
 
   if (apiPath.startsWith('/admin/')) return jsonResponse(paged([]))
   return jsonResponse({ code: 'NOT_FOUND', message: 'not found', request_id: 'req-harness' }, 404)
@@ -243,10 +254,24 @@ function css(el: Element): CSSStyleDeclaration {
   return getComputedStyle(el)
 }
 
-function rect(el: Element): { width: number; height: number; left: number; right: number } {
+function rect(el: Element): {
+  width: number
+  height: number
+  left: number
+  right: number
+  top: number
+  bottom: number
+} {
   const r = el.getBoundingClientRect()
   const round = (value: number) => Math.round(value * 100) / 100
-  return { width: round(r.width), height: round(r.height), left: round(r.left), right: round(r.right) }
+  return {
+    width: round(r.width),
+    height: round(r.height),
+    left: round(r.left),
+    right: round(r.right),
+    top: round(r.top),
+    bottom: round(r.bottom),
+  }
 }
 
 function visible(el: Element): boolean {
@@ -281,12 +306,15 @@ function collect(): void {
     : null
 
   const card = document.querySelector('.el-card.list-card') as HTMLElement | null
+  const cardBody = card?.querySelector('.el-card__body') as HTMLElement | null
   out.card = card
     ? {
         count: document.querySelectorAll('.el-card').length,
         borderRadius: css(card).borderTopLeftRadius,
         boxShadow: css(card).boxShadow,
         bodyPadding: css(card.querySelector('.el-card__body')!).padding,
+        cardWidth: rect(card).width,
+        bodyWidth: cardBody ? rect(cardBody).width : null,
         filterCardPresent: Boolean(document.querySelector('.el-card.filter-card')),
       }
     : null
@@ -310,20 +338,52 @@ function collect(): void {
         gap: css(toolbar).gap,
         insideCard: Boolean(toolbar.closest('.el-card.list-card')),
         itemCount: toolbar.querySelectorAll('.el-form-item').length,
+        itemGaps: (() => {
+          const rects = (Array.from(toolbar.querySelectorAll('.el-form-item')) as HTMLElement[]).map(rect)
+          const gaps: number[] = []
+          for (let index = 1; index < rects.length; index += 1) {
+            const prev = rects[index - 1]!
+            const current = rects[index]!
+            if (Math.abs(current.top - prev.top) < 1) {
+              gaps.push(Math.round((current.left - prev.right) * 100) / 100)
+            }
+          }
+          return gaps
+        })(),
       }
     : null
 
-  const pager = document.querySelector('.pager') as HTMLElement | null
+  const pager = (document.querySelector('.list-pager') ?? document.querySelector('.pager')) as HTMLElement | null
   if (pager) {
     const pagination = pager.querySelector('.el-pagination') as HTMLElement | null
     out.pager = {
+      height: rect(pager).height,
       padding: css(pager).padding,
       borderTopWidth: css(pager).borderTopWidth,
       fontSize: pagination ? css(pagination).fontSize : null,
+      paginationMinHeight: pagination ? css(pagination).minHeight : null,
       buttonHeight: pagination
         ? rect(pagination.querySelector('.el-pagination button') ?? pagination).height
         : null,
       insideCard: Boolean(pager.closest('.el-card.list-card')),
+    }
+  }
+
+  const cardPad = document.querySelector('.card-pad') as HTMLElement | null
+  if (cardPad) {
+    const alertEls = (Array.from(cardPad.querySelectorAll('.el-alert')) as HTMLElement[]).filter(visible)
+    out.cardPad = {
+      padding: css(cardPad).padding,
+      gap: css(cardPad).gap,
+      alertCount: alertEls.length,
+      alertTitles: alertEls.map(
+        (item) => (item.querySelector('.el-alert__title') as HTMLElement | null)?.innerText.trim() ?? '',
+      ),
+      alertHeights: alertEls.map((item) => rect(item).height),
+      alertGaps: alertEls.slice(1).map((item, index) => {
+        const prev = rect(alertEls[index]!)
+        return Math.round((rect(item).top - prev.bottom) * 100) / 100
+      }),
     }
   }
 
@@ -352,6 +412,10 @@ function collect(): void {
       .filter(visible)
       .filter((td) => !td.classList.contains('el-table-fixed-column--right'))
     const lastDataCell = dataCells[dataCells.length - 1]
+    const bodyRect = cardBody ? rect(cardBody) : null
+    const thRects = ths.map((item) => rect(item))
+    const columnsTotal = Math.round(thRects.reduce((sum, item) => sum + item.width, 0) * 100) / 100
+    const lastTh = thRects[thRects.length - 1]
 
     out.table = {
       count: tables.length,
@@ -377,6 +441,14 @@ function collect(): void {
         hostClientWidth: scrollHost ? scrollHost.clientWidth : null,
         scrollable: inner && scrollHost ? inner.scrollWidth > scrollHost.clientWidth + 1 : null,
         scrollInsideTable: Boolean(scrollHost),
+      },
+      layout: {
+        tableWidth: rect(table).width,
+        cardBodyWidth: bodyRect ? bodyRect.width : null,
+        columnsTotal,
+        /** 卡片主体右缘 − 最后一列右缘：非 0 即为右侧漏白 */
+        rightGap: bodyRect && lastTh ? Math.round((bodyRect.right - lastTh.right) * 100) / 100 : null,
+        gutter: bodyRect ? Math.round((bodyRect.width - columnsTotal) * 100) / 100 : null,
       },
     }
   }
@@ -406,11 +478,15 @@ function collect(): void {
   const skeleton = document.querySelector('.table-skeleton') as HTMLElement | null
   if (skeleton) {
     const head = skeleton.querySelector('.table-skeleton__head') as HTMLElement | null
+    const bodyRect = cardBody ? rect(cardBody) : null
     out.skeleton = {
       blockCount: document.querySelectorAll('.table-skeleton').length,
       rows: skeleton.querySelectorAll('.table-skeleton__row').length,
       headerHeight: head ? rect(head).height : null,
       rowHeight: rect(skeleton.querySelector('.table-skeleton__row')!).height,
+      width: rect(skeleton).width,
+      /** 骨架右缘与卡主体右缘之差：非 0 即加载完成后表会「缩回/弹出」 */
+      rightGap: bodyRect ? Math.round((bodyRect.right - rect(skeleton).right) * 100) / 100 : null,
       insideCard: Boolean(skeleton.closest('.el-card.list-card')),
       onlyFirstScreen: !document.querySelector('.el-table tbody tr'),
     }

@@ -166,16 +166,17 @@ async function screenshot(cdp, file, width, height) {
 /** 场景：宽表三页 + 空态 / 骨架 / 抽屉 */
 const SCENARIOS = [
   { key: 'purchase-orders', page: 'purchase', state: 'content', shots: ['1366x900', '1920x1080'] },
-  { key: 'purchase-returns', page: 'purchase-returns', state: 'content', shots: ['1366x900'] },
-  { key: 'purchase-reconciliation', page: 'purchase-reconciliation', state: 'content', shots: ['1366x900'] },
+  { key: 'purchase-returns', page: 'purchase-returns', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'purchase-reconciliation', page: 'purchase-reconciliation', state: 'content', shots: ['1366x900', '1920x1080'] },
   { key: 'purchase-detail-drawer', page: 'purchase', state: 'content', drawer: true, shots: ['1366x900'] },
   { key: 'purchase-empty', page: 'purchase', state: 'empty', shots: ['1366x900'] },
-  { key: 'purchase-loading', page: 'purchase', state: 'loading', shots: ['1366x900'] },
+  { key: 'purchase-loading', page: 'purchase', state: 'loading', shots: ['1366x900', '1920x1080'] },
   { key: 'stockops-counts', page: 'stock-ops', state: 'content', shots: ['1366x900', '1920x1080'] },
-  { key: 'stockops-loss', page: 'stock-ops-loss', state: 'content', shots: ['1366x900'] },
+  { key: 'stockops-loss', page: 'stock-ops-loss', state: 'content', shots: ['1366x900', '1920x1080'] },
   { key: 'stockops-empty', page: 'stock-ops', state: 'empty', shots: ['1366x900'] },
   { key: 'settlement-commission', page: 'settlement', state: 'content', shots: ['1366x900', '1920x1080'] },
-  { key: 'settlement-couriers', page: 'settlement-couriers', state: 'content', shots: ['1366x900'] },
+  { key: 'settlement-couriers', page: 'settlement-couriers', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'settlement-couriers-ledger', page: 'settlement-couriers', state: 'content', ledger: true, shots: ['1366x900', '1920x1080'] },
   { key: 'settlement-detail-drawer', page: 'settlement', state: 'content', drawer: true, shots: ['1366x900'] },
   { key: 'settlement-loading', page: 'settlement', state: 'loading', shots: ['1366x900'] },
 ]
@@ -188,6 +189,7 @@ const VIEWPORTS = [
 function scenarioUrl(item) {
   const query = new URLSearchParams({ page: item.page, state: item.state })
   if (item.drawer) query.set('drawer', '1')
+  if (item.ledger) query.set('ledger', '1')
   return `${DEV_URL}/pc-wide-tables-harness.html?${query.toString()}`
 }
 
