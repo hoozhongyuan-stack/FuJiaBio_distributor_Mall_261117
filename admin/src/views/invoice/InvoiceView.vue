@@ -5,7 +5,7 @@
  * 登记开票与红冲都必须绑定本人上传的附件（后端 `INVOICE_ATTACHMENT_REQUIRED`），
  * 因此表单内直接上传并回填 `file_id`。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import PageHeader from '@/components/layout/PageHeader.vue'
@@ -72,6 +72,7 @@ const detailSkeletonColumns = [
 const INVOICE_TAB_KEYS = ['applications', 'invoices'] as const
 const activeTab = useQueryTab<'applications' | 'invoices'>(INVOICE_TAB_KEYS, 'applications')
 const filters = reactive({ status: '', orderNo: '' })
+const hasActiveFilters = computed(() => Boolean(filters.status || filters.orderNo.trim()))
 
 const applications = ref<InvoiceApplication[]>([])
 const appPage = ref(1)
@@ -439,10 +440,17 @@ onMounted(search)
           <el-alert v-else-if="appError" type="error" :closable="false" show-icon :title="appError" />
           <el-empty v-else-if="applications.length === 0">
             <template #description>
-              <p>{{ applicationEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? applicationEmptyText() : '还没有开票申请' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整申请状态或订单号后再查询'
+                    : '客户提交开票申请后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="appLoading" @click="loadApplications">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="applications" v-loading="appLoading" row-key="application_no" data-test="applications-table">
@@ -516,10 +524,17 @@ onMounted(search)
           <el-alert v-else-if="invError" type="error" :closable="false" show-icon :title="invError" />
           <el-empty v-else-if="invoices.length === 0">
             <template #description>
-              <p>{{ invoiceEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? invoiceEmptyText() : '还没有发票' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整发票状态或订单号后再查询'
+                    : '登记开票后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="invLoading" @click="loadInvoices">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="invoices" v-loading="invLoading" row-key="invoice_no" data-test="invoices-table">

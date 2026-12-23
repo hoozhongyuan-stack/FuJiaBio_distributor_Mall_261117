@@ -112,6 +112,7 @@ const route = inject(routeLocationKey, null)
 const AFTERSALE_TAB_KEYS = ['after-sales', 'refunds'] as const
 const activeTab = useQueryTab<'after-sales' | 'refunds'>(AFTERSALE_TAB_KEYS, 'after-sales')
 const filters = reactive({ status: '', orderNo: '' })
+const hasActiveFilters = computed(() => Boolean(filters.status || filters.orderNo.trim()))
 const page = ref(1)
 const total = ref(0)
 const items = ref<AfterSale[]>([])
@@ -865,10 +866,17 @@ onMounted(async () => {
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
           <el-empty v-else-if="items.length === 0">
             <template #description>
-              <p>{{ afterSaleEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? afterSaleEmptyText() : '还没有售后单' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整售后状态或订单号后再查询'
+                    : '客户提交售后申请后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="items" v-loading="loading" row-key="after_sale_no" data-test="after-sales-table">
@@ -960,10 +968,17 @@ onMounted(async () => {
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
           <el-empty v-else-if="refunds.length === 0">
             <template #description>
-              <p>{{ refundEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? refundEmptyText() : '还没有退款单' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整退款状态或订单号后再查询'
+                    : '售后审核通过并发起退款后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="refundLoading" @click="loadRefunds">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="refunds" v-loading="refundLoading" row-key="refund_no" data-test="refunds-table">

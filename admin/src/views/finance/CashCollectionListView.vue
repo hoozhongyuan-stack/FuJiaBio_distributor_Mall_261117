@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { fetchCashCollections } from '@/api/finance'
@@ -35,6 +35,9 @@ const total = ref(0)
 const outstandingTotalCent = ref(0)
 const items = ref<CashCollectionSummary[]>([])
 const loading = ref(false)
+const hasActiveFilters = computed(
+  () => Boolean(filters.courierId || filters.status || filters.dateRange.length > 0),
+)
 const error = ref<ApiError | null>(null)
 const forbiddenText = ref('')
 const dialogVisible = ref(false)
@@ -185,10 +188,17 @@ onMounted(load)
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>暂无待交款记录</p>
-          <p class="el-empty__desc">签收后的代收记录会显示在这里，可先清空筛选查看全部</p>
+          <p>{{ hasActiveFilters ? '暂无待交款记录' : '还没有待交款记录' }}</p>
+          <p class="el-empty__desc">
+            {{
+              hasActiveFilters
+                ? '签收后的代收记录会显示在这里，可先清空筛选查看全部'
+                : '签收并产生代收后会显示在这里'
+            }}
+          </p>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>

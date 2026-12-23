@@ -59,6 +59,10 @@ const error = ref<ApiError | null>(null)
 const forbiddenText = ref('')
 
 const canManage = computed(() => hasPermission('delivery.manage'))
+const hasActiveFilters = computed(() => {
+  const empty = emptyTaskFilters()
+  return (Object.keys(empty) as (keyof TaskFilters)[]).some((key) => filters[key] !== empty[key])
+})
 const showFee = computed(() =>
   showTaskFee(state.me?.can_view_cost, hasPermission('cost.view')),
 )
@@ -317,10 +321,17 @@ onMounted(load)
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>{{ taskListEmptyText() }}</p>
-          <p class="el-empty__desc">试试调整任务状态、配送员或仓库条件后再查询</p>
+          <p>{{ hasActiveFilters ? taskListEmptyText() : '还没有配送任务' }}</p>
+          <p class="el-empty__desc">
+            {{
+              hasActiveFilters
+                ? '试试调整任务状态、配送员或仓库条件后再查询'
+                : '订单进入待配送后，可在这里发布抢单或派单'
+            }}
+          </p>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>

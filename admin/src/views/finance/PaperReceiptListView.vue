@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
@@ -48,6 +48,9 @@ const page = ref(1)
 const total = ref(0)
 const items = ref<PaperReceiptSummary[]>([])
 const loading = ref(false)
+const hasActiveFilters = computed(() =>
+  Boolean(filters.courierId || filters.status || filters.noteNo.trim()),
+)
 const error = ref<ApiError | null>(null)
 const forbiddenText = ref('')
 
@@ -229,10 +232,11 @@ onMounted(load)
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>{{ paperReceiptEmptyText() }}</p>
+          <p>{{ hasActiveFilters ? paperReceiptEmptyText() : '还没有纸质回单' }}</p>
           <p class="el-empty__desc">签收后的纸质回单待交回时会显示在这里</p>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>
