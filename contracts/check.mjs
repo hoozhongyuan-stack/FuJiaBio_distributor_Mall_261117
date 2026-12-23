@@ -1214,12 +1214,51 @@ for (const path of M5_05_PATHS) {
     'notices',
     'courier_fee_cent',
     '独立来源',
-    '永不返回',
+    '不包含成本/毛利/成本价字段',
     '价格可见性结论',
     '不校验库存',
   ]) {
     check(raw.includes(marker), `契约阻塞四项缺少口径标记 ${marker}`)
   }
+  const signPreview = raw.slice(
+    raw.indexOf('\n    SignPreview:\n'),
+    raw.indexOf('\n    DeliveryTask:\n'),
+  )
+  check(
+    signPreview.includes('courier_fee_cent:'),
+    '契约阻塞四项 SignPreview 必须返回 courier_fee_cent',
+  )
+  check(
+    !signPreview.includes('unit_delivery_fee_cent') &&
+      !signPreview.includes('delivery_fee_configured'),
+    '契约阻塞四项 SignPreview 不得再暴露成本口径配送费字段',
+  )
+  const signResult = raw.slice(
+    raw.indexOf('\n    SignResult:\n'),
+    raw.indexOf('\n    CashCollection:\n'),
+  )
+  check(
+    signResult.includes('courier_fee_cent:') &&
+      !/^ {8}delivery_fee_cent:/m.test(signResult),
+    '契约阻塞四项 SignResult 只返回 courier_fee_cent（不得出现 delivery_fee_cent）',
+  )
+  const feesBlock = raw.slice(
+    raw.indexOf('  /couriers/me/delivery-fees:'),
+    raw.indexOf('  /delivery-tasks:', raw.indexOf('  /couriers/me/delivery-fees:')),
+  )
+  check(
+    feesBlock.includes('courier_fee_cent') &&
+      !/^ {24}delivery_fee_cent:/m.test(feesBlock),
+    '契约阻塞四项 /couriers/me/delivery-fees 只返回 courier_fee_cent',
+  )
+  const adminFeeItems = raw.slice(
+    raw.indexOf('  /admin/delivery-fee/items:'),
+    raw.indexOf('  /admin/delivery-fee/settlements:'),
+  )
+  check(
+    adminFeeItems.includes('courier_fee_cent') && !adminFeeItems.includes('delivery_fee_cent'),
+    '契约阻塞四项 /admin/delivery-fee/items 按 courier_fee_cent 快照取数',
+  )
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）

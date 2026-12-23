@@ -297,7 +297,7 @@ impl SettlementRepository for PgSettlements {
                 .map_err(map_sqlx_error)?;
             let sql = format!(
                 "SELECT dt.id AS task_id, dt.task_no, o.order_no, dt.courier_id,
-                        dt.delivery_fee_cent, dt.signed_at,
+                        dt.courier_fee_cent, dt.signed_at,
                         COALESCE((SELECT SUM(si.qty_received)
                                     FROM sign_items si
                                     JOIN sign_records sr ON sr.id = si.sign_id
@@ -331,8 +331,8 @@ impl SettlementRepository for PgSettlements {
                         task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
                         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
                         courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,
-                        delivery_fee_cent: row
-                            .try_get("delivery_fee_cent")
+                        courier_fee_cent: row
+                            .try_get("courier_fee_cent")
                             .map_err(map_sqlx_error)?,
                         qty_received_base: row
                             .try_get("qty_received_base")
@@ -561,7 +561,7 @@ impl SettlementRepository for PgSettlements {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
-                "SELECT dt.id AS task_id, dt.delivery_fee_cent,
+                "SELECT dt.id AS task_id, dt.courier_fee_cent,
                         COALESCE((SELECT SUM(si.qty_received)
                                     FROM sign_items si
                                     JOIN sign_records sr ON sr.id = si.sign_id
@@ -570,7 +570,8 @@ impl SettlementRepository for PgSettlements {
                   WHERE dt.courier_id = $1
                     AND dt.status = 'completed'
                     AND dt.signed_at >= $2 AND dt.signed_at < $3
-                    AND dt.delivery_fee_cent > 0
+                    AND dt.courier_fee_cent IS NOT NULL
+                    AND dt.courier_fee_cent > 0
                     AND NOT EXISTS (
                           SELECT 1 FROM delivery_fee_settlement_items dsi
                             JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
@@ -588,8 +589,9 @@ impl SettlementRepository for PgSettlements {
                 .map(|row| {
                     Ok((
                         row.try_get::<i64, _>("task_id").map_err(map_sqlx_error)?,
-                        row.try_get::<i64, _>("delivery_fee_cent")
-                            .map_err(map_sqlx_error)?,
+                        row.try_get::<Option<i64>, _>("courier_fee_cent")
+                            .map_err(map_sqlx_error)?
+                            .ok_or_else(|| AppError::Internal("配送员收益快照为空".to_owned()))?,
                         row.try_get::<i64, _>("qty_received_base")
                             .map_err(map_sqlx_error)?,
                     ))

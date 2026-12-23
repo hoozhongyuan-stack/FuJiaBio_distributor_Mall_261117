@@ -547,7 +547,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT t.task_no, o.order_no, t.signed_at, t.delivery_fee_cent
+                SELECT t.task_no, o.order_no, t.signed_at, t.courier_fee_cent
                   FROM delivery_tasks t
                   JOIN orders o ON o.id = t.order_id
                  WHERE t.courier_id = $1
@@ -569,8 +569,8 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
                         task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
                         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
                         signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
-                        delivery_fee_cent: row
-                            .try_get("delivery_fee_cent")
+                        courier_fee_cent: row
+                            .try_get("courier_fee_cent")
                             .map_err(map_sqlx_error)?,
                     })
                 })

@@ -1613,9 +1613,11 @@ paths:
   /couriers/me/delivery-fees:
     get:
       tags: [delivery]
-      summary: 我的配送费（月汇总 + 逐单，M3-14）
+      summary: 我的配送收益（月汇总 + 逐单，M3-14；收益口径快照）
       description: |
-        按店铺时区自然月统计当前配送员已签收（`completed`）任务的计提配送费；
+        按店铺时区自然月统计当前配送员已签收（`completed`）任务的**独立收益快照 `courier_fee_cent`**
+        （与成本口径 `delivery_fee_cent`/`estimated_delivery_fee_cent` 分离）；未配置业务规则为 null，
+        不计入 `total_cent`；配送员响应不包含成本/毛利/成本价字段。
         `month` 必填 `YYYY-MM`，缺失或非法返回 422 `VALIDATION_FAILED`（`field=month`）。
         M3 只计提不结算：`settled_cent` 恒为 0，待结 = `total_cent - settled_cent`（结算归 M4）。
       parameters:
@@ -1645,7 +1647,10 @@ paths:
                         task_no: { type: string }
                         order_no: { type: string }
                         signed_at: { type: [string, 'null'], format: date-time }
-                        delivery_fee_cent: { type: integer, format: int64 }
+                        courier_fee_cent:
+                          type: [integer, 'null']
+                          format: int64
+                          description: 配送员收益快照（收益口径；未配置规则为 null，不计入 total_cent）
         '403':
           $ref: '#/components/responses/Forbidden'
         '422':
@@ -2126,7 +2131,7 @@ paths:
         （与 `/admin/delivery-tasks` 一致）；`page` 最小 1，`page_size` 默认 20、上限 100。
         **字段级可见性（R12）**：配送员端仅下发独立收益字段 `courier_fee_cent`（任务上的可空业务规则快照，
         未配置为 `null`，已取消为 `0`，不复用成本/预估字段）；`estimated_delivery_fee_cent` 属成本可见性字段，
-        仅后台 `cost.view` + `can_view_cost` 双条件满足时返回，配送员端**永不返回**；不返回任何成本/毛利/成本价。
+        仅后台 `cost.view` + `can_view_cost` 双条件满足时返回，配送员端响应**不包含**；不包含成本/毛利/成本价字段。
         收件资料按 C17 完整展示。`page` 最小 1、`page_size` 默认 20/上限 100（0/负数按默认归一，超大 offset 返回空页，
         `meta.total` 为独立 count 不受截断影响）；未登录 401、非配送员/停用身份 403（`IDENTITY_DISABLED`）、
         scope/status 非法 422。
@@ -7478,7 +7483,7 @@ paths:
   /admin/delivery-fee/items:
     get:
       tags: [finance, admin]
-      summary: 可结算配送费明细（M4，delivery_fee.settle）
+      summary: 可结算配送费明细（M4，delivery_fee.settle；按配送员收益快照取数）
       parameters:
         - name: subject_id
           in: query
@@ -7515,7 +7520,10 @@ paths:
                         task_no: { type: string }
                         order_no: { type: string }
                         courier_id: { type: integer, format: int64 }
-                        delivery_fee_cent: { type: integer, format: int64 }
+                        courier_fee_cent:
+                          type: [integer, 'null']
+                          format: int64
+                          description: 配送员收益快照（未配置为 null，不计入结算计提；非成本口径）
                         signed_at: { type: [string, 'null'], format: date-time }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -10152,7 +10160,7 @@ components:
                 format: int64
                 description: |
                   单位配送费（分）：**行合计 = 单位费 × 数量**，不是该行的配送费总额；
-                  与 `SignResult.delivery_fee_cent`（按签收数量计提的总额）口径不同，不得混用。
+                  与配送员收益字段 `courier_fee_cent`（独立业务规则快照）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
               returned_qty: { type: integer, format: int64 }
               refunded_cent: { type: integer, format: int64 }
@@ -11220,7 +11228,9 @@ components:
 
     SignPreview:
       type: object
-      description: 签收试算（缺口 #7）；与正式签收共用同一计提函数，只读不落单
+      description: |
+        签收试算（缺口 #7）；只读不落单。配送员端只返回收益口径 `courier_fee_cent`
+        （任务上的独立收益快照，未配置为 null），不再返回单位配送费等成本口径字段。
       properties:
         task_no: { type: string }
         order_no: { type: string }
@@ -11234,27 +11244,18 @@ components:
             $ref: '#/components/schemas/RecoveryProduct'
         billable_qty:
           type: array
-          description: 逐行可计提数量与单位配送费（U94：该单位未配置配送费时 `delivery_fee_configured=false`）
+          description: 逐行可计提数量（仅数量与行标识；费用字段已迁至收益口径 courier_fee_cent）
           items:
             type: object
             properties:
               order_item_id: { type: integer, format: int64 }
               qty: { type: integer, format: int64 }
-              unit_delivery_fee_cent:
-                type: integer
-                format: int64
-                description: 该行单位配送费快照（销售单位，未配置为 0）
-              delivery_fee_configured:
-                type: boolean
-                description: 该销售单位是否配置了配送费；未配置时为 false（不跨单位折算，C14/U94）
-              delivery_fee_cent:
-                type: integer
-                format: int64
-                description: 该行配送费 = 单位配送费 × 拟实收数量
-        delivery_fee_cent:
-          type: integer
+        courier_fee_cent:
+          type: [integer, 'null']
           format: int64
-          description: 按实收数量计提的配送费总额（C18）
+          description: |
+            配送员单笔收益（独立来源：任务上的可空业务规则快照）；未配置规则为 null（不得拿成本值顶替），
+            已取消为 0；与池/详情/签收结果/我的配送收益一致。
 
     DeliveryTask:
       type: object
@@ -11281,7 +11282,7 @@ components:
         estimated_delivery_fee_cent:
           type: integer
           format: int64
-          description: 预估配送费（成本可见性口径）；仅后台 cost.view + can_view_cost 双条件满足时返回，配送员端永不返回
+          description: 预估配送费（成本可见性口径）；仅后台 cost.view + can_view_cost 双条件满足时返回，配送员端响应不包含
         courier_fee_cent:
           type: [integer, 'null']
           format: int64
@@ -11584,10 +11585,12 @@ components:
         order_status: { type: string, enum: [completed] }
         recovery_cent: { type: integer, format: int64 }
         actual_collected_cent: { type: integer, format: int64 }
-        delivery_fee_cent:
-          type: integer
+        courier_fee_cent:
+          type: [integer, 'null']
           format: int64
-          description: 按实际签收数量计提（C18），与签收页试算共用同一算法
+          description: |
+            配送员单笔收益（独立来源：任务上的可空业务规则快照）；未配置规则为 null，已取消为 0；
+            与签收试算/池/详情/我的配送收益一致。成本口径 `delivery_fee_cent` 仅后台可见，不在配送员响应中。
         billable_qty:
           type: array
           items:

@@ -166,7 +166,8 @@ pub struct CourierFeeRecord {
     pub task_no: String,
     pub order_no: String,
     pub signed_at: Option<DateTime<Utc>>,
-    pub delivery_fee_cent: i64,
+    /// 配送员收益快照（可空：未配置业务规则为 `None`，不计入 total）。
+    pub courier_fee_cent: Option<i64>,
 }
 
 /// 任务单头（只读定位用）：先拿订单号，再按「订单 → 任务」加锁（AGENTS.md R3）。

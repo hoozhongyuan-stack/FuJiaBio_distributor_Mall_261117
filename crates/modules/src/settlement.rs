@@ -41,7 +41,8 @@ pub struct DeliveryFeeItemView {
     pub task_no: String,
     pub order_no: String,
     pub courier_id: i64,
-    pub delivery_fee_cent: i64,
+    /// 配送员收益快照（可空：未配置规则为 None，不参与计提）。
+    pub courier_fee_cent: Option<i64>,
     pub qty_received_base: i64,
     pub settled: bool,
     pub signed_at: Option<DateTime<Utc>>,
@@ -976,7 +977,7 @@ pub fn delivery_fee_item_json(record: &DeliveryFeeItemView) -> Value {
         "task_no": record.task_no,
         "order_no": record.order_no,
         "courier_id": record.courier_id,
-        "delivery_fee_cent": record.delivery_fee_cent,
+        "courier_fee_cent": record.courier_fee_cent,
         "qty_received_base": record.qty_received_base,
         "settled": record.settled,
         "signed_at": record.signed_at,

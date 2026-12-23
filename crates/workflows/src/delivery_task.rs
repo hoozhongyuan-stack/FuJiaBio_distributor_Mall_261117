@@ -798,12 +798,7 @@ impl DeliveryTaskWorkflow {
         if let Some(status) = request.status.as_deref() {
             validate_task_status(status)?;
         }
-        let page = request.page.max(1);
-        let page_size = if request.page_size <= 0 {
-            20
-        } else {
-            request.page_size.min(100)
-        };
+        let (page, page_size) = normalize_task_page(request.page, request.page_size);
 
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -966,7 +961,11 @@ impl DeliveryTaskWorkflow {
                 .delivery
                 .list_courier_fees(&mut *tx, courier.courier_id, from, to)
                 .await?;
-            let total_cent: i64 = records.iter().map(|record| record.delivery_fee_cent).sum();
+            // 未配置收益规则（null）不计入合计；配送员端只返回收益口径字段。
+            let total_cent: i64 = records
+                .iter()
+                .filter_map(|record| record.courier_fee_cent)
+                .sum();
             let settled_cent = 0_i64;
             Ok(json!({
                 "month": month,
@@ -978,7 +977,7 @@ impl DeliveryTaskWorkflow {
                         "task_no": record.task_no,
                         "order_no": record.order_no,
                         "signed_at": record.signed_at,
-                        "delivery_fee_cent": record.delivery_fee_cent,
+                        "courier_fee_cent": record.courier_fee_cent,
                     }))
                     .collect::<Vec<_>>(),
             }))
@@ -998,12 +997,7 @@ impl DeliveryTaskWorkflow {
         if let Some(status) = request.status.as_deref() {
             validate_task_status(status)?;
         }
-        let page = request.page.max(1);
-        let page_size = if request.page_size <= 0 {
-            20
-        } else {
-            request.page_size.min(100)
-        };
+        let (page, page_size) = normalize_task_page(request.page, request.page_size);
         let data = &session.group.data;
         let placed_after = match data.months_limit {
             Some(months) => {
@@ -1417,6 +1411,19 @@ pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool, include_courier_f
     value
 }
 
+/// 配送任务列表分页归一化：`page` 最小 1；`page_size` 默认 20、上限 100（<=0 按默认）。
+#[must_use]
+pub fn normalize_task_page(page: i64, page_size: i64) -> (i64, i64) {
+    (
+        page.max(1),
+        if page_size <= 0 {
+            20
+        } else {
+            page_size.min(100)
+        },
+    )
+}
+
 /// 配送员单笔配送费（收益口径，独立来源）：
 /// - 已取消 = 0（未履约不计收益）；
 /// - 其余状态取任务上的可空业务规则快照 `courier_fee_cent`；
@@ -1592,7 +1599,7 @@ async fn finish<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{courier_fee_for, grab_fast_fail};
+    use super::{courier_fee_for, grab_fast_fail, normalize_task_page};
 
     /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
     /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。
@@ -1612,6 +1619,15 @@ mod tests {
         assert!(grab_fast_fail("completed", Some(me), me));
         assert!(grab_fast_fail("cancelled", None, me));
         assert!(!grab_fast_fail("unknown_status", Some(other), me));
+    }
+
+    #[test]
+    fn normalize_task_page_clamps_zero_negative_and_cap() {
+        assert_eq!(normalize_task_page(1, 20), (1, 20));
+        assert_eq!(normalize_task_page(0, 0), (1, 20));
+        assert_eq!(normalize_task_page(-5, -1), (1, 20));
+        assert_eq!(normalize_task_page(2, 500), (2, 100));
+        assert_eq!(normalize_task_page(i64::MAX, 100), (i64::MAX, 100));
     }
 
     #[test]

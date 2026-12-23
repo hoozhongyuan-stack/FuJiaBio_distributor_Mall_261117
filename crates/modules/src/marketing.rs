@@ -1550,6 +1550,29 @@ pub fn validate_page_save(
     }
 }
 
+/// 纯文本清洗：移除 `<...>` 标签与控制字符（保留换行/制表），按字符截断。
+///
+/// 写入侧与输出侧共用（公告 title/link_ref 防御性再清洗）。
+#[must_use]
+pub fn sanitize_plain_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    out.chars().take(max_chars).collect()
+}
+
 fn validate_slot(input: &DecorationSlotInput, now: DateTime<Utc>) -> Result<(), AppError> {
     let mut errors = Vec::new();
     let title = input.title.trim();

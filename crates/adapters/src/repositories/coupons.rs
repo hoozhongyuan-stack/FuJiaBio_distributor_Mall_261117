@@ -11,6 +11,7 @@ use b2b_core::{AppError, CustomerId, FieldError, OrderId, TransactionHandle};
 use chrono::{DateTime, Utc};
 use sqlx::Row;
 
+use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
     CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
@@ -630,7 +631,7 @@ impl CouponRepository for PgCoupons {
             ))
             .bind(status)
             .bind(page_size)
-            .bind((page - 1).max(0) * page_size)
+            .bind((page.max(1) - 1).saturating_mul(page_size))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -784,7 +785,7 @@ impl CouponRepository for PgCoupons {
             .bind(coupon_id)
             .bind(status)
             .bind(page_size)
-            .bind((page - 1).max(0) * page_size)
+            .bind((page.max(1) - 1).saturating_mul(page_size))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -1481,7 +1482,7 @@ impl CouponRepository for PgCoupons {
                 "SELECT id FROM pages ORDER BY updated_at DESC, id DESC LIMIT $1 OFFSET $2",
             )
             .bind(page_size)
-            .bind((page - 1).max(0) * page_size)
+            .bind((page.max(1) - 1).saturating_mul(page_size))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -1866,7 +1867,7 @@ impl CouponRepository for PgCoupons {
                 ))
                 .bind(status)
                 .bind(page_size)
-                .bind((page - 1).max(0) * page_size)
+                .bind((page.max(1) - 1).saturating_mul(page_size))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -1880,7 +1881,7 @@ impl CouponRepository for PgCoupons {
                     "{select} ORDER BY t.sort_no ASC, t.id ASC LIMIT $1 OFFSET $2"
                 ))
                 .bind(page_size)
-                .bind((page - 1).max(0) * page_size)
+                .bind((page.max(1) - 1).saturating_mul(page_size))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -2132,7 +2133,7 @@ impl CouponRepository for PgCoupons {
     ) -> BoxFuture<'a, Result<(Vec<MaterialView>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let offset = (page - 1).max(0) * page_size;
+            let offset = (page.max(1) - 1).saturating_mul(page_size);
             let (total, rows) = if let Some(kind) = kind {
                 let total: i64 =
                     sqlx::query_scalar("SELECT count(*) FROM materials WHERE kind = $1")
@@ -2706,26 +2707,6 @@ fn sanitize_public_component(
         _ => {}
     }
     (serde_json::Value::Object(out), ref_ids)
-}
-
-/// 纯文本清洗：移除 `<...>` 标签与控制字符（保留换行/制表），按字符截断。
-fn sanitize_plain_text(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for ch in text.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if in_tag => {}
-            '\n' | '\t' => out.push(ch),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-        if out.chars().count() >= max_chars {
-            break;
-        }
-    }
-    out.chars().take(max_chars).collect()
 }
 
 /// 微页面视图（含版本与组件；`published_version_id` 由状态派生）。

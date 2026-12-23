@@ -246,6 +246,12 @@ async fn fixture(tag: &str) -> Fixture {
     .fetch_one(&pool)
     .await
     .expect("种箱");
+    // 配送员收益业务规则：300 分/箱（出库建任务时快照为 courier_fee_cent）。
+    sqlx::query("INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 300)")
+        .bind(box_unit_id)
+        .execute(&pool)
+        .await
+        .expect("种配送费规则");
     // 期初库存：2400 瓶 / 7800 元（均价 3.25 元/瓶），与 §15.1 基线一致。
     sqlx::query(
         "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
@@ -622,8 +628,8 @@ impl Fixture {
         let task_id: i64 = sqlx::query_scalar(
             "INSERT INTO delivery_tasks
                (task_no, order_id, warehouse_id, status, courier_id, started_at, signed_at,
-                delivery_fee_cent, collected_cent)
-             VALUES ($1, $2, $3, 'completed', $4, now(), now(), 3000, 0)
+                delivery_fee_cent, courier_fee_cent, collected_cent)
+             VALUES ($1, $2, $3, 'completed', $4, now(), now(), 3000, 3000, 0)
              RETURNING id",
         )
         .bind(&task_no)
@@ -1037,7 +1043,7 @@ async fn u188_m4_end_to_end_steps_6_to_7_and_six_identities_independent_queries(
     assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
     assert_eq!(signed["order_status"], "completed");
     assert_eq!(signed["actual_collected_cent"], 48000);
-    assert_eq!(signed["delivery_fee_cent"], 3000);
+    assert_eq!(signed["courier_fee_cent"], 3000);
 
     // ---- 第 5 步：财务确认上交 480 元 ----
     let (status, collection) = post(
@@ -1723,7 +1729,7 @@ async fn u188_m4_end_to_end_steps_6_to_7_and_six_identities_independent_queries(
     .expect("U188⑤ 配送费单头");
     assert_eq!(fee_head, (3000, 0, 0, 3000, 0));
     let fee_source_sum: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(dt.delivery_fee_cent), 0)::bigint
+        "SELECT COALESCE(SUM(dt.courier_fee_cent), 0)::bigint
            FROM delivery_tasks dt JOIN orders o ON o.id = dt.order_id
           WHERE o.order_no LIKE $1 AND dt.status = 'completed'",
     )

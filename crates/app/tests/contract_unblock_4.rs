@@ -114,6 +114,30 @@ async fn put(
     call(router, Method::PUT, uri, token, body).await
 }
 
+async fn post_key(
+    router: &Router,
+    uri: &str,
+    token: Option<&str>,
+    key: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("idempotency-key", key);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let request = match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("构造请求"),
+        None => builder.body(Body::empty()).expect("构造请求"),
+    };
+    send(router, request).await
+}
+
 async fn add_staff(
     pool: &PgPool,
     tag: &str,
@@ -489,10 +513,12 @@ async fn notice_slot_admin_crud_and_home_layout() {
     let viewer = staff_login(&router, &viewer_login).await;
 
     // 不依赖 DELETE 权限：仅按本套件前缀下线历史公告，再验证「旧数据/无公告」返回空数组。
-    sqlx::query("UPDATE notices SET status = 'disabled' WHERE title LIKE 'CU4%'")
-        .execute(&pool)
-        .await
-        .expect("按前缀下线历史公告");
+    sqlx::query(
+        "UPDATE notices SET status = 'disabled' WHERE title LIKE '%CU4%' OR link_ref LIKE '%CU4%'",
+    )
+    .execute(&pool)
+    .await
+    .expect("按前缀下线历史公告");
 
     let (status, layout) = get(&router, "/api/v1/home-layout", Some(&customer.token)).await;
     assert_eq!(status, StatusCode::OK, "首页布局失败：{layout}");
@@ -507,6 +533,15 @@ async fn notice_slot_admin_crud_and_home_layout() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "未登录应 401：{body}");
     let (status, body) = get(&router, "/api/v1/admin/notices", Some(&viewer)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无装修权限应 403：{body}");
+    // 极大 page 的 offset 饱和：公告列表 page_size 上限 50，不得回绕为负导致 500。
+    let (status, body) = get(
+        &router,
+        "/api/v1/admin/notices?page=9223372036854775807&page_size=50",
+        Some(&decorator),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "极大 page 不得 500：{body}");
+    assert_eq!(body["items"], json!([]));
 
     // 校验 422：空标题 / 非法链接类型 / url 缺 link_ref。
     let (status, body) = post(
@@ -624,9 +659,42 @@ async fn notice_slot_admin_crud_and_home_layout() {
     .await
     .expect("种过期公告");
 
+    // 直写脏数据（绕过写入清洗）验证输出侧防御性再清洗（public + admin detail）。
+    let dirty_id: i64 = sqlx::query_scalar(
+        "INSERT INTO notices (title, link_type, link_ref, status, start_at, end_at)
+         VALUES ($1, 'url', $2, 'enabled', now() - interval '1 hour', now() + interval '1 day')
+         RETURNING id",
+    )
+    .bind(format!("<b>CU4 脏标题 {tag}</b>"))
+    .bind(format!("https://example.com/<i>{tag}</i>"))
+    .fetch_one(&pool)
+    .await
+    .expect("种脏公告");
+
     let (status, layout) = get(&router, "/api/v1/home-layout", Some(&customer.token)).await;
     assert_eq!(status, StatusCode::OK, "首页布局失败：{layout}");
     let notices = layout["notices"].as_array().expect("notices 数组");
+    let dirty_public = notices
+        .iter()
+        .find(|item| item["id"] == dirty_id)
+        .expect("脏公告应出现");
+    assert_eq!(dirty_public["title"], format!("CU4 脏标题 {tag}").as_str());
+    assert_eq!(
+        dirty_public["link_ref"],
+        format!("https://example.com/{tag}").as_str()
+    );
+    let (status, dirty_admin) = get(
+        &router,
+        &format!("/api/v1/admin/notices/{dirty_id}"),
+        Some(&decorator),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dirty_admin}");
+    assert_eq!(dirty_admin["title"], format!("CU4 脏标题 {tag}").as_str());
+    assert_eq!(
+        dirty_admin["link_ref"],
+        format!("https://example.com/{tag}").as_str()
+    );
     assert!(
         notices.iter().any(|item| item["id"] == notice_id
             && item["title"] == title.as_str()
@@ -916,6 +984,17 @@ async fn order_list_date_range_keyword_and_timezone() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["page"]["total"], 1, "{body}");
     assert_eq!(body["items"][0]["order_no"], order3_no.as_str());
+
+    // 极大 page 的 offset 饱和（不得回绕为负导致 500），计数不受影响。
+    let (status, body) = get(
+        &router,
+        "/api/v1/orders?page=9223372036854775807&page_size=50",
+        Some(&customer.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "极大 page 不得 500：{body}");
+    assert_eq!(body["page"]["total"], 3, "计数不受 offset 影响");
+    assert_eq!(body["items"], json!([]));
 
     // 非法参数 422。
     let (status, body) = get(
@@ -1685,4 +1764,193 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
             .is_none()
     );
     assert!(admin_detail_no_cost.get("delivery_fee_cent").is_none());
+}
+
+/// 同一任务在 pool / detail / sign-preview / sign / delivery-fees 的收益数字必须一致（独立收益快照），
+/// 且配送员响应不出现成本口径字段；后台成本口径保持不变。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）；CI 以 --include-ignored 显式运行"]
+async fn courier_income_consistent_across_pool_detail_sign_preview_and_fees() {
+    let tag = format!("c{}", run_suffix());
+    let (pool, router) = fixture().await;
+    let warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'CU4 收益一致仓', false) RETURNING id",
+    )
+    .bind(format!("CU4CW{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种仓库");
+    let product = seed_product(&pool, &tag, None, None).await;
+    let customer = seed_customer(&pool, &tag, "c", None).await;
+    let courier = seed_courier(&pool, &tag, 1).await;
+    let cost_login = add_staff(
+        &pool,
+        &tag,
+        "costc",
+        vec!["delivery.manage".to_owned(), "cost.view".to_owned()],
+        true,
+    )
+    .await;
+    let staff_cost = staff_login(&router, &cost_login).await;
+
+    let order_no = format!("CU4CO{tag}");
+    let (order_id, order_item_id) = seed_order(
+        &pool,
+        &customer,
+        warehouse_id,
+        &product,
+        &order_no,
+        "pending_grab",
+        Utc::now(),
+        "收益一致收货人",
+        "13900007777",
+        300,
+    )
+    .await;
+    let task_no = format!("CU4CT{tag}");
+    let configured_income = 2_000_i64;
+    sqlx::query(
+        "INSERT INTO delivery_tasks
+           (task_no, order_id, warehouse_id, status, grab_published_at, courier_fee_cent)
+         VALUES ($1, $2, $3, 'pending_grab', now(), $4)",
+    )
+    .bind(&task_no)
+    .bind(order_id)
+    .bind(warehouse_id)
+    .bind(configured_income)
+    .execute(&pool)
+    .await
+    .expect("种任务");
+
+    // 1) pool 与 detail：收益快照 2000，无成本字段。
+    let (status, pool_body) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=pool&page=1&page_size=100",
+        Some(&courier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pool_body}");
+    let pool_row = pool_body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["task_no"] == task_no.as_str())
+        .expect("pool 包含任务");
+    assert_eq!(pool_row["courier_fee_cent"], configured_income);
+    assert!(pool_row.get("estimated_delivery_fee_cent").is_none());
+
+    // 2) 抢单 → 领货（开始配送）；抢单后责任人才可读 detail。
+    let (status, grabbed) = post_key(
+        &router,
+        &format!("/api/v1/delivery-tasks/{task_no}/grab"),
+        Some(&courier.token),
+        &format!("grab-{tag}"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "抢单失败：{grabbed}");
+    let (status, detail_body) = get(
+        &router,
+        &format!("/api/v1/delivery-tasks/{task_no}"),
+        Some(&courier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail_body}");
+    assert_eq!(detail_body["courier_fee_cent"], configured_income);
+    assert!(detail_body.get("estimated_delivery_fee_cent").is_none());
+    assert!(detail_body.get("delivery_fee_cent").is_none());
+    let (status, started) = post_key(
+        &router,
+        &format!("/api/v1/delivery-tasks/{task_no}/start"),
+        Some(&courier.token),
+        &format!("start-{tag}"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "开始配送失败：{started}");
+
+    // 3) sign-preview：收益快照 2000，不出现成本字段。
+    let (status, preview) = post_key(
+        &router,
+        &format!("/api/v1/delivery-tasks/{task_no}/sign-preview"),
+        Some(&courier.token),
+        &format!("preview-{tag}"),
+        Some(json!({"items": [{"order_item_id": order_item_id, "qty_received": 10}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "试算失败：{preview}");
+    assert_eq!(preview["courier_fee_cent"], configured_income);
+    assert!(preview.get("delivery_fee_cent").is_none());
+    assert!(
+        preview["billable_qty"][0]
+            .get("unit_delivery_fee_cent")
+            .is_none()
+    );
+    assert!(
+        preview["billable_qty"][0]
+            .get("delivery_fee_configured")
+            .is_none()
+    );
+    let preview_raw = preview.to_string();
+    assert!(
+        !preview_raw.contains("cost") && !preview_raw.contains("margin"),
+        "试算响应不得出现成本/毛利字段：{preview_raw}"
+    );
+
+    // 4) sign：收益快照仍为 2000（不是成本 3000），无 delivery_fee_cent。
+    let (status, signed) = post_key(
+        &router,
+        &format!("/api/v1/delivery-tasks/{task_no}/sign"),
+        Some(&courier.token),
+        &format!("sign-{tag}"),
+        Some(json!({
+            "signer_name": "收益一致收货人",
+            "items": [{"order_item_id": order_item_id, "qty_received": 10}],
+            "actual_collected_cent": 48_000,
+            "pay_channel": "cash",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
+    assert_eq!(signed["courier_fee_cent"], configured_income);
+    assert!(signed.get("delivery_fee_cent").is_none());
+    let signed_raw = signed.to_string();
+    assert!(
+        !signed_raw.contains("cost") && !signed_raw.contains("margin"),
+        "签收响应不得出现成本/毛利字段：{signed_raw}"
+    );
+
+    // 5) delivery-fees：同任务同一收益数字。
+    let month = ShopTimeZone::default_cn()
+        .business_date(Utc::now())
+        .format("%Y-%m")
+        .to_string();
+    let (status, fees) = get(
+        &router,
+        &format!("/api/v1/couriers/me/delivery-fees?month={month}"),
+        Some(&courier.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "配送收益失败：{fees}");
+    let fee_row = fees["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["task_no"] == task_no.as_str())
+        .expect("我的收益包含任务");
+    assert_eq!(fee_row["courier_fee_cent"], configured_income);
+    assert!(fee_row.get("delivery_fee_cent").is_none());
+    assert_eq!(fees["total_cent"], configured_income);
+
+    // 6) 后台成本口径保持不变：预估/实际成本 3000，且不返回 courier_fee_cent。
+    let (status, admin_detail) = get(
+        &router,
+        &format!("/api/v1/admin/delivery-tasks/{task_no}"),
+        Some(&staff_cost),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "后台详情失败：{admin_detail}");
+    assert_eq!(admin_detail["estimated_delivery_fee_cent"], 3_000);
+    assert_eq!(admin_detail["delivery_fee_cent"], 3_000);
+    assert!(admin_detail.get("courier_fee_cent").is_none());
 }

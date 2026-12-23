@@ -1030,7 +1030,7 @@ fn page_size(value: i64) -> i64 {
 }
 
 fn offset(page: i64, requested_size: i64) -> i64 {
-    (page.max(1) - 1) * page_size(requested_size)
+    (page.max(1) - 1).saturating_mul(page_size(requested_size))
 }
 
 /// 客户侧 5 态 → 主状态集合；未知取值按 422 拒绝，不静默当日志。
@@ -1504,5 +1504,10 @@ mod tests {
         assert_eq!(page_size(500), 50);
         assert_eq!(offset(3, 20), 40);
         assert_eq!(offset(0, 20), 0);
+        assert_eq!(
+            offset(i64::MAX, 100),
+            i64::MAX,
+            "极大 page 饱和不得回绕为负"
+        );
     }
 }
