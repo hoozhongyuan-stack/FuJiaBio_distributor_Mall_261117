@@ -39,6 +39,9 @@ const ALL_PERMISSIONS = [
   'invoice.manage',
   'marketing.view',
   'marketing.decorate',
+  'customer.view',
+  'customer.approve',
+  'customer.edit',
 ]
 
 function newRouter() {
@@ -103,7 +106,8 @@ describe('AdminLayout 外壳（14 模块 / 单行页签 / 面包屑）', () => {
     ])
     expect(wrapper.findAll('.nav-sep')).toHaveLength(2)
     expect(wrapper.findAll('.nav-icon')).toHaveLength(14)
-    expect(wrapper.find('.nav-item.is-disabled .nav-label').text()).toBe('客户')
+    expect(wrapper.find('.nav-soon').exists()).toBe(false)
+    expect(wrapper.findAll('.nav-item.is-disabled')).toHaveLength(0)
     expect(wrapper.find('.crumb-root').text()).toBe('青屿订货')
     expect(wrapper.find('.crumb-module').text()).toBe('店铺')
     expect(wrapper.find('.crumb-current').text()).toBe('营销装修')
@@ -161,7 +165,6 @@ describe('AdminLayout 外壳（14 模块 / 单行页签 / 面包屑）', () => {
 
     expect(wrapper.findAll('.nav-item .nav-label').map((node) => node.text())).toEqual([
       '工作台',
-      '客户',
       '订单',
     ])
     expect(wrapper.findAll('.nav-sep')).toHaveLength(1)

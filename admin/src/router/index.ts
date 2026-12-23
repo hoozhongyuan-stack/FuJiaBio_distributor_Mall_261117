@@ -44,6 +44,18 @@ const routes = [
           meta: { module: '工作台', pageKey: 'dashboard', pageTitle: '经营概览' },
         },
         {
+          // 客户模块第一阶段：客户管理 / 注册审核 / 客户等级（query.tab 驱动，一客一价后置不建）。
+          path: 'customers',
+          name: 'customers',
+          component: () => import('@/views/customers/CustomersView.vue'),
+          meta: {
+            permission: 'customer.view',
+            module: '客户',
+            pageKey: 'customers-list',
+            pageTitle: '客户管理',
+          },
+        },
+        {
           // M5-05：归档中心（archive.manage 批次 / archive.view 冷表查询，逐页签由后端 403 判定）。
           path: 'archive',
           name: 'archive',

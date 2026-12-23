@@ -494,27 +494,70 @@ export interface CustomerLevel {
   discount_bps: number
   sort_no: number
   active: boolean
+  /** 归属该等级的已通过客户数。 */
+  customer_count: number
+  /** 引用该等级的商品等级价条数（sku_level_prices）。 */
+  level_price_count: number
 }
+
+/** 客户档案状态。 */
+export type AdminCustomerStatus = 'pending' | 'approved' | 'rejected' | 'disabled'
 
 /** `GET /admin/customers` 响应项（契约 `CustomerSummary`）。 */
 export interface CustomerSummary {
   customer_id: number
+  identity_code?: string
   company_name: string
   store_short_name: string
   group_name: string
   contact_name: string
   phone: string
-  status: 'pending' | 'approved' | 'rejected' | 'disabled'
+  status: AdminCustomerStatus
   level_id: number | null
   level_name: string | null
   salesperson_id: number | null
   payment_methods: string[]
   reject_reason: string | null
+  first_approved_at?: string | null
+  reviewed_by?: number | null
+  reviewed_by_name?: string | null
+  reviewed_at?: string | null
+  created_at?: string
+}
+
+/** 客户地址（`CustomerAddress`）。 */
+export interface CustomerAddress {
+  address_id: number
+  receiver: string
+  phone: string
+  province: string
+  city: string
+  district: string
+  detail: string
+  area_id: number | null
+  is_default: boolean
+}
+
+/** 客户归属变更记录（只追加）。 */
+export interface CustomerOwnershipChange {
+  from_salesperson_id: number | null
+  to_salesperson_id: number
+  reason: string
+  created_at: string
+}
+
+/** 客户详情（`CustomerDetail`）。 */
+export interface CustomerDetail extends CustomerSummary {
+  addresses: CustomerAddress[]
+  ownership_changes: CustomerOwnershipChange[]
 }
 
 /** 后台客户列表筛选（`GET /admin/customers`）。 */
 export interface AdminCustomerQuery {
   status?: string
+  level_id?: number
+  salesperson_id?: number
+  unassigned?: boolean
   keyword?: string
   page?: number
   page_size?: number
