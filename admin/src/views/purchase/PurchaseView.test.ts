@@ -373,7 +373,11 @@ describe('采购与供应商页（组件）', () => {
     expect(wrapper.find('.page-head--light').exists()).toBe(true)
     expect(wrapper.find('.el-card.list-card .blockhead').exists()).toBe(true)
     expect(wrapper.find('.el-card.list-card .card-toolbar').exists()).toBe(true)
-    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(false)
+    expect(wrapper.find('.el-card.list-card .list-pager').exists()).toBe(true)
+    // 块头只留页签名 + 说明，条数只由分页器承担
+    expect(wrapper.find('.blockhead__hint').text()).not.toContain('共')
+    expect(wrapper.find('.list-pager .el-pagination').exists()).toBe(true)
     // 筛选不再单开一张卡（改为列表卡首行）
     expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
   })

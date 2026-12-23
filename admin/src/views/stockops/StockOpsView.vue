@@ -43,7 +43,7 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import { hasPermission, useSession } from '@/stores/session'
-import { rowActions, rowNumber, rowStatus, rowText } from '@/views/m4/common'
+import { rowActions, rowDecimalText, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import {
   countScopeLabel,
   countStatusLabel,
@@ -82,15 +82,18 @@ interface CountLine {
 
 const PAGE_SIZE = 20
 
-/** 卡内块头标题：与侧栏单行页签同名，避免另造文案 */
+/** 卡内块头标题：与侧栏单行页签同名，避免另造文案；首屏「库存作业」与页头/页签重名，按表名收敛为「库存盘点」 */
 const TAB_TITLES: Record<Tab, string> = {
-  counts: '库存作业',
+  counts: '库存盘点',
   tickets: '缺货工单',
   transfers: '调拨单',
   outbounds: '报损/其他出库',
   'in-transit': '在途',
   loss: '损耗指标',
 }
+
+/** 块头右侧说明：条数只由分页器承担，块头不再重复计数（B 片 P1 口径） */
+const BLOCK_HINT = '数据范围由后端注入，条数见分页器'
 
 const skeletonColumns = [
   { span: 170, bar: 72 },
@@ -712,7 +715,7 @@ onMounted(load)
     <el-card shadow="never" class="list-card">
       <div class="blockhead">
         <span class="blockhead__title">{{ TAB_TITLES[activeTab] }}</span>
-        <span class="blockhead__hint">共 {{ total }} 条</span>
+        <span class="blockhead__hint">{{ BLOCK_HINT }}</span>
       </div>
 
       <el-form :model="filters" inline class="card-toolbar">
@@ -752,9 +755,7 @@ onMounted(load)
         </el-form-item>
       </el-form>
 
-      <div v-if="loading && items.length === 0" class="card-pad">
-        <TableSkeleton :rows="8" :columns="skeletonColumns" />
-      </div>
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <div v-else-if="forbiddenText" class="card-pad">
         <el-alert type="error" :closable="false" show-icon :title="forbiddenText" />
       </div>
@@ -773,21 +774,21 @@ onMounted(load)
 
       <template v-else>
         <el-table v-if="activeTab === 'counts'" :data="items" v-loading="loading" data-test="counts-table">
-          <el-table-column label="盘点单号" width="170">
+          <el-table-column label="盘点单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'count_no') }}</template>
           </el-table-column>
-          <el-table-column label="仓库 id" width="90">
+          <el-table-column label="仓库 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="范围" width="110">
+          <el-table-column label="范围" min-width="110">
             <template #default="{ row }">{{ countScopeLabel(rowText(row, 'scope')) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="120">
+          <el-table-column label="状态" min-width="120">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ countStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="快照时间" width="180">
+          <el-table-column label="快照时间" min-width="180">
             <template #default="{ row }">{{ rowText(row, 'snapshot_at') }}</template>
           </el-table-column>
           <el-table-column label="操作" width="320" fixed="right">
@@ -854,22 +855,22 @@ onMounted(load)
         </el-table>
 
         <el-table v-else-if="activeTab === 'tickets'" :data="items" v-loading="loading" data-test="tickets-table">
-          <el-table-column label="工单 id" width="90">
+          <el-table-column label="工单 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
-          <el-table-column label="订单 id" width="100">
+          <el-table-column label="订单 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'order_id') }}</template>
           </el-table-column>
-          <el-table-column label="仓库 id" width="90">
+          <el-table-column label="仓库 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="规格 id" width="90">
+          <el-table-column label="规格 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
           </el-table-column>
-          <el-table-column label="缺口量" width="100" align="right">
+          <el-table-column label="缺口量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'shortage_qty') }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="120">
+          <el-table-column label="状态" min-width="120">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ ticketStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
@@ -915,22 +916,22 @@ onMounted(load)
         </el-table>
 
         <el-table v-else-if="activeTab === 'transfers'" :data="items" v-loading="loading" data-test="transfers-table">
-          <el-table-column label="调拨单号" width="170">
+          <el-table-column label="调拨单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
-          <el-table-column label="调出仓" width="90">
+          <el-table-column label="调出仓" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'from_warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="调入仓" width="90">
+          <el-table-column label="调入仓" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'to_warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="在途量" width="100" align="right">
+          <el-table-column label="在途量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'in_transit_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="120">
+          <el-table-column label="状态" min-width="120">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>
                 {{ transferStatusLabel(rowStatus(row)) }}
@@ -984,22 +985,22 @@ onMounted(load)
         </el-table>
 
         <el-table v-else-if="activeTab === 'outbounds'" :data="items" v-loading="loading" data-test="outbounds-table">
-          <el-table-column label="出库单号" width="170">
+          <el-table-column label="出库单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'outbound_no') }}</template>
           </el-table-column>
-          <el-table-column label="仓库 id" width="90">
+          <el-table-column label="仓库 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="类型" width="110">
+          <el-table-column label="类型" min-width="110">
             <template #default="{ row }">{{ outboundKindLabel(rowText(row, 'kind')) }}</template>
           </el-table-column>
           <el-table-column label="原因" min-width="140" show-overflow-tooltip>
             <template #default="{ row }">{{ rowText(row, 'reason') }}</template>
           </el-table-column>
-          <el-table-column v-if="costVisible()" label="总成本" width="140" align="right">
+          <el-table-column v-if="costVisible()" label="总成本" min-width="140" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'total_cost') }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>
                 {{ outboundStatusLabel(rowStatus(row)) }}
@@ -1033,16 +1034,16 @@ onMounted(load)
         </el-table>
 
         <el-table v-else-if="activeTab === 'in-transit'" :data="items" v-loading="loading" data-test="in-transit-table">
-          <el-table-column label="调拨单号" width="170">
+          <el-table-column label="调拨单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'transfer_no') }}</template>
           </el-table-column>
-          <el-table-column label="调出仓" width="90">
+          <el-table-column label="调出仓" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'from_warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="调入仓" width="90">
+          <el-table-column label="调入仓" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'to_warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="规格 id" width="90">
+          <el-table-column label="规格 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
           </el-table-column>
           <el-table-column label="在途（天数）" min-width="180">
@@ -1051,24 +1052,24 @@ onMounted(load)
         </el-table>
 
         <el-table v-else :data="items" v-loading="loading" data-test="loss-table">
-          <el-table-column label="仓库 id" width="90">
+          <el-table-column label="仓库 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="月份" width="120">
+          <el-table-column label="月份" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'month') }}</template>
           </el-table-column>
-          <el-table-column label="单据数" width="100" align="right">
+          <el-table-column label="单据数" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'doc_count') }}</span></template>
           </el-table-column>
-          <el-table-column label="损耗量（基础单位）" width="160" align="right">
+          <el-table-column label="损耗量（基础单位）" min-width="160" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'loss_qty_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="损耗金额" width="140" align="right">
-            <template #default="{ row }"><span class="num">{{ rowText(row, 'loss_value') }}</span></template>
+          <el-table-column label="损耗金额" min-width="140" align="right">
+            <template #default="{ row }"><span class="num">{{ rowDecimalText(row, 'loss_value') }}</span></template>
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -1131,49 +1132,49 @@ onMounted(load)
  size="small"
  class="detail-items"
  data-test="detail-items">
-          <el-table-column label="规格 id" width="90">
+          <el-table-column label="规格 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts'" label="账面" width="90" align="right">
+          <el-table-column v-if="detailTab === 'counts'" label="账面" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'book_qty') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts'" label="锁定快照" width="100" align="right">
+          <el-table-column v-if="detailTab === 'counts'" label="锁定快照" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'reserved_qty_snapshot') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts'" label="实存" width="90" align="right">
+          <el-table-column v-if="detailTab === 'counts'" label="实存" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'counted_qty') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts'" label="差异" width="90" align="right">
+          <el-table-column v-if="detailTab === 'counts'" label="差异" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'diff_qty') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts'" label="处置" width="120">
+          <el-table-column v-if="detailTab === 'counts'" label="处置" min-width="120">
             <template #default="{ row }">{{ dispositionLabel(rowText(row, 'disposition')) }}</template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'counts' && costVisible()" label="单位成本" width="120" align="right">
+          <el-table-column v-if="detailTab === 'counts' && costVisible()" label="单位成本" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'transfers'" label="调拨量" width="90" align="right">
+          <el-table-column v-if="detailTab === 'transfers'" label="调拨量" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'transfers'" label="已接收" width="90" align="right">
+          <el-table-column v-if="detailTab === 'transfers'" label="已接收" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_received') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'transfers'" label="在途" width="90" align="right">
+          <el-table-column v-if="detailTab === 'transfers'" label="在途" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'in_transit_base') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="成本" width="120" align="right">
+          <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="成本" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="金额" width="120" align="right">
+          <el-table-column v-if="detailTab === 'transfers' && costVisible()" label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'amount') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'outbounds'" label="数量" width="90" align="right">
+          <el-table-column v-if="detailTab === 'outbounds'" label="数量" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="单位成本" width="120" align="right">
+          <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="单位成本" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'unit_cost') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="金额" width="120" align="right">
+          <el-table-column v-if="detailTab === 'outbounds' && costVisible()" label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ rowText(row, 'amount') }}</span></template>
           </el-table-column>
         </el-table>
@@ -1181,16 +1182,16 @@ onMounted(load)
         <template v-if="detailTab === 'transfers' && detailVariances.length > 0">
           <div class="detail-title">差异核销</div>
           <el-table :data="detailVariances" size="small" data-test="detail-variances">
-            <el-table-column label="方式" width="110">
+            <el-table-column label="方式" min-width="110">
               <template #default="{ row }">{{ varianceKindLabel(rowText(row, 'kind')) }}</template>
             </el-table-column>
-            <el-table-column label="规格 id" width="90">
+            <el-table-column label="规格 id" min-width="90">
               <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
             </el-table-column>
-            <el-table-column label="数量" width="90" align="right">
+            <el-table-column label="数量" min-width="90" align="right">
               <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty') }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible()" label="金额" width="120" align="right">
+            <el-table-column v-if="costVisible()" label="金额" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ rowText(row, 'amount') }}</span></template>
             </el-table-column>
             <el-table-column label="原因" min-width="140" show-overflow-tooltip>
@@ -1239,13 +1240,13 @@ onMounted(load)
         title="只提交填了实存的行；实存小于锁定量时必须选择处置（换仓 / 缺货工单），否则确认盘点会被后端拦下。"
       />
       <el-table :data="recordLines" size="small" class="detail-items" data-test="record-lines">
-        <el-table-column label="规格 id" width="90">
+        <el-table-column label="规格 id" min-width="90">
           <template #default="{ row }">{{ row.skuId }}</template>
         </el-table-column>
-        <el-table-column label="账面 / 锁定" width="120">
+        <el-table-column label="账面 / 锁定" min-width="120">
           <template #default="{ row }">{{ row.bookQty }} / {{ row.reservedQty }}</template>
         </el-table-column>
-        <el-table-column label="实存" width="120">
+        <el-table-column label="实存" min-width="120">
           <template #default="{ row }">
             <el-input v-model="row.countedQty" data-test="record-counted" />
           </template>
@@ -1255,12 +1256,12 @@ onMounted(load)
             <el-input v-model="row.reason" />
           </template>
         </el-table-column>
-        <el-table-column label="单位成本（元）" width="130">
+        <el-table-column label="单位成本（元）" min-width="130">
           <template #default="{ row }">
             <el-input v-model="row.unitCost" placeholder="可空" />
           </template>
         </el-table-column>
-        <el-table-column label="处置" width="260">
+        <el-table-column label="处置" min-width="260">
           <template #default="{ row }">
             <el-radio-group v-model="row.disposition" size="small">
               <el-radio-button value="">暂不处置</el-radio-button>
@@ -1270,7 +1271,7 @@ onMounted(load)
             </el-radio-group>
           </template>
         </el-table-column>
-        <el-table-column label="换仓目标仓" width="120">
+        <el-table-column label="换仓目标仓" min-width="120">
           <template #default="{ row }">
             <el-input
               v-model="row.dispositionWarehouseId"
@@ -1336,7 +1337,7 @@ onMounted(load)
             <el-input v-model="row.qty" data-test="transfer-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button
               v-if="transferLines.length > 1"
@@ -1378,7 +1379,7 @@ onMounted(load)
             <el-input v-model="row.qty" data-test="receive-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeReceiveLine($index)">删除</el-button>
           </template>
@@ -1418,7 +1419,7 @@ onMounted(load)
             <el-input v-model="row.qty" data-test="variance-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeVarianceLine($index)">删除</el-button>
           </template>
@@ -1458,7 +1459,7 @@ onMounted(load)
             <el-input v-model="row.qty" data-test="outbound-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeOutboundLine($index)">删除</el-button>
           </template>
@@ -1478,15 +1479,6 @@ onMounted(load)
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  padding: 15px 20px;
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .detail-items {

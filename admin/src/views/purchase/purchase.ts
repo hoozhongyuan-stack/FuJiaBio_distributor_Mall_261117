@@ -174,4 +174,4 @@ export function returnCostVisible(
 }
 
 // 行取值工具与其它 M4 页面共用，这里转出以便页面与用例统一从本模块引入。
-export { rowActions, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
+export { rowActions, rowCent, rowDecimalText, rowNumber, rowStatus, rowText } from '@/views/m4/common'

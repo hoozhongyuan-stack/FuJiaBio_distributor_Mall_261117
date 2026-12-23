@@ -7,6 +7,7 @@ import {
   describeActionError,
   labelOf,
   money,
+  rowDecimalText,
 } from './common'
 
 function apiError(init: Partial<ConstructorParameters<typeof ApiError>[0]>): ApiError {
@@ -62,6 +63,13 @@ describe('M4 页面共用逻辑', () => {
     expect(money(-400)).toBe('-4.00')
     expect(money(null)).toBe('—')
     expect(money(undefined)).toBe('—')
+  })
+
+  it('numeric(18,8) 十进制字符串按元展示两位小数', () => {
+    expect(rowDecimalText({ loss_value: '12.50000000' }, 'loss_value')).toBe('12.50')
+    expect(rowDecimalText({ loss_value: '1234567.89000000' }, 'loss_value')).toBe('1,234,567.89')
+    expect(rowDecimalText({ loss_value: null }, 'loss_value')).toBe('—')
+    expect(rowDecimalText({}, 'loss_value')).toBe('—')
   })
 
   it('成本列必须双条件：can_view_cost 且 cost.view', () => {

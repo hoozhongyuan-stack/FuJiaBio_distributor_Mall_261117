@@ -12,6 +12,7 @@
 import { ApiError } from '@/api/http'
 import { canRunAction, canViewCost } from '@/utils/access'
 import { formatCent } from '@/utils/money'
+import { decimalYuanText } from '@/views/reports/reports'
 
 export type ActionFailureKind = 'conflict' | 'forbidden' | 'unauthenticated' | 'error'
 
@@ -105,6 +106,16 @@ export function rowCent(row: Record<string, unknown>, key: string): number | str
 export function rowNumber(row: Record<string, unknown>, key: string): string {
   const value = row[key]
   return typeof value === 'number' ? String(value) : '—'
+}
+
+/**
+ * 行内 `numeric(18,8)` 十进制字符串（如损耗金额 / 成本）按元展示：
+ * 两位小数 + 千分位，缺失显示「—」；不引入浮点运算。
+ */
+export function rowDecimalText(row: Record<string, unknown>, key: string): string {
+  const value = row[key]
+  if (typeof value === 'number') return decimalYuanText(String(value))
+  return decimalYuanText(typeof value === 'string' ? value : null)
 }
 
 export function rowStatus(row: Record<string, unknown>): string {

@@ -434,7 +434,11 @@ describe('库存作业页（组件）', () => {
     expect(wrapper.find('.page-head--light').exists()).toBe(true)
     expect(wrapper.find('.el-card.list-card .blockhead').exists()).toBe(true)
     expect(wrapper.find('.el-card.list-card .card-toolbar').exists()).toBe(true)
-    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(false)
+    expect(wrapper.find('.el-card.list-card .list-pager').exists()).toBe(true)
+    // 块头只留页签名 + 说明，条数只由分页器承担
+    expect(wrapper.find('.blockhead__hint').text()).not.toContain('共')
+    expect(wrapper.find('.list-pager .el-pagination').exists()).toBe(true)
     // 筛选不再单开一张卡（改为列表卡首行）
     expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
   })
@@ -459,5 +463,8 @@ describe('库存作业页（组件）', () => {
     for (const cell of rightCells) {
       expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
     }
+    // 损耗金额是 numeric(18,8) 字符串，按元保留两位，不得原样吐出 8 位小数
+    expect(wrapper.find('[data-test="loss-table"]').text()).toContain('12.50')
+    expect(wrapper.find('[data-test="loss-table"]').text()).not.toContain('12.50000000')
   })
 })

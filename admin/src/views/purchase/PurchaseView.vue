@@ -69,6 +69,7 @@ import {
   purchaseOrderStatusLabel,
   rowActions,
   rowCent,
+  rowDecimalText,
   rowNumber,
   rowStatus,
   rowText,
@@ -105,6 +106,9 @@ const TAB_TITLES: Record<Tab, string> = {
   suppliers: '供应商档案',
   reconciliation: '往来对账',
 }
+
+/** 块头右侧说明：条数只由分页器承担，块头不再重复计数（B 片 P1 口径） */
+const BLOCK_HINT = '数据范围由后端注入，条数见分页器'
 
 const skeletonColumns = [
   { span: 170, bar: 72 },
@@ -805,7 +809,7 @@ onMounted(load)
     <el-card shadow="never" class="list-card">
       <div class="blockhead">
         <span class="blockhead__title">{{ TAB_TITLES[activeTab] }}</span>
-        <span class="blockhead__hint">共 {{ total }} 条</span>
+        <span class="blockhead__hint">{{ BLOCK_HINT }}</span>
       </div>
 
       <el-form :model="filters" inline class="card-toolbar">
@@ -881,9 +885,7 @@ onMounted(load)
         </el-form-item>
       </el-form>
 
-      <div v-if="loading && items.length === 0" class="card-pad">
-        <TableSkeleton :rows="8" :columns="skeletonColumns" />
-      </div>
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <div v-else-if="forbiddenText" class="card-pad">
         <el-alert type="error" :closable="false" show-icon :title="forbiddenText" />
       </div>
@@ -907,25 +909,25 @@ onMounted(load)
 
 
  data-test="orders-table">
-          <el-table-column label="采购单号" width="170">
+          <el-table-column label="采购单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'po_no') }}</template>
           </el-table-column>
-          <el-table-column label="供应商 id" width="100">
+          <el-table-column label="供应商 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>
-          <el-table-column label="仓库 id" width="90">
+          <el-table-column label="仓库 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
           </el-table-column>
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="金额" width="120" align="right">
+          <el-table-column label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'total_amount_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="待收量" width="100" align="right">
+          <el-table-column label="待收量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'open_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column label="状态" min-width="110">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>
                 {{ purchaseOrderStatusLabel(rowStatus(row)) }}
@@ -995,22 +997,22 @@ onMounted(load)
 
 
  data-test="receipts-table">
-          <el-table-column label="入库单号" width="170">
+          <el-table-column label="入库单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'receipt_no') }}</template>
           </el-table-column>
-          <el-table-column label="采购单号" width="170">
+          <el-table-column label="采购单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'po_no') }}</template>
           </el-table-column>
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="数量（基础单位）" width="140" align="right">
+          <el-table-column label="数量（基础单位）" min-width="140" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'total_qty_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="金额" width="120" align="right">
+          <el-table-column label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'total_amount_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
@@ -1057,34 +1059,34 @@ onMounted(load)
 
 
  data-test="returns-table">
-          <el-table-column label="退货单号" width="170">
+          <el-table-column label="退货单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'return_no') }}</template>
           </el-table-column>
-          <el-table-column label="入库单号" width="170">
+          <el-table-column label="入库单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'receipt_no') }}</template>
           </el-table-column>
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="退货量" width="100" align="right">
+          <el-table-column label="退货量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'total_qty_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="退货金额" width="120" align="right">
+          <el-table-column label="退货金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'total_amount_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column v-if="costVisible()" label="退货成本" width="140" align="right">
+          <el-table-column v-if="costVisible()" label="退货成本" min-width="140" align="right">
             <template #default="{ row }">
-              <span class="num">{{ rowHasCost(row) ? rowText(row, 'total_cost_value') : '—' }}</span>
+              <span class="num">{{ rowHasCost(row) ? rowDecimalText(row, 'total_cost_value') : '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column v-if="costVisible()" label="价差" width="110" align="right">
+          <el-table-column v-if="costVisible()" label="价差" min-width="110" align="right">
             <template #default="{ row }">
               <span class="num">{{
                 rowCent(row, 'price_diff_cent') === null ? '—' : money(rowCent(row, 'price_diff_cent'))
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
@@ -1121,28 +1123,28 @@ onMounted(load)
 
 
  data-test="payments-table">
-          <el-table-column label="付款单号" width="170">
+          <el-table-column label="付款单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'payment_no') }}</template>
           </el-table-column>
-          <el-table-column label="供应商 id" width="100">
+          <el-table-column label="供应商 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>
-          <el-table-column label="类型" width="100">
+          <el-table-column label="类型" min-width="100">
             <template #default="{ row }">{{ paymentKindLabel(rowText(row, 'kind')) }}</template>
           </el-table-column>
-          <el-table-column label="金额" width="120" align="right">
+          <el-table-column label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'amount_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
           </el-table-column>
-          <el-table-column label="方式" width="100">
+          <el-table-column label="方式" min-width="100">
             <template #default="{ row }">{{ paymentMethodLabel(rowText(row, 'method')) }}</template>
           </el-table-column>
-          <el-table-column label="凭证" width="90">
+          <el-table-column label="凭证" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'voucher_file_id') }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
@@ -1170,35 +1172,35 @@ onMounted(load)
 
 
  data-test="settlements-table">
-          <el-table-column label="对账单 id" width="100">
+          <el-table-column label="对账单 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
-          <el-table-column label="供应商 id" width="100">
+          <el-table-column label="供应商 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>
-          <el-table-column label="期间" width="220">
+          <el-table-column label="期间" min-width="220">
             <template #default="{ row }">
               {{ rowText(row, 'period_start') }} ~ {{ rowText(row, 'period_end') }}
             </template>
           </el-table-column>
-          <el-table-column label="期初" width="110" align="right">
+          <el-table-column label="期初" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'opening_balance_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="入库" width="110" align="right">
+          <el-table-column label="入库" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'receipt_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="退货" width="110" align="right">
+          <el-table-column label="退货" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'return_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="付款" width="110" align="right">
+          <el-table-column label="付款" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'payment_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="期末" width="120" align="right">
+          <el-table-column label="期末" min-width="120" align="right">
             <template #default="{ row }">
               <strong class="num">{{ money(rowCent(row, 'closing_balance_cent')) }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
             </template>
@@ -1247,19 +1249,19 @@ onMounted(load)
 
 
  data-test="suppliers-table">
-          <el-table-column label="编码" width="140">
+          <el-table-column label="编码" min-width="140">
             <template #default="{ row }">{{ rowText(row, 'code') }}</template>
           </el-table-column>
           <el-table-column label="名称" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ rowText(row, 'name') }}</template>
           </el-table-column>
-          <el-table-column label="联系人" width="120">
+          <el-table-column label="联系人" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'contact_name') }}</template>
           </el-table-column>
-          <el-table-column label="电话" width="140">
+          <el-table-column label="电话" min-width="140">
             <template #default="{ row }">{{ rowText(row, 'phone') }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>
                 {{ supplierStatusLabel(rowStatus(row)) }}
@@ -1294,30 +1296,30 @@ onMounted(load)
         </el-table>
 
         <el-table v-else :data="items" v-loading="loading" data-test="reconciliation-table">
-          <el-table-column label="供应商 id" width="100">
+          <el-table-column label="供应商 id" min-width="100">
             <template #default="{ row }">{{ rowNumber(row, 'supplier_id') }}</template>
           </el-table-column>
-          <el-table-column label="编码" width="140">
+          <el-table-column label="编码" min-width="140">
             <template #default="{ row }">{{ rowText(row, 'code') }}</template>
           </el-table-column>
           <el-table-column label="名称" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ rowText(row, 'name') }}</template>
           </el-table-column>
-          <el-table-column label="应付余额" width="130" align="right">
+          <el-table-column label="应付余额" min-width="130" align="right">
             <template #default="{ row }">
               <strong class="num">{{ money(rowCent(row, 'balance_cent')) }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="入库" width="120" align="right">
+          <el-table-column label="入库" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'receipt_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="退货" width="120" align="right">
+          <el-table-column label="退货" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'return_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="付款" width="120" align="right">
+          <el-table-column label="付款" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'payment_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="收回退款" width="120" align="right">
+          <el-table-column label="收回退款" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'supplier_refund_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="120" fixed="right">
@@ -1329,7 +1331,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -1378,7 +1380,7 @@ onMounted(load)
             <el-descriptions-item label="退货量">{{ rowNumber(detail, 'total_qty_base') }}</el-descriptions-item>
             <el-descriptions-item label="退货金额">{{ money(rowCent(detail, 'total_amount_cent')) }}</el-descriptions-item>
             <el-descriptions-item v-if="costVisible()" label="退货成本">
-              {{ rowText(detail, 'total_cost_value') }}
+              {{ rowDecimalText(detail, 'total_cost_value') }}
             </el-descriptions-item>
             <el-descriptions-item v-if="costVisible()" label="价差">
               {{ rowCent(detail, 'price_diff_cent') === null ? '—' : money(rowCent(detail, 'price_diff_cent')) }}
@@ -1421,36 +1423,36 @@ onMounted(load)
  size="small"
  class="detail-items"
  data-test="detail-items">
-          <el-table-column label="明细 id" width="90">
+          <el-table-column label="明细 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'id') }}</template>
           </el-table-column>
-          <el-table-column label="规格 id" width="90">
+          <el-table-column label="规格 id" min-width="90">
             <template #default="{ row }">{{ rowNumber(row, 'sku_id') }}</template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'orders'" label="采购量" width="100" align="right">
+          <el-table-column v-if="detailTab === 'orders'" label="采购量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_ordered') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'orders'" label="单价" width="110" align="right">
+          <el-table-column v-if="detailTab === 'orders'" label="单价" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'unit_price_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'orders'" label="待收" width="90" align="right">
+          <el-table-column v-if="detailTab === 'orders'" label="待收" min-width="90" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'open_base') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab !== 'orders'" label="数量（基础单位）" width="140" align="right">
+          <el-table-column v-if="detailTab !== 'orders'" label="数量（基础单位）" min-width="140" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_base') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab !== 'orders'" label="金额" width="110" align="right">
+          <el-table-column v-if="detailTab !== 'orders'" label="金额" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'amount_cent')) }}</span></template>
           </el-table-column>
           <el-table-column
  v-if="detailTab === 'receipts'"
  label="可退量"
- width="90"
+ min-width="90"
  align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'returnable_base') }}</span></template>
           </el-table-column>
-          <el-table-column v-if="detailTab === 'returns' && costVisible()" label="成本" width="120" align="right">
-            <template #default="{ row }"><span class="num">{{ rowText(row, 'cost_value') }}</span></template>
+          <el-table-column v-if="detailTab === 'returns' && costVisible()" label="成本" min-width="120" align="right">
+            <template #default="{ row }"><span class="num">{{ rowDecimalText(row, 'cost_value') }}</span></template>
           </el-table-column>
         </el-table>
       </template>
@@ -1468,13 +1470,13 @@ onMounted(load)
           :title="`${rowText(ledgerSupplier, 'name')}（应付余额 ${money(rowCent(ledgerSupplier, 'balance_cent'))}）`"
         />
         <el-table :data="ledgerRows" size="small" class="detail-items" data-test="ledger-table">
-          <el-table-column label="业务日" width="120">
+          <el-table-column label="业务日" min-width="120">
             <template #default="{ row }">{{ rowText(row, 'entry_date') }}</template>
           </el-table-column>
-          <el-table-column label="类型" width="110">
+          <el-table-column label="类型" min-width="110">
             <template #default="{ row }">{{ ledgerKindLabel(rowText(row, 'kind')) }}</template>
           </el-table-column>
-          <el-table-column label="金额" width="120" align="right">
+          <el-table-column label="金额" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'amount_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="来源单号" min-width="150">
@@ -1552,7 +1554,7 @@ onMounted(load)
             <el-input v-model="row.fourth" placeholder="120.00" data-test="order-line-price" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeOrderLine($index)">删除</el-button>
           </template>
@@ -1605,7 +1607,7 @@ onMounted(load)
             <el-input v-model="row.second" data-test="receipt-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeReceiptLine($index)">删除</el-button>
           </template>
@@ -1645,7 +1647,7 @@ onMounted(load)
             <el-input v-model="row.second" data-test="return-line-qty" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="80">
+        <el-table-column label="操作" min-width="80">
           <template #default="{ $index }">
             <el-button link type="danger" size="small" @click="removeReturnLine($index)">删除</el-button>
           </template>
@@ -1725,15 +1727,6 @@ onMounted(load)
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  padding: 15px 20px;
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .detail-items {
