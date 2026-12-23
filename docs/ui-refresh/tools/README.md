@@ -15,7 +15,7 @@ S1 验收证据 §7 第 1 项要求把用于量取的 CSS 验证 harness 整理�
 | `capture-s5-harness.mjs` | PC 后台 S5：真实构建 `vite preview` 截登录页与无令牌访问 `/dashboard` 被路由守卫跳转的页面；临时在 `admin/` 生成入口，用真实 Vue 组件 + Element Plus + tokens/theme 渲染并以 mock fetch 提供数据，生成 `docs/ui-refresh/S5/evidence/` 的 18 张 PNG（实为 17 张不同图，见证据说明）与 `s5-metrics.json`（含骨架表格高度/动画与 reduced-motion 指标；均带 HARNESS 角标，不冒充真实后端截图；脚本结束自动清理临时入口；正常态不再采集呼吸动画实时 opacity，静态值取 `:reduced` 条目） |
 | `s6-harness-app.ts` | PC 后台 S6 harness 组件入口源（由 `capture-s6-harness.mjs` 复制到 `admin/src/s6-harness.ts`）：真实 Vue 组件 + Element Plus + tokens/theme + mock fetch，覆盖 17 个 S6 路由视图（含 `/orders` 两页签，合计 18 页口径），支持 content / loading / empty / pay-empty 四态 |
 | `capture-s6-harness.mjs` | PC 后台 S6：逐页生成 `docs/ui-refresh/S6/evidence/` 的 PNG（全部带 HARNESS 角标，不冒充真实后端截图）与 `s6-metrics.json`（页标题 20/28/600、卡片 12/无阴影、表格 44/40/无斑马无竖线、空态 72/320/主操作、骨架 8/12/5 档、1366/1920 无横向溢出、Dashboard 4×100 等高骨架、页签与描述列表）；支持 `S6_ONLY=<page,...>` 只采指定页；脚本结束自动清理临时入口 |
-| `build-s7-harness.mjs` | 业务员「我的提成」S7 harness：读取真实 tokens/app/页面 wxss，生成有/无冲减两态内容态与骨架态（真实 `.cell` 3/4 行结构、无缩略图、汇总卡/标题/行高逐项等高、骨架白卡对比度） |
+| `build-s7-harness.mjs` | 业务员「我的提成」S7 harness：读取真实 tokens/app/页面 wxss，生成有/无冲减内容态、首屏中性两段式骨架态与切月保留旧内容+列表遮罩态（真实 `.cell` 3/4 行结构、无缩略图、汇总卡/标题/行高逐项等高、骨架白卡对比度） |
 | `capture-s7-harness.mjs` | 调用 Chrome headless 生成 `docs/ui-refresh/S7/evidence/mini-s7-commission.png` 与 `mini-s7-metrics.json`（固定 `--force-prefers-reduced-motion`，重跑可复现） |
 
 ## 复现

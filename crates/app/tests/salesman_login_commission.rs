@@ -578,6 +578,31 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     )
     .await;
 
+    // 停用业务员 + customer 混合：仍 403 IDENTITY_DISABLED（不得降级为客户登录）。
+    let disabled_mixed_sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesdisabledmixed",
+        &format!("138{digits}9"),
+        "salesperson",
+        "disabled",
+    )
+    .await;
+    bind_staff_credentials(
+        &fx.pool,
+        disabled_mixed_sales.identity_id,
+        &tag,
+        "salesdisabledmixed",
+        group_id,
+    )
+    .await;
+    sqlx::query("INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2)")
+        .bind(disabled_mixed_sales.user_id)
+        .bind(format!("SL{tag}salesdisabledmixedc"))
+        .execute(&fx.pool)
+        .await
+        .expect("种停用业务员混合客户身份");
+
     // 仅绑定 staff。
     let staff = seed_identity(
         &fx.pool,
@@ -826,6 +851,27 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
             .await
             .expect("读停用业务员会话数");
     assert_eq!(disabled_sessions, 0, "停用身份不得落会话");
+
+    // 6b) 停用 salesperson + customer 混合：仍 403，不得降级为客户登录。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": disabled_mixed_sales.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "停用业务员 + customer 混合应 403：{body}"
+    );
+    assert_eq!(body["code"], "IDENTITY_DISABLED");
+    let disabled_mixed_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+            .bind(disabled_mixed_sales.user_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读停用混合业务员会话数");
+    assert_eq!(disabled_mixed_sessions, 0, "停用混合身份不得落会话");
 
     // 7) 业务员无权限组：422，不签发空权限会话。
     let (status, body) = post_anon(

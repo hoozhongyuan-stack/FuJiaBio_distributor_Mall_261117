@@ -254,7 +254,7 @@ test('commission：首屏 LIST 骨架 → 列表与汇总渲染（金额/冲减/
   assert.equal(item.commission_text, '¥20.00')
   assert.equal(item.status_text, '待结算')
   assert.equal(item.status_tone, 'commission-pending')
-  assert.equal(page.data.skeletonHasReversals, true, '有冲减时骨架应保留冲减态')
+  assert.equal(page.data.summaryMonth, '2026-12')
   const reversal = page.data.reversals[0]
   assert.equal(reversal.after_sale_no, 'AS20261218001')
   assert.equal(reversal.order_no, 'XS20261215001')
@@ -299,28 +299,37 @@ test('commission：E1 空态只给口径说明且不跳转；切月只替换列�
   page.onMonthChange({ detail: { value: '2026-11' } })
   assert.equal(page.data.month, '2026-11')
   assert.equal(page.data.loaded, true, '切月不得置 loaded=false（保留汇总卡与月份 picker）')
-  assert.equal(page.data.listLoading, true, '切月只进入列表区骨架')
+  assert.equal(page.data.listLoading, true, '切月只显示列表遮罩，不出骨架')
+  assert.equal(page.data.summaryMonth, '1970-01', '切月期间汇总仍显示上一月')
   assert.equal(page.data.items.length, 0)
   assert.equal(page.data.reversals.length, 0)
-  assert.equal(page.data.skeletonState, 'loading')
   await flush()
-  tickSkeletonExit(t)
   assert.equal(month, '2026-11')
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.listLoading, false)
+  assert.equal(page.data.summaryMonth, '2026-11')
   assert.equal(page.data.items.length, 1)
   assert.equal(page.data.reversals.length, 1)
   assert.equal(page.data.totalText, '¥12.00')
 })
 
-test('commission：切月失败/超时只在列表区显示 E6，汇总卡与月份 picker 不被覆盖', async (t) => {
+test('commission：切月保留旧汇总/旧列表；失败保留旧内容 + 列表区提示，不显示 0', async (t) => {
   setupTimers(t)
   resetWxState()
   const session = makeSession()
   let mode = 'ok'
   const { api } = makeApi({
-    fetchSalesmanCommission: async () => {
+    fetchSalesmanCommission: async (requested) => {
       if (mode === 'fail') throw new Error('网络异常')
+      if (requested === '2026-11') {
+        return makeCommission({
+          month: '2026-11',
+          total_cent: 500,
+          accrual_cent: 500,
+          reversal_cent: 0,
+          reversals: [],
+        })
+      }
       return makeCommission()
     },
   })
@@ -330,14 +339,28 @@ test('commission：切月失败/超时只在列表区显示 E6，汇总卡与月
   await flush()
   tickSkeletonExit(t)
   assert.equal(page.data.loaded, true)
+  assert.equal(page.data.totalText, '¥12.00')
 
   mode = 'fail'
   page.onMonthChange({ detail: { value: '2026-11' } })
+  // 请求未返回：旧汇总 4 个金额与旧列表仍在，绝不先写 ¥0.00
+  assert.equal(page.data.totalText, '¥12.00')
+  assert.equal(page.data.accrualText, '¥20.00')
+  assert.equal(page.data.reversalText, '¥8.00')
+  assert.equal(page.data.count, 1)
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.reversals.length, 1)
+  assert.equal(page.data.summaryMonth, '2026-12')
+  assert.equal(page.data.listLoading, true)
   await flush()
   assert.equal(page.data.loaded, true, '切月失败仍保留汇总卡与月份 picker')
   assert.equal(page.data.listLoading, false)
   assert.equal(page.data.listError, '网络异常')
   assert.equal(page.data.listErrorKind, 'failed')
+  assert.equal(page.data.totalText, '¥12.00', '失败时保留旧汇总，不显示 0')
+  assert.equal(page.data.items.length, 1, '失败时保留旧列表')
+  assert.equal(page.data.reversals.length, 1)
+  assert.equal(page.data.summaryMonth, '2026-12')
   assert.equal(page.data.errorMessage, '', '列表区失败不应切到整页错误')
 
   mode = 'ok'
@@ -345,11 +368,12 @@ test('commission：切月失败/超时只在列表区显示 E6，汇总卡与月
   assert.equal(page.data.listError, '')
   assert.equal(page.data.listLoading, true)
   await flush()
-  await flush()
-  tickSkeletonExit(t)
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.listLoading, false)
+  assert.equal(page.data.summaryMonth, '2026-11')
+  assert.equal(page.data.totalText, '¥5.00')
   assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.reversals.length, 0)
 })
 
 test('commission：无冲减月不渲染冲减行（reversals 为空）', async (t) => {
@@ -375,7 +399,6 @@ test('commission：无冲减月不渲染冲减行（reversals 为空）', async 
   assert.equal(page.data.reversals.length, 0)
   assert.equal(page.data.reversalCount, 0)
   assert.equal(page.data.reversalText, '¥0.00')
-  assert.equal(page.data.skeletonHasReversals, false)
   const wxml = readFileSync(
     path.join(ROOT, 'packages/salesman/pages/commission/index.wxml'),
     'utf8',
@@ -607,11 +630,17 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
   assert.ok(wxml.includes('sk-product'))
   assert.ok(wxml.includes('sk-meta'))
   assert.ok(wxml.includes('sk-tag'))
-  assert.ok(wxml.includes('skeletonHasReversals'), '有/无冲减两态骨架需可切换')
-  assert.equal((wxml.match(/class="cell commission-cell skeleton-cell"/g) || []).length, 4,
-    '骨架行：首屏 2 行计提 + 1 行冲减，切月列表 2 行计提 + 1 行冲减')
-  assert.equal((wxml.match(/wx:for="\{\{\[1, 2\]\}\}"/g) || []).length, 2,
-    '首屏与切月列表骨架均为 2 行计提')
+  assert.ok(!wxml.includes('skeletonHasReversals'), '首屏骨架改为中性两段式，不再依赖响应态')
+  assert.equal((wxml.match(/class="cell commission-cell skeleton-cell"/g) || []).length, 2,
+    '首屏中性骨架：2 行计提 + 1 行冲减占位')
+  assert.equal((wxml.match(/wx:for="\{\{\[1, 2\]\}\}"/g) || []).length, 1,
+    '首屏骨架为 2 行计提')
+  assert.ok(!wxml.includes('206rpx') && !wxml.includes('248rpx'), 'WXML 不得残留旧骨架尺寸')
+  const harnessSource = readFileSync(
+    path.join(ROOT, '../docs/ui-refresh/tools/build-s7-harness.mjs'),
+    'utf8',
+  )
+  assert.ok(!harnessSource.includes('206rpx') && !harnessSource.includes('248rpx'))
   assert.ok(
     wxss.includes('.sk-row-main') &&
       wxss.includes('height: var(--font-section-title-line-height)'),
@@ -633,8 +662,11 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
   assert.ok(wxml.includes('网络已断开'))
   assert.ok(wxml.includes('wx:if="{{reversals.length > 0}}"'))
   assert.ok(wxml.includes('wx:for="{{reversals}}"'))
+  assert.ok(wxml.includes('summaryMonth'), '切月期间汇总标签保留上一月')
   assert.ok(wxml.includes('listLoading'), '切月只替换列表区需有独立加载态')
-  assert.ok(wxml.includes('listError'), '切月失败走列表区 E6')
+  assert.ok(wxml.includes('list-mask'), '切月列表遮罩（不出骨架）')
+  assert.ok(wxml.includes('list-area'))
+  assert.ok(wxml.includes('listError'), '切月失败走列表区错误提示')
   assert.ok(wxml.includes('tag--status'))
   assert.ok(wxml.includes('status-tone--commission-reversal'))
   assert.ok(!wxml.includes('status-tone--exception'), '正常冲减不得借异常红语义')
@@ -646,4 +678,22 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
   assert.ok(homeWxml.includes('我的提成'))
   assert.ok(homeWxml.includes('bindtap="goCommission"'))
   assert.ok(homeTs.includes('/packages/salesman/pages/commission/index'))
+})
+
+test('S7 metrics：骨架 vs 内容逐项/总高相等、对比度达标、切月保留旧汇总', () => {
+  const metrics = JSON.parse(
+    readFileSync(
+      path.join(ROOT, '../docs/ui-refresh/S7/evidence/mini-s7-metrics.json'),
+      'utf8',
+    ),
+  )
+  const { content, skeleton, contentNoReversal, monthSwitch, contrast } = metrics.derived
+  assert.equal(skeleton.page, content.page, '首屏中性骨架总高必须与有冲减内容相等')
+  for (const key of ['summaryCard', 'listTitle', 'row1', 'row2', 'reversalTitle', 'reversalRow']) {
+    assert.equal(skeleton[key], content[key], `${key} 必须等高`)
+  }
+  assert.ok(contentNoReversal.page < content.page, '无冲减内容更短，中性骨架保留冲减占位')
+  assert.equal(monthSwitch.summaryCard, content.summaryCard, '切月保留上一月汇总卡高度')
+  assert.equal(monthSwitch.page, content.page, '切月加载中页面高度与旧内容一致')
+  assert.ok(contrast.ratio >= contrast.threshold, '骨架条与白卡对比度 ≥1.1')
 })

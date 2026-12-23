@@ -125,6 +125,41 @@
   word-break: break-all;
 }
 
+/* 切月列表区：保留旧内容，仅列表区遮罩 + 错误提示（不整页骨架/不显示 0） */
+.list-area {
+  position: relative;
+  min-height: 240rpx;
+}
+
+.list-notice {
+  margin-bottom: 16rpx;
+}
+
+.list-request-id {
+  margin-bottom: 12rpx;
+  word-break: break-all;
+}
+
+.list-mask {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-page);
+  opacity: 0.72;
+  border-radius: var(--radius-card);
+}
+
+.list-mask__text {
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-size);
+}
+
 /* 骨架与真实首屏同构：汇总卡 + 真实 .cell 3/4 行结构（无缩略图） */
 .sk-line-wrap {
   display: flex;

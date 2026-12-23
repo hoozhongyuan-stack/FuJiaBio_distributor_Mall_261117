@@ -41,6 +41,7 @@ interface CommissionReversalView {
 
 interface CommissionData {
   month: string
+  summaryMonth: string
   loading: boolean
   loaded: boolean
   listLoading: boolean
@@ -62,7 +63,6 @@ interface CommissionData {
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
-  skeletonHasReversals: boolean
   timedOut: boolean
 }
 
@@ -113,6 +113,7 @@ function toReversalView(item: SalesmanCommissionReversal): CommissionReversalVie
 Page({
   data: {
     month: currentMonth(),
+    summaryMonth: currentMonth(),
     loading: true,
     loaded: false,
     listLoading: false,
@@ -134,7 +135,6 @@ Page({
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
-    skeletonHasReversals: false,
     timedOut: false,
   } as CommissionData,
 
@@ -155,16 +155,10 @@ Page({
   onMonthChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
     const month = event.detail.value
     if (month === '' || month === this.data.month) return
-    // 保留 loaded / 汇总卡 / 月份 picker 可点；只清空并替换列表区。
+    // 切月保留上一月汇总与列表（不先写 ¥0.00、不出骨架），仅显示列表遮罩；
+    // 响应成功后再整体替换，失败时保留旧内容 + 列表区错误提示。
     this.setData({
       month,
-      items: [],
-      reversals: [],
-      count: 0,
-      reversalCount: 0,
-      totalText: '¥0.00',
-      accrualText: '¥0.00',
-      reversalText: '¥0.00',
       listError: '',
       listRequestId: '',
       listErrorKind: '',
@@ -211,6 +205,7 @@ Page({
       this.setData({ skeletonState: 'done' })
     }
     if (monthMode) {
+      // 切月不出骨架：只显示列表遮罩，旧汇总/旧列表保持可见。
       this.setData({
         loadSeq: request.seq,
         loading: false,
@@ -247,6 +242,7 @@ Page({
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
       const patch = {
+        summaryMonth: commission.month,
         count: commission.items.length,
         reversalCount: commission.reversals.length,
         totalText: `¥${fenToYuan(commission.total_cent)}`,
@@ -254,14 +250,22 @@ Page({
         reversalText: `¥${fenToYuan(commission.reversal_cent)}`,
         items: commission.items.map(toView),
         reversals: commission.reversals.map(toReversalView),
-        skeletonHasReversals: commission.reversals.length > 0,
       }
       if (showFullSkeleton) {
         this.setData(patch)
         gate.finish()
       } else if (monthMode) {
-        this.setData(patch)
-        gate.finish()
+        gate.cancel()
+        this.setData({
+          ...patch,
+          loading: false,
+          loaded: true,
+          listLoading: false,
+          timedOut: false,
+          listError: '',
+          listRequestId: '',
+          listErrorKind: '',
+        })
       } else {
         this.setData({ ...patch, loading: false, loaded: true, listLoading: false })
       }
@@ -300,12 +304,12 @@ Page({
           requestId: view.request_id,
         })
       } else if (monthMode) {
+        // 保留上一月汇总与列表，仅追加列表区错误提示。
         gate.cancel()
         this.setData({
           loading: false,
           listLoading: false,
           loaded: true,
-          skeletonState: 'done',
           listError: view.message,
           listRequestId: view.request_id,
           listErrorKind: errorKind,

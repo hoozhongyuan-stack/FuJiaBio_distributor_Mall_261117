@@ -4,8 +4,8 @@
  *
  * 用途：把真实 tokens.wxss / app.wxss / 页面 wxss 按 750rpx = 375px 折算后
  * 放进 Chrome 渲染，量取「骨架 vs 内容」逐项高度（汇总卡、列表标题 44rpx、
- * 计提行 206rpx、冲减标题 44rpx、冲减行 248rpx、首屏总高 942/1260rpx 量级），
- * 并校验骨架条与白卡底色对比 ≥ 1.1:1。
+ * 计提行 198rpx、冲减标题 44rpx、冲减行 240rpx、首屏中性两段式总高 1268rpx 量级），
+ * 并校验骨架条与白卡底色对比 ≥ 1.1:1；同时量取切月加载中保留旧汇总/旧列表 + 列表遮罩态。
  * 这是 CSS 级验证 harness，不冒充微信开发者工具或真机截图。
  *
  * 用法：
@@ -119,19 +119,17 @@ function metricsScript() {
       reversalRow: h('skeleton.reversalRow'),
       page: h('skeleton.root')
     },
-    skeletonNoReversal: {
-      summaryCard: h('skeletonNoReversal.summaryCard'),
-      listTitle: h('skeletonNoReversal.listTitle'),
-      row1: h('skeletonNoReversal.row1'),
-      row2: h('skeletonNoReversal.row2'),
-      page: h('skeletonNoReversal.root')
-    },
     contentNoReversal: {
       summaryCard: h('contentNoReversal.summaryCard'),
       listTitle: h('contentNoReversal.listTitle'),
       row1: h('contentNoReversal.row1'),
       row2: h('contentNoReversal.row2'),
       page: h('contentNoReversal.root')
+    },
+    monthSwitch: {
+      summaryCard: h('monthSwitch.summaryCard'),
+      listArea: h('monthSwitch.listArea'),
+      page: h('monthSwitch.root')
     },
     contrast: {
       barBg,
@@ -258,18 +256,30 @@ function contentPage(prefix, withReversal) {
   </div>`
 }
 
-function skeletonPage(prefix, withReversal) {
+function skeletonPage(prefix) {
+  // 首屏中性两段式：不假设本月是否有冲减，始终渲染计提段 + 冲减标题/一行占位。
   return `<div class="page-plain skeleton-host skeleton-host--loading" data-measure="${prefix}.root">
     ${summarySkeleton(prefix)}
     <div class="card-title list-title skeleton-title-row" data-measure="${prefix}.listTitle"><div class="skeleton sk-title-bar"></div></div>
     ${accrualSkeleton(`${prefix}.row1`)}
     ${accrualSkeleton(`${prefix}.row2`)}
-    ${
-      withReversal
-        ? `<div class="card-title list-title skeleton-title-row" data-measure="${prefix}.reversalTitle"><div class="skeleton sk-title-bar"></div></div>
-    ${reversalSkeleton(`${prefix}.reversalRow`)}`
-        : ''
-    }
+    <div class="card-title list-title skeleton-title-row" data-measure="${prefix}.reversalTitle"><div class="skeleton sk-title-bar"></div></div>
+    ${reversalSkeleton(`${prefix}.reversalRow`)}
+  </div>`
+}
+
+function monthSwitchPage(prefix) {
+  // 切月加载中：保留上一月汇总与旧列表，仅列表区遮罩，不显示 0、不出骨架。
+  return `<div class="page-plain" data-measure="${prefix}.root">
+    ${summaryContent(prefix)}
+    <div class="list-area" data-measure="${prefix}.listArea">
+      <div class="list-mask"><div class="list-mask__text">加载中…</div></div>
+      <div class="card-title list-title">提成明细</div>
+      ${accrualRow(`${prefix}.row1`)}
+      ${accrualRow(`${prefix}.row2`)}
+      <div class="card-title list-title">退货冲减（1 笔）</div>
+      ${reversalRow(`${prefix}.reversalRow`)}
+    </div>
   </div>`
 }
 
@@ -287,19 +297,19 @@ const frames = [
     note: '真实 .cell 3/4 行结构；无缩略图；大额金额不截断',
   },
   {
-    title: '有冲减 · 骨架态（首屏 1260rpx 量级，逐项与内容等高）',
-    html: skeletonPage('skeleton', true),
-    note: '骨架条落在白卡 .cell 上；底色对比 ≥1.1:1',
+    title: '首屏 · 中性两段式骨架（计提段 + 冲减标题/一行占位；1268rpx 量级）',
+    html: skeletonPage('skeleton'),
+    note: '不假设本月是否有冲减；与有冲减内容逐项等高；骨架条落在白卡（对比 ≥1.1:1）',
   },
   {
     title: '无冲减 · 内容态（汇总卡 + 标题 + 2 行计提）',
     html: contentPage('contentNoReversal', false),
-    note: '无冲减月不渲染冲减标题/冲减行',
+    note: '无冲减月不渲染冲减标题/冲减行；首屏中性骨架保留冲减占位（避免有冲减月份矮 158px）',
   },
   {
-    title: '无冲减 · 骨架态（首屏 942rpx 量级，逐项与内容等高）',
-    html: skeletonPage('skeletonNoReversal', false),
-    note: 'skeletonHasReversals=false：无冲减标题/冲减行骨架',
+    title: '切月加载中（保留上一月汇总/列表 + 列表遮罩，无骨架、不显示 0）',
+    html: monthSwitchPage('monthSwitch'),
+    note: '切月不再出骨架；旧汇总与旧列表保持可见，仅列表区遮罩；失败时保留旧内容 + 列表区提示',
   },
 ]
 

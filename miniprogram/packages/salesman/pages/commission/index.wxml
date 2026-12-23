@@ -1,5 +1,5 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- 首屏骨架：汇总卡 + 真实 .cell 3/4 行结构（无缩略图；单行 206rpx / 冲减行 248rpx） -->
+  <!-- 首屏骨架：汇总卡 + 真实 .cell 3/4 行结构（无缩略图；计提行 198rpx / 冲减行 240rpx；中性两段式） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
@@ -34,21 +34,20 @@
       </view>
     </view>
 
-    <block wx:if="{{skeletonHasReversals}}">
-      <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
-      <view class="cell commission-cell skeleton-cell">
-        <view class="row sk-row-main">
-          <view class="skeleton sk-order"></view>
-          <view class="skeleton sk-amount"></view>
-        </view>
-        <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
-        <view class="row meta-row">
-          <view class="skeleton sk-meta"></view>
-          <view class="skeleton sk-tag"></view>
-        </view>
-        <view class="skeleton-line-row amount-line"><view class="skeleton sk-meta sk-meta--short"></view></view>
+    <!-- 首屏中性两段式：不假设本月是否有冲减，始终保留冲减标题/一行占位 -->
+    <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
+    <view class="cell commission-cell skeleton-cell">
+      <view class="row sk-row-main">
+        <view class="skeleton sk-order"></view>
+        <view class="skeleton sk-amount"></view>
       </view>
-    </block>
+      <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
+      <view class="row meta-row">
+        <view class="skeleton sk-meta"></view>
+        <view class="skeleton sk-tag"></view>
+      </view>
+      <view class="skeleton-line-row amount-line"><view class="skeleton sk-meta sk-meta--short"></view></view>
+    </view>
   </view>
 
   <!-- E6：加载失败 / 8s 超时 -->
@@ -104,7 +103,7 @@
         </picker>
       </view>
       <view class="summary-hero">
-        <view class="muted">{{month}} 净提成</view>
+        <view class="muted">{{summaryMonth}} 净提成</view>
         <view class="summary-total price num">{{totalText}}</view>
       </view>
       <view class="summary-grid">
@@ -124,61 +123,19 @@
       <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；冲减按生效月归属。</view>
     </view>
 
-    <!-- 切月只替换列表区：月份行与 picker 保持可点 -->
-    <block wx:if="{{listLoading}}">
-      <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
-      <view class="cell commission-cell skeleton-cell" wx:for="{{[1, 2]}}" wx:key="*this">
-        <view class="row sk-row-main">
-          <view class="skeleton sk-order"></view>
-          <view class="skeleton sk-amount"></view>
-        </view>
-        <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
-        <view class="row meta-row">
-          <view class="skeleton sk-meta"></view>
-          <view class="skeleton sk-tag"></view>
-        </view>
+    <!-- 切月保留旧汇总/旧列表，仅列表区遮罩；失败保留旧内容 + 列表区提示，不显示 0 -->
+    <view class="list-area">
+      <view class="notice-bar list-notice" wx:if="{{listError || timedOut}}">
+        <view class="notice-bar__text" wx:if="{{timedOut}}">列表加载超时</view>
+        <view class="notice-bar__text" wx:elif="{{listErrorKind === 'offline'}}">网络已断开：{{listError}}</view>
+        <view class="notice-bar__text" wx:else>加载失败：{{listError}}</view>
+        <view class="notice-bar__action" bindtap="retryList">重试</view>
       </view>
-      <block wx:if="{{skeletonHasReversals}}">
-        <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
-        <view class="cell commission-cell skeleton-cell">
-          <view class="row sk-row-main">
-            <view class="skeleton sk-order"></view>
-            <view class="skeleton sk-amount"></view>
-          </view>
-          <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
-          <view class="row meta-row">
-            <view class="skeleton sk-meta"></view>
-            <view class="skeleton sk-tag"></view>
-          </view>
-          <view class="skeleton-line-row amount-line"><view class="skeleton sk-meta sk-meta--short"></view></view>
-        </view>
-      </block>
-    </block>
-
-    <!-- 列表区 E6：失败/超时只替换列表区，不盖住汇总卡与月份 picker -->
-    <view class="empty" wx:elif="{{timedOut || (listError && listErrorKind !== 'offline')}}">
-      <view class="empty__icon empty-glyph">!</view>
-      <view class="empty__title">内容没加载出来</view>
-      <view class="empty__desc">网络正常时重试一次通常能恢复</view>
-      <view class="empty__action" bindtap="retryList">重新加载</view>
-      <view class="muted load-error-detail" wx:if="{{listError}}">{{listError}}</view>
-      <view class="empty__link" wx:if="{{listRequestId}}" bindtap="copyRequestId">复制 request_id：{{listRequestId}}</view>
-    </view>
-
-    <!-- 列表区 E7：离线 -->
-    <block wx:elif="{{listErrorKind === 'offline'}}">
-      <view class="notice-bar">
-        <view class="notice-bar__text">网络已断开</view>
+      <view class="muted list-request-id" wx:if="{{listRequestId}}" bindtap="copyRequestId">复制 request_id：{{listRequestId}}</view>
+      <view class="list-mask" wx:if="{{listLoading}}">
+        <view class="list-mask__text">加载中…</view>
       </view>
-      <view class="empty">
-        <view class="empty__icon empty-glyph">!</view>
-        <view class="empty__title">网络已断开</view>
-        <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
-        <view class="empty__action" bindtap="retryList">重新加载</view>
-      </view>
-    </block>
 
-    <block wx:else>
       <!-- E1：本月没有计提也没有冲减，只说明计算口径，不给跳转动作 -->
       <view class="empty" wx:if="{{items.length === 0 && reversals.length === 0}}">
         <view class="empty__icon empty-glyph">提</view>
@@ -216,6 +173,6 @@
           <view class="muted amount-line">售后单 <text class="mono num">{{item.after_sale_no}}</text></view>
         </view>
       </block>
-    </block>
+    </view>
   </block>
 </view>

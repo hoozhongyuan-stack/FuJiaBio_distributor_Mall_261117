@@ -360,11 +360,11 @@
     "opacity": "1",
     "animationName": "none"
   },
-  "skeletonNoReversal.root": {
+  "monthSwitch.root": {
     "display": "block",
     "width": "373px",
-    "height": "476px",
-    "minHeight": "76px",
+    "height": "634px",
+    "minHeight": "0px",
     "paddingTop": "12px",
     "paddingBottom": "12px",
     "paddingLeft": "12px",
@@ -379,7 +379,7 @@
     "opacity": "1",
     "animationName": "none"
   },
-  "skeletonNoReversal.summaryCard": {
+  "monthSwitch.summaryCard": {
     "display": "block",
     "width": "349px",
     "height": "196px",
@@ -398,18 +398,18 @@
     "opacity": "1",
     "animationName": "none"
   },
-  "skeletonNoReversal.listTitle": {
-    "display": "flex",
-    "width": "345px",
-    "height": "22px",
-    "minHeight": "0px",
+  "monthSwitch.listArea": {
+    "display": "block",
+    "width": "349px",
+    "height": "394px",
+    "minHeight": "120px",
     "paddingTop": "0px",
     "paddingBottom": "0px",
     "paddingLeft": "0px",
     "paddingRight": "0px",
-    "fontSize": "16px",
-    "lineHeight": "22px",
-    "fontWeight": "600",
+    "fontSize": "14px",
+    "lineHeight": "21px",
+    "fontWeight": "400",
     "color": "rgb(18, 35, 66)",
     "backgroundColor": "rgba(0, 0, 0, 0)",
     "borderTopColor": "rgb(18, 35, 66)",
@@ -417,7 +417,7 @@
     "opacity": "1",
     "animationName": "none"
   },
-  "skeletonNoReversal.row1": {
+  "monthSwitch.row1": {
     "display": "block",
     "width": "349px",
     "height": "99px",
@@ -436,10 +436,29 @@
     "opacity": "1",
     "animationName": "none"
   },
-  "skeletonNoReversal.row2": {
+  "monthSwitch.row2": {
     "display": "block",
     "width": "349px",
     "height": "99px",
+    "minHeight": "0px",
+    "paddingTop": "15px",
+    "paddingBottom": "15px",
+    "paddingLeft": "15px",
+    "paddingRight": "15px",
+    "fontSize": "14px",
+    "lineHeight": "21px",
+    "fontWeight": "400",
+    "color": "rgb(18, 35, 66)",
+    "backgroundColor": "rgb(255, 255, 255)",
+    "borderTopColor": "rgb(18, 35, 66)",
+    "borderRadius": "16px",
+    "opacity": "1",
+    "animationName": "none"
+  },
+  "monthSwitch.reversalRow": {
+    "display": "block",
+    "width": "349px",
+    "height": "120px",
     "minHeight": "0px",
     "paddingTop": "15px",
     "paddingBottom": "15px",
@@ -474,19 +493,17 @@
       "reversalRow": 120,
       "page": 634
     },
-    "skeletonNoReversal": {
-      "summaryCard": 196,
-      "listTitle": 22,
-      "row1": 99,
-      "row2": 99,
-      "page": 476
-    },
     "contentNoReversal": {
       "summaryCard": 196,
       "listTitle": 22,
       "row1": 99,
       "row2": 99,
       "page": 476
+    },
+    "monthSwitch": {
+      "summaryCard": 196,
+      "listArea": 394,
+      "page": 634
     },
     "contrast": {
       "barBg": "rgb(233, 238, 247)",
