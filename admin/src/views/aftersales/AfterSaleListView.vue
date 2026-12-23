@@ -845,7 +845,9 @@ onMounted(async () => {
 
       <div class="blockhead">
         <span class="blockhead__title">{{ activeTab === 'after-sales' ? '售后单' : '退款单' }}</span>
-        <span class="blockhead__hint">共 {{ activeTab === 'after-sales' ? total : refundTotal }} 条</span>
+        <span class="blockhead__hint">
+          {{ activeTab === 'after-sales' ? '通过 / 驳回 / 登记实收 / 发起退款' : '查单收敛 / 线下确认 / 重试' }}
+        </span>
       </div>
 
       <el-alert

@@ -428,7 +428,9 @@ onMounted(search)
 
       <div class="blockhead">
         <span class="blockhead__title">{{ activeTab === 'applications' ? '开票申请' : '发票列表' }}</span>
-        <span class="blockhead__hint">共 {{ activeTab === 'applications' ? appTotal : invTotal }} 条</span>
+        <span class="blockhead__hint">
+          {{ activeTab === 'applications' ? '受理 / 退回 / 登记开票' : '净额 = 原票金额 − 已红冲' }}
+        </span>
       </div>
 
       <template v-if="activeTab === 'applications'">

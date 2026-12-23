@@ -128,7 +128,7 @@ onMounted(load)
       <div class="summary">
         <span>待上交合计</span>
         <strong class="summary-amount">{{ formatCent(outstandingTotalCent) }} 元</strong>
-        <span class="hint">共 {{ total }} 条 · 口径 = Σ 应收 − Σ 已确认</span>
+        <span class="hint">口径 = Σ 应收 − Σ 已确认</span>
       </div>
     </el-card>
 

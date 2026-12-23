@@ -213,7 +213,7 @@ onMounted(async () => {
 
       <div class="blockhead">
         <span class="blockhead__title">订单列表</span>
-        <span class="blockhead__hint">共 {{ total }} 条 · 数据范围由后端注入</span>
+        <span class="blockhead__hint">数据范围由后端注入，条数见分页器</span>
       </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />

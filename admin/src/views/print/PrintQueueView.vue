@@ -180,7 +180,7 @@ onMounted(async () => {
 
       <div class="blockhead">
         <span class="blockhead__title">待打印订单</span>
-        <span class="blockhead__hint">共 {{ total }} 条 · 仅人工确认出纸才算已打印</span>
+        <span class="blockhead__hint">仅人工确认出纸才算已打印</span>
       </div>
 
       <el-alert

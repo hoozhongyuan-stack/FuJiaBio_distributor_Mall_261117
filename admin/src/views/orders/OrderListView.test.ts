@@ -162,7 +162,7 @@ describe('订单列表页（组件）', () => {
   })
 
   // B 片（PC 轻列表页批）：页头 → 卡内筛选 → 块头 → 表 → 分页
-  it('B 片布局：PageHeader + 筛选在列表卡首行 + 块头承载「列表名 / 共 N 条」', async () => {
+  it('B 片布局：PageHeader + 筛选在列表卡首行 + 块头只留列表名与说明（条数只在分页器）', async () => {
     const { wrapper } = await mountView()
 
     expect(wrapper.find('.page-head--light .page-title').text()).toBe('订单管理')
@@ -170,7 +170,12 @@ describe('订单列表页（组件）', () => {
     expect(card.exists()).toBe(true)
     expect(card.find('.card-toolbar').exists()).toBe(true)
     expect(card.find('.blockhead__title').text()).toBe('订单列表')
-    expect(card.find('.blockhead__hint').text()).toContain('共 1 条')
+    expect(card.find('.blockhead__hint').text()).toContain('数据范围由后端注入')
+    expect(card.find('.blockhead__hint').text()).not.toContain('共')
+    // 计数只在分页器出现一次，块头不再重复
+    const pagerTotal = card.find('.list-pager .el-pagination__total')
+    expect(pagerTotal.exists()).toBe(true)
+    expect(pagerTotal.text()).toContain('1')
     // 旧卡片头已移入卡内块头
     expect(card.find('.el-card__header').exists()).toBe(false)
     expect(card.find('.list-pager').exists()).toBe(true)
