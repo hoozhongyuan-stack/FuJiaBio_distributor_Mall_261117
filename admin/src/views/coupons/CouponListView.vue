@@ -16,6 +16,7 @@ import {
 } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import type { CouponBatch, CouponBatchPreview, CouponConfig, CustomerLevel } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { formatCent, yuanToFen } from '@/utils/money'
@@ -529,72 +530,71 @@ onMounted(async () => {
 
 <template>
   <div class="coupon-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">优惠券配置</h1>
-        <p class="page-desc">维护优惠券草稿、状态与定向发放批次</p>
-      </div>
-    </div>
+    <PageHeader title="优惠券配置" description="维护优惠券草稿、状态与定向发放批次" />
 
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>优惠券配置</span>
-          <div class="tools">
-            <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 140px" @change="load">
-              <el-option label="草稿" value="draft" />
-              <el-option label="启用中" value="active" />
-              <el-option label="已暂停" value="paused" />
-              <el-option label="已结束" value="ended" />
-            </el-select>
-            <el-button type="primary" @click="openCreate">新建优惠券</el-button>
-          </div>
-        </div>
-      </template>
+    <el-card shadow="never" class="list-card">
+      <div class="blockhead">
+        <span class="blockhead__title">优惠券配置</span>
+        <span class="blockhead__hint">草稿 → 启用 → 暂停 → 结束，状态迁移由后端判定</span>
+      </div>
+
+      <div class="card-toolbar">
+        <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 140px" @change="load">
+          <el-option label="草稿" value="draft" />
+          <el-option label="启用中" value="active" />
+          <el-option label="已暂停" value="paused" />
+          <el-option label="已结束" value="ended" />
+        </el-select>
+        <el-button type="primary" @click="openCreate">新建优惠券</el-button>
+      </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="5" :columns="couponSkeletonColumns" />
 
-      <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
-        <div class="error-body">
-          <span>{{ error.code }}</span>
-          <span v-if="error.requestId">request_id：{{ error.requestId }}</span>
-        </div>
-      </el-alert>
+      <div v-else-if="error" class="card-pad">
+        <el-alert type="error" :closable="false" show-icon :title="error.message">
+          <div class="error-body">
+            <span>{{ error.code }}</span>
+            <span v-if="error.requestId">request_id：{{ error.requestId }}</span>
+          </div>
+        </el-alert>
+      </div>
 
-      <el-empty v-else-if="items.length === 0">
-        <template #description>
-          <p>还没有优惠券</p>
-          <p class="el-empty__desc">新建优惠券草稿并配置面额、门槛与有效期</p>
-        </template>
-        <el-button type="primary" @click="openCreate">新建优惠券</el-button>
-      </el-empty>
+      <div v-else-if="items.length === 0" class="card-pad">
+        <el-empty>
+          <template #description>
+            <p>还没有优惠券</p>
+            <p class="el-empty__desc">新建优惠券草稿并配置面额、门槛与有效期</p>
+          </template>
+          <el-button type="primary" @click="openCreate">新建优惠券</el-button>
+        </el-empty>
+      </div>
 
       <template v-else>
         <el-table :data="items" v-loading="loading" row-key="coupon_id">
           <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
-          <el-table-column label="类型" width="90">
+          <el-table-column label="类型" min-width="90">
             <template #default="{ row }">{{ couponKindLabel(row.kind) }}</template>
           </el-table-column>
-          <el-table-column label="面额" width="100" align="right">
+          <el-table-column label="面额" min-width="100" align="right">
             <template #default="{ row }">{{ formatCent(row.face_cent) }}</template>
           </el-table-column>
-          <el-table-column label="门槛" width="100" align="right">
+          <el-table-column label="门槛" min-width="100" align="right">
             <template #default="{ row }">{{ formatCent(row.threshold_cent) }}</template>
           </el-table-column>
-          <el-table-column label="总量/已发/余量" width="150" align="center">
+          <el-table-column label="总量/已发/余量" min-width="150" align="center">
             <template #default="{ row }">{{ row.total_qty }} / {{ row.issued_qty }} / {{ row.remaining_qty }}</template>
           </el-table-column>
-          <el-table-column prop="per_user_limit" label="每人限领" width="90" align="right" />
-          <el-table-column label="领取窗口" width="190" show-overflow-tooltip>
+          <el-table-column prop="per_user_limit" label="每人限领" min-width="90" align="right" />
+          <el-table-column label="领取窗口" min-width="190" show-overflow-tooltip>
             <template #default="{ row }">{{ windowText(row.claim_start_at, row.claim_end_at) }}</template>
           </el-table-column>
-          <el-table-column label="有效期" width="190" show-overflow-tooltip>
+          <el-table-column label="有效期" min-width="190" show-overflow-tooltip>
             <template #default="{ row }">{{ windowText(row.valid_from, row.valid_to) }}</template>
           </el-table-column>
-          <el-table-column label="适用等级" width="120">
+          <el-table-column label="适用等级" min-width="120">
             <template #default="{ row }">{{ row.level_ids.join('、') || '—' }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" min-width="90">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ couponStatusLabel(row.status) }}</el-tag>
             </template>
@@ -616,7 +616,7 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -701,86 +701,84 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-card shadow="never" style="margin-top: 16px">
-      <template #header>
-        <div class="card-header">
-          <span>定向发放批次</span>
-          <div class="tools">
-            <el-select
-              v-model="batchCouponFilter"
-              clearable
-              placeholder="全部券"
-              style="width: 220px"
-              @change="() => { batchPage = 1; loadBatches() }"
-            >
-              <el-option
-                v-for="coupon in items"
-                :key="coupon.coupon_id"
-                :label="`#${coupon.coupon_id} ${coupon.name}（余 ${coupon.remaining_qty}）`"
-                :value="coupon.coupon_id"
-              />
-            </el-select>
-            <el-select
-              v-model="batchStatusFilter"
-              clearable
-              placeholder="全部状态"
-              style="width: 140px"
-              @change="() => { batchPage = 1; loadBatches() }"
-            >
-              <el-option label="已发放" value="issued" />
-              <el-option label="已撤回" value="withdrawn" />
-            </el-select>
-            <el-button @click="loadBatches">刷新批次</el-button>
-            <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">
-              新建发放
-            </el-button>
-          </div>
-        </div>
-      </template>
+    <el-card shadow="never" class="list-card">
+      <div class="blockhead">
+        <span class="blockhead__title">定向发放批次</span>
+        <span class="blockhead__hint">按客户名单/等级/分组发放；撤回只作废未使用券并回补失败名额</span>
+      </div>
+
+      <div class="card-toolbar">
+        <el-select
+          v-model="batchCouponFilter"
+          clearable
+          placeholder="全部券"
+          style="width: 220px"
+          @change="() => { batchPage = 1; loadBatches() }"
+        >
+          <el-option
+            v-for="coupon in items"
+            :key="coupon.coupon_id"
+            :label="`#${coupon.coupon_id} ${coupon.name}（余 ${coupon.remaining_qty}）`"
+            :value="coupon.coupon_id"
+          />
+        </el-select>
+        <el-select
+          v-model="batchStatusFilter"
+          clearable
+          placeholder="全部状态"
+          style="width: 140px"
+          @change="() => { batchPage = 1; loadBatches() }"
+        >
+          <el-option label="已发放" value="issued" />
+          <el-option label="已撤回" value="withdrawn" />
+        </el-select>
+        <el-button @click="loadBatches">刷新批次</el-button>
+        <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">
+          新建发放
+        </el-button>
+      </div>
 
       <TableSkeleton v-if="batchLoading && batches.length === 0" :rows="5" :columns="batchSkeletonColumns" />
 
-      <el-alert
-        v-else-if="batchError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="batchError.message"
-      >
-        <div class="error-body">
-          <span>{{ batchError.code }}</span>
-          <span v-if="batchError.requestId">request_id：{{ batchError.requestId }}</span>
-        </div>
-      </el-alert>
+      <div v-else-if="batchError" class="card-pad">
+        <el-alert type="error" :closable="false" show-icon :title="batchError.message">
+          <div class="error-body">
+            <span>{{ batchError.code }}</span>
+            <span v-if="batchError.requestId">request_id：{{ batchError.requestId }}</span>
+          </div>
+        </el-alert>
+      </div>
 
-      <el-empty v-else-if="batches.length === 0">
-        <template #description>
-          <p>还没有定向发放批次</p>
-          <p class="el-empty__desc">选择优惠券后创建定向发放批次，记录发放与撤回计数</p>
-        </template>
-        <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">新建发放</el-button>
-        <el-button v-else type="primary" @click="loadBatches">刷新</el-button>
-      </el-empty>
+      <div v-else-if="batches.length === 0" class="card-pad">
+        <el-empty>
+          <template #description>
+            <p>还没有定向发放批次</p>
+            <p class="el-empty__desc">选择优惠券后创建定向发放批次，记录发放与撤回计数</p>
+          </template>
+          <el-button v-if="canEditMarketing()" type="primary" @click="openBatchDialog">新建发放</el-button>
+          <el-button v-else type="primary" @click="loadBatches">刷新</el-button>
+        </el-empty>
+      </div>
 
       <template v-else>
         <el-table :data="batches" v-loading="batchLoading" row-key="batch_no">
-          <el-table-column prop="batch_no" label="批次号" width="180" />
-          <el-table-column prop="coupon_id" label="券 ID" width="80" align="right" />
+          <el-table-column prop="batch_no" label="批次号" min-width="180" />
+          <el-table-column prop="coupon_id" label="券 ID" min-width="80" align="right" />
           <el-table-column label="目标" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ targetText(row) }}</template>
           </el-table-column>
-          <el-table-column label="发放计数" width="200">
+          <el-table-column label="发放计数" min-width="200">
             <template #default="{ row }">{{ batchCountsSummary(row) }}</template>
           </el-table-column>
           <el-table-column label="撤回计数" min-width="230" show-overflow-tooltip>
             <template #default="{ row }">{{ batchWithdrawSummary(row) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" min-width="90">
             <template #default="{ row }">
               <el-tag size="small" disable-transitions>{{ batchStatusLabel(row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="180">
+          <el-table-column label="创建时间" min-width="180">
             <template #default="{ row }">{{ formatBatchTime(row.created_at) }}</template>
           </el-table-column>
           <el-table-column label="操作" width="110" fixed="right">
@@ -799,7 +797,7 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="batchPage"
             :page-size="PAGE_SIZE"
@@ -896,17 +894,6 @@ onMounted(async () => {
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.tools {
-  display: flex;
-  gap: 8px;
-}
-
 .error-body {
   display: flex;
   gap: 12px;
@@ -922,14 +909,6 @@ onMounted(async () => {
 
 .preview-line {
   font-size: 13px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 
 .hint {

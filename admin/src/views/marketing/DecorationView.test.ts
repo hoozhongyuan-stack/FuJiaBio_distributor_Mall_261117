@@ -209,7 +209,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(mockedFetchPages).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('member-day')
     expect(wrapper.text()).toContain('会员日')
-    expect(wrapper.text()).toContain('微页面（共 1 个）')
+    expect(wrapper.text()).toContain('共 1 个微页面')
+    expect(wrapper.text()).not.toContain('微页面（共')
   })
 
   it('403 无权限：展示无权限提示并停止操作', async () => {
@@ -650,8 +651,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
 
     expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
     expect(mockedFetchPages).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('素材库（共 1 个')
-    expect(wrapper.text()).not.toContain('微页面（共')
+    expect(wrapper.text()).toContain('共 1 个素材')
+    expect(wrapper.text()).not.toContain('共 1 个微页面')
   })
 
   it('URL ?tab=banners 真实切到 Banner 内容', async () => {
@@ -661,5 +662,40 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(mockedFetchSlots).toHaveBeenCalledWith('banners', { page: 1, page_size: 50 })
     expect(wrapper.text()).toContain('首页 Banner')
     expect(mockedFetchPages).not.toHaveBeenCalled()
+  })
+
+  it('D 片骨架：素材库首屏加载出 8 行 TableSkeleton，卡底不在加载/空态出现', async () => {
+    mockedFetchMaterials.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = mountView({ tab: 'materials' })
+    await flushPromises()
+
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('素材库')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.table-skeleton').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(8)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('D 片素材上传：原生 file 控件视觉隐藏类 + el-button 触发，卡底计数仅在内容态', async () => {
+    const wrapper = mountView({ tab: 'materials' })
+    await flushPromises()
+
+    const card = wrapper.find('.el-card.list-card')
+    const fileInput = card.find('.card-toolbar input[type="file"]')
+    expect(fileInput.exists()).toBe(true)
+    expect(fileInput.classes()).toContain('material-file-input')
+    expect(card.findAll('button').some((item) => item.text() === '选择文件')).toBe(true)
+    expect(card.find('.list-pager .pager-note').text()).toBe('共 1 个素材')
+
+    // 空态隐藏卡底（含计数），与 B 片一致
+    mockedFetchMaterials.mockResolvedValueOnce(paged([]))
+    const emptyWrapper = mountView({ tab: 'materials' })
+    await flushPromises()
+    const emptyCard = emptyWrapper.find('.el-card.list-card')
+    expect(emptyCard.find('.el-empty').exists()).toBe(true)
+    expect(emptyCard.find('.list-pager').exists()).toBe(false)
   })
 })

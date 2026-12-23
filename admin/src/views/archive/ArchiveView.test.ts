@@ -318,4 +318,29 @@ describe('ArchiveView 归档中心（M5-05）', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="stock-forbidden"]').text()).toContain('archive.view')
   })
+
+  it('D 片骨架：首屏加载出 8 行 TableSkeleton（卡内 .list-card/.blockhead/.card-toolbar），加载态不出卡底', async () => {
+    api.fetchArchiveBatches.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountView()
+
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('归档执行')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.table-skeleton').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(8)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('D 片卡底：内容态保留「共 N 个批次」，空态隐藏卡底（与 B 片一致）', async () => {
+    api.fetchArchiveBatches.mockResolvedValue(batchList([batch()]))
+    const wrapper = await mountView()
+    expect(wrapper.find('.list-pager .pager-note').text()).toBe('共 1 个批次')
+
+    api.fetchArchiveBatches.mockResolvedValue(batchList([]))
+    const emptyWrapper = await mountView()
+    expect(emptyWrapper.find('.el-empty').exists()).toBe(true)
+    expect(emptyWrapper.find('.list-pager').exists()).toBe(false)
+  })
 })

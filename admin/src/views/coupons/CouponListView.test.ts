@@ -496,4 +496,40 @@ describe('CouponListView 定向发放批次（M5-00 组件挂载）', () => {
     expect(text).toContain('req-403')
     expect(hoisted.routerReplace).not.toHaveBeenCalled()
   })
+
+  it('D 片骨架：首屏加载出 5 行 TableSkeleton（卡内 .list-card/.blockhead/.card-toolbar），加载态不出卡底', async () => {
+    mockedFetchCoupons.mockReturnValueOnce(new Promise(() => {}))
+    mockedFetchCouponBatches.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = mountView()
+    await flushPromises()
+
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('优惠券配置')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.table-skeleton').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(5)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('D 片分页：内容态用默认尺寸 el-pagination（32px 口径），空态隐藏卡底', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const pager = wrapper.find('.list-pager')
+    expect(pager.exists()).toBe(true)
+    const pagination = pager.find('.el-pagination')
+    expect(pagination.exists()).toBe(true)
+    expect(pagination.classes()).not.toContain('el-pagination--small')
+
+    mockedFetchCoupons.mockResolvedValueOnce({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+    } as never)
+    const emptyWrapper = mountView()
+    await flushPromises()
+    const emptyCard = emptyWrapper.findAll('.el-card.list-card')[0]!
+    expect(emptyCard.find('.el-empty').exists()).toBe(true)
+    expect(emptyCard.find('.list-pager').exists()).toBe(false)
+  })
 })
