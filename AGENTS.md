@@ -382,7 +382,7 @@ psql -d b2b_dev -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql 
 
 **契约阻塞四项登记（2026-12-23，feat/contract-unblock-4；返工版）**：
 
-- **范围**：只做契约、迁移与 Rust 后端，不改小程序页面/`admin` 页面；基线 `main@49fee96`；不新增真钱/真微信依赖。`GET /delivery-tasks` 分页为 breaking change，**本分支不得单独合并，必须与小程序适配同批**（清单见 `docs/契约阻塞四项-交接说明.md`）。
+- **范围**：只做契约、迁移与 Rust 后端，不改小程序页面/`admin` 页面；原始基线 `main@49fee96`（已 rebase 到 `main@a9be03d`）；不新增真钱/真微信依赖。`GET /delivery-tasks` 分页为 breaking change，**本分支不得单独合并，必须与小程序适配同批**（清单见 `docs/契约阻塞四项-交接说明.md`）。
 - **迁移**：`0022_contract_unblock.sql` 新增 `notices` 表 + `delivery_tasks.courier_fee_cent` 可空列（默认 NULL，非负 CHECK）；`notices` 授权收窄为 `b2b_app` SELECT/INSERT/UPDATE（显式 REVOKE DELETE）、仅 `notices_id_seq` 序列权限，`b2b_ro` 仅 SELECT；`EXPECTED_SCHEMA_VERSION = 22`；空库/`0021→0022` 升级/二次幂等与 `0022_contract_unblock_assert.sql`/`0022_upgrade_assert.sql` 入 CI（含 `b2b_login` 覆盖断言）；不改 `0001–0021`。订单筛选复用既有 `ix_orders_customer_time`，商品零迁移。
 - **公告**：`GET /api/v1/home-layout` 新增 `notices: DecorationSlot[]`（无数据返回 `[]`）；后台 `GET/POST /admin/notices`、`GET/PUT /admin/notices/{slot_id}`、`POST /admin/notices/{slot_id}/status`（`marketing.decorate`，审计 `notice.created/updated/status_changed`）；`title`/`link_ref` 写入前纯文本清洗，`link_ref` >500 字 422，`created_by` 记录真实操作者；公告删除端点不在本片范围已登记。
 - **订单筛选**：`GET /api/v1/orders` 新增 `date_from`/`date_to`（业务日按 `SHOP_TZ_OFFSET_MINUTES` 换算 `placed_at` UTC 半开区间）与 `keyword`（订单号/收货人/手机号，字面量匹配，`%`/`_` 已转义）；仅客户本人订单，非法参数 422；条件始终叠加 `customer_id`，复用既有 `ix_orders_customer_time`。
