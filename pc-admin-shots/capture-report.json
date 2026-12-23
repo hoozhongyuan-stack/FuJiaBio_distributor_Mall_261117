@@ -1,0 +1,416 @@
+[
+  {
+    "file": "01-dashboard-1366x900.png",
+    "path": "/dashboard",
+    "sel": ".metric-card .card-label",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fdashboard&sel=.metric-card+.card-label",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "工作台",
+      "moduleTab": "经营概览",
+      "navActive": "工作台",
+      "breadcrumb": "青屿订货 / 工作台 经营概览",
+      "rows": 0,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "02-dashboard-1920x1080.png",
+    "path": "/dashboard",
+    "sel": ".metric-card .card-label",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fdashboard&sel=.metric-card+.card-label",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "工作台",
+      "moduleTab": "经营概览",
+      "navActive": "工作台",
+      "breadcrumb": "青屿订货 / 工作台 经营概览",
+      "rows": 0,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "03-orders-1366x900.png",
+    "path": "/orders",
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Forders&sel=.el-table+tbody+tr",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "订单管理",
+      "moduleTab": "订单管理",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 订单管理",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "04-orders-1920x1080.png",
+    "path": "/orders",
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Forders&sel=.el-table+tbody+tr",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "订单管理",
+      "moduleTab": "订单管理",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 订单管理",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "05-aftersales-1366x900.png",
+    "path": "/aftersales",
+    "query": {
+      "tab": "after-sales"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Faftersales&sel=.el-table+tbody+tr&query=tab%3Dafter-sales",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "售后与退款",
+      "moduleTab": "售后与退款",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 售后与退款",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "06-refunds-1366x900.png",
+    "path": "/aftersales",
+    "query": {
+      "tab": "refunds"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Faftersales&sel=.el-table+tbody+tr&query=tab%3Drefunds",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "售后与退款",
+      "moduleTab": "退款单",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 退款单",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "07-invoice-applications-1366x900.png",
+    "path": "/invoices",
+    "query": {
+      "tab": "applications"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Finvoices&sel=.el-table+tbody+tr&query=tab%3Dapplications",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "发票管理",
+      "moduleTab": "发票管理",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 发票管理",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "08-invoice-records-1366x900.png",
+    "path": "/invoices",
+    "query": {
+      "tab": "invoices"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Finvoices&sel=.el-table+tbody+tr&query=tab%3Dinvoices",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "发票管理",
+      "moduleTab": "发票",
+      "navActive": "订单",
+      "breadcrumb": "青屿订货 / 订单 发票",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "09-notification-settings-1366x900.png",
+    "path": "/notifications/config",
+    "sel": ".notification-settings-view .el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fnotifications%2Fconfig&sel=.notification-settings-view+.el-table+tbody+tr",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "通知设置",
+      "moduleTab": "通知设置",
+      "navActive": "设置",
+      "breadcrumb": "青屿订货 / 设置 通知设置",
+      "rows": 9,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "10-stock-ops-1366x900.png",
+    "path": "/stock-ops",
+    "query": {
+      "tab": "counts"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fstock-ops&sel=.el-table+tbody+tr&query=tab%3Dcounts",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "库存作业",
+      "moduleTab": "库存作业",
+      "navActive": "仓库",
+      "breadcrumb": "青屿订货 / 仓库 库存作业",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "11-recovery-products-1366x900.png",
+    "path": "/products/recovery",
+    "sel": ".recovery-view .el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fproducts%2Frecovery&sel=.recovery-view+.el-table+tbody+tr",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "回收商品维护",
+      "moduleTab": "回收商品",
+      "navActive": "商品",
+      "breadcrumb": "青屿订货 / 商品 回收商品",
+      "rows": 3,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "12-purchase-orders-1366x900.png",
+    "path": "/purchase",
+    "query": {
+      "tab": "orders"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fpurchase&sel=.el-table+tbody+tr&query=tab%3Dorders",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "采购与结算",
+      "moduleTab": "采购与供应商",
+      "navActive": "采购",
+      "breadcrumb": "青屿订货 / 采购 采购与供应商",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "13-settlement-commission-1366x900.png",
+    "path": "/settlement",
+    "query": {
+      "tab": "commission"
+    },
+    "sel": ".el-table tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fsettlement&sel=.el-table+tbody+tr&query=tab%3Dcommission",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "结算与对账",
+      "moduleTab": "提成结算",
+      "navActive": "业务员",
+      "breadcrumb": "青屿订货 / 业务员 提成结算",
+      "rows": 1,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "14-settlement-commission-items-1366x900.png",
+    "path": "/settlement",
+    "query": {
+      "tab": "commission-items"
+    },
+    "sel": "[data-test=\"commission-items-table\"] tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fsettlement&sel=%5Bdata-test%3D%22commission-items-table%22%5D+tbody+tr&query=tab%3Dcommission-items",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "结算与对账",
+      "moduleTab": "提成明细",
+      "navActive": "业务员",
+      "breadcrumb": "青屿订货 / 业务员 提成明细",
+      "rows": 2,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "15-settlement-delivery-fee-1366x900.png",
+    "path": "/settlement",
+    "query": {
+      "tab": "delivery-fee"
+    },
+    "sel": "[data-test=\"settlements-table\"] tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fsettlement&sel=%5Bdata-test%3D%22settlements-table%22%5D+tbody+tr&query=tab%3Ddelivery-fee",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "结算与对账",
+      "moduleTab": "配送费结算",
+      "navActive": "配送员",
+      "breadcrumb": "青屿订货 / 配送员 配送费结算",
+      "rows": 2,
+      "emptyText": null,
+      "errorText": null
+    }
+  },
+  {
+    "file": "16-settlement-delivery-fee-items-1366x900.png",
+    "path": "/settlement",
+    "query": {
+      "tab": "delivery-fee-items"
+    },
+    "sel": "[data-test=\"delivery-fee-items-table\"] tbody tr",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "state": {
+      "route": "/pc-admin-shots-harness.html?path=%2Fsettlement&sel=%5Bdata-test%3D%22delivery-fee-items-table%22%5D+tbody+tr&query=tab%3Ddelivery-fee-items",
+      "viewport": [
+        1366,
+        900
+      ],
+      "horizontalOverflow": false,
+      "pageTitle": "结算与对账",
+      "moduleTab": "配送费明细",
+      "navActive": "配送员",
+      "breadcrumb": "青屿订货 / 配送员 配送费明细",
+      "rows": 2,
+      "emptyText": null,
+      "errorText": null
+    }
+  }
+]
