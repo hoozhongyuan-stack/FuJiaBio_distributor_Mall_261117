@@ -357,6 +357,8 @@ test('commission：切月保留旧汇总/旧列表；失败保留旧内容 + 列
   assert.equal(page.data.listLoading, false)
   assert.equal(page.data.listError, '网络异常')
   assert.equal(page.data.listErrorKind, 'failed')
+  assert.equal(page.data.month, '2026-12', '失败回退 picker 到已加载的 summaryMonth')
+  assert.equal(page.data.pendingMonth, '2026-11', '保留失败月份供重试')
   assert.equal(page.data.totalText, '¥12.00', '失败时保留旧汇总，不显示 0')
   assert.equal(page.data.items.length, 1, '失败时保留旧列表')
   assert.equal(page.data.reversals.length, 1)
@@ -370,10 +372,57 @@ test('commission：切月保留旧汇总/旧列表；失败保留旧内容 + 列
   await flush()
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.listLoading, false)
+  assert.equal(page.data.month, '2026-11')
   assert.equal(page.data.summaryMonth, '2026-11')
+  assert.equal(page.data.pendingMonth, '')
   assert.equal(page.data.totalText, '¥5.00')
   assert.equal(page.data.items.length, 1)
   assert.equal(page.data.reversals.length, 0)
+})
+
+test('commission：失败回退后同月重选绕过早退重新加载', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const requested = []
+  let failNext = false
+  const { api } = makeApi({
+    fetchSalesmanCommission: async (month) => {
+      requested.push(month)
+      if (failNext) throw new Error('网络异常')
+      return makeCommission({ month })
+    },
+  })
+  const page = loadPage('packages/salesman/pages/commission/index.ts', { api, session })
+  page.onLoad()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.month, '1970-01')
+  assert.equal(page.data.summaryMonth, '1970-01')
+
+  failNext = true
+  page.onMonthChange({ detail: { value: '2026-11' } })
+  await flush()
+  assert.equal(page.data.month, '1970-01', '失败后回退到已加载月份')
+  assert.equal(page.data.pendingMonth, '2026-11')
+  assert.equal(page.data.listError, '网络异常')
+
+  // 同月重选（当前显示 1970-01）：有 listError 时不得被早退拦截。
+  failNext = false
+  page.onMonthChange({ detail: { value: '1970-01' } })
+  assert.equal(page.data.listError, '')
+  assert.equal(page.data.pendingMonth, '1970-01')
+  assert.equal(page.data.listLoading, true)
+  await flush()
+  assert.deepEqual(requested, ['1970-01', '2026-11', '1970-01'])
+  assert.equal(page.data.listError, '')
+  assert.equal(page.data.month, '1970-01')
+  assert.equal(page.data.summaryMonth, '1970-01')
+  assert.equal(page.data.pendingMonth, '')
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.listLoading, false)
 })
 
 test('commission：无冲减月不渲染冲减行（reversals 为空）', async (t) => {
@@ -689,9 +738,15 @@ test('S7 metrics：骨架 vs 内容逐项/总高相等、对比度达标、切�
   )
   const { content, skeleton, contentNoReversal, monthSwitch, contrast } = metrics.derived
   assert.equal(skeleton.page, content.page, '首屏中性骨架总高必须与有冲减内容相等')
+  // 锁定规范值：首屏总高 634px / 1268rpx；逐项等高。
+  assert.equal(content.page, 634, '内容态首屏规范总高 634px')
+  assert.equal(skeleton.page, 634, '骨架态首屏规范总高 634px')
+  assert.equal(skeleton.page * 2, 1268, '骨架态首屏规范总高 1268rpx')
   for (const key of ['summaryCard', 'listTitle', 'row1', 'row2', 'reversalTitle', 'reversalRow']) {
     assert.equal(skeleton[key], content[key], `${key} 必须等高`)
   }
+  assert.equal(content.row1 * 2, 198, '计提行规范高 198rpx')
+  assert.equal(content.reversalRow * 2, 240, '冲减行规范高 240rpx')
   assert.ok(contentNoReversal.page < content.page, '无冲减内容更短，中性骨架保留冲减占位')
   assert.equal(monthSwitch.summaryCard, content.summaryCard, '切月保留上一月汇总卡高度')
   assert.equal(monthSwitch.page, content.page, '切月加载中页面高度与旧内容一致')

@@ -42,6 +42,7 @@ interface CommissionReversalView {
 interface CommissionData {
   month: string
   summaryMonth: string
+  pendingMonth: string
   loading: boolean
   loaded: boolean
   listLoading: boolean
@@ -114,6 +115,7 @@ Page({
   data: {
     month: currentMonth(),
     summaryMonth: currentMonth(),
+    pendingMonth: '',
     loading: true,
     loaded: false,
     listLoading: false,
@@ -154,11 +156,15 @@ Page({
 
   onMonthChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
     const month = event.detail.value
-    if (month === '' || month === this.data.month) return
+    if (month === '') return
+    const hasListError = this.data.listError !== '' || this.data.timedOut
+    // 同月重选：正常态无操作；失败/超时后允许同月重选绕过早退重新加载。
+    if (month === this.data.month && !hasListError) return
     // 切月保留上一月汇总与列表（不先写 ¥0.00、不出骨架），仅显示列表遮罩；
-    // 响应成功后再整体替换，失败时保留旧内容 + 列表区错误提示。
+    // 响应成功后再整体替换，失败时保留旧内容 + 回退 month 到 summaryMonth + 列表区错误提示。
     this.setData({
       month,
+      pendingMonth: month,
       listError: '',
       listRequestId: '',
       listErrorKind: '',
@@ -167,12 +173,13 @@ Page({
       requestId: '',
       errorKind: '',
     })
-    void this.load('month')
+    void this.load('month', month)
   },
 
-  async load(mode: LoadMode = 'initial') {
+  async load(mode: LoadMode = 'initial', targetMonth?: string) {
     const request = beginRequest(this.data.loadSeq)
     const monthMode = mode === 'month'
+    const requestedMonth = targetMonth ?? this.data.month
     const showFullSkeleton = mode === 'initial' && !this.data.loaded
     // skeletonGateFor 按页面实例复用首个 gate 的钩子：钩子内按当前 loaded 状态分流，
     // 首屏（loaded=false）与切月（loaded=true，只替换列表区）共用同一 gate。
@@ -180,7 +187,13 @@ Page({
       this as unknown as SkeletonHostPage,
       () => {
         if (this.data.loaded) {
-          this.setData({ loading: false, listLoading: false, timedOut: true })
+          // 切月超时：回退 picker 到已加载月份，保留旧汇总/旧列表 + 列表区超时提示。
+          this.setData({
+            loading: false,
+            listLoading: false,
+            timedOut: true,
+            month: this.data.summaryMonth,
+          })
         } else {
           this.setData({ loading: false, timedOut: true })
         }
@@ -237,12 +250,14 @@ Page({
       })
     }
     try {
-      const commission = await fetchSalesmanCommission(this.data.month)
+      const commission = await fetchSalesmanCommission(requestedMonth)
       if ((showFullSkeleton || monthMode) && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
       const patch = {
+        month: commission.month,
         summaryMonth: commission.month,
+        pendingMonth: '',
         count: commission.items.length,
         reversalCount: commission.reversals.length,
         totalText: `¥${fenToYuan(commission.total_cent)}`,
@@ -304,12 +319,14 @@ Page({
           requestId: view.request_id,
         })
       } else if (monthMode) {
-        // 保留上一月汇总与列表，仅追加列表区错误提示。
+        // 保留上一月汇总与列表，回退 picker 到已加载月份，仅追加列表区错误提示；
+        // pendingMonth 保留失败月份供「重试」继续请求，同月重选也可重新加载。
         gate.cancel()
         this.setData({
           loading: false,
           listLoading: false,
           loaded: true,
+          month: this.data.summaryMonth,
           listError: view.message,
           listRequestId: view.request_id,
           listErrorKind: errorKind,
@@ -338,7 +355,8 @@ Page({
   },
 
   retryList() {
-    void this.load('month')
+    const target = this.data.pendingMonth || this.data.month
+    void this.load('month', target)
   },
 
   goHome() {
