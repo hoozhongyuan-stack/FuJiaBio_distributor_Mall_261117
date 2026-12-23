@@ -1465,13 +1465,7 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     .await;
     assert_eq!(status, StatusCode::OK, "{page2}");
     let items2 = page2["items"].as_array().expect("items");
-    let mut seen: Vec<&str> = Vec::new();
     for item in items1.iter().chain(items2.iter()) {
-        seen.push(item["task_no"].as_str().expect("task_no"));
-        assert_eq!(
-            item["courier_fee_cent"], configured_income,
-            "配送员收益取任务独立快照，不得取成本预估 3000：{item}"
-        );
         assert!(item.get("courier_fee_estimated").is_none());
         assert!(
             item.get("estimated_delivery_fee_cent").is_none(),
@@ -1483,13 +1477,27 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
             "配送员端不得泄露成本/毛利/提成：{raw}"
         );
     }
-    for task_no in &pool_tasks {
-        assert!(
-            seen.contains(&task_no.as_str()),
-            "大厅前两页应覆盖本用例 3 单（{task_no}）：{seen:?}"
-        );
-    }
     assert_ne!(items1[0]["task_no"], items2[0]["task_no"], "分页不得重复");
+    // 大厅可能包含同套件其他用例的任务；用 page_size=100 覆盖并校验本用例 3 单的收益快照。
+    let (status, pool_all) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=pool&page=1&page_size=100",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pool_all}");
+    let pool_all_items = pool_all["items"].as_array().expect("items");
+    for task_no in &pool_tasks {
+        let row = pool_all_items
+            .iter()
+            .find(|item| item["task_no"] == task_no.as_str())
+            .unwrap_or_else(|| panic!("大厅应包含本用例任务 {task_no}"));
+        assert_eq!(
+            row["courier_fee_cent"], configured_income,
+            "配送员收益取任务独立快照，不得取成本预估 3000：{row}"
+        );
+        assert!(row.get("estimated_delivery_fee_cent").is_none());
+    }
 
     // 我的配送分页：总数精确 5（计数不受 page_size 截断影响）。
     let (status, mine_page1) = get(
