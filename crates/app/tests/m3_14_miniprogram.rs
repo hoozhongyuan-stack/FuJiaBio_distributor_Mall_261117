@@ -274,11 +274,12 @@ impl Fixture {
         delivery_fee_cent: i64,
     ) -> (String, i64) {
         let task_no = format!("PS2026{}{suffix}", self.tag);
+        let courier_fee_cent = (delivery_fee_cent > 0).then_some(delivery_fee_cent);
         let task_id: i64 = sqlx::query_scalar(
             "INSERT INTO delivery_tasks
                (task_no, order_id, warehouse_id, status, courier_id, signed_at,
-                delivery_fee_cent)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+                delivery_fee_cent, courier_fee_cent)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING id",
         )
         .bind(&task_no)
@@ -288,6 +289,7 @@ impl Fixture {
         .bind(courier_id)
         .bind(signed_at)
         .bind(delivery_fee_cent)
+        .bind(courier_fee_cent)
         .fetch_one(&self.pool)
         .await
         .expect("种配送任务");
@@ -298,8 +300,8 @@ impl Fixture {
     async fn seed_pool_task(&self, order_id: i64, suffix: &str) -> String {
         let task_no = format!("PS2026{}{suffix}", self.tag);
         sqlx::query(
-            "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
-             VALUES ($1, $2, $3, 'pending_grab')",
+            "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_fee_cent)
+             VALUES ($1, $2, $3, 'pending_grab', 3000)",
         )
         .bind(&task_no)
         .bind(order_id)
@@ -783,7 +785,7 @@ async fn courier_delivery_fees_month_and_timezone() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["task_no"], dec_task.as_str());
     assert_eq!(items[0]["order_no"], dec_order.order_no.as_str());
-    assert_eq!(items[0]["delivery_fee_cent"], 3_000);
+    assert_eq!(items[0]["courier_fee_cent"], 3_000);
     assert!(items[0]["signed_at"].is_string());
 
     let (status, body) = get(
@@ -868,9 +870,9 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     // 进厅：C17 不脱敏（公司/收货人/电话/详细地址），不含预估配送费。
     let (status, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &token).await;
     assert_eq!(status, StatusCode::OK, "进厅失败：{pool}");
-    let row = pool
+    let row = pool["items"]
         .as_array()
-        .expect("数组")
+        .expect("items 数组")
         .iter()
         .find(|item| item["task_no"] == task_no.as_str())
         .expect("大厅应包含待抢任务");
@@ -879,6 +881,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     assert_eq!(row["receiver_phone"], "13900004444");
     assert_eq!(row["receiver_address"], "上海市浦东新区 M14 路 14 号");
     assert!(row.get("estimated_delivery_fee_cent").is_none());
+    assert_eq!(row["courier_fee_cent"], 3_000);
 
     // 抢单。
     let (status, grabbed) = post_with_key(
@@ -932,7 +935,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview}");
     assert_eq!(preview["receivable_cent"], 48_000);
-    assert_eq!(preview["delivery_fee_cent"], 3_000);
+    assert_eq!(preview["courier_fee_cent"], 3_000);
     assert!(
         preview["recovery_candidates"]
             .as_array()
@@ -957,7 +960,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
-    assert_eq!(signed["delivery_fee_cent"], 3_000);
+    assert_eq!(signed["courier_fee_cent"], 3_000);
     assert_eq!(signed["recovery_cent"], 20_000);
     assert_eq!(signed["actual_collected_cent"], 28_000);
 
@@ -979,7 +982,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
             .as_array()
             .expect("items")
             .iter()
-            .any(|item| item["task_no"] == task_no.as_str() && item["delivery_fee_cent"] == 3_000)
+            .any(|item| item["task_no"] == task_no.as_str() && item["courier_fee_cent"] == 3_000)
     );
 }
 

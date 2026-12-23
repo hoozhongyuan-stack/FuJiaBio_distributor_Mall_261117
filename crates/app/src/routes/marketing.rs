@@ -797,6 +797,53 @@ pub async fn admin_popup_ads_status(
     slot_status_inner(&state, &view, DecorationSlotKind::PopupAd, slot_id, body).await
 }
 
+/// `GET /api/v1/admin/notices`
+pub async fn admin_notices_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminSlotQuery>,
+) -> Result<Json<Value>, ApiError> {
+    slot_list_inner(&state, &view, DecorationSlotKind::Notice, query).await
+}
+
+/// `POST /api/v1/admin/notices`
+pub async fn admin_notices_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    slot_create_inner(&state, &view, DecorationSlotKind::Notice, body).await
+}
+
+/// `GET /api/v1/admin/notices/{slot_id}`
+pub async fn admin_notices_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    slot_detail_inner(&state, &view, DecorationSlotKind::Notice, slot_id).await
+}
+
+/// `PUT /api/v1/admin/notices/{slot_id}`
+pub async fn admin_notices_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<DecorationSlotBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_update_inner(&state, &view, DecorationSlotKind::Notice, slot_id, body).await
+}
+
+/// `POST /api/v1/admin/notices/{slot_id}/status`
+pub async fn admin_notices_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(slot_id): Path<i64>,
+    Json(body): Json<SlotStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    slot_status_inner(&state, &view, DecorationSlotKind::Notice, slot_id, body).await
+}
+
 // ---------------------------------------------------------------------------
 // M5-02：营销素材（公开文件上传 / CRUD）与小程序公开展示
 // ---------------------------------------------------------------------------

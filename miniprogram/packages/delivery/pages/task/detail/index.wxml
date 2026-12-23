@@ -140,8 +140,8 @@
         <view>{{detail.box_text}} · {{detail.weight_text}}</view>
       </view>
       <view class="row-line" wx:if="{{detail.show_fee}}">
-        <view class="muted">预估配送费</view>
-        <view class="num">{{detail.estimated_fee_text}}</view>
+        <view class="muted">配送收益</view>
+        <view class="num">{{detail.courier_fee_text}}</view>
       </view>
       <view class="row-line">
         <view class="muted">开始配送</view>

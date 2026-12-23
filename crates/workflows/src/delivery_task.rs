@@ -76,6 +76,8 @@ pub struct TaskListRequest {
     /// `pool`（待抢单）或 `mine`（本人任务）。
     pub scope: String,
     pub status: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
 }
 
 /// 后台任务列表请求（`GET /admin/delivery-tasks`）。
@@ -218,7 +220,7 @@ impl DeliveryTaskWorkflow {
                 json!({"from": task.status, "to": updated.status}),
             )
             .await?;
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,
@@ -309,7 +311,7 @@ impl DeliveryTaskWorkflow {
                 json!({"from": task.status, "to": updated.status, "reason": request.reason}),
             )
             .await?;
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,
@@ -461,7 +463,7 @@ impl DeliveryTaskWorkflow {
                 &assigned_key,
             )
             .await?;
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,
@@ -536,7 +538,7 @@ impl DeliveryTaskWorkflow {
 
             // U120：本人已是责任人，重复抢单返回 200 首次结果，`assigned_at` 不变。
             if task.status == "pending_delivery" && task.courier_id == Some(courier.courier_id) {
-                let response = task_json(&task, false);
+                let response = task_json(&task, false, false);
                 self.save_response(
                     &mut *tx,
                     session,
@@ -626,7 +628,7 @@ impl DeliveryTaskWorkflow {
                 &assigned_key,
             )
             .await?;
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,
@@ -684,7 +686,7 @@ impl DeliveryTaskWorkflow {
             }
             // 重复开始按幂等处理：已配送中直接返回当前事实。
             if task.status == "delivering" {
-                let response = task_json(&task, false);
+                let response = task_json(&task, false, false);
                 self.save_response(
                     &mut *tx,
                     session,
@@ -760,7 +762,7 @@ impl DeliveryTaskWorkflow {
                 &started_key,
             )
             .await?;
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,
@@ -796,6 +798,7 @@ impl DeliveryTaskWorkflow {
         if let Some(status) = request.status.as_deref() {
             validate_task_status(status)?;
         }
+        let (page, page_size) = normalize_task_page(request.page, request.page_size);
 
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -808,28 +811,37 @@ impl DeliveryTaskWorkflow {
                     .as_deref()
                     .is_some_and(|status| status != "pending_grab")
                 {
-                    return Ok(json!([]));
+                    return Ok(json!({
+                        "items": [],
+                        "meta": {"page": page, "page_size": page_size, "total": 0},
+                    }));
                 }
                 DeliveryTaskFilter {
                     status: Some("pending_grab".to_owned()),
-                    page: 1,
-                    page_size: 200,
+                    page,
+                    page_size,
                     ..DeliveryTaskFilter::default()
                 }
             } else {
                 DeliveryTaskFilter {
                     status: request.status.clone(),
                     courier_id: Some(courier.courier_id),
-                    page: 1,
-                    page_size: 200,
+                    page,
+                    page_size,
                     ..DeliveryTaskFilter::default()
                 }
             };
-            let (tasks, _total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
-            // 大厅与我的配送都不返回费用字段（成本可见性双条件在后台列表判定）。
-            Ok(Value::Array(
-                tasks.iter().map(|task| task_json(task, false)).collect(),
-            ))
+            let (tasks, total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
+            // 配送员端：成本/预估配送费字段仍按 R12 裁剪（include_fee=false），
+            // 仅下发收益口径的单笔配送费 `courier_fee_cent`。
+            let items = tasks
+                .iter()
+                .map(|task| task_json(task, false, true))
+                .collect::<Vec<_>>();
+            Ok(json!({
+                "items": items,
+                "meta": {"page": page, "page_size": page_size, "total": total},
+            }))
         }
         .await;
         finish(tx, result).await
@@ -887,7 +899,7 @@ impl DeliveryTaskWorkflow {
                 .map(|item| json!({"courier_id": item.courier_id, "name": item.name}))
                 .collect::<Vec<_>>();
 
-            let mut body = task_json(&task, false);
+            let mut body = task_json(&task, false, true);
             body["recovery_cent"] = json!(task.recovery_cent);
             body["collected_cent"] = json!(task.collected_cent);
             body["grab_published_at"] = json!(task.grab_published_at);
@@ -949,7 +961,11 @@ impl DeliveryTaskWorkflow {
                 .delivery
                 .list_courier_fees(&mut *tx, courier.courier_id, from, to)
                 .await?;
-            let total_cent: i64 = records.iter().map(|record| record.delivery_fee_cent).sum();
+            // 未配置收益规则（null）不计入合计；配送员端只返回收益口径字段。
+            let total_cent: i64 = records
+                .iter()
+                .filter_map(|record| record.courier_fee_cent)
+                .sum();
             let settled_cent = 0_i64;
             Ok(json!({
                 "month": month,
@@ -961,7 +977,7 @@ impl DeliveryTaskWorkflow {
                         "task_no": record.task_no,
                         "order_no": record.order_no,
                         "signed_at": record.signed_at,
-                        "delivery_fee_cent": record.delivery_fee_cent,
+                        "courier_fee_cent": record.courier_fee_cent,
                     }))
                     .collect::<Vec<_>>(),
             }))
@@ -981,12 +997,7 @@ impl DeliveryTaskWorkflow {
         if let Some(status) = request.status.as_deref() {
             validate_task_status(status)?;
         }
-        let page = request.page.max(1);
-        let page_size = if request.page_size <= 0 {
-            20
-        } else {
-            request.page_size.min(100)
-        };
+        let (page, page_size) = normalize_task_page(request.page, request.page_size);
         let data = &session.group.data;
         let placed_after = match data.months_limit {
             Some(months) => {
@@ -1029,7 +1040,7 @@ impl DeliveryTaskWorkflow {
             let items = tasks
                 .iter()
                 .map(|task| {
-                    let mut item = task_json(task, include_fee);
+                    let mut item = task_json(task, include_fee, false);
                     item["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
                     item["can_force_transfer"] =
                         json!(task.status == "pending_delivery" && task.started_at.is_none());
@@ -1121,7 +1132,7 @@ impl DeliveryTaskWorkflow {
                 .find_collection_by_task_no(&mut *tx, task_no)
                 .await?;
 
-            let mut body = task_json(&task, include_fee);
+            let mut body = task_json(&task, include_fee, false);
             if include_fee {
                 body["delivery_fee_cent"] = json!(task.delivery_fee_cent);
             }
@@ -1359,9 +1370,16 @@ pub(crate) fn ensure_courier_identity(session: &SessionView) -> Result<(), AppEr
     Ok(())
 }
 
-/// 契约 `DeliveryTask`；`include_fee=false` 时不下发预估配送费（R12 / U102）。
+/// 契约 `DeliveryTask`。
+///
+/// 字段级可见性（R12）：
+/// - `include_fee=true`（后台且 `cost_visible()` 双条件满足）才下发成本可见性字段
+///   `estimated_delivery_fee_cent`；
+/// - `include_courier_fee=true`（配送员端列表/详情）才下发独立收益字段 `courier_fee_cent`
+///   （可空；来源为任务上的业务规则快照，不复用成本/预估字段）；不包含成本、毛利、成本价；
+/// - 两者互斥使用，配送员端永远不会拿到 `estimated_delivery_fee_cent`。
 #[must_use]
-pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool) -> Value {
+pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool, include_courier_fee: bool) -> Value {
     let mut value = json!({
         "task_no": task.task_no,
         "order_no": task.order_no,
@@ -1387,7 +1405,36 @@ pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool) -> Value {
     if include_fee {
         value["estimated_delivery_fee_cent"] = json!(task.estimated_delivery_fee_cent);
     }
+    if include_courier_fee {
+        value["courier_fee_cent"] = json!(courier_fee_for(&task.status, task.courier_fee_cent));
+    }
     value
+}
+
+/// 配送任务列表分页归一化：`page` 最小 1；`page_size` 默认 20、上限 100（<=0 按默认）。
+#[must_use]
+pub fn normalize_task_page(page: i64, page_size: i64) -> (i64, i64) {
+    (
+        page.max(1),
+        if page_size <= 0 {
+            20
+        } else {
+            page_size.min(100)
+        },
+    )
+}
+
+/// 配送员单笔配送费（收益口径，独立来源）：
+/// - 已取消 = 0（未履约不计收益）；
+/// - 其余状态取任务上的可空业务规则快照 `courier_fee_cent`；
+/// - 未配置规则时为 `None`（返回 null），不得回落成本/预估配送费字段。
+#[must_use]
+pub fn courier_fee_for(status: &str, configured_cent: Option<i64>) -> Option<i64> {
+    if status == "cancelled" {
+        Some(0)
+    } else {
+        configured_cent
+    }
 }
 
 /// 交接历史的一条转单申请（契约 `DeliveryTaskDetail.transfers[]`）。
@@ -1552,7 +1599,7 @@ async fn finish<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::grab_fast_fail;
+    use super::{courier_fee_for, grab_fast_fail, normalize_task_page};
 
     /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
     /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。
@@ -1572,5 +1619,27 @@ mod tests {
         assert!(grab_fast_fail("completed", Some(me), me));
         assert!(grab_fast_fail("cancelled", None, me));
         assert!(!grab_fast_fail("unknown_status", Some(other), me));
+    }
+
+    #[test]
+    fn normalize_task_page_clamps_zero_negative_and_cap() {
+        assert_eq!(normalize_task_page(1, 20), (1, 20));
+        assert_eq!(normalize_task_page(0, 0), (1, 20));
+        assert_eq!(normalize_task_page(-5, -1), (1, 20));
+        assert_eq!(normalize_task_page(2, 500), (2, 100));
+        assert_eq!(normalize_task_page(i64::MAX, 100), (i64::MAX, 100));
+    }
+
+    #[test]
+    fn courier_fee_uses_independent_snapshot_and_cancelled_zero() {
+        // 未配置规则：非取消状态返回 null（不拿成本/预估字段顶替）。
+        assert_eq!(courier_fee_for("pending_grab", None), None);
+        assert_eq!(courier_fee_for("delivering", None), None);
+        // 已配置规则：返回任务上的收益快照。
+        assert_eq!(courier_fee_for("pending_grab", Some(2_000)), Some(2_000));
+        assert_eq!(courier_fee_for("completed", Some(2_000)), Some(2_000));
+        // 已取消：未履约收益为 0。
+        assert_eq!(courier_fee_for("cancelled", Some(2_000)), Some(0));
+        assert_eq!(courier_fee_for("cancelled", None), Some(0));
     }
 }

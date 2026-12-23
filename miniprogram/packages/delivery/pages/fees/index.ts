@@ -138,7 +138,8 @@ Page({
           task_no: item.task_no,
           order_no: item.order_no,
           signed_at_text: formatDateTime(item.signed_at),
-          fee_text: `¥${fenToYuan(item.delivery_fee_cent)}`,
+          fee_text:
+            item.courier_fee_cent === null ? '—' : `¥${fenToYuan(item.courier_fee_cent)}`,
         })),
       }
       if (showSkeleton) {

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 use crate::request_id;
+use crate::routes::auth::DataScopeBody;
 use crate::routes::extract::{AuthedSession, OptionalSession};
 use crate::state::AppState;
 
@@ -29,6 +30,11 @@ pub struct MiniLoginResponse {
     pub token: String,
     pub identity_id: i64,
     pub expires_in_seconds: i64,
+    pub identity_kind: &'static str,
+    pub group_name: String,
+    pub permissions: Vec<String>,
+    pub data_scope: DataScopeBody,
+    pub can_view_cost: bool,
 }
 
 impl std::fmt::Debug for MiniLoginResponse {
@@ -37,6 +43,11 @@ impl std::fmt::Debug for MiniLoginResponse {
             .field("token", &"<redacted>")
             .field("identity_id", &self.identity_id)
             .field("expires_in_seconds", &self.expires_in_seconds)
+            .field("identity_kind", &self.identity_kind)
+            .field("group_name", &self.group_name)
+            .field("permissions", &self.permissions)
+            .field("data_scope", &self.data_scope)
+            .field("can_view_cost", &self.can_view_cost)
             .finish()
     }
 }
@@ -135,10 +146,22 @@ pub async fn mini_login(
         .await
         .map_err(ApiError)?;
 
+    let group = result.group;
     Ok(Json(MiniLoginResponse {
         token: result.token,
         identity_id: result.identity_id.get(),
         expires_in_seconds: result.expires_in_seconds,
+        identity_kind: result.identity_kind.as_str(),
+        group_name: group.name.clone(),
+        permissions: group.permissions.clone(),
+        data_scope: DataScopeBody {
+            warehouse_ids: group.data.warehouse_ids.clone(),
+            all_warehouses: group.data.all_warehouses,
+            salesperson_scope: group.data.salesperson_scope.as_str(),
+            customer_scope: group.data.customer_scope.as_str(),
+            months_limit: group.data.months_limit,
+        },
+        can_view_cost: group.cost_visible(),
     }))
 }
 
@@ -410,6 +433,17 @@ mod tests {
             token: "opaque-mini-session-token".to_owned(),
             identity_id: 3,
             expires_in_seconds: 43_200,
+            identity_kind: "salesperson",
+            group_name: "业务员组".to_owned(),
+            permissions: vec!["order.view".to_owned()],
+            data_scope: DataScopeBody {
+                warehouse_ids: vec![],
+                all_warehouses: false,
+                salesperson_scope: "self",
+                customer_scope: "own",
+                months_limit: Some(12),
+            },
+            can_view_cost: false,
         };
 
         let rendered = format!("{response:?}");

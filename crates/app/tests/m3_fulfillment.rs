@@ -431,6 +431,12 @@ async fn fixture(tag: &str) -> Fixture {
     .fetch_one(&pool)
     .await
     .expect("种箱");
+    // 配送员收益业务规则：300 分/箱（出库建任务快照 courier_fee_cent）。
+    sqlx::query("INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 300)")
+        .bind(box_unit_id)
+        .execute(&pool)
+        .await
+        .expect("种配送费规则");
     // 第 1 步基线：2400 瓶 / 7800 元（均价 3.25 元/瓶）。
     sqlx::query(
         "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
@@ -878,8 +884,8 @@ async fn prd_15_1_steps_2_to_5_and_section_5_9_reconciliation() {
     assert_eq!(status, StatusCode::OK, "签收试算失败：{preview}");
     assert_eq!(preview["receivable_cent"], 48000);
     assert_eq!(
-        preview["delivery_fee_cent"], 3000,
-        "3 元/箱 × 10 箱 = 30 元"
+        preview["courier_fee_cent"], 3000,
+        "3 元/箱 × 10 箱 = 30 元（收益快照）"
     );
 
     let (status, signed) = post(
@@ -899,7 +905,7 @@ async fn prd_15_1_steps_2_to_5_and_section_5_9_reconciliation() {
     assert_eq!(status, StatusCode::OK, "B 签收失败：{signed}");
     assert_eq!(signed["order_status"], "completed");
     assert_eq!(signed["actual_collected_cent"], 48000);
-    assert_eq!(signed["delivery_fee_cent"], 3000);
+    assert_eq!(signed["courier_fee_cent"], 3000);
     assert!(signed["shortage_inbound_no"].is_null());
 
     let (task_status, task_fee, task_collected, task_recovery, task_signed): (

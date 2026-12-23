@@ -208,7 +208,7 @@ function makeTask(overrides = {}) {
     distance_km: 4.2,
     eta_minutes: 15,
     receivable_cent: 1000,
-    estimated_delivery_fee_cent: 2400,
+    courier_fee_cent: 2400,
     courier_id: 1,
     courier_name: '李四',
     courier_phone: '13800000001',
@@ -268,10 +268,17 @@ function makeFees(overrides = {}) {
         task_no: 'SH20261215001',
         order_no: 'XS20261215001',
         signed_at: '2026-12-15T06:20:00Z',
-        delivery_fee_cent: 2400,
+        courier_fee_cent: 2400,
       },
     ],
     ...overrides,
+  }
+}
+
+function makePage(items, meta = {}) {
+  return {
+    items,
+    meta: { page: 1, page_size: 20, total: items.length, ...meta },
   }
 }
 
@@ -286,7 +293,7 @@ test('home：首次加载失败保持 E6（300ms 后不翻内容），重试重�
       if (mode === 'fail') throw new Error('网络异常')
       return makeMe()
     },
-    fetchDeliveryTasks: async () => [makeTask()],
+    fetchDeliveryTasks: async () => makePage([makeTask()]),
     fetchDeliveryFees: async () => makeFees(),
   })
   const page = loadPage('packages/delivery/pages/home/index.ts', { api })
@@ -328,7 +335,7 @@ test('home：8s 超时切 E6，下拉重试重新进入骨架并恢复；缓存�
       if (failAfter) throw new Error('网络异常')
       return makeMe()
     },
-    fetchDeliveryTasks: async () => [makeTask(), makeTask({ task_no: 'SH2', status: 'delivering' })],
+    fetchDeliveryTasks: async () => makePage([makeTask(), makeTask({ task_no: 'SH2', status: 'delivering' })]),
     fetchDeliveryFees: async () => makeFees(),
   })
   const page = loadPage('packages/delivery/pages/home/index.ts', { api })
@@ -375,7 +382,7 @@ test('home：非配送员整页 E3，不保留部分内容', async (t) => {
   resetWxState()
   const { api } = makeApi({
     fetchMe: async () => makeMe({ identity_kind: 'customer' }),
-    fetchDeliveryTasks: async () => [makeTask()],
+    fetchDeliveryTasks: async () => makePage([makeTask()]),
     fetchDeliveryFees: async () => makeFees(),
   })
   const page = loadPage('packages/delivery/pages/home/index.ts', { api })
@@ -401,7 +408,7 @@ test('pool：首次加载失败保持 E6，重试重新进入骨架；超时后�
       calls += 1
       if (mode === 'timeout') return first.promise
       if (mode === 'fail') throw new Error('网络异常')
-      return [makeTask()]
+      return makePage([makeTask()])
     },
   })
   const page = loadPage('packages/delivery/pages/pool/index.ts', { api })
@@ -465,7 +472,7 @@ test('pool：有缓存下拉刷新与静默刷新失败保留列表 + 提示条�
   const { api } = makeApi({
     fetchDeliveryTasks: async () => {
       if (fail) throw new Error('网络异常')
-      return [makeTask()]
+      return makePage([makeTask()])
     },
   })
   const page = loadPage('packages/delivery/pages/pool/index.ts', { api })
@@ -509,8 +516,8 @@ test('tasks：首次加载失败保持 E6；超时后下拉重启骨架；Tab �
       calls += 1
       if (mode === 'fail' && calls === 1) throw new Error('网络异常')
       if (mode === 'timeout' && calls === 2) return first.promise
-      if (query.status === 'delivering') return []
-      return [makeTask()]
+      if (query.status === 'delivering') return makePage([])
+      return makePage([makeTask()])
     },
   })
   const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
@@ -574,7 +581,7 @@ test('tasks：有缓存静默刷新失败保留列表 + 提示条，不重新骨
   const { api } = makeApi({
     fetchDeliveryTasks: async () => {
       if (fail) throw new Error('网络异常')
-      return [makeTask()]
+      return makePage([makeTask()])
     },
   })
   const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
@@ -860,15 +867,15 @@ test('sign：加载失败进整页 E6；空签收人不调用签收接口；无�
       order_no: 'XS20261215001',
       receivable_cent: 0,
       recovery_candidates: [],
-      billable_qty: [{ order_item_id: 11, qty: 4, unit_delivery_fee_cent: 200, delivery_fee_configured: true, delivery_fee_cent: 800 }],
-      delivery_fee_cent: 800,
+      billable_qty: [{ order_item_id: 11, qty: 4 }],
+      courier_fee_cent: 800,
     }),
     signTask: async () => ({
       order_no: 'XS20261215001',
       order_status: 'completed',
       recovery_cent: 0,
       actual_collected_cent: 0,
-      delivery_fee_cent: 800,
+      courier_fee_cent: 800,
       billable_qty: [{ order_item_id: 11, qty: 4 }],
       shortage_inbound_no: null,
     }),
@@ -897,11 +904,11 @@ test('pool：仓库筛选、4 种排序、关键词搜索、可抢单计数行�
   setupTimers(t)
   resetWxState()
   const poolTasks = [
-    makeTask({ task_no: 'SH-A', customer_company: '甲便利店', warehouse_name: '深圳仓', distance_km: 8, eta_minutes: 20, estimated_delivery_fee_cent: 3000, expected_slot: 'pm' }),
-    makeTask({ task_no: 'SH-B', customer_company: '乙超市', warehouse_name: '东莞仓', distance_km: 2, eta_minutes: 30, estimated_delivery_fee_cent: 5000, expected_slot: 'am' }),
-    makeTask({ task_no: 'SH-C', customer_company: '丙商行', warehouse_name: '深圳仓', distance_km: null, eta_minutes: 10, estimated_delivery_fee_cent: undefined, expected_slot: 'am' }),
+    makeTask({ task_no: 'SH-A', customer_company: '甲便利店', warehouse_name: '深圳仓', distance_km: 8, eta_minutes: 20, courier_fee_cent: 3000, expected_slot: 'pm' }),
+    makeTask({ task_no: 'SH-B', customer_company: '乙超市', warehouse_name: '东莞仓', distance_km: 2, eta_minutes: 30, courier_fee_cent: 5000, expected_slot: 'am' }),
+    makeTask({ task_no: 'SH-C', customer_company: '丙商行', warehouse_name: '深圳仓', distance_km: null, eta_minutes: 10, courier_fee_cent: null, expected_slot: 'am' }),
   ]
-  const { api } = makeApi({ fetchDeliveryTasks: async () => poolTasks })
+  const { api } = makeApi({ fetchDeliveryTasks: async () => makePage(poolTasks) })
   const page = loadPage('packages/delivery/pages/pool/index.ts', { api })
   page.onShow()
   await flush()
@@ -911,9 +918,9 @@ test('pool：仓库筛选、4 种排序、关键词搜索、可抢单计数行�
   assert.equal(page.data.items.length, 3)
   assert.equal(page.data.allItems.length, 3)
   assert.deepEqual(page.data.warehouseOptions, ['全部仓库', '深圳仓', '东莞仓'])
-  assert.equal(page.data.items[0].estimated_fee_text, '¥30.00')
-  assert.equal(page.data.items[1].estimated_fee_text, '¥50.00')
-  assert.equal(page.data.items[2].estimated_fee_text, '—')
+  assert.equal(page.data.items[0].courier_fee_text, '¥30.00')
+  assert.equal(page.data.items[1].courier_fee_text, '¥50.00')
+  assert.equal(page.data.items[2].courier_fee_text, '—')
 
   // 4 种排序：综合 / 距离近 / 配送费高 / 送达早（空值排最后）
   assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-A', 'SH-B', 'SH-C'])
@@ -949,11 +956,11 @@ test('费用全为 null 时：pool 隐藏预估配送费与「配送费高」排
   setupTimers(t)
   resetWxState()
   const noFeeTasks = [
-    makeTask({ task_no: 'SH-NF1', estimated_delivery_fee_cent: undefined }),
-    makeTask({ task_no: 'SH-NF2', estimated_delivery_fee_cent: undefined }),
+    makeTask({ task_no: 'SH-NF1', courier_fee_cent: null }),
+    makeTask({ task_no: 'SH-NF2', courier_fee_cent: null }),
   ]
   const pool = loadPage('packages/delivery/pages/pool/index.ts', {
-    api: makeApi({ fetchDeliveryTasks: async () => noFeeTasks }).api,
+    api: makeApi({ fetchDeliveryTasks: async () => makePage(noFeeTasks) }).api,
   })
   pool.onShow()
   await flush()
@@ -965,7 +972,7 @@ test('费用全为 null 时：pool 隐藏预估配送费与「配送费高」排
   assert.equal(pool.data.items.length, 2)
 
   const tasks = loadPage('packages/delivery/pages/tasks/index.ts', {
-    api: makeApi({ fetchDeliveryTasks: async () => noFeeTasks }).api,
+    api: makeApi({ fetchDeliveryTasks: async () => makePage(noFeeTasks) }).api,
   })
   tasks.onShow()
   await flush()
@@ -976,7 +983,7 @@ test('费用全为 null 时：pool 隐藏预估配送费与「配送费高」排
 
   // 空数据时也不留「配送费高」无效排序
   const emptyPool = loadPage('packages/delivery/pages/pool/index.ts', {
-    api: makeApi({ fetchDeliveryTasks: async () => [] }).api,
+    api: makeApi({ fetchDeliveryTasks: async () => makePage([]) }).api,
   })
   emptyPool.onShow()
   await flush()
@@ -996,9 +1003,9 @@ test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应�
       calls += 1
       if (calls === 1) return first.promise
       if (query.status === 'delivering') {
-        return [makeTask({ task_no: 'SH-NEW', status: 'delivering', customer_company: '乙超市' })]
+        return makePage([makeTask({ task_no: 'SH-NEW', status: 'delivering', customer_company: '乙超市' })])
       }
-      return [makeTask({ task_no: 'SH-P', customer_company: '甲便利店' })]
+      return makePage([makeTask({ task_no: 'SH-P', customer_company: '甲便利店' })])
     },
   })
   const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
@@ -1012,7 +1019,7 @@ test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应�
   assert.equal(page.data.items[0].task_no, 'SH-NEW')
 
   // 旧 Tab 的迟到响应不得覆盖当前 Tab
-  first.resolve([makeTask({ task_no: 'SH-OLD', status: 'pending_delivery' })])
+  first.resolve(makePage([makeTask({ task_no: 'SH-OLD', status: 'pending_delivery' })]))
   await flush()
   await flush()
   assert.equal(page.data.activeTab, 'delivering')
@@ -1064,7 +1071,7 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
   tickSkeletonExit(t)
   assert.equal(page.data.forbidden, false)
   assert.equal(page.data.detail.task_no, 'SH20261215001')
-  assert.equal(page.data.detail.estimated_fee_text, '¥24.00')
+  assert.equal(page.data.detail.courier_fee_text, '¥24.00')
   assert.equal(page.data.detail.show_fee, true)
   assert.deepEqual(page.data.historySkeletonRows, [], '0 条交接历史对应单行骨架（数组）')
 
@@ -1089,12 +1096,12 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
 
   // 预估配送费字段缺失（R12 成本不可见）时隐藏费用行，文本回退「—」
   const hidden = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
-  detailPayload = makeDetail({ estimated_delivery_fee_cent: undefined, transfers: [] })
+  detailPayload = makeDetail({ courier_fee_cent: null, transfers: [] })
   hidden.onLoad({ task_no: 'SH20261215001' })
   await flush()
   await flush()
   tickSkeletonExit(t)
-  assert.equal(hidden.data.detail.estimated_fee_text, '—')
+  assert.equal(hidden.data.detail.courier_fee_text, '—')
   assert.equal(hidden.data.detail.show_fee, false)
   assert.equal(hidden.data.showFee, false)
   assert.deepEqual(hidden.data.historySkeletonRows, [])
@@ -1113,7 +1120,7 @@ test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 res
   await flush()
   t.mock.timers.tick(8000)
   await flush()
-  poolDeferred.resolve([makeTask()])
+  poolDeferred.resolve(makePage([makeTask()]))
   await flush()
   assert.equal(pool.data.timedOut, true)
   assert.equal(pool.data.allItems.length, 0)
@@ -1129,7 +1136,7 @@ test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 res
   await flush()
   t.mock.timers.tick(8000)
   await flush()
-  tasksDeferred.resolve([makeTask()])
+  tasksDeferred.resolve(makePage([makeTask()]))
   await flush()
   assert.equal(tasks.data.timedOut, true)
   assert.equal(tasks.data.allItems.length, 0)
@@ -1205,9 +1212,9 @@ test('sign：签收凭证上传失败保留幂等键重试，成功后预览/移
       receivable_cent: 0,
       recovery_candidates: [],
       billable_qty: [
-        { order_item_id: 11, qty: 4, unit_delivery_fee_cent: 200, delivery_fee_configured: true, delivery_fee_cent: 800 },
+        { order_item_id: 11, qty: 4 },
       ],
-      delivery_fee_cent: 800,
+      courier_fee_cent: 800,
     }),
     uploadProofFile: async (raw, mime, key) => {
       uploads.push({ mime, key })
@@ -1225,7 +1232,7 @@ test('sign：签收凭证上传失败保留幂等键重试，成功后预览/移
         order_status: 'completed',
         recovery_cent: 0,
         actual_collected_cent: 0,
-        delivery_fee_cent: 800,
+        courier_fee_cent: 800,
         billable_qty: [{ order_item_id: 11, qty: 4 }],
         shortage_inbound_no: null,
       }
@@ -1353,7 +1360,7 @@ test('reject：离线错误走 E7 errorKind；列表与详情状态色统一', a
   // 异常原因不改变列表/详情状态色（均按任务状态 delivering）
   const abnormalTask = makeTask({ status: 'delivering', abnormal_reason: '破损' })
   const tasks = loadPage('packages/delivery/pages/tasks/index.ts', {
-    api: makeApi({ fetchDeliveryTasks: async () => [abnormalTask] }).api,
+    api: makeApi({ fetchDeliveryTasks: async () => makePage([abnormalTask]) }).api,
   })
   tasks.onTab({ currentTarget: { dataset: { tab: 'delivering' } } })
   await flush()
@@ -1369,6 +1376,263 @@ test('reject：离线错误走 E7 errorKind；列表与详情状态色统一', a
   await flush()
   tickSkeletonExit(t)
   assert.equal(detail.data.detail.status_tone, 'delivering')
+})
+
+// ---------- 契约阻塞四项：分页与 courier_fee_cent ----------
+
+test('pool：分页显式 page/page_size，加载更多追加；收益 2000 不混用成本 3000，null/0 分别显示 — / 0', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const queries = []
+  const { api } = makeApi({
+    fetchDeliveryTasks: async (query) => {
+      queries.push({ ...query })
+      if (query.page === 1) {
+        return makePage(
+          [
+            makeTask({ task_no: 'SH-A', courier_fee_cent: 0, estimated_delivery_fee_cent: 3000, distance_km: 5 }),
+            makeTask({ task_no: 'SH-B', courier_fee_cent: 2000, estimated_delivery_fee_cent: 5000, distance_km: 2 }),
+          ],
+          { page: 1, page_size: 2, total: 3 },
+        )
+      }
+      return makePage(
+        [makeTask({ task_no: 'SH-C', courier_fee_cent: null, distance_km: 1 })],
+        { page: 2, page_size: 2, total: 3 },
+      )
+    },
+  })
+  const page = loadPage('packages/delivery/pages/pool/index.ts', { api })
+  page.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.deepEqual(queries[0], { scope: 'pool', page: 1, page_size: 20 })
+  assert.equal(page.data.items.length, 2)
+  assert.equal(page.data.hasMore, true)
+  assert.equal(page.data.items[0].courier_fee_text, '¥0.00')
+  assert.equal(page.data.items[1].courier_fee_text, '¥20.00')
+  assert.equal(page.data.showFee, true)
+
+  await page.loadMore()
+  assert.equal(queries[1].page, 2)
+  assert.equal(queries[1].page_size, 20)
+  assert.equal(page.data.allItems.length, 3)
+  assert.equal(page.data.items[2].courier_fee_text, '—')
+  assert.equal(page.data.hasMore, false)
+  page.onSortTap({ currentTarget: { dataset: { index: 2 } } })
+  assert.deepEqual(page.data.items.map((item) => item.task_no), ['SH-B', 'SH-A', 'SH-C'])
+})
+
+test('tasks：分页显式 page/page_size，加载更多追加并保持异常过滤', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const queries = []
+  const { api } = makeApi({
+    fetchDeliveryTasks: async (query) => {
+      queries.push({ ...query })
+      if (query.page === 1) {
+        return makePage(
+          [
+            makeTask({ task_no: 'SH-1' }),
+            makeTask({ task_no: 'SH-AB', abnormal_reason: '破损' }),
+          ],
+          { page: 1, page_size: 2, total: 3 },
+        )
+      }
+      return makePage([makeTask({ task_no: 'SH-2' })], { page: 2, page_size: 2, total: 3 })
+    },
+  })
+  const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
+  page.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.deepEqual(queries[0], {
+    scope: 'mine',
+    page: 1,
+    page_size: 20,
+    status: 'pending_delivery',
+  })
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.hasMore, true)
+  await page.loadMore()
+  assert.equal(queries[1].page, 2)
+  assert.equal(page.data.items.length, 2)
+  assert.equal(page.data.hasMore, false)
+})
+
+test('home：分页拉取全部本人任务后再按状态计数', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const all = [
+    makeTask({ task_no: 'SH-1', status: 'pending_delivery' }),
+    makeTask({ task_no: 'SH-2', status: 'delivering' }),
+    makeTask({ task_no: 'SH-3', status: 'completed' }),
+  ]
+  const pages = []
+  const { api } = makeApi({
+    fetchMe: async () => makeMe(),
+    fetchDeliveryTasks: async (query) => {
+      pages.push(query.page)
+      const start = (query.page - 1) * 2
+      return makePage(all.slice(start, start + 2), {
+        page: query.page,
+        page_size: 2,
+        total: all.length,
+      })
+    },
+    fetchDeliveryFees: async () => makeFees(),
+  })
+  const page = loadPage('packages/delivery/pages/home/index.ts', { api })
+  page.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.deepEqual(pages, [1, 2])
+  assert.equal(page.data.pendingDelivery, 1)
+  assert.equal(page.data.delivering, 1)
+  assert.equal(page.data.completed, 1)
+})
+
+test('配送收益统一：pool/detail/sign-preview/sign/fees 同一 courier_fee_cent=2000，不混用成本 3000', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const pool = loadPage('packages/delivery/pages/pool/index.ts', {
+    api: makeApi({
+      fetchDeliveryTasks: async () =>
+        makePage([makeTask({ courier_fee_cent: 2000, estimated_delivery_fee_cent: 3000 })]),
+    }).api,
+  })
+  pool.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(pool.data.items[0].courier_fee_text, '¥20.00')
+
+  const detail = loadPage('packages/delivery/pages/task/detail/index.ts', {
+    api: makeApi({
+      fetchCourierTask: async () =>
+        makeDetail({ courier_fee_cent: 2000, estimated_delivery_fee_cent: 3000 }),
+    }).api,
+  })
+  detail.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(detail.data.detail.courier_fee_text, '¥20.00')
+
+  const sign = loadPage('packages/delivery/pages/sign/index.ts', {
+    api: makeApi({
+      fetchCourierTask: async () =>
+        makeDetail({
+          allowed_actions: ['sign'],
+          receivable_cent: 0,
+          courier_fee_cent: 2000,
+          estimated_delivery_fee_cent: 3000,
+        }),
+      fetchSignPreview: async () => ({
+        task_no: 'SH20261215001',
+        order_no: 'XS20261215001',
+        receivable_cent: 0,
+        recovery_candidates: [],
+        billable_qty: [{ order_item_id: 11, qty: 4 }],
+        courier_fee_cent: 2000,
+      }),
+      signTask: async () => ({
+        order_no: 'XS20261215001',
+        order_status: 'completed',
+        recovery_cent: 0,
+        actual_collected_cent: 0,
+        courier_fee_cent: 2000,
+        billable_qty: [{ order_item_id: 11, qty: 4 }],
+        shortage_inbound_no: null,
+      }),
+    }).api,
+  })
+  sign.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(sign.data.courierFeeText, '¥20.00')
+  sign.setData({ signerName: '张三' })
+  await sign.onSubmit()
+  assert.equal(sign.data.result.courier_fee_text, '¥20.00')
+
+  const fees = loadPage('packages/delivery/pages/fees/index.ts', {
+    api: makeApi({
+      fetchDeliveryFees: async (month) => ({
+        month,
+        total_cent: 2000,
+        settled_cent: 0,
+        items: [
+          {
+            task_no: 'SH20261215001',
+            order_no: 'XS20261215001',
+            signed_at: null,
+            courier_fee_cent: 2000,
+          },
+        ],
+      }),
+    }).api,
+  })
+  fees.onLoad()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(fees.data.items[0].fee_text, '¥20.00')
+})
+
+test('sign/fees：courier_fee_cent 为 null 时显示 — 且不抛错，0 显示 ¥0.00', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const sign = loadPage('packages/delivery/pages/sign/index.ts', {
+    api: makeApi({
+      fetchCourierTask: async () => makeDetail({ allowed_actions: ['sign'], receivable_cent: 0 }),
+      fetchSignPreview: async () => ({
+        task_no: 'SH20261215001',
+        order_no: 'XS20261215001',
+        receivable_cent: 0,
+        recovery_candidates: [],
+        billable_qty: [{ order_item_id: 11, qty: 4 }],
+        courier_fee_cent: null,
+      }),
+      signTask: async () => ({
+        order_no: 'XS20261215001',
+        order_status: 'completed',
+        recovery_cent: 0,
+        actual_collected_cent: 0,
+        courier_fee_cent: null,
+        billable_qty: [{ order_item_id: 11, qty: 4 }],
+        shortage_inbound_no: null,
+      }),
+    }).api,
+  })
+  sign.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(sign.data.courierFeeText, '—')
+  assert.equal(sign.data.courierFeeConfigured, false)
+  sign.setData({ signerName: '张三' })
+  await sign.onSubmit()
+  assert.equal(sign.data.result.courier_fee_text, '—')
+
+  const fees = loadPage('packages/delivery/pages/fees/index.ts', {
+    api: makeApi({
+      fetchDeliveryFees: async (month) => ({
+        month,
+        total_cent: 0,
+        settled_cent: 0,
+        items: [
+          { task_no: 'SH-1', order_no: 'XS-1', signed_at: null, courier_fee_cent: null },
+          { task_no: 'SH-2', order_no: 'XS-2', signed_at: null, courier_fee_cent: 0 },
+        ],
+      }),
+    }).api,
+  })
+  fees.onLoad()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(fees.data.items[0].fee_text, '—')
+  assert.equal(fees.data.items[1].fee_text, '¥0.00')
 })
 
 // ---------- 静态验收守卫 ----------
@@ -1425,7 +1689,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(poolWxml.includes('class="skeleton sk-tag"'), 'pool 骨架 tag 圆角收敛为标签圆角')
   assert.ok(poolWxss.includes('border-radius: var(--radius-tag)'))
   assert.ok(poolWxml.includes('wx:for="{{sortOptions}}"'), '排序项由 data.sortOptions 驱动')
-  assert.ok(poolWxml.includes('wx:if="{{showFee}}"'), '费用全 null 时隐藏预估配送费行')
+  assert.ok(poolWxml.includes('wx:if="{{showFee}}"'), '费用全 null 时隐藏配送收益行')
   assert.ok(
     poolWxml.indexOf('class="pool-toolbar"') < poolWxml.indexOf('skeleton-host'),
     'pool 工具栏必须在 loaded 分支外常驻（骨架期间同高占位，首屏零位移）',
@@ -1458,8 +1722,8 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(tasksWxml.includes('bindinput="onKeywordInput"'))
   assert.ok(tasksWxml.includes('sk-abnormal'), '异常行需要独立骨架行')
   assert.ok(tasksWxss.includes('.sk-abnormal'), '异常行骨架样式缺失')
-  assert.ok(tasksWxml.includes('预估配送费'))
-  assert.ok(tasksWxml.includes('wx:if="{{showFee}}"'), 'tasks 费用全 null 时隐藏预估配送费行')
+  assert.ok(tasksWxml.includes('配送收益'))
+  assert.ok(tasksWxml.includes('wx:if="{{showFee}}"'), 'tasks 费用全 null 时隐藏配送收益行')
 
   const detailWxml = read(`${delivery}/task/detail/index.wxml`)
   const detailWxss = read(`${delivery}/task/detail/index.wxss`)
@@ -1470,8 +1734,8 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailWxml.includes('route8'))
   assert.ok(detailWxml.includes('route-dot--pick'))
   assert.ok(detailWxml.includes('route-dot--drop'))
-  assert.ok(detailWxml.includes('预估配送费'))
-  assert.ok(detailWxml.includes('wx:if="{{detail.show_fee}}"'), 'detail 费用缺失时隐藏预估配送费行')
+  assert.ok(detailWxml.includes('配送收益'))
+  assert.ok(detailWxml.includes('wx:if="{{detail.show_fee}}"'), 'detail 费用缺失时隐藏配送收益行')
   assert.ok(detailWxml.includes('historySkeletonRows.length === 0'))
   assert.ok(detailWxml.includes('wx:for="{{historySkeletonRows}}"'), '交接历史骨架由 data 数组驱动')
   assert.ok(!detailWxml.includes('wx:for="{{[1, 2]}}"'), '交接历史不得写死 2 行')
@@ -1480,7 +1744,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailTs.includes('historySkeletonRows'))
   assert.ok(detailTs.includes('Array.from({ length: view.transfers.length }'))
   assert.ok(detailTs.includes('forbidden: false'), 'task/detail 每次 load 必须重置 forbidden')
-  assert.ok(detailTs.includes('estimated_fee_text'))
+  assert.ok(detailTs.includes('courier_fee_text'))
   assert.ok(detailTs.includes('show_fee'))
 
   const feesWxml = read(`${delivery}/fees/index.wxml`)
@@ -1501,9 +1765,10 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   const allWxml = [...skeletonPages, ...formPages].map((base) => read(`${base}.wxml`)).join('\n')
   assert.equal((allWxml.match(/>回到工作台</g) || []).length, 1)
 
-  // 预估配送费与凭证字段映射（客户端类型补齐，不再登记为契约缺口）
+  // 配送收益与凭证字段映射（客户端类型对齐契约：courier_fee_cent，不含成本口径）
   const apiTs = read('utils/api.ts')
-  assert.ok(apiTs.includes('estimated_delivery_fee_cent?: number'))
+  assert.ok(apiTs.includes('courier_fee_cent: number | null'))
+  assert.ok(!apiTs.includes('estimated_delivery_fee_cent'))
   assert.ok(apiTs.includes('proof_file_id?: number | null'))
   assert.ok(apiTs.includes('payload.proof_file_id'))
 

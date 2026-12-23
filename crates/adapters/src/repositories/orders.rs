@@ -211,12 +211,7 @@ impl OrderRepository for PgOrders {
             let mut count: QueryBuilder<Postgres> =
                 QueryBuilder::new("SELECT count(*) FROM orders o WHERE o.customer_id = ");
             count.push_bind(customer_id.get());
-            if let Some(statuses) = &statuses {
-                count
-                    .push(" AND o.status = ANY(")
-                    .push_bind(statuses.clone())
-                    .push(")");
-            }
+            push_customer_order_filters(&mut count, filter, statuses.as_ref());
             let total: i64 = count
                 .build_query_scalar()
                 .fetch_one(&mut **tx)
@@ -231,12 +226,7 @@ impl OrderRepository for PgOrders {
                   WHERE o.customer_id = "
             ));
             query.push_bind(customer_id.get());
-            if let Some(statuses) = &statuses {
-                query
-                    .push(" AND o.status = ANY(")
-                    .push_bind(statuses.clone())
-                    .push(")");
-            }
+            push_customer_order_filters(&mut query, filter, statuses.as_ref());
             query
                 .push(" ORDER BY o.placed_at DESC, o.id DESC LIMIT ")
                 .push_bind(page_size(filter.page_size))
@@ -1040,7 +1030,7 @@ fn page_size(value: i64) -> i64 {
 }
 
 fn offset(page: i64, requested_size: i64) -> i64 {
-    (page.max(1) - 1) * page_size(requested_size)
+    (page.max(1) - 1).saturating_mul(page_size(requested_size))
 }
 
 /// 客户侧 5 态 → 主状态集合；未知取值按 422 拒绝，不静默当日志。
@@ -1069,6 +1059,59 @@ fn statuses_for_customer_status(raw: Option<&str>) -> Result<Option<Vec<String>>
     Ok(Some(
         statuses.iter().map(|value| (*value).to_owned()).collect(),
     ))
+}
+
+/// 客户侧筛选（状态 / 下单日期区间 / 关键词）。
+///
+/// 所有条件都叠加在 `o.customer_id = $1` 之后：日期区间与排序命中既有
+/// `ix_orders_customer_time (customer_id, placed_at DESC)`，关键词只在该客户的行内过滤，
+/// 不会退化成全表扫描。
+fn push_customer_order_filters(
+    builder: &mut QueryBuilder<'_, Postgres>,
+    filter: &OrderListFilter,
+    statuses: Option<&Vec<String>>,
+) {
+    if let Some(statuses) = statuses {
+        builder
+            .push(" AND o.status = ANY(")
+            .push_bind(statuses.clone())
+            .push(")");
+    }
+    if let Some(from) = filter.placed_from {
+        builder.push(" AND o.placed_at >= ").push_bind(from);
+    }
+    if let Some(to) = filter.placed_to_exclusive {
+        builder.push(" AND o.placed_at < ").push_bind(to);
+    }
+    if let Some(keyword) = filter
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        // 按字面量匹配：转义 LIKE 通配符（% / _ / 转义符本身），避免输入被当成通配模式。
+        let pattern = format!("%{}%", escape_like_pattern(keyword));
+        builder
+            .push(" AND (o.order_no ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '!' OR o.receiver ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '!' OR o.receiver_phone ILIKE ")
+            .push_bind(pattern)
+            .push(" ESCAPE '!')");
+    }
+}
+
+/// 将用户输入中的 `!`、`%`、`_` 按 `ESCAPE '!'` 规则转义为字面量。
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '!' | '%' | '_') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOrderFilter) {
@@ -1450,10 +1493,21 @@ mod tests {
     }
 
     #[test]
+    fn keyword_like_wildcards_are_escaped() {
+        assert_eq!(escape_like_pattern("100%_off!"), "100!%!_off!!");
+        assert_eq!(escape_like_pattern("张三"), "张三");
+    }
+
+    #[test]
     fn pagination_is_clamped() {
         assert_eq!(page_size(0), 20);
         assert_eq!(page_size(500), 50);
         assert_eq!(offset(3, 20), 40);
         assert_eq!(offset(0, 20), 0);
+        assert_eq!(
+            offset(i64::MAX, 100),
+            i64::MAX,
+            "极大 page 饱和不得回绕为负"
+        );
     }
 }

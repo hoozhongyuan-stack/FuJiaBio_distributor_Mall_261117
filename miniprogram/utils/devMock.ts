@@ -89,6 +89,10 @@ export function devMockLoginResult(): LoginResult {
     token: DEV_MOCK_TOKEN,
     identity_id: DEV_MOCK_IDENTITY_ID,
     expires_in_seconds: 7200,
+    identity_kind: 'customer',
+    group_name: '开发期 Mock 客户',
+    permissions: [],
+    can_view_cost: false,
   }
 }
 

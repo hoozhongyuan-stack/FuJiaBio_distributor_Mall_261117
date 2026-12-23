@@ -6,7 +6,7 @@
  * 停用身份由请求层统一提示「配送身份已停用」并退出任务页。
  *
  * 仓库筛选、4 种排序（综合/距离近/配送费高/送达早）、关键词搜索与可抢单计数行
- * 均在前端基于既有字段完成；`estimated_delivery_fee_cent` 按契约映射，缺失时为「—」。
+ * 均在前端基于已加载分页数据完成；`courier_fee_cent` 为配送员收益快照，null 显示「—」。
  */
 
 import { DeliveryTask, fetchDeliveryTasks, grabTask } from '../../../../utils/api'
@@ -38,13 +38,13 @@ interface PoolTaskView {
   box_text: string
   weight_text: string
   distance_text: string
-  estimated_fee_text: string
+  courier_fee_text: string
   receivable_text: string
   is_cod: boolean
   search_text: string
   distance_km: number | null
   eta_minutes: number | null
-  estimated_fee_cent: number | null
+  courier_fee_cent: number | null
   expected_slot: string | null
 }
 
@@ -59,6 +59,10 @@ interface PoolData {
   showFee: boolean
   loading: boolean
   loaded: boolean
+  page: number
+  total: number
+  hasMore: boolean
+  loadingMore: boolean
   grabbingTaskNo: string
   grabKey: string
   grabKeyTaskNo: string
@@ -85,10 +89,11 @@ function sortOptionsFor(hasFee: boolean): PoolSortOption[] {
   return POOL_SORT_OPTIONS.filter((option) => option.key !== 'fee' || hasFee)
 }
 
+const PAGE_SIZE = 20
+
 function toView(task: DeliveryTask): PoolTaskView {
-  const feeCent =
-    task.estimated_delivery_fee_cent === undefined ? null : task.estimated_delivery_fee_cent
-  const estimatedFeeText = feeCent === null ? '—' : `¥${fenToYuan(feeCent)}`
+  const feeCent = task.courier_fee_cent
+  const feeText = feeCent === null ? '—' : `¥${fenToYuan(feeCent)}`
   const distanceParts: string[] = []
   if (task.distance_km !== null) distanceParts.push(`约 ${task.distance_km} km`)
   if (task.eta_minutes !== null) distanceParts.push(`${task.eta_minutes} 分钟`)
@@ -107,7 +112,7 @@ function toView(task: DeliveryTask): PoolTaskView {
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
     distance_text: distanceText,
-    estimated_fee_text: estimatedFeeText,
+    courier_fee_text: feeText,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -123,7 +128,7 @@ function toView(task: DeliveryTask): PoolTaskView {
     ].join(' '),
     distance_km: task.distance_km,
     eta_minutes: task.eta_minutes,
-    estimated_fee_cent: feeCent,
+    courier_fee_cent: feeCent,
     expected_slot: slot,
   }
 }
@@ -141,6 +146,10 @@ Page({
     showFee: false,
     loading: false,
     loaded: false,
+    page: 1,
+    total: 0,
+    hasMore: false,
+    loadingMore: false,
     grabbingTaskNo: '',
     grabKey: '',
     grabKeyTaskNo: '',
@@ -243,14 +252,14 @@ Page({
           },
     )
     try {
-      const tasks = await fetchDeliveryTasks({ scope: 'pool' })
+      const pageData = await fetchDeliveryTasks({ scope: 'pool', page: 1, page_size: PAGE_SIZE })
       if (showSkeleton && gate.isTimedOut()) return
-      const incoming = tasks.map(toView)
+      const incoming = pageData.items.map(toView)
       const allItems = reset ? incoming : this.data.allItems.concat(incoming)
       const options = warehouseOptionsOf(allItems)
       const warehouseIndex = Math.min(this.data.warehouseIndex, options.length - 1)
       const warehouse = warehouseIndex <= 0 ? '' : options[warehouseIndex]
-      const showFee = allItems.some((item) => item.estimated_fee_cent !== null)
+      const showFee = allItems.some((item) => item.courier_fee_cent !== null)
       const sortOptions = sortOptionsFor(showFee)
       const prevSortKey = this.data.sortOptions[this.data.sortIndex]?.key ?? 'default'
       const matchedIndex = sortOptions.findIndex((option) => option.key === prevSortKey)
@@ -268,6 +277,10 @@ Page({
         showFee,
         sortOptions,
         sortIndex,
+        page: pageData.meta.page,
+        total: pageData.meta.total,
+        hasMore: pageData.meta.page * pageData.meta.page_size < pageData.meta.total,
+        loadingMore: false,
         loadError: '',
         noticeMessage: '',
       }
@@ -307,6 +320,54 @@ Page({
           requestId: view.request_id,
         })
       }
+    }
+  },
+
+  async loadMore() {
+    if (this.data.loading || this.data.loadingMore || !this.data.hasMore) return
+    this.setData({ loadingMore: true, errorMessage: '', requestId: '' })
+    try {
+      const pageData = await fetchDeliveryTasks({
+        scope: 'pool',
+        page: this.data.page + 1,
+        page_size: PAGE_SIZE,
+      })
+      const incoming = pageData.items.map(toView)
+      const allItems = this.data.allItems.concat(incoming)
+      const options = warehouseOptionsOf(allItems)
+      const warehouseIndex = Math.min(this.data.warehouseIndex, options.length - 1)
+      const warehouse = warehouseIndex <= 0 ? '' : options[warehouseIndex]
+      const showFee = allItems.some((item) => item.courier_fee_cent !== null)
+      const sortOptions = sortOptionsFor(showFee)
+      const prevSortKey = this.data.sortOptions[this.data.sortIndex]?.key ?? 'default'
+      const matchedIndex = sortOptions.findIndex((option) => option.key === prevSortKey)
+      const sortIndex = matchedIndex >= 0 ? matchedIndex : 0
+      const sortKey = sortOptions[sortIndex]?.key ?? 'default'
+      const rows = sortPoolItems(
+        filterByKeyword(filterByWarehouse(allItems, warehouse), this.data.keyword),
+        sortKey,
+      )
+      this.setData({
+        allItems,
+        items: rows,
+        warehouseOptions: options,
+        warehouseIndex,
+        showFee,
+        sortOptions,
+        sortIndex,
+        page: pageData.meta.page,
+        total: pageData.meta.total,
+        hasMore: pageData.meta.page * pageData.meta.page_size < pageData.meta.total,
+        loadingMore: false,
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      this.setData({
+        loadingMore: false,
+        errorMessage: view.message,
+        requestId: view.request_id,
+      })
     }
   },
 

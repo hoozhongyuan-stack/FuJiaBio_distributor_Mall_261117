@@ -53,7 +53,7 @@ interface DetailView {
   slot_text: string
   box_text: string
   weight_text: string
-  estimated_fee_text: string
+  courier_fee_text: string
   show_fee: boolean
   receivable_text: string
   is_cod: boolean
@@ -147,11 +147,9 @@ function toView(task: CourierTaskDetail): DetailView {
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
-    estimated_fee_text:
-      task.estimated_delivery_fee_cent === undefined
-        ? '—'
-        : `¥${fenToYuan(task.estimated_delivery_fee_cent)}`,
-    show_fee: task.estimated_delivery_fee_cent !== undefined,
+    courier_fee_text:
+      task.courier_fee_cent === null ? '—' : `¥${fenToYuan(task.courier_fee_cent)}`,
+    show_fee: task.courier_fee_cent !== null,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,

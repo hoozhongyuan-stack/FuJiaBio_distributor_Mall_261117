@@ -40,6 +40,7 @@ Page({
     identityText: '',
     groupName: '',
     canAssist: false,
+    isSalesman: false,
     isCourier: false,
     actingCompany: '',
     errorMessage: '',
@@ -174,6 +175,7 @@ Page({
         identityText: '',
         groupName: '',
         canAssist: false,
+        isSalesman: false,
         isCourier: false,
         actingCompany: profile === null ? '' : profile.company_name,
       })
@@ -198,6 +200,7 @@ Page({
         identityText: identityKindText(me.identity_kind),
         groupName: me.group_name === undefined ? '' : me.group_name,
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
+        isSalesman: me.identity_kind === 'salesperson',
         isCourier: me.identity_kind === 'courier',
         actingCompany: profile === null ? '' : profile.company_name,
         noticeMessage: '',
@@ -255,6 +258,7 @@ Page({
         identityText: identityKindText(me.identity_kind),
         groupName: me.group_name === undefined ? '' : me.group_name,
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
+        isSalesman: me.identity_kind === 'salesperson',
         isCourier: me.identity_kind === 'courier',
         actingCompany: '',
         noticeMessage: '',
@@ -262,6 +266,11 @@ Page({
         devMock: isDevMockSession(),
       })
       wx.showToast({ title: '登录成功', icon: 'success' })
+      // 业务员登录后按身份分流到业务员工作台；客户与配送员保留入口页原行为。
+      if (me.identity_kind === 'salesperson') {
+        wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+        return
+      }
       // 开发期 Mock 无后端，不发首页运营位/商品请求。
       if (!isDevMockSession()) void this.loadHomeContent()
     } catch (error) {
@@ -280,6 +289,7 @@ Page({
       identityText: '',
       groupName: '',
       canAssist: false,
+      isSalesman: false,
       isCourier: false,
       actingCompany: '',
       errorMessage: '',

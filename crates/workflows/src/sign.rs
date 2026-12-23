@@ -38,6 +38,7 @@ use b2b_modules::{
 use serde_json::{Value, json};
 use tracing::warn;
 
+use crate::delivery_task::courier_fee_for;
 use crate::delivery_task::ensure_courier_identity;
 
 /// 签收幂等作用域（与契约一致）。
@@ -201,6 +202,8 @@ impl SignWorkflow {
             };
             let plan = plan_sign_lines(&lines, &received)?;
             let candidates = self.signs.list_recovery_products(&mut *tx).await?;
+            // 配送员收益取任务独立快照（可空；未配置 null、取消 0），不再下发成本口径字段。
+            let courier_fee_cent = courier_fee_for(&task.status, task.courier_fee_cent);
 
             Ok(json!({
                 "task_no": task.task_no,
@@ -210,11 +213,8 @@ impl SignWorkflow {
                 "billable_qty": plan.iter().map(|line| json!({
                     "order_item_id": line.order_item_id,
                     "qty": line.qty_received,
-                    "unit_delivery_fee_cent": line.unit_delivery_fee_cent,
-                    "delivery_fee_configured": line.unit_delivery_fee_cent > 0,
-                    "delivery_fee_cent": line.delivery_fee_cent,
                 })).collect::<Vec<_>>(),
-                "delivery_fee_cent": delivery_fee_total(&plan),
+                "courier_fee_cent": courier_fee_cent,
             }))
         }
         .await;
@@ -307,7 +307,7 @@ impl SignWorkflow {
                 let response = sign_response_json(
                     &task.order_no,
                     &existing,
-                    task.delivery_fee_cent,
+                    courier_fee_for(&task.status, task.courier_fee_cent),
                     task.recovery_cent,
                     shortage_no.as_deref(),
                 );
@@ -531,7 +531,7 @@ impl SignWorkflow {
             let response = sign_response_json(
                 &order.order_no,
                 &sign,
-                delivery_fee_cent,
+                courier_fee_for(&task.status, task.courier_fee_cent),
                 recovery_cent,
                 shortage_no.as_deref(),
             );
@@ -940,7 +940,7 @@ fn recovery_product_json(product: &RecoveryProductRecord) -> Value {
 fn sign_response_json(
     order_no: &str,
     sign: &SignRecord,
-    delivery_fee_cent: i64,
+    courier_fee_cent: Option<i64>,
     recovery_cent: i64,
     shortage_inbound_no: Option<&str>,
 ) -> Value {
@@ -949,7 +949,7 @@ fn sign_response_json(
         "order_status": "completed",
         "recovery_cent": recovery_cent,
         "actual_collected_cent": sign.actual_collected_cent,
-        "delivery_fee_cent": delivery_fee_cent,
+        "courier_fee_cent": courier_fee_cent,
         "billable_qty": sign.items.iter().map(|item| json!({
             "order_item_id": item.order_item_id,
             "qty": item.qty_received,
