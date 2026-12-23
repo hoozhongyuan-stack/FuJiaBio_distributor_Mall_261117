@@ -1261,6 +1261,64 @@ for (const path of M5_05_PATHS) {
   )
 }
 
+// ---------- 3l. PC 后台客户模块（客户管理 / 注册审核 / 客户等级；一客一价后置不建） ----------
+{
+  for (const path of [
+    '/admin/customers/{customer_id}',
+    '/admin/customers/{customer_id}/status',
+    '/admin/customers/{customer_id}/level',
+  ]) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少客户模块端点 ${path}（R10 契约先行）`)
+  }
+  const blockOf = (name) => {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    if (start < 0) return ''
+    const rest = raw.slice(start + `\n    ${name}:\n`.length)
+    const next = rest.search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    return next < 0 ? rest : rest.slice(0, next)
+  }
+  const summaryBlock = blockOf('CustomerSummary')
+  check(Boolean(summaryBlock), '契约缺少 CustomerSummary')
+  for (const field of [
+    'identity_code',
+    'reviewed_by',
+    'reviewed_by_name',
+    'reviewed_at',
+    'first_approved_at',
+    'created_at',
+  ]) {
+    check(
+      new RegExp(`^ {8}${field}:`, 'm').test(summaryBlock),
+      `客户模块 CustomerSummary 缺少字段 ${field}`,
+    )
+  }
+  const detailBlock = blockOf('CustomerDetail')
+  check(Boolean(detailBlock), '契约缺少 CustomerDetail')
+  for (const field of ['addresses', 'ownership_changes', 'reviewed_by_name', 'reviewed_at']) {
+    check(
+      new RegExp(`^ {8}${field}:`, 'm').test(detailBlock),
+      `客户模块 CustomerDetail 缺少字段 ${field}`,
+    )
+  }
+  const levelBlock = blockOf('CustomerLevel')
+  check(Boolean(levelBlock), '契约缺少 CustomerLevel')
+  for (const field of ['customer_count', 'level_price_count']) {
+    check(
+      new RegExp(`^ {8}${field}:`, 'm').test(levelBlock),
+      `客户等级 CustomerLevel 缺少字段 ${field}`,
+    )
+  }
+  for (const marker of [
+    '缺少 `customer.view`',
+    '缺少 `customer.approve`',
+    '缺少 `customer.edit`',
+    'approved ↔ disabled',
+    '与商品等级价引用同一 customer_levels',
+  ]) {
+    check(raw.includes(marker), `客户模块契约缺少口径标记 ${marker}`)
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -1304,4 +1362,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')

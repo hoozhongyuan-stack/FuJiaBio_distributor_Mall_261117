@@ -64,7 +64,7 @@ impl CustomerStatus {
             Self::Pending => &["approve", "reject"],
             Self::Approved => &["transfer", "disable", "price.edit"],
             Self::Rejected => &["resubmit"],
-            Self::Disabled => &[],
+            Self::Disabled => &["enable"],
         }
     }
 }
@@ -136,6 +136,10 @@ pub struct CustomerProfile {
     pub payment: PaymentMethodSet,
     pub reject_reason: Option<String>,
     pub first_approved_at: Option<DateTime<Utc>>,
+    /// 最近一次注册审核的操作人（users.id）与时间。
+    pub reviewed_by: Option<UserId>,
+    pub reviewed_by_name: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -155,6 +159,10 @@ pub struct CustomerLevel {
     pub discount_bps: i32,
     pub sort_no: i32,
     pub active: bool,
+    /// 归属该等级的已通过客户数（客户等级页「已通过客户数」）。
+    pub customer_count: i64,
+    /// 引用该等级的商品等级价条数（sku_level_prices，用于与商品等级价对齐核对）。
+    pub level_price_count: i64,
 }
 
 /// 新建/编辑客户等级的入参。
@@ -164,6 +172,16 @@ pub struct CustomerLevelInput {
     pub discount_bps: i32,
     pub sort_no: i32,
     pub active: bool,
+}
+
+/// 客户基础资料编辑入参（不含等级/归属/支付方式）。
+#[derive(Debug, Clone)]
+pub struct CustomerProfileUpdate {
+    pub company_name: String,
+    pub store_short_name: String,
+    pub group_name: String,
+    pub contact_name: String,
+    pub phone: String,
 }
 
 /// 客户注册/重新申请入参。
@@ -196,6 +214,9 @@ pub struct ReviewOutcome {
     pub status: CustomerStatus,
     pub ownership_changed: bool,
     pub before: CustomerProfile,
+    pub reviewed_by: Option<UserId>,
+    pub reviewed_by_name: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
 }
 
 /// 归属变更记录（只追加）。
@@ -449,6 +470,30 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         input: &'a CustomerLevelInput,
     ) -> BoxFuture<'a, Result<CustomerLevel, AppError>>;
 
+    /// 编辑客户基础资料（公司名/门店简称/分组名/联系人/手机号）。
+    fn update_profile<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        input: &'a CustomerProfileUpdate,
+    ) -> BoxFuture<'a, Result<CustomerProfile, AppError>>;
+
+    /// 启用/停用客户：条件更新（approved ↔ disabled），0 行返回当前状态。
+    fn set_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        target: CustomerStatus,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>>;
+
+    /// 调整客户等级：条件更新（仅 approved / disabled 可调），0 行返回当前状态。
+    fn assign_level<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        level_id: CustomerLevelId,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>>;
+
     fn addresses<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -652,11 +697,30 @@ impl CustomerFacade {
                 )]));
             }
         }
-        if let ReviewDecision::Approve { payment, .. } = decision {
+        if let ReviewDecision::Approve {
+            payment, level_id, ..
+        } = decision
+        {
             if payment.is_empty() {
                 return Err(AppError::Validation(vec![b2b_core::FieldError::new(
                     "payment_methods",
                     "审核通过时至少开放一种支付方式",
+                )]));
+            }
+            let levels = self.repo.levels(tx, false).await?;
+            let level = levels
+                .into_iter()
+                .find(|level| level.level_id == *level_id)
+                .ok_or_else(|| {
+                    AppError::Validation(vec![b2b_core::FieldError::new(
+                        "level_id",
+                        "客户等级不存在",
+                    )])
+                })?;
+            if !level.active {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "level_id",
+                    "已停用的客户等级不能分配给客户",
                 )]));
             }
         }
@@ -685,6 +749,9 @@ impl CustomerFacade {
                     status: profile.status,
                     ownership_changed,
                     before,
+                    reviewed_by: profile.reviewed_by,
+                    reviewed_by_name: profile.reviewed_by_name,
+                    reviewed_at: profile.reviewed_at,
                 })
             }
             Err(current) => Err(AppError::StateConflict {
@@ -800,7 +867,96 @@ impl CustomerFacade {
                 "默认折扣必须在 1 到 1000 之间（10 折 = 1000）",
             )]));
         }
+        if input.sort_no < 0 {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "sort_no",
+                "排序必须为非负整数",
+            )]));
+        }
         self.repo.upsert_level(tx, level_id, input).await
+    }
+
+    /// 编辑客户基础资料：公司名、联系人、手机号必填；分组名/门店简称可空。
+    pub async fn update_profile(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        input: &CustomerProfileUpdate,
+    ) -> Result<CustomerProfile, AppError> {
+        let mut errors = Vec::new();
+        if input.company_name.trim().is_empty() {
+            errors.push(b2b_core::FieldError::new(
+                "company_name",
+                "公司名称不能为空",
+            ));
+        }
+        if input.contact_name.trim().is_empty() {
+            errors.push(b2b_core::FieldError::new("contact_name", "联系人不能为空"));
+        }
+        let phone = input.phone.trim();
+        if phone.len() < 6 || !phone.bytes().all(|byte| byte.is_ascii_digit()) {
+            errors.push(b2b_core::FieldError::new("phone", "手机号必须是数字"));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        self.repo.update_profile(tx, customer_id, input).await
+    }
+
+    /// 启用/停用客户：仅 approved ↔ disabled 可迁移，其余状态返回 409 平铺。
+    pub async fn set_status(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        target: CustomerStatus,
+    ) -> Result<CustomerProfile, AppError> {
+        if !matches!(target, CustomerStatus::Approved | CustomerStatus::Disabled) {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "status",
+                "只支持启用（approved）或停用（disabled）",
+            )]));
+        }
+        let current = self
+            .repo
+            .find_by_id(tx, customer_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if current.status == target {
+            return Err(state_conflict(current.status));
+        }
+        match self.repo.set_status(tx, customer_id, target).await? {
+            Ok(profile) => Ok(profile),
+            Err(status) => Err(state_conflict(status)),
+        }
+    }
+
+    /// 调整客户等级：等级必须存在且启用；仅 approved / disabled 客户可调。
+    pub async fn assign_level(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        level_id: CustomerLevelId,
+    ) -> Result<CustomerProfile, AppError> {
+        let levels = self.repo.levels(tx, false).await?;
+        let level = levels
+            .into_iter()
+            .find(|level| level.level_id == level_id)
+            .ok_or_else(|| {
+                AppError::Validation(vec![b2b_core::FieldError::new(
+                    "level_id",
+                    "客户等级不存在",
+                )])
+            })?;
+        if !level.active {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "level_id",
+                "已停用的客户等级不能分配给客户",
+            )]));
+        }
+        match self.repo.assign_level(tx, customer_id, level_id).await? {
+            Ok(profile) => Ok(profile),
+            Err(status) => Err(state_conflict(status)),
+        }
     }
 
     pub async fn addresses(
@@ -1005,6 +1161,17 @@ pub fn opening_balance_value(receivable_cent: i64) -> Money {
     Money::from_cent(receivable_cent)
 }
 
+fn state_conflict(status: CustomerStatus) -> AppError {
+    AppError::StateConflict {
+        current_status: status.as_str().to_owned(),
+        allowed_actions: status
+            .allowed_actions()
+            .iter()
+            .map(|action| (*action).to_owned())
+            .collect(),
+    }
+}
+
 fn validate_application(input: &CustomerApplicationInput) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if input.company_name.trim().is_empty() {
@@ -1095,7 +1262,13 @@ mod tests {
                 .allowed_actions()
                 .contains(&"approve")
         );
-        assert!(CustomerStatus::Disabled.allowed_actions().is_empty());
+        // 停用后可重新启用（PC 后台客户管理「启用账号」）。
+        assert_eq!(CustomerStatus::Disabled.allowed_actions(), &["enable"]);
+        assert!(
+            CustomerStatus::Approved
+                .allowed_actions()
+                .contains(&"disable")
+        );
     }
 
     #[test]

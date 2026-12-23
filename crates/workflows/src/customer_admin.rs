@@ -10,8 +10,8 @@ use b2b_core::{AppError, CustomerId, CustomerLevelId, IdentityId, TransactionHan
 use b2b_modules::{
     AddressInput, AuditEntry, AuditResult, CustomerAddress, CustomerApplicationInput,
     CustomerFacade, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
-    CustomerStatus, InviteResolution, OwnershipChange, PaymentMethodSet, PlatformFacade,
-    ReviewDecision, ReviewOutcome, SalespersonInvite,
+    CustomerProfileUpdate, CustomerStatus, InviteResolution, OwnershipChange, PaymentMethodSet,
+    PlatformFacade, ReviewDecision, ReviewOutcome, SalespersonInvite,
 };
 use serde_json::json;
 
@@ -118,6 +118,8 @@ impl CustomerAdminWorkflow {
                     ReviewDecision::Approve { level_id, .. } => Some(level_id.get()),
                     ReviewDecision::Reject { .. } => None,
                 },
+                "reviewed_by": outcome.reviewed_by.map(|id| id.get()),
+                "reviewed_at": outcome.reviewed_at.map(|at| at.to_rfc3339()),
             }));
             entry.result = AuditResult::Ok;
             entry.request_id = request_id.map(str::to_owned);
@@ -236,6 +238,155 @@ impl CustomerAdminWorkflow {
                 return Err(AppError::CustomerDisabled);
             }
             Ok(shop.intersect(profile.payment))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 客户详情：档案 + 地址 + 归属变更记录（同一事务只读）。
+    pub async fn detail(
+        &self,
+        customer_id: CustomerId,
+    ) -> Result<Option<(CustomerProfile, Vec<CustomerAddress>, Vec<OwnershipChange>)>, AppError>
+    {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let Some(profile) = self.customer.find_by_id(&mut *tx, customer_id).await? else {
+                return Ok(None);
+            };
+            let addresses = self.customer.addresses(&mut *tx, customer_id).await?;
+            let changes = self
+                .customer
+                .ownership_changes(&mut *tx, customer_id)
+                .await?;
+            Ok(Some((profile, addresses, changes)))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 编辑客户基础资料（公司/门店/分组/联系人/手机号）。
+    pub async fn update_profile(
+        &self,
+        customer_id: CustomerId,
+        input: &CustomerProfileUpdate,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<CustomerProfile, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let before = self
+                .customer
+                .find_by_id(&mut *tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let profile = self
+                .customer
+                .update_profile(&mut *tx, customer_id, input)
+                .await?;
+
+            let mut entry =
+                AuditEntry::ok("customer.updated", "customers", Some(customer_id.get()));
+            entry.actor_user_id = actor.user_id;
+            entry.actor_identity = actor.identity.clone();
+            entry.before_data = Some(json!({
+                "company_name": before.company_name,
+                "store_short_name": before.store_short_name,
+                "group_name": before.group_name,
+                "contact_name": before.contact_name,
+                "phone": before.phone,
+            }));
+            entry.after_data = Some(json!({
+                "company_name": profile.company_name,
+                "store_short_name": profile.store_short_name,
+                "group_name": profile.group_name,
+                "contact_name": profile.contact_name,
+                "phone": profile.phone,
+            }));
+            entry.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(&mut *tx, &entry).await?;
+
+            Ok(profile)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 启用/停用客户（approved ↔ disabled），写审计 `customer.status_changed`。
+    pub async fn set_status(
+        &self,
+        customer_id: CustomerId,
+        target: CustomerStatus,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<CustomerProfile, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let before = self
+                .customer
+                .find_by_id(&mut *tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let profile = self
+                .customer
+                .set_status(&mut *tx, customer_id, target)
+                .await?;
+
+            let mut entry = AuditEntry::ok(
+                "customer.status_changed",
+                "customers",
+                Some(customer_id.get()),
+            );
+            entry.actor_user_id = actor.user_id;
+            entry.actor_identity = actor.identity.clone();
+            entry.before_data = Some(json!({ "status": before.status.as_str() }));
+            entry.after_data = Some(json!({ "status": profile.status.as_str() }));
+            entry.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(&mut *tx, &entry).await?;
+
+            Ok(profile)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 调整客户等级，写审计 `customer.level_changed`。
+    pub async fn assign_level(
+        &self,
+        customer_id: CustomerId,
+        level_id: CustomerLevelId,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<CustomerProfile, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let before = self
+                .customer
+                .find_by_id(&mut *tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let profile = self
+                .customer
+                .assign_level(&mut *tx, customer_id, level_id)
+                .await?;
+
+            let mut entry = AuditEntry::ok(
+                "customer.level_changed",
+                "customers",
+                Some(customer_id.get()),
+            );
+            entry.actor_user_id = actor.user_id;
+            entry.actor_identity = actor.identity.clone();
+            entry.before_data = Some(json!({
+                "level_id": before.level_id.map(CustomerLevelId::get),
+            }));
+            entry.after_data = Some(json!({
+                "level_id": profile.level_id.map(CustomerLevelId::get),
+            }));
+            entry.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(&mut *tx, &entry).await?;
+
+            Ok(profile)
         }
         .await;
         finish(tx, result).await

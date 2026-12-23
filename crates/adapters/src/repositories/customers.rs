@@ -12,9 +12,9 @@ use sqlx::{Postgres, QueryBuilder, Row};
 
 use b2b_modules::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
-    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus, FollowUpInput,
-    FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange, PaymentMethodSet,
-    ReviewDecision, SalespersonInvite, VisitInput, VisitRecord,
+    CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
+    FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange,
+    PaymentMethodSet, ReviewDecision, SalespersonInvite, VisitInput, VisitRecord,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -41,7 +41,16 @@ const PROFILE_COLUMNS: &str = r#"
     c.online_pay_enabled AS online_pay_enabled,
     c.reject_reason AS reject_reason,
     c.first_approved_at AS first_approved_at,
+    c.reviewed_by   AS reviewed_by,
+    c.reviewed_at   AS reviewed_at,
+    COALESCE(rsc.login_name, ri.code) AS reviewed_by_name,
     c.created_at    AS created_at
+"#;
+
+/// 审核人展示：users.id → 员工身份 → 登录名（无登录名退化为身份编号）。
+const PROFILE_REVIEW_JOINS: &str = r#"
+    LEFT JOIN identities ri ON ri.user_id = c.reviewed_by AND ri.kind = 'staff'
+    LEFT JOIN staff_credentials rsc ON rsc.identity_id = ri.id
 "#;
 
 fn map_profile(row: &sqlx::postgres::PgRow) -> Result<CustomerProfile, AppError> {
@@ -81,6 +90,14 @@ fn map_profile(row: &sqlx::postgres::PgRow) -> Result<CustomerProfile, AppError>
         first_approved_at: row
             .try_get::<Option<DateTime<Utc>>, _>("first_approved_at")
             .map_err(map_sqlx_error)?,
+        reviewed_by: row
+            .try_get::<Option<i64>, _>("reviewed_by")
+            .map_err(map_sqlx_error)?
+            .map(UserId::new),
+        reviewed_by_name: row.try_get("reviewed_by_name").map_err(map_sqlx_error)?,
+        reviewed_at: row
+            .try_get::<Option<DateTime<Utc>>, _>("reviewed_at")
+            .map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
     })
 }
@@ -94,6 +111,7 @@ async fn load_profile(
            FROM customers c
            JOIN identities i ON i.id = c.identity_id
            LEFT JOIN customer_levels l ON l.id = c.level_id
+           {PROFILE_REVIEW_JOINS}
           WHERE c.id = $1"
     );
     let row = sqlx::query(&sql)
@@ -181,6 +199,7 @@ impl CustomerRepository for PgCustomers {
                    FROM customers c
                    JOIN identities i ON i.id = c.identity_id
                    LEFT JOIN customer_levels l ON l.id = c.level_id
+                   {PROFILE_REVIEW_JOINS}
                   WHERE c.identity_id = $1"
             );
             let row = sqlx::query(&sql)
@@ -215,6 +234,7 @@ impl CustomerRepository for PgCustomers {
                    FROM customers c
                    JOIN identities i ON i.id = c.identity_id
                    LEFT JOIN customer_levels l ON l.id = c.level_id
+                   {PROFILE_REVIEW_JOINS}
                   WHERE c.phone = $1
                   ORDER BY c.id
                   LIMIT 1"
@@ -302,6 +322,8 @@ impl CustomerRepository for PgCustomers {
                                salesperson_id = $5,
                                approved_at = now(),
                                first_approved_at = COALESCE(first_approved_at, now()),
+                               reviewed_by = $6,
+                               reviewed_at = now(),
                                reject_reason = NULL,
                                version = version + 1
                          WHERE id = $1 AND status = 'pending'
@@ -312,6 +334,7 @@ impl CustomerRepository for PgCustomers {
                 .bind(payment.cod)
                 .bind(payment.online)
                 .bind(salesperson_id.map(IdentityId::get))
+                .bind(actor_user_id.map(UserId::get))
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?
@@ -321,12 +344,15 @@ impl CustomerRepository for PgCustomers {
                         UPDATE customers
                            SET status = 'rejected',
                                reject_reason = $2,
+                               reviewed_by = $3,
+                               reviewed_at = now(),
                                version = version + 1
                          WHERE id = $1 AND status = 'pending'
                         "#,
                 )
                 .bind(customer_id.get())
                 .bind(reason.trim())
+                .bind(actor_user_id.map(UserId::get))
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?
@@ -394,6 +420,7 @@ impl CustomerRepository for PgCustomers {
                    FROM customers c
                    JOIN identities i ON i.id = c.identity_id
                    LEFT JOIN customer_levels l ON l.id = c.level_id
+                   {PROFILE_REVIEW_JOINS}
                   WHERE 1 = 1"
             ));
             push_filters(&mut query, filter);
@@ -566,10 +593,14 @@ impl CustomerRepository for PgCustomers {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT id, name, discount_bps, sort_no, status
-                  FROM customer_levels
-                 WHERE (NOT $1::boolean OR status = 'active')
-                 ORDER BY sort_no, id
+                SELECT l.id, l.name, l.discount_bps, l.sort_no, l.status,
+                       (SELECT count(*) FROM customers c
+                         WHERE c.level_id = l.id AND c.status = 'approved') AS customer_count,
+                       (SELECT count(*) FROM sku_level_prices p
+                         WHERE p.level_id = l.id) AS level_price_count
+                  FROM customer_levels l
+                 WHERE (NOT $1::boolean OR l.status = 'active')
+                 ORDER BY l.sort_no, l.id
                 "#,
             )
             .bind(active_only)
@@ -577,18 +608,7 @@ impl CustomerRepository for PgCustomers {
             .await
             .map_err(map_sqlx_error)?;
 
-            rows.iter()
-                .map(|row| {
-                    Ok(CustomerLevel {
-                        level_id: CustomerLevelId::new(row.try_get("id").map_err(map_sqlx_error)?),
-                        name: row.try_get("name").map_err(map_sqlx_error)?,
-                        discount_bps: row.try_get("discount_bps").map_err(map_sqlx_error)?,
-                        sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
-                        active: row.try_get::<String, _>("status").map_err(map_sqlx_error)?
-                            == "active",
-                    })
-                })
-                .collect()
+            rows.iter().map(map_level).collect()
         })
     }
 
@@ -601,47 +621,173 @@ impl CustomerRepository for PgCustomers {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let status = if input.active { "active" } else { "disabled" };
-            let row = match level_id {
-                Some(id) => sqlx::query(
-                    r#"
-                    UPDATE customer_levels
-                       SET name = $2, discount_bps = $3, sort_no = $4, status = $5
-                     WHERE id = $1
-                     RETURNING id, name, discount_bps, sort_no, status
-                    "#,
-                )
-                .bind(id.get())
-                .bind(input.name.trim())
-                .bind(input.discount_bps)
-                .bind(input.sort_no)
-                .bind(status)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?
-                .ok_or(AppError::NotFound)?,
-                None => sqlx::query(
-                    r#"
-                    INSERT INTO customer_levels (name, discount_bps, sort_no, status)
-                    VALUES ($1, $2, $3, $4)
-                    RETURNING id, name, discount_bps, sort_no, status
-                    "#,
-                )
-                .bind(input.name.trim())
-                .bind(input.discount_bps)
-                .bind(input.sort_no)
-                .bind(status)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(map_level_conflict)?,
+            let level_id = match level_id {
+                Some(id) => {
+                    let affected = sqlx::query(
+                        r#"
+                        UPDATE customer_levels
+                           SET name = $2, discount_bps = $3, sort_no = $4, status = $5
+                         WHERE id = $1
+                        "#,
+                    )
+                    .bind(id.get())
+                    .bind(input.name.trim())
+                    .bind(input.discount_bps)
+                    .bind(input.sort_no)
+                    .bind(status)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_level_conflict)?
+                    .rows_affected();
+                    if affected == 0 {
+                        return Err(AppError::NotFound);
+                    }
+                    id
+                }
+                None => {
+                    let id: i64 = sqlx::query_scalar(
+                        r#"
+                        INSERT INTO customer_levels (name, discount_bps, sort_no, status)
+                        VALUES ($1, $2, $3, $4)
+                        RETURNING id
+                        "#,
+                    )
+                    .bind(input.name.trim())
+                    .bind(input.discount_bps)
+                    .bind(input.sort_no)
+                    .bind(status)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_level_conflict)?;
+                    CustomerLevelId::new(id)
+                }
             };
+            load_level(tx, level_id).await
+        })
+    }
 
-            Ok(CustomerLevel {
-                level_id: CustomerLevelId::new(row.try_get("id").map_err(map_sqlx_error)?),
-                name: row.try_get("name").map_err(map_sqlx_error)?,
-                discount_bps: row.try_get("discount_bps").map_err(map_sqlx_error)?,
-                sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
-                active: row.try_get::<String, _>("status").map_err(map_sqlx_error)? == "active",
-            })
+    fn update_profile<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        input: &'a CustomerProfileUpdate,
+    ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE customers
+                   SET company_name = $2,
+                       store_short_name = $3,
+                       group_name = $4,
+                       contact_name = $5,
+                       phone = $6,
+                       version = version + 1
+                 WHERE id = $1
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(input.company_name.trim())
+            .bind(input.store_short_name.trim())
+            .bind(input.group_name.trim())
+            .bind(input.contact_name.trim())
+            .bind(input.phone.trim())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 0 {
+                return Err(AppError::NotFound);
+            }
+            load_profile(tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)
+        })
+    }
+
+    fn set_status<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        target: CustomerStatus,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let (from, to) = match target {
+                CustomerStatus::Approved => (CustomerStatus::Disabled, CustomerStatus::Approved),
+                CustomerStatus::Disabled => (CustomerStatus::Approved, CustomerStatus::Disabled),
+                _ => {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "status",
+                        "只支持启用（approved）或停用（disabled）",
+                    )]));
+                }
+            };
+            let affected = sqlx::query(
+                r#"
+                UPDATE customers
+                   SET status = $3,
+                       version = version + 1
+                 WHERE id = $1 AND status = $2
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(from.as_str())
+            .bind(to.as_str())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+
+            if affected == 0 {
+                let current = load_profile(tx, customer_id)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                return Ok(Err(current.status));
+            }
+            let profile = load_profile(tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            Ok(Ok(profile))
+        })
+    }
+
+    fn assign_level<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        level_id: CustomerLevelId,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE customers
+                   SET level_id = $2,
+                       version = version + 1
+                 WHERE id = $1
+                   AND status IN ('approved', 'disabled')
+                   AND level_id IS DISTINCT FROM $2
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(level_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+
+            if affected == 0 {
+                let current = load_profile(tx, customer_id)
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                // 同等级重复提交视为状态冲突，前端刷新后重试。
+                return Ok(Err(current.status));
+            }
+            let profile = load_profile(tx, customer_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            Ok(Ok(profile))
         })
     }
 
@@ -1279,6 +1425,42 @@ async fn ensure_owned_customer(
         Some(owner) if owner == salesperson_id.get() => Ok(()),
         _ => Err(AppError::Forbidden),
     }
+}
+
+/// 等级名称唯一冲突转 422，而不是把数据库细节回给前端。
+fn map_level(row: &sqlx::postgres::PgRow) -> Result<CustomerLevel, AppError> {
+    Ok(CustomerLevel {
+        level_id: CustomerLevelId::new(row.try_get("id").map_err(map_sqlx_error)?),
+        name: row.try_get("name").map_err(map_sqlx_error)?,
+        discount_bps: row.try_get("discount_bps").map_err(map_sqlx_error)?,
+        sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+        active: row.try_get::<String, _>("status").map_err(map_sqlx_error)? == "active",
+        customer_count: row.try_get("customer_count").map_err(map_sqlx_error)?,
+        level_price_count: row.try_get("level_price_count").map_err(map_sqlx_error)?,
+    })
+}
+
+async fn load_level(
+    tx: &mut sqlx::Transaction<'static, Postgres>,
+    level_id: CustomerLevelId,
+) -> Result<CustomerLevel, AppError> {
+    let row = sqlx::query(
+        r#"
+        SELECT l.id, l.name, l.discount_bps, l.sort_no, l.status,
+               (SELECT count(*) FROM customers c
+                 WHERE c.level_id = l.id AND c.status = 'approved') AS customer_count,
+               (SELECT count(*) FROM sku_level_prices p
+                 WHERE p.level_id = l.id) AS level_price_count
+          FROM customer_levels l
+         WHERE l.id = $1
+        "#,
+    )
+    .bind(level_id.get())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(map_sqlx_error)?
+    .ok_or(AppError::NotFound)?;
+    map_level(&row)
 }
 
 /// 等级名称唯一冲突转 422，而不是把数据库细节回给前端。

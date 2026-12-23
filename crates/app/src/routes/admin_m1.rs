@@ -13,8 +13,9 @@ use b2b_core::{
     SkuUnitId,
 };
 use b2b_modules::{
-    AccessTarget, CustomerFilter, CustomerLevelInput, CustomerScope, CustomerStatus, ImportKind,
-    PaymentMethodSet, ProductInput, ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
+    AccessTarget, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
+    CustomerProfileUpdate, CustomerScope, CustomerStatus, ImportKind, PaymentMethodSet,
+    ProductInput, ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
 };
 use b2b_workflows::AuditActor;
 use serde::Deserialize;
@@ -75,6 +76,30 @@ pub struct LevelBody {
     pub sort_no: i32,
     #[serde(default = "default_true")]
     pub active: bool,
+}
+
+/// 客户基础资料编辑请求。
+#[derive(Debug, Deserialize)]
+pub struct CustomerUpdateBody {
+    pub company_name: String,
+    #[serde(default)]
+    pub store_short_name: String,
+    #[serde(default)]
+    pub group_name: String,
+    pub contact_name: String,
+    pub phone: String,
+}
+
+/// 客户启停请求。
+#[derive(Debug, Deserialize)]
+pub struct CustomerStatusBody {
+    pub status: String,
+}
+
+/// 客户等级调整请求。
+#[derive(Debug, Deserialize)]
+pub struct CustomerLevelBody {
+    pub level_id: i64,
 }
 
 fn default_true() -> bool {
@@ -211,13 +236,7 @@ pub async fn list_levels(
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({
-        "items": levels.iter().map(|level| json!({
-            "level_id": level.level_id.get(),
-            "name": level.name,
-            "discount_bps": level.discount_bps,
-            "sort_no": level.sort_no,
-            "active": level.active,
-        })).collect::<Vec<_>>()
+        "items": levels.iter().map(level_json).collect::<Vec<_>>()
     })))
 }
 
@@ -241,13 +260,7 @@ pub async fn upsert_level(
         )
         .await
         .map_err(ApiError)?;
-    Ok(Json(json!({
-        "level_id": level.level_id.get(),
-        "name": level.name,
-        "discount_bps": level.discount_bps,
-        "sort_no": level.sort_no,
-        "active": level.active,
-    })))
+    Ok(Json(level_json(&level)))
 }
 
 /// `GET /api/v1/admin/customers`
@@ -300,6 +313,160 @@ pub async fn list_customers(
     })))
 }
 
+/// `GET /api/v1/admin/customers/{customer_id}`
+pub async fn customer_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "customer.view", &customer_target(&view)).await?;
+    let detail = state
+        .customer_admin_workflow()
+        .detail(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    let (profile, addresses, changes) = detail;
+    ensure_customer_in_scope(&view, &profile)?;
+    let mut body = customer_json(&profile);
+    body["addresses"] = json!(
+        addresses
+            .iter()
+            .map(|address| json!({
+                "address_id": address.address_id,
+                "receiver": address.receiver,
+                "phone": address.phone,
+                "province": address.province,
+                "city": address.city,
+                "district": address.district,
+                "detail": address.detail,
+                "area_id": address.area_id,
+                "is_default": address.is_default,
+            }))
+            .collect::<Vec<_>>()
+    );
+    body["ownership_changes"] = json!(
+        changes
+            .iter()
+            .map(|change| json!({
+                "from_salesperson_id": change.from_salesperson_id.map(IdentityId::get),
+                "to_salesperson_id": change.to_salesperson_id.get(),
+                "reason": change.reason,
+                "created_at": change.created_at.to_rfc3339(),
+            }))
+            .collect::<Vec<_>>()
+    );
+    Ok(Json(body))
+}
+
+/// `PUT /api/v1/admin/customers/{customer_id}`
+pub async fn update_customer(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<CustomerUpdateBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
+    let existing = state
+        .customer_admin_workflow()
+        .profile(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    ensure_customer_in_scope(&view, &existing)?;
+
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let profile = state
+        .customer_admin_workflow()
+        .update_profile(
+            CustomerId::new(customer_id),
+            &CustomerProfileUpdate {
+                company_name: body.company_name,
+                store_short_name: body.store_short_name,
+                group_name: body.group_name,
+                contact_name: body.contact_name,
+                phone: body.phone,
+            },
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(customer_json(&profile)))
+}
+
+/// `POST /api/v1/admin/customers/{customer_id}/status`
+pub async fn set_customer_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<CustomerStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
+    let existing = state
+        .customer_admin_workflow()
+        .profile(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    ensure_customer_in_scope(&view, &existing)?;
+
+    let target = match body.status.as_str() {
+        "approved" => CustomerStatus::Approved,
+        "disabled" => CustomerStatus::Disabled,
+        _ => {
+            return Err(ApiError(AppError::Validation(vec![
+                b2b_core::FieldError::new("status", "只支持 approved / disabled"),
+            ])));
+        }
+    };
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let profile = state
+        .customer_admin_workflow()
+        .set_status(
+            CustomerId::new(customer_id),
+            target,
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(customer_json(&profile)))
+}
+
+/// `PUT /api/v1/admin/customers/{customer_id}/level`
+pub async fn set_customer_level(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(customer_id): Path<i64>,
+    Json(body): Json<CustomerLevelBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
+    let existing = state
+        .customer_admin_workflow()
+        .profile(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    ensure_customer_in_scope(&view, &existing)?;
+
+    let actor = actor_of(&view);
+    let request_id = request_id::current_or_unknown();
+    let profile = state
+        .customer_admin_workflow()
+        .assign_level(
+            CustomerId::new(customer_id),
+            CustomerLevelId::new(body.level_id),
+            &actor,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(customer_json(&profile)))
+}
+
 /// `POST /api/v1/admin/customers/{customer_id}/review`
 pub async fn review_customer(
     State(state): State<AppState>,
@@ -308,6 +475,13 @@ pub async fn review_customer(
     Json(body): Json<ReviewBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "customer.approve", &customer_target(&view)).await?;
+    let existing = state
+        .customer_admin_workflow()
+        .profile(CustomerId::new(customer_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    ensure_customer_in_scope(&view, &existing)?;
 
     let decision = match body.decision.as_str() {
         "approve" => ReviewDecision::Approve {
@@ -348,6 +522,9 @@ pub async fn review_customer(
         "status": outcome.status.as_str(),
         "ownership_changed": outcome.ownership_changed,
         "before_status": outcome.before.status.as_str(),
+        "reviewed_by": outcome.reviewed_by.map(b2b_core::UserId::get),
+        "reviewed_by_name": outcome.reviewed_by_name,
+        "reviewed_at": outcome.reviewed_at.map(|at| at.to_rfc3339()),
     })))
 }
 
@@ -966,9 +1143,10 @@ fn preview_json(preview: &b2b_modules::BulkChangePreview) -> Value {
     })
 }
 
-fn customer_json(profile: &b2b_modules::CustomerProfile) -> Value {
+fn customer_json(profile: &CustomerProfile) -> Value {
     json!({
         "customer_id": profile.customer_id.get(),
+        "identity_code": profile.identity_code,
         "company_name": profile.company_name,
         "store_short_name": profile.store_short_name,
         "group_name": profile.group_name,
@@ -980,7 +1158,37 @@ fn customer_json(profile: &b2b_modules::CustomerProfile) -> Value {
         "salesperson_id": profile.salesperson_id.map(|id| id.get()),
         "payment_methods": profile.payment.methods(),
         "reject_reason": profile.reject_reason,
+        "first_approved_at": profile.first_approved_at.map(|at| at.to_rfc3339()),
+        "reviewed_by": profile.reviewed_by.map(b2b_core::UserId::get),
+        "reviewed_by_name": profile.reviewed_by_name,
+        "reviewed_at": profile.reviewed_at.map(|at| at.to_rfc3339()),
+        "created_at": profile.created_at.to_rfc3339(),
     })
+}
+
+fn level_json(level: &CustomerLevel) -> Value {
+    json!({
+        "level_id": level.level_id.get(),
+        "name": level.name,
+        "discount_bps": level.discount_bps,
+        "sort_no": level.sort_no,
+        "active": level.active,
+        "customer_count": level.customer_count,
+        "level_price_count": level.level_price_count,
+    })
+}
+
+/// 本人客户范围：详情/编辑/启停/审核只能操作自己名下客户（不泄露客户是否存在）。
+fn ensure_customer_in_scope(
+    view: &b2b_modules::SessionView,
+    profile: &CustomerProfile,
+) -> Result<(), ApiError> {
+    if view.group.data.customer_scope == CustomerScope::Own
+        && profile.salesperson_id != Some(view.session.identity_id)
+    {
+        return Err(ApiError(AppError::Forbidden));
+    }
+    Ok(())
 }
 
 fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {

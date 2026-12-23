@@ -2930,6 +2930,152 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /admin/customers/{customer_id}:
+    get:
+      tags: [admin, customer]
+      summary: 客户详情（档案 + 地址 + 归属变更记录；本人客户范围只能看自己名下）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerDetail'
+        '403':
+          description: 缺少 `customer.view` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, customer]
+      summary: 编辑客户基础资料（公司名称 / 门店简称 / 分组名 / 联系人 / 手机号）
+      description: 只改基础资料，不改等级、归属与支付方式；写审计 `customer.updated`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name, contact_name, phone]
+              properties:
+                company_name: { type: string }
+                store_short_name: { type: string }
+                group_name: { type: string }
+                contact_name: { type: string }
+                phone: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/status:
+    post:
+      tags: [admin, customer]
+      summary: 启用/停用客户（approved ↔ disabled 条件更新）
+      description: |
+        只允许 `approved → disabled`（停用）与 `disabled → approved`（启用），其他迁移或同状态重复提交
+        返回 409 平铺 `current_status` 与 `allowed_actions`；写审计 `customer.status_changed`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, disabled] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/level:
+    put:
+      tags: [admin, customer]
+      summary: 调整客户等级（与商品等级价引用同一 customer_levels）
+      description: |
+        仅 `approved` / `disabled` 客户可调整；目标等级必须存在且启用（停用等级不得再分配，0003 口径），
+        不新增「一客一价」字段；写审计 `customer.level_changed`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level_id]
+              properties:
+                level_id: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /admin/customers/stats:
     get:
       tags: [admin, customer]
@@ -3027,6 +3173,9 @@ paths:
                   status: { type: string }
                   ownership_changed: { type: boolean }
                   before_status: { type: string }
+                  reviewed_by: { type: integer, format: int64, nullable: true }
+                  reviewed_by_name: { type: string, nullable: true }
+                  reviewed_at: { type: string, format: date-time, nullable: true }
         '403':
           description: 缺少 `customer.approve`（`FORBIDDEN`）
           content:
@@ -11836,6 +11985,7 @@ components:
       type: object
       properties:
         customer_id: { type: integer, format: int64 }
+        identity_code: { type: string }
         company_name: { type: string }
         store_short_name: { type: string }
         group_name: { type: string }
@@ -11849,6 +11999,51 @@ components:
           type: array
           items: { type: string, enum: [cod, online] }
         reject_reason: { type: string, nullable: true }
+        first_approved_at: { type: string, format: date-time, nullable: true }
+        reviewed_by: { type: integer, format: int64, nullable: true }
+        reviewed_by_name: { type: string, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    CustomerOwnershipChange:
+      type: object
+      properties:
+        from_salesperson_id: { type: integer, format: int64, nullable: true }
+        to_salesperson_id: { type: integer, format: int64 }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+
+    CustomerDetail:
+      type: object
+      properties:
+        customer_id: { type: integer, format: int64 }
+        identity_code: { type: string }
+        company_name: { type: string }
+        store_short_name: { type: string }
+        group_name: { type: string }
+        contact_name: { type: string }
+        phone: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, disabled] }
+        level_id: { type: integer, format: int64, nullable: true }
+        level_name: { type: string, nullable: true }
+        salesperson_id: { type: integer, format: int64, nullable: true }
+        payment_methods:
+          type: array
+          items: { type: string, enum: [cod, online] }
+        reject_reason: { type: string, nullable: true }
+        first_approved_at: { type: string, format: date-time, nullable: true }
+        reviewed_by: { type: integer, format: int64, nullable: true }
+        reviewed_by_name: { type: string, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerAddress'
+        ownership_changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerOwnershipChange'
 
     CustomerLevel:
       type: object
@@ -11858,6 +12053,14 @@ components:
         discount_bps: { type: integer, minimum: 1, maximum: 1000 }
         sort_no: { type: integer }
         active: { type: boolean }
+        customer_count:
+          type: integer
+          format: int64
+          description: 归属该等级的已通过客户数
+        level_price_count:
+          type: integer
+          format: int64
+          description: 引用该等级的商品等级价条数（sku_level_prices）
 
     CustomerAddress:
       type: object
