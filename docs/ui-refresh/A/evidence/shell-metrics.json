@@ -13,11 +13,17 @@
     },
     "dataTestCount": 9,
     "pageTitle": {
-      "fontSize": "18px",
-      "lineHeight": "26px",
+      "fontSize": "20px",
+      "lineHeight": "28px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "工作台"
+    },
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap"
     },
     "card": {
       "count": 5,
@@ -185,8 +191,8 @@
         "height": 56,
         "minHeight": "56px",
         "titleText": "工作台",
-        "titleFontSize": "18px",
-        "titleLineHeight": "26px",
+        "titleFontSize": "20px",
+        "titleLineHeight": "28px",
         "titleFontWeight": "600",
         "descText": "按模块权限裁剪、四维范围与成本双条件；只读",
         "descFontSize": "12px",
@@ -211,11 +217,17 @@
     },
     "dataTestCount": 1,
     "pageTitle": {
-      "fontSize": "18px",
-      "lineHeight": "26px",
+      "fontSize": "20px",
+      "lineHeight": "28px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "订单管理"
+    },
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap"
     },
     "card": {
       "count": 1,
@@ -260,9 +272,7 @@
       "checkbox": null
     },
     "visibleEmptyTexts": [],
-    "visibleHints": [
-      "共 1 条 · 数据范围由后端注入"
-    ],
+    "visibleHints": [],
     "tabs": {
       "activeText": "订单管理",
       "activeColor": "rgb(36, 99, 235)",
@@ -410,8 +420,8 @@
         "height": 56,
         "minHeight": "56px",
         "titleText": "订单管理",
-        "titleFontSize": "18px",
-        "titleLineHeight": "26px",
+        "titleFontSize": "20px",
+        "titleLineHeight": "28px",
         "titleFontWeight": "600",
         "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
         "descFontSize": "12px",
@@ -441,6 +451,12 @@
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "装修配置"
+    },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
     },
     "card": {
       "count": 1,
@@ -641,6 +657,12 @@
       "color": "rgb(26, 41, 64)",
       "text": "装修配置"
     },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
+    },
     "card": {
       "count": 1,
       "borderRadius": "12px",
@@ -828,6 +850,12 @@
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "结算与对账"
+    },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
     },
     "card": {
       "count": 2,
@@ -1024,11 +1052,17 @@
     },
     "dataTestCount": 9,
     "pageTitle": {
-      "fontSize": "18px",
-      "lineHeight": "26px",
+      "fontSize": "20px",
+      "lineHeight": "28px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "工作台"
+    },
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap"
     },
     "card": {
       "count": 5,
@@ -1196,8 +1230,8 @@
         "height": 56,
         "minHeight": "56px",
         "titleText": "工作台",
-        "titleFontSize": "18px",
-        "titleLineHeight": "26px",
+        "titleFontSize": "20px",
+        "titleLineHeight": "28px",
         "titleFontWeight": "600",
         "descText": "按模块权限裁剪、四维范围与成本双条件；只读",
         "descFontSize": "12px",
@@ -1222,11 +1256,17 @@
     },
     "dataTestCount": 1,
     "pageTitle": {
-      "fontSize": "18px",
-      "lineHeight": "26px",
+      "fontSize": "20px",
+      "lineHeight": "28px",
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "订单管理"
+    },
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap"
     },
     "card": {
       "count": 1,
@@ -1271,9 +1311,7 @@
       "checkbox": null
     },
     "visibleEmptyTexts": [],
-    "visibleHints": [
-      "共 1 条 · 数据范围由后端注入"
-    ],
+    "visibleHints": [],
     "tabs": {
       "activeText": "订单管理",
       "activeColor": "rgb(36, 99, 235)",
@@ -1421,8 +1459,8 @@
         "height": 56,
         "minHeight": "56px",
         "titleText": "订单管理",
-        "titleFontSize": "18px",
-        "titleLineHeight": "26px",
+        "titleFontSize": "20px",
+        "titleLineHeight": "28px",
         "titleFontWeight": "600",
         "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
         "descFontSize": "12px",
@@ -1452,6 +1490,12 @@
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "装修配置"
+    },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
     },
     "card": {
       "count": 1,
@@ -1652,6 +1696,12 @@
       "color": "rgb(26, 41, 64)",
       "text": "装修配置"
     },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
+    },
     "card": {
       "count": 1,
       "borderRadius": "12px",
@@ -1839,6 +1889,12 @@
       "fontWeight": "600",
       "color": "rgb(26, 41, 64)",
       "text": "结算与对账"
+    },
+    "pageHead": {
+      "height": 50,
+      "minHeight": "auto",
+      "descLine": "18px",
+      "descWhiteSpace": "normal"
     },
     "card": {
       "count": 2,

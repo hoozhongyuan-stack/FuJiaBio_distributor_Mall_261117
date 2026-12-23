@@ -702,6 +702,17 @@ function collect(): void {
     }
   }
 
+  // 轻页头本体量取：P1-4 字号升到 20/28 后仍需 56 高、且不产生横向溢出
+  const head = document.querySelector('.page-head--light') ?? document.querySelector('.page-head')
+  if (head) {
+    out.pageHead = {
+      height: rect(head).height,
+      minHeight: css(head).minHeight,
+      descLine: css(head.querySelector('.page-desc') ?? head).lineHeight,
+      descWhiteSpace: css(head.querySelector('.page-desc') ?? head).whiteSpace,
+    }
+  }
+
   const cards = Array.from(document.querySelectorAll('.el-card'))
   if (cards.length > 0) {
     const first = cards[0] as HTMLElement

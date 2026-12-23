@@ -109,16 +109,13 @@ function onReset(): void {
 </template>
 
 <style scoped>
-/* B 片：筛选条不再自带卡片，由列表卡的 .card-toolbar 提供 18px 内边距与卡边 */
+/* B 片：筛选条不再自带卡片，由列表卡的 .card-toolbar 提供 18px 内边距与卡边；
+   行距与其它页统一走 .card-toolbar 的 gap 8px 与 0 的 item 外边距 */
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   width: 100%;
   margin-bottom: 0;
-}
-
-.filter-bar :deep(.el-form-item) {
-  margin-bottom: 8px;
 }
 </style>

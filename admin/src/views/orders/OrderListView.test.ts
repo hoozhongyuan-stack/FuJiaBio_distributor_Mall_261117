@@ -197,11 +197,12 @@ describe('订单列表页（组件）', () => {
     expect(wrapper.find('.table-skeleton').exists()).toBe(false)
     expect(wrapper.find('.el-table').exists()).toBe(true)
 
-    // 翻页请求挂起：保留当前表格，不出骨架
+    // 翻页请求挂起：保留当前表格，不出骨架，改出 v-loading 遮罩
     endpoints.fetchAdminOrders.mockReturnValue(new Promise(() => {}))
     await wrapper.find('.el-pagination .btn-next').trigger('click')
     await flushPromises()
     expect(wrapper.find('.table-skeleton').exists()).toBe(false)
     expect(wrapper.find('.el-table').exists()).toBe(true)
+    expect(wrapper.find('.el-table .el-loading-mask').exists()).toBe(true)
   })
 })
