@@ -209,7 +209,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(mockedFetchPages).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('member-day')
     expect(wrapper.text()).toContain('会员日')
-    expect(wrapper.text()).toContain('微页面（共 1 个）')
+    expect(wrapper.text()).toContain('共 1 个微页面')
+    expect(wrapper.text()).not.toContain('微页面（共')
   })
 
   it('403 无权限：展示无权限提示并停止操作', async () => {
@@ -650,8 +651,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
 
     expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
     expect(mockedFetchPages).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('素材库（共 1 个')
-    expect(wrapper.text()).not.toContain('微页面（共')
+    expect(wrapper.text()).toContain('共 1 个素材')
+    expect(wrapper.text()).not.toContain('共 1 个微页面')
   })
 
   it('URL ?tab=banners 真实切到 Banner 内容', async () => {

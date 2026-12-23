@@ -31,6 +31,7 @@ import type {
   ReportSnapshot,
 } from '@/api/types'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
@@ -406,31 +407,15 @@ watch(
 
 <template>
   <div class="reports-view">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">经营报表</h1>
-        <p class="page-desc">按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出</p>
-      </div>
-    </div>
+    <PageHeader title="经营报表" description="按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出" />
 
     <template v-if="activeTab === 'reports'">
-        <el-alert
-          v-if="reportForbidden"
-          type="error"
-          :closable="false"
-          show-icon
-          :title="reportForbidden"
-          data-test="report-forbidden"
-          style="margin-bottom: 12px"
-        />
-        <el-card shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>经营报表（按店铺时区业务日 + 仓库聚合；金额单位：元）</span>
-              <el-button @click="loadReports(reportPage.page)">刷新</el-button>
-            </div>
-          </template>
-          <div class="toolbar">
+        <el-card shadow="never" class="list-card">
+          <div class="blockhead">
+            <span class="blockhead__title">经营报表</span>
+            <span class="blockhead__hint">按店铺时区业务日 + 仓库聚合；金额单位：元</span>
+          </div>
+          <div class="card-toolbar">
             <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
               <option value="daily_orders">日订单</option>
               <option value="daily_stock">日库存</option>
@@ -472,31 +457,39 @@ watch(
             >
               确认快照
             </el-button>
+            <el-button @click="loadReports(reportPage.page)">刷新</el-button>
           </div>
-          <el-alert
-            v-if="reportError"
-            type="error"
-            :closable="false"
-            :title="reportError"
-            data-test="report-error"
-            style="margin-bottom: 8px"
-          />
-          <el-alert
-            v-if="reportNotice"
-            type="success"
-            :closable="false"
-            :title="reportNotice"
-            data-test="report-notice"
-            style="margin-bottom: 8px"
-          />
-          <el-alert
-            v-if="!costVisible && (orderRows.length > 0 || stockRows.length > 0)"
-            type="info"
-            :closable="false"
-            title="成本字段已隐藏（需同时具备 cost.view 授权与权限组 can_view_cost）"
-            data-test="cost-hidden"
-            style="margin-bottom: 8px"
-          />
+          <div class="card-pad">
+            <el-alert
+              v-if="reportForbidden"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="reportForbidden"
+              data-test="report-forbidden"
+            />
+            <el-alert
+              v-if="reportError"
+              type="error"
+              :closable="false"
+              :title="reportError"
+              data-test="report-error"
+            />
+            <el-alert
+              v-if="reportNotice"
+              type="success"
+              :closable="false"
+              :title="reportNotice"
+              data-test="report-notice"
+            />
+            <el-alert
+              v-if="!costVisible && (orderRows.length > 0 || stockRows.length > 0)"
+              type="info"
+              :closable="false"
+              title="成本字段已隐藏（需同时具备 cost.view 授权与权限组 can_view_cost）"
+              data-test="cost-hidden"
+            />
+          </div>
 
           <template v-if="reportType === 'daily_orders'">
             <TableSkeleton
@@ -504,39 +497,41 @@ watch(
               :rows="8"
               :columns="orderSkeletonColumns"
             />
-            <el-empty v-else-if="orderRows.length === 0 && !reportError">
-              <template #description>
-                <p>还没有报表数据</p>
-                <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
-              </template>
-              <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
-            </el-empty>
+            <div v-else-if="orderRows.length === 0 && !reportError" class="card-pad">
+              <el-empty>
+                <template #description>
+                  <p>还没有报表数据</p>
+                  <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
+                </template>
+                <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
+              </el-empty>
+            </div>
             <el-table
               v-else
               v-loading="reportLoading"
               :data="orderRows"
               data-test="daily-orders-table"
             >
-            <el-table-column prop="business_date" label="业务日" width="120" />
+            <el-table-column prop="business_date" label="业务日" min-width="120" />
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
-            <el-table-column prop="order_count" label="订单数" width="90" />
-            <el-table-column label="货款(元)" width="120" align="right">
+            <el-table-column prop="order_count" label="订单数" min-width="90" />
+            <el-table-column label="货款(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ formatCent(row.gross_amount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="优惠(元)" width="120" align="right">
+            <el-table-column label="优惠(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ formatCent(row.discount_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="净收(元)" width="120" align="right">
+            <el-table-column label="净收(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ formatCent(row.net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="退款(元)" width="120" align="right">
+            <el-table-column label="退款(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ formatCent(row.refund_cent) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="销售成本(元)" width="140" align="right">
+            <el-table-column v-if="costVisible" label="销售成本(元)" min-width="140" align="right">
               <template #default="{ row }"><span class="num">{{ decimalYuanText(row.sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column v-if="costVisible" label="毛利(元)" width="130" align="right">
+            <el-table-column v-if="costVisible" label="毛利(元)" min-width="130" align="right">
               <template #default="{ row }"><span class="num">{{ decimalYuanText(row.gross_profit) }}</span></template>
             </el-table-column>
             </el-table>
@@ -548,34 +543,36 @@ watch(
               :rows="8"
               :columns="stockSkeletonColumns"
             />
-            <el-empty v-else-if="stockRows.length === 0 && !reportError">
-              <template #description>
-                <p>还没有报表数据</p>
-                <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
-              </template>
-              <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
-            </el-empty>
+            <div v-else-if="stockRows.length === 0 && !reportError" class="card-pad">
+              <el-empty>
+                <template #description>
+                  <p>还没有报表数据</p>
+                  <p class="el-empty__desc">调整日期或仓库条件后重新查询</p>
+                </template>
+                <el-button type="primary" :loading="reportLoading" @click="searchReports">重新查询</el-button>
+              </el-empty>
+            </div>
             <el-table
               v-else
               v-loading="reportLoading"
               :data="stockRows"
               data-test="daily-stock-table"
             >
-            <el-table-column prop="business_date" label="业务日" width="120" />
+            <el-table-column prop="business_date" label="业务日" min-width="120" />
             <el-table-column prop="warehouse_code" label="仓库编码" min-width="130" />
             <el-table-column prop="warehouse_name" label="仓库名称" min-width="160" />
-            <el-table-column prop="in_qty" label="入库数量" width="100" align="right" />
-            <el-table-column prop="out_qty" label="出库数量" width="100" align="right" />
-            <el-table-column prop="net_qty" label="净变动" width="100" align="right" />
-            <el-table-column prop="closing_qty" label="期末数量" width="100" align="right" />
-            <el-table-column v-if="costVisible" label="期末成本金额(元)" width="160" align="right">
+            <el-table-column prop="in_qty" label="入库数量" min-width="100" align="right" />
+            <el-table-column prop="out_qty" label="出库数量" min-width="100" align="right" />
+            <el-table-column prop="net_qty" label="净变动" min-width="100" align="right" />
+            <el-table-column prop="closing_qty" label="期末数量" min-width="100" align="right" />
+            <el-table-column v-if="costVisible" label="期末成本金额(元)" min-width="160" align="right">
               <template #default="{ row }"><span class="num">{{ decimalYuanText(row.closing_cost_value) }}</span></template>
             </el-table-column>
             </el-table>
           </template>
 
-          <div class="pager">
-            <span>共 {{ reportPage.total }} 行 · 第 {{ reportPage.page }} 页</span>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ reportPage.total }} 行 · 第 {{ reportPage.page }} 页</span>
             <el-button size="small" :disabled="reportPage.page <= 1 || reportLoading" @click="goReportPage(reportPage.page - 1)">
               上一页
             </el-button>
@@ -591,82 +588,81 @@ watch(
     </template>
 
     <template v-else-if="activeTab === 'snapshots'">
-        <el-alert
-          v-if="snapshotForbidden"
-          type="error"
-          :closable="false"
-          show-icon
-          :title="snapshotForbidden"
-          data-test="snapshot-forbidden"
-          style="margin-bottom: 12px"
-        />
-        <el-card shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>已确认报表快照（只追加；已确认期间不可变）</span>
-              <el-button :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
-            </div>
-          </template>
-          <el-alert
-            v-if="snapshotError"
-            type="error"
-            :closable="false"
-            :title="snapshotError"
-            data-test="snapshot-error"
-            style="margin-bottom: 8px"
-          />
+        <el-card shadow="never" class="list-card">
+          <div class="blockhead">
+            <span class="blockhead__title">已确认报表快照</span>
+            <span class="blockhead__hint">只追加；已确认期间不可变</span>
+          </div>
+          <div class="card-toolbar">
+            <el-button :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
+          </div>
+          <div class="card-pad">
+            <el-alert
+              v-if="snapshotForbidden"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="snapshotForbidden"
+              data-test="snapshot-forbidden"
+            />
+            <el-alert
+              v-if="snapshotError"
+              type="error"
+              :closable="false"
+              :title="snapshotError"
+              data-test="snapshot-error"
+            />
+          </div>
           <TableSkeleton
             v-if="snapshotLoading && snapshots.length === 0"
             :rows="8"
             :columns="snapshotSkeletonColumns"
           />
-          <el-empty v-else-if="snapshots.length === 0 && !snapshotError">
-            <template #description>
-              <p>还没有报表快照</p>
-              <p class="el-empty__desc">确认报表后生成的快照会显示在这里</p>
-            </template>
-            <el-button type="primary" :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
-          </el-empty>
+          <div v-else-if="snapshots.length === 0 && !snapshotError" class="card-pad">
+            <el-empty>
+              <template #description>
+                <p>还没有报表快照</p>
+                <p class="el-empty__desc">确认报表后生成的快照会显示在这里</p>
+              </template>
+              <el-button type="primary" :loading="snapshotLoading" @click="loadSnapshots">刷新</el-button>
+            </el-empty>
+          </div>
           <el-table v-else v-loading="snapshotLoading" :data="snapshots" data-test="snapshots-table">
-            <el-table-column prop="snapshot_id" label="快照 ID" width="90" />
-            <el-table-column label="报表类型" width="100">
+            <el-table-column prop="snapshot_id" label="快照 ID" min-width="90" />
+            <el-table-column label="报表类型" min-width="90">
               <template #default="{ row }">{{ reportTypeLabel(row.report_type) }}</template>
             </el-table-column>
             <el-table-column label="期间" min-width="200">
               <template #default="{ row }">{{ row.period_start }} ~ {{ row.period_end }}</template>
             </el-table-column>
-            <el-table-column label="仓库" width="90">
+            <el-table-column label="仓库" min-width="90">
               <template #default="{ row }">{{ row.warehouse_id ?? '全店' }}</template>
             </el-table-column>
-            <el-table-column prop="row_count" label="行数" width="80" />
-            <el-table-column label="净收(元)" width="120" align="right">
+            <el-table-column prop="row_count" label="行数" min-width="80" />
+            <el-table-column label="净收(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ formatCent(row.total_net_received_cent) }}</span></template>
             </el-table-column>
-            <el-table-column label="销售成本(元)" width="140" align="right">
+            <el-table-column label="销售成本(元)" min-width="140" align="right">
               <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_sale_cost) }}</span></template>
             </el-table-column>
-            <el-table-column label="毛利(元)" width="120" align="right">
+            <el-table-column label="毛利(元)" min-width="120" align="right">
               <template #default="{ row }"><span class="num">{{ decimalYuanText(row.total_gross_profit) }}</span></template>
             </el-table-column>
             <el-table-column prop="created_at" label="确认时间" min-width="180" />
           </el-table>
-          <div class="pager">共 {{ snapshotTotal }} 条快照</div>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ snapshotTotal }} 条快照</span>
+          </div>
         </el-card>
     </template>
 
     <template v-else>
-        <el-alert
-          v-if="exportForbidden"
-          type="error"
-          :closable="false"
-          show-icon
-          :title="exportForbidden"
-          data-test="export-forbidden"
-          style="margin-bottom: 12px"
-        />
-        <el-card shadow="never">
-          <template #header>创建异步导出任务（CSV 私有文件；仅本人可下载）</template>
-          <div class="toolbar">
+        <el-card shadow="never" class="list-card">
+          <div class="blockhead">
+            <span class="blockhead__title">创建异步导出任务</span>
+            <span class="blockhead__hint">CSV 私有文件；仅本人可下载</span>
+          </div>
+          <div class="card-toolbar">
             <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
               <option value="daily_orders">日订单</option>
               <option value="daily_stock">日库存</option>
@@ -693,60 +689,71 @@ watch(
               创建导出任务
             </el-button>
           </div>
-          <el-alert
-            v-if="exportError"
-            type="error"
-            :closable="false"
-            :title="exportError"
-            data-test="export-error"
-            style="margin-bottom: 8px"
-          />
-          <el-alert
-            v-if="exportNotice"
-            type="success"
-            :closable="false"
-            :title="exportNotice"
-            data-test="export-notice"
-            style="margin-bottom: 8px"
-          />
+          <div class="card-pad">
+            <el-alert
+              v-if="exportForbidden"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="exportForbidden"
+              data-test="export-forbidden"
+            />
+            <el-alert
+              v-if="exportError"
+              type="error"
+              :closable="false"
+              :title="exportError"
+              data-test="export-error"
+            />
+            <el-alert
+              v-if="exportNotice"
+              type="success"
+              :closable="false"
+              :title="exportNotice"
+              data-test="export-notice"
+            />
+          </div>
         </el-card>
 
-        <el-card shadow="never" style="margin-top: 12px">
-          <template #header>
-            <div class="card-header">
-              <span>我的导出任务（仅显示本人创建；失败可重试且不重复产物）</span>
-              <el-button :loading="exportLoading" @click="loadExports">刷新</el-button>
-            </div>
-          </template>
+        <el-card shadow="never" class="list-card">
+          <div class="blockhead">
+            <span class="blockhead__title">我的导出任务</span>
+            <span class="blockhead__hint">仅显示本人创建；失败可重试且不重复产物</span>
+          </div>
+          <div class="card-toolbar">
+            <el-button :loading="exportLoading" @click="loadExports">刷新</el-button>
+          </div>
           <TableSkeleton
             v-if="exportLoading && exportJobs.length === 0"
             :rows="8"
             :columns="exportSkeletonColumns"
           />
-          <el-empty v-else-if="exportJobs.length === 0 && !exportError">
-            <template #description>
-              <p>还没有导出任务</p>
-              <p class="el-empty__desc">创建异步导出任务后可在这里下载 CSV</p>
-            </template>
-            <el-button type="primary" :loading="exportLoading" @click="loadExports">刷新</el-button>
-          </el-empty>
+          <div v-else-if="exportJobs.length === 0 && !exportError" class="card-pad">
+            <el-empty>
+              <template #description>
+                <p>还没有导出任务</p>
+                <p class="el-empty__desc">创建异步导出任务后可在这里下载 CSV</p>
+              </template>
+              <el-button type="primary" :loading="exportLoading" @click="loadExports">刷新</el-button>
+            </el-empty>
+          </div>
           <el-table v-else v-loading="exportLoading" :data="exportJobs" row-key="job_no" data-test="export-jobs-table">
             <el-table-column prop="job_no" label="任务号" min-width="170" />
-            <el-table-column label="类型" width="90">
+            <el-table-column label="类型" min-width="90">
               <template #default="{ row }">{{ reportTypeLabel(row.export_type) }}</template>
             </el-table-column>
             <el-table-column label="筛选期间" min-width="190">
               <template #default="{ row }">{{ row.filters.date_from }} ~ {{ row.filters.date_to }}</template>
             </el-table-column>
-            <el-table-column label="状态" width="100">
+            <el-table-column label="状态" min-width="100">
               <template #default="{ row }">{{ exportStatusLabel(row.status) }}</template>
             </el-table-column>
-            <el-table-column prop="row_count" label="行数" width="80" />
-            <el-table-column prop="attempts" label="尝试次数" width="90" />
+            <el-table-column prop="row_count" label="行数" min-width="80" />
+            <el-table-column prop="attempts" label="尝试次数" min-width="90" />
             <el-table-column label="错误" min-width="160">
               <template #default="{ row }">{{ row.error ?? '—' }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="160">
+            <el-table-column label="操作" width="160" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="exportCanDownload(row)"
@@ -772,7 +779,9 @@ watch(
               </template>
             </el-table-column>
           </el-table>
-          <div class="pager">共 {{ exportPage.total }} 条任务</div>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ exportPage.total }} 条任务</span>
+          </div>
         </el-card>
     </template>
   </div>
@@ -785,22 +794,8 @@ watch(
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
 .native-select {
-  height: 32px;
+  height: var(--control-height-md);
   padding: 0 8px;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-input);
@@ -808,12 +803,9 @@ watch(
   color: var(--color-text-primary);
 }
 
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
+/* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */
+.pager-note {
+  margin-right: auto;
   color: var(--color-text-secondary);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);

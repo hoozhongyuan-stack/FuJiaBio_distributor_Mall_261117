@@ -22,6 +22,7 @@ import {
 import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
 import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 
@@ -602,12 +603,7 @@ watch(
 
 <template>
   <div class="decoration-view">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">装修配置</h1>
-        <p class="page-desc">维护微页面、Banner、导航、弹窗广告与素材库</p>
-      </div>
-    </div>
+    <PageHeader title="装修配置" description="维护微页面、Banner、导航、弹窗广告与素材库" />
 
     <el-alert
       v-if="forbidden"
@@ -627,74 +623,75 @@ watch(
     />
 
     <template v-if="activeTab === 'pages'">
-      <el-card shadow="never">
-        <template #header>
-          <div class="card-header">
-            <span>微页面（共 {{ pagesTotal }} 个）</span>
-            <div class="tools">
-              <el-button @click="loadPages">刷新</el-button>
-              <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
-            </div>
-          </div>
-        </template>
+      <el-card shadow="never" class="list-card">
+        <div class="blockhead">
+          <span class="blockhead__title">微页面</span>
+          <span class="blockhead__hint">新建微页面并编辑组件草稿，发布后可在小程序访问</span>
+        </div>
+        <div class="card-toolbar">
+          <el-button @click="loadPages">刷新</el-button>
+          <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
+        </div>
 
         <TableSkeleton v-if="pagesLoading && pages.length === 0" :rows="8" :columns="pageSkeletonColumns" />
-        <el-empty v-else-if="pages.length === 0">
-          <template #description>
-            <p>还没有微页面</p>
-            <p class="el-empty__desc">新建微页面并编辑组件草稿，发布后可在小程序访问</p>
-          </template>
-          <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
-        </el-empty>
-        <el-table v-else :data="pages" v-loading="pagesLoading" row-key="page_id">
-          <el-table-column prop="page_id" label="ID" width="70" />
-          <el-table-column prop="slug" label="slug" min-width="140" />
-          <el-table-column prop="title" label="标题" min-width="160" />
-          <el-table-column label="状态" width="100">
-            <template #default="{ row }">
-              <el-tag size="small" disable-transitions>{{ pageStatusLabel(row.status) }}</el-tag>
+        <div v-else-if="pages.length === 0" class="card-pad">
+          <el-empty>
+            <template #description>
+              <p>还没有微页面</p>
+              <p class="el-empty__desc">新建微页面并编辑组件草稿，发布后可在小程序访问</p>
             </template>
-          </el-table-column>
-          <el-table-column prop="latest_version_no" label="最新版本" width="90" />
-          <el-table-column label="操作" width="300" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openEditPage(row)">编辑/版本</el-button>
-              <el-button
-                link
-                type="primary"
-                size="small"
-                :disabled="!canPublishPage(row.versions)"
-                @click="publishPageAction(row)"
-              >
-                发布
-              </el-button>
-              <el-button
-                link
-                type="warning"
-                size="small"
-                :disabled="!canOfflinePage(row.status)"
-                @click="offlinePageAction(row)"
-              >
-                下线
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+            <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
+          </el-empty>
+        </div>
+        <template v-else>
+          <el-table :data="pages" v-loading="pagesLoading" row-key="page_id">
+            <el-table-column prop="page_id" label="ID" min-width="70" />
+            <el-table-column prop="slug" label="slug" min-width="140" />
+            <el-table-column prop="title" label="标题" min-width="160" />
+            <el-table-column label="状态" min-width="100">
+              <template #default="{ row }">
+                <el-tag size="small" disable-transitions>{{ pageStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="latest_version_no" label="最新版本" min-width="90" />
+            <el-table-column label="操作" width="300" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openEditPage(row)">编辑/版本</el-button>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="!canPublishPage(row.versions)"
+                  @click="publishPageAction(row)"
+                >
+                  发布
+                </el-button>
+                <el-button
+                  link
+                  type="warning"
+                  size="small"
+                  :disabled="!canOfflinePage(row.status)"
+                  @click="offlinePageAction(row)"
+                >
+                  下线
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ pagesTotal }} 个微页面</span>
+          </div>
+        </template>
       </el-card>
     </template>
 
     <template v-else-if="activeTab === 'materials'">
-      <el-card shadow="never">
-        <template #header>
-          <div class="card-header">
-            <span>素材库（共 {{ materialsTotal }} 个；仅公开文件可被装修引用）</span>
-            <div class="tools">
-              <el-button @click="loadMaterials">刷新</el-button>
-            </div>
-          </div>
-        </template>
-
-        <div class="material-upload">
+      <el-card shadow="never" class="list-card">
+        <div class="blockhead">
+          <span class="blockhead__title">素材库</span>
+          <span class="blockhead__hint">仅公开文件可被装修引用；支持图片与文件素材</span>
+        </div>
+        <div class="card-toolbar">
           <input
             type="file"
             accept="image/png,image/jpeg,application/pdf"
@@ -709,81 +706,95 @@ watch(
           <el-button type="primary" :loading="materialUploading" @click="uploadMaterialAction">
             上传素材
           </el-button>
+          <el-button @click="loadMaterials">刷新</el-button>
         </div>
 
         <TableSkeleton v-if="materialsLoading && materials.length === 0" :rows="8" :columns="materialSkeletonColumns" />
-        <el-empty v-else-if="materials.length === 0">
-          <template #description>
-            <p>还没有素材</p>
-            <p class="el-empty__desc">在上方上传图片或文件素材后，可在装修组件中引用</p>
-          </template>
-          <el-button type="primary" @click="loadMaterials">刷新</el-button>
-        </el-empty>
-        <el-table v-else :data="materials" v-loading="materialsLoading" row-key="material_id">
-          <el-table-column prop="material_id" label="ID" width="70" />
-          <el-table-column prop="name" label="名称" min-width="160" />
-          <el-table-column label="类型" width="90">
-            <template #default="{ row }">{{ row.kind === 'image' ? '图片' : '文件' }}</template>
-          </el-table-column>
-          <el-table-column prop="file_id" label="文件 ID" width="90" />
-          <el-table-column prop="mime" label="MIME" width="130" />
-          <el-table-column label="大小" width="100">
-            <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
-          </el-table-column>
-          <el-table-column label="可见性" width="90">
-            <template #default="{ row }">{{ row.visibility }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="150" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openEditMaterial(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="deleteMaterialAction(row)">删除</el-button>
+        <div v-else-if="materials.length === 0" class="card-pad">
+          <el-empty>
+            <template #description>
+              <p>还没有素材</p>
+              <p class="el-empty__desc">在上方上传图片或文件素材后，可在装修组件中引用</p>
             </template>
-          </el-table-column>
-        </el-table>
+            <el-button type="primary" @click="loadMaterials">刷新</el-button>
+          </el-empty>
+        </div>
+        <template v-else>
+          <el-table :data="materials" v-loading="materialsLoading" row-key="material_id">
+            <el-table-column prop="material_id" label="ID" min-width="70" />
+            <el-table-column prop="name" label="名称" min-width="160" />
+            <el-table-column label="类型" min-width="90">
+              <template #default="{ row }">{{ row.kind === 'image' ? '图片' : '文件' }}</template>
+            </el-table-column>
+            <el-table-column prop="file_id" label="文件 ID" min-width="90" />
+            <el-table-column prop="mime" label="MIME" min-width="130" />
+            <el-table-column label="大小" min-width="100">
+              <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
+            </el-table-column>
+            <el-table-column label="可见性" min-width="90">
+              <template #default="{ row }">{{ row.visibility }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="150" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openEditMaterial(row)">编辑</el-button>
+                <el-button link type="danger" size="small" @click="deleteMaterialAction(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ materialsTotal }} 个素材</span>
+          </div>
+        </template>
       </el-card>
     </template>
 
     <template v-else>
-      <el-card shadow="never">
-        <template #header>
-          <div class="card-header">
-            <span>{{ currentResourceLabel }}（共 {{ slotsTotal }} 项）</span>
-            <div class="tools">
-              <el-button @click="loadSlots">刷新</el-button>
-              <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
-            </div>
-          </div>
-        </template>
+      <el-card shadow="never" class="list-card">
+        <div class="blockhead">
+          <span class="blockhead__title">{{ currentResourceLabel }}</span>
+          <span class="blockhead__hint">配置链接类型、排序与上下线状态；启用后在小程序展示</span>
+        </div>
+        <div class="card-toolbar">
+          <el-button @click="loadSlots">刷新</el-button>
+          <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
+        </div>
 
         <TableSkeleton v-if="slotsLoading && slots.length === 0" :rows="8" :columns="slotSkeletonColumns" />
-        <el-empty v-else-if="slots.length === 0">
-          <template #description>
-            <p>还没有{{ currentResourceLabel }}</p>
-            <p class="el-empty__desc">新建{{ currentResourceLabel }}后可配置链接与上下线状态</p>
-          </template>
-          <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
-        </el-empty>
-        <el-table v-else :data="slots" v-loading="slotsLoading" row-key="id">
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="title" label="标题" min-width="160" />
-          <el-table-column label="链接" min-width="180">
-            <template #default="{ row }">{{ row.link_type }} / {{ row.link_ref || '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="sort_no" label="排序" width="80" />
-          <el-table-column label="状态" width="100">
-            <template #default="{ row }">
-              <el-tag size="small" disable-transitions>{{ slotStatusLabel(row.status) }}</el-tag>
+        <div v-else-if="slots.length === 0" class="card-pad">
+          <el-empty>
+            <template #description>
+              <p>还没有{{ currentResourceLabel }}</p>
+              <p class="el-empty__desc">新建{{ currentResourceLabel }}后可配置链接与上下线状态</p>
             </template>
-          </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openEditSlot(row)">编辑</el-button>
-              <el-button link type="primary" size="small" @click="toggleSlot(row)">
-                {{ row.status === 'enabled' ? '停用' : '上线' }}
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+            <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
+          </el-empty>
+        </div>
+        <template v-else>
+          <el-table :data="slots" v-loading="slotsLoading" row-key="id">
+            <el-table-column prop="id" label="ID" min-width="70" />
+            <el-table-column prop="title" label="标题" min-width="160" />
+            <el-table-column label="链接" min-width="180">
+              <template #default="{ row }">{{ row.link_type }} / {{ row.link_ref || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="sort_no" label="排序" min-width="80" />
+            <el-table-column label="状态" min-width="100">
+              <template #default="{ row }">
+                <el-tag size="small" disable-transitions>{{ slotStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="180" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openEditSlot(row)">编辑</el-button>
+                <el-button link type="primary" size="small" @click="toggleSlot(row)">
+                  {{ row.status === 'enabled' ? '停用' : '上线' }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="list-pager">
+            <span class="pager-note">共 {{ slotsTotal }} 项{{ currentResourceLabel }}</span>
+          </div>
+        </template>
       </el-card>
     </template>
 
@@ -958,24 +969,12 @@ watch(
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.tools {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.material-upload {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
+/* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */
+.pager-note {
+  margin-right: auto;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .image-field {
