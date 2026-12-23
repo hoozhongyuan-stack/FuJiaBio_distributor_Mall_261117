@@ -1348,7 +1348,8 @@ export interface DeliveryFeeItem {
   task_no: string
   order_no: string
   courier_id: number
-  delivery_fee_cent: number
+  /** 配送员收益快照（未配置规则为 null，不参与结算计提）。 */
+  courier_fee_cent: number | null
   qty_received_base: number
   settled: boolean
   signed_at: string | null

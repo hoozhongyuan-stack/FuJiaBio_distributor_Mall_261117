@@ -1,12 +1,12 @@
 /**
  * 我的配送：待配送 / 配送中 / 异常 / 已签收 4 Tab。
  *
- * 数据来源 `GET /delivery-tasks?scope=mine&status=`；关键词搜索（订单号/任务号/门店/地址）
- * 在前端基于当前 Tab 已拉取数据完成；默认「待配送」无数据走 E1，按状态/关键词筛选无结果走 E2
- * （清空筛选条件回到待配送）。
+ * 数据来源 `GET /delivery-tasks?scope=mine&status=`（服务端分页 `{items, meta}`）；
+ * 关键词搜索（订单号/任务号/门店/地址）在前端基于当前 Tab 已加载数据完成；默认「待配送」
+ * 无数据走 E1，按状态/关键词筛选无结果走 E2（清空筛选条件回到待配送）。
  */
 
-import { DeliveryTask, fetchDeliveryTasks } from '../../../../utils/api'
+import { DeliveryTask, DeliveryTaskPage, fetchDeliveryTasks } from '../../../../utils/api'
 import { filterByKeyword } from '../../../../utils/delivery'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, deliveryTaskStatusTone, slotText } from '../../../../utils/format'
@@ -30,6 +30,8 @@ const TABS: TabItem[] = [
   { key: 'completed', label: '已签收' },
 ]
 
+const PAGE_SIZE = 20
+
 interface TaskView {
   task_no: string
   customer_company: string
@@ -41,7 +43,8 @@ interface TaskView {
   slot_text: string
   box_text: string
   weight_text: string
-  estimated_fee_text: string
+  courier_fee_text: string
+  courier_fee_cent: number | null
   receivable_text: string
   is_cod: boolean
   abnormal_reason: string
@@ -58,6 +61,10 @@ interface TasksData {
   showFee: boolean
   loading: boolean
   loaded: boolean
+  page: number
+  total: number
+  hasMore: boolean
+  loadingMore: boolean
   loadSeq: number
   errorMessage: string
   requestId: string
@@ -80,11 +87,32 @@ function emptyTitleOf(tab: TabKey): string {
   return tab === 'pending_delivery' ? '还没有待配送任务' : '没有符合条件的任务'
 }
 
+async function fetchTabPage(
+  tab: TabKey,
+  page: number,
+): Promise<{ tasks: DeliveryTask[]; meta: DeliveryTaskPage['meta'] }> {
+  const base = { scope: 'mine' as const, page, page_size: PAGE_SIZE }
+  if (tab === 'abnormal') {
+    const data = await fetchDeliveryTasks(base)
+    return {
+      tasks: data.items.filter((task) => task.abnormal_reason !== null && task.abnormal_reason !== ''),
+      meta: data.meta,
+    }
+  }
+  if (tab === 'pending_delivery') {
+    const data = await fetchDeliveryTasks({ ...base, status: 'pending_delivery' })
+    return {
+      tasks: data.items.filter((task) => task.abnormal_reason === null || task.abnormal_reason === ''),
+      meta: data.meta,
+    }
+  }
+  const data = await fetchDeliveryTasks({ ...base, status: tab })
+  return { tasks: data.items, meta: data.meta }
+}
+
 function toView(task: DeliveryTask): TaskView {
-  const estimatedFeeText =
-    task.estimated_delivery_fee_cent === undefined
-      ? '—'
-      : `¥${fenToYuan(task.estimated_delivery_fee_cent)}`
+  const feeCent = task.courier_fee_cent
+  const feeText = feeCent === null ? '—' : `¥${fenToYuan(feeCent)}`
   return {
     task_no: task.task_no,
     customer_company: task.customer_company,
@@ -96,7 +124,8 @@ function toView(task: DeliveryTask): TaskView {
     slot_text: slotText(task.expected_slot),
     box_text: `${task.box_count} 件`,
     weight_text: task.estimated_weight_kg === null ? '—' : `${task.estimated_weight_kg} kg`,
-    estimated_fee_text: estimatedFeeText,
+    courier_fee_text: feeText,
+    courier_fee_cent: feeCent,
     receivable_text:
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
@@ -125,6 +154,10 @@ Page({
     showFee: false,
     loading: false,
     loaded: false,
+    page: 1,
+    total: 0,
+    hasMore: false,
+    loadingMore: false,
     loadSeq: 0,
     errorMessage: '',
     requestId: '',
@@ -167,6 +200,10 @@ Page({
       allItems: [],
       items: [],
       loaded: false,
+      page: 1,
+      total: 0,
+      hasMore: false,
+      loadingMore: false,
       errorMessage: '',
       requestId: '',
     })
@@ -182,6 +219,10 @@ Page({
       allItems: [],
       items: [],
       loaded: false,
+      page: 1,
+      total: 0,
+      hasMore: false,
+      loadingMore: false,
       errorMessage: '',
       requestId: '',
     })
@@ -215,6 +256,7 @@ Page({
     this.setData({
       loadSeq: request.seq,
       loading: true,
+      loadingMore: false,
       timedOut: false,
       skeletonSlow: false,
       errorKind: '',
@@ -222,27 +264,24 @@ Page({
       requestId: '',
     })
     try {
-      let tasks: DeliveryTask[]
-      if (tab === 'abnormal') {
-        const all = await fetchDeliveryTasks({ scope: 'mine' })
-        tasks = all.filter((task) => task.abnormal_reason !== null && task.abnormal_reason !== '')
-      } else if (tab === 'pending_delivery') {
-        const rows = await fetchDeliveryTasks({ scope: 'mine', status: 'pending_delivery' })
-        tasks = rows.filter((task) => task.abnormal_reason === null || task.abnormal_reason === '')
-      } else {
-        tasks = await fetchDeliveryTasks({ scope: 'mine', status: tab })
-      }
+      const pageData = await fetchTabPage(tab, 1)
       if (showSkeleton && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null || this.data.activeTab !== tab) return
-      const allItems = tasks.map(toView)
+      const allItems = pageData.tasks.map(toView)
       const rows = filterByKeyword(allItems, this.data.keyword)
-      const showFee = tasks.some((task) => task.estimated_delivery_fee_cent !== undefined)
+      const showFee = allItems.some((item) => item.courier_fee_cent !== null)
+      const pagePatch = {
+        page: pageData.meta.page,
+        total: pageData.meta.total,
+        hasMore: pageData.meta.page * pageData.meta.page_size < pageData.meta.total,
+        loadingMore: false,
+      }
       if (showSkeleton) {
-        this.setData({ allItems, items: rows, showFee })
+        this.setData({ allItems, items: rows, showFee, ...pagePatch })
         gate.finish()
       } else {
-        this.setData({ allItems, items: rows, showFee, loading: false, loaded: true })
+        this.setData({ allItems, items: rows, showFee, ...pagePatch, loading: false, loaded: true })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
@@ -271,6 +310,47 @@ Page({
           requestId: view.request_id,
         })
       }
+    }
+  },
+
+  async loadMore() {
+    if (this.data.loading || this.data.loadingMore || !this.data.hasMore) return
+    const tab = this.data.activeTab
+    const request = beginRequest(this.data.loadSeq)
+    this.setData({
+      loadSeq: request.seq,
+      loadingMore: true,
+      errorMessage: '',
+      requestId: '',
+      errorKind: '',
+    })
+    try {
+      const pageData = await fetchTabPage(tab, this.data.page + 1)
+      const settled = settleSuccess(request.seq, this.data.loadSeq)
+      if (settled === null || this.data.activeTab !== tab) return
+      const allItems = this.data.allItems.concat(pageData.tasks.map(toView))
+      const rows = filterByKeyword(allItems, this.data.keyword)
+      const showFee = allItems.some((item) => item.courier_fee_cent !== null)
+      this.setData({
+        allItems,
+        items: rows,
+        showFee,
+        page: pageData.meta.page,
+        total: pageData.meta.total,
+        hasMore: pageData.meta.page * pageData.meta.page_size < pageData.meta.total,
+        loadingMore: false,
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const settled = settleFailure(request.seq, this.data.loadSeq)
+      if (settled === null || this.data.activeTab !== tab) return
+      const view = describeError(error)
+      this.setData({
+        loadingMore: false,
+        errorKind: isOfflineError(error) ? 'offline' : 'failed',
+        errorMessage: view.message,
+        requestId: view.request_id,
+      })
     }
   },
 

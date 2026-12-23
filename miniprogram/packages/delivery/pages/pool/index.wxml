@@ -122,7 +122,7 @@
         <view class="muted task-line">{{item.receiver}} · {{item.receiver_phone}}</view>
         <view class="muted task-line">{{item.receiver_address}}<text wx:if="{{item.delivery_area}}"> · {{item.delivery_area}}</text></view>
         <view class="muted task-line">{{item.distance_text}}</view>
-        <view class="muted task-line" wx:if="{{showFee}}">预估配送费 {{item.estimated_fee_text}}</view>
+        <view class="muted task-line" wx:if="{{showFee}}">配送收益 {{item.courier_fee_text}}</view>
         <view class="row task-meta">
           <view class="muted">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
           <view
@@ -132,6 +132,11 @@
           >
             {{grabbingTaskNo === item.task_no ? '抢单中…' : '抢单'}}
           </view>
+        </view>
+      </view>
+      <view class="load-more" wx:if="{{hasMore}}">
+        <view class="btn btn-plain btn-small {{loadingMore ? 'btn-disabled' : ''}}" bindtap="loadMore">
+          {{loadingMore ? '加载中…' : '加载更多'}}
         </view>
       </view>
     </block>

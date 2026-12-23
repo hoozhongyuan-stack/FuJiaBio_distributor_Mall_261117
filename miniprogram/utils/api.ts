@@ -490,11 +490,8 @@ export interface DeliveryTask {
   distance_km: number | null
   eta_minutes: number | null
   receivable_cent: number
-  /**
-   * 预估配送费（契约存在；受 R12 成本可见性限制：仅 `cost.view` + `can_view_cost`
-   * 双条件满足时下发，配送员端列表/详情当前不下发，客户端按可选字段处理展示「—」）。
-   */
-  estimated_delivery_fee_cent?: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0；与成本口径分离）。 */
+  courier_fee_cent: number | null
   courier_id: number | null
   courier_name: string | null
   courier_phone: string | null
@@ -589,11 +586,9 @@ export interface SignPreview {
   billable_qty: {
     order_item_id: number
     qty: number
-    unit_delivery_fee_cent: number
-    delivery_fee_configured: boolean
-    delivery_fee_cent: number
   }[]
-  delivery_fee_cent: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0）。 */
+  courier_fee_cent: number | null
 }
 
 export interface SignRecoveryInput {
@@ -616,7 +611,8 @@ export interface SignResult {
   order_status: string
   recovery_cent: number
   actual_collected_cent: number
-  delivery_fee_cent: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0）。 */
+  courier_fee_cent: number | null
   billable_qty: { order_item_id: number; qty: number }[]
   shortage_inbound_no: string | null
 }
@@ -639,7 +635,8 @@ export interface DeliveryFeeItem {
   task_no: string
   order_no: string
   signed_at: string | null
-  delivery_fee_cent: number
+  /** 配送员收益快照（未配置为 null，不计入 total_cent）。 */
+  courier_fee_cent: number | null
 }
 
 export interface DeliveryFees {
@@ -649,13 +646,26 @@ export interface DeliveryFees {
   items: DeliveryFeeItem[]
 }
 
+export interface DeliveryTaskPage {
+  items: DeliveryTask[]
+  meta: {
+    page: number
+    page_size: number
+    total: number
+  }
+}
+
 export function fetchDeliveryTasks(query: {
   scope: 'pool' | 'mine'
   status?: DeliveryTaskStatus
-}): Promise<DeliveryTask[]> {
+  page?: number
+  page_size?: number
+}): Promise<DeliveryTaskPage> {
   const data: Record<string, unknown> = { scope: query.scope }
   if (query.status !== undefined) data.status = query.status
-  return get<DeliveryTask[]>('/delivery-tasks', data)
+  if (query.page !== undefined) data.page = query.page
+  if (query.page_size !== undefined) data.page_size = query.page_size
+  return get<DeliveryTaskPage>('/delivery-tasks', data)
 }
 
 export function fetchCourierTask(taskNo: string): Promise<CourierTaskDetail> {

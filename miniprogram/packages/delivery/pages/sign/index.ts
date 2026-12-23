@@ -52,7 +52,7 @@ interface RecoveryView {
 
 interface SignResultView {
   order_no: string
-  delivery_fee_text: string
+  courier_fee_text: string
   recovery_text: string
   actual_text: string
   shortage_inbound_no: string
@@ -84,8 +84,8 @@ interface SignData {
   payChannelLabel: string
   payChannels: { value: string; label: string }[]
   billableQty: number
-  deliveryFeeText: string
-  deliveryFeeConfigured: boolean
+  courierFeeText: string
+  courierFeeConfigured: boolean
   previewError: string
   previewSeq: number
   submitting: boolean
@@ -149,8 +149,8 @@ Page({
     payChannelLabel: PAY_CHANNELS[0].label,
     payChannels: PAY_CHANNELS,
     billableQty: 0,
-    deliveryFeeText: '¥0.00',
-    deliveryFeeConfigured: true,
+    courierFeeText: '—',
+    courierFeeConfigured: true,
     previewError: '',
     previewSeq: 0,
     submitting: false,
@@ -270,14 +270,13 @@ Page({
         }
       })
       const billableQty = preview.billable_qty.reduce((sum, line) => sum + line.qty, 0)
-      const deliveryFeeConfigured = preview.billable_qty.every(
-        (line) => line.delivery_fee_configured,
-      )
+      const courierFeeConfigured = preview.courier_fee_cent !== null
       this.setData({
         recovery,
         billableQty,
-        deliveryFeeText: `¥${fenToYuan(preview.delivery_fee_cent)}`,
-        deliveryFeeConfigured,
+        courierFeeText:
+          preview.courier_fee_cent === null ? '—' : `¥${fenToYuan(preview.courier_fee_cent)}`,
+        courierFeeConfigured,
         receivableCent: preview.receivable_cent,
         receivableText: `¥${fenToYuan(preview.receivable_cent)}`,
       })
@@ -544,7 +543,8 @@ Page({
         signKey: '',
         result: {
           order_no: result.order_no,
-          delivery_fee_text: `¥${fenToYuan(result.delivery_fee_cent)}`,
+          courier_fee_text:
+            result.courier_fee_cent === null ? '—' : `¥${fenToYuan(result.courier_fee_cent)}`,
           recovery_text: `¥${fenToYuan(result.recovery_cent)}`,
           actual_text: `¥${fenToYuan(result.actual_collected_cent)}`,
           shortage_inbound_no:
