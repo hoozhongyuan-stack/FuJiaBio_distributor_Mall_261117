@@ -859,6 +859,16 @@ impl AppState {
         )
     }
 
+    /// 组装业务员本人提成用例（小程序「我的提成」）。
+    #[must_use]
+    pub fn salesman_commission_workflow(&self) -> b2b_workflows::SalesmanCommissionWorkflow {
+        b2b_workflows::SalesmanCommissionWorkflow::new(
+            Arc::clone(&self.uow),
+            self.shop_tz,
+            Arc::clone(&self.settlements),
+        )
+    }
+
     /// 组装结算与对账用例（M4-06）。
     #[must_use]
     pub fn settlement_workflow(&self) -> SettlementWorkflow {

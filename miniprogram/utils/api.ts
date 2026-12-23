@@ -20,6 +20,11 @@ export interface LoginResult {
   token: string
   identity_id: number
   expires_in_seconds: number
+  identity_kind: string
+  group_name?: string
+  permissions?: string[]
+  data_scope?: DataScope
+  can_view_cost?: boolean
 }
 
 export interface DataScope {
@@ -746,6 +751,36 @@ export function rejectTransfer(requestId: number, idempotencyKey: string): Promi
 
 export function fetchDeliveryFees(month: string): Promise<DeliveryFees> {
   return get<DeliveryFees>('/couriers/me/delivery-fees', { month })
+}
+
+// ---------- 业务员端：我的提成 ----------
+
+export interface SalesmanCommissionItem {
+  order_item_id: number
+  order_no: string
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+  commission_kind: string
+  signed_at: string
+  commission_cent: number
+  reversal_cent: number
+  net_cent: number
+  settled: boolean
+}
+
+export interface SalesmanCommission {
+  month: string
+  total_cent: number
+  accrual_cent: number
+  reversal_cent: number
+  items: SalesmanCommissionItem[]
+}
+
+/** 我的提成（仅业务员本人；月份按店铺时区自然月）。 */
+export function fetchSalesmanCommission(month: string): Promise<SalesmanCommission> {
+  return get<SalesmanCommission>('/salesman/commission', { month })
 }
 
 // ---------- 售后（M4-10） ----------

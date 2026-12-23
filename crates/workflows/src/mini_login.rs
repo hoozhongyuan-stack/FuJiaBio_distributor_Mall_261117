@@ -4,6 +4,8 @@
 //! 因此这里先按**手机号**建立账号 + 客户身份并签发小程序会话：
 //! - 若该手机号仅绑定 `courier` 身份（M3-14 配送员端），激活该身份签发会话，
 //!   身份停用返回 403 `IDENTITY_DISABLED`（与后台登录同口径）；
+//! - 若该手机号仅绑定 `salesperson` 身份（业务员端），激活该身份签发会话并返回
+//!   对应权限组与数据范围；身份停用同样 403 `IDENTITY_DISABLED`；
 //! - 只在小程序渠道（Bearer 不透明令牌）使用；
 //! - 生产环境由接口层拒绝（`Environment::Production` 返回 403），不会成为登录旁路；
 //! - 令牌只落摘要，明文只在响应里出现一次（与后台登录同口径）。
@@ -12,7 +14,9 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, IdentityId, UserId, auth};
-use b2b_modules::{DeliveryFacade, IdentityFacade, SessionChannel};
+use b2b_modules::{
+    DeliveryFacade, IdentityFacade, IdentityKind, PermissionGroupView, SessionChannel,
+};
 use chrono::Duration;
 
 /// 小程序会话时长（与后台登录保持一致的 12 小时）。
@@ -27,6 +31,8 @@ pub struct MiniLoginResult {
     pub token: String,
     pub user_id: UserId,
     pub identity_id: IdentityId,
+    pub identity_kind: IdentityKind,
+    pub group: PermissionGroupView,
     pub expires_in_seconds: i64,
 }
 
@@ -36,6 +42,8 @@ impl std::fmt::Debug for MiniLoginResult {
             .field("token", &"<redacted>")
             .field("user_id", &self.user_id)
             .field("identity_id", &self.identity_id)
+            .field("identity_kind", &self.identity_kind)
+            .field("group_name", &self.group.name)
             .field("expires_in_seconds", &self.expires_in_seconds)
             .finish()
     }
@@ -85,33 +93,45 @@ impl MiniLoginWorkflow {
                 .identity
                 .find_identities_by_phone(&mut *tx, phone)
                 .await?;
-            // 仅绑定 courier 身份的手机号（配送员端）激活该身份；其他情况沿用客户身份。
-            let (user_id, identity_id) =
-                if !existing.is_empty() && existing.iter().all(|row| row.kind == "courier") {
-                    let row = &existing[0];
-                    if row.status != "active" {
-                        return Err(AppError::IdentityDisabled);
-                    }
-                    // 档案停用同样按停用身份拒绝登录（与 `current_courier` 的可用性口径一致）。
-                    let archive_available = match self
-                        .delivery
-                        .find_courier_by_identity(&mut *tx, row.identity_id)
-                        .await?
-                    {
-                        Some(courier) => courier.is_available(),
-                        None => true,
-                    };
-                    if !archive_available {
-                        return Err(AppError::IdentityDisabled);
-                    }
-                    (row.user_id, row.identity_id)
-                } else {
-                    let (user_id, identity_id, _) = self
-                        .identity
-                        .ensure_customer_identity(&mut *tx, phone)
-                        .await?;
-                    (user_id, identity_id)
+            // 仅绑定 courier / salesperson 身份的手机号激活对应身份；其他情况沿用客户身份。
+            let (user_id, identity_id, identity_kind) = if !existing.is_empty()
+                && existing.iter().all(|row| row.kind == "courier")
+            {
+                let row = &existing[0];
+                if row.status != "active" {
+                    return Err(AppError::IdentityDisabled);
+                }
+                // 档案停用同样按停用身份拒绝登录（与 `current_courier` 的可用性口径一致）。
+                let archive_available = match self
+                    .delivery
+                    .find_courier_by_identity(&mut *tx, row.identity_id)
+                    .await?
+                {
+                    Some(courier) => courier.is_available(),
+                    None => true,
                 };
+                if !archive_available {
+                    return Err(AppError::IdentityDisabled);
+                }
+                (row.user_id, row.identity_id, IdentityKind::Courier)
+            } else if !existing.is_empty() && existing.iter().all(|row| row.kind == "salesperson") {
+                let row = &existing[0];
+                if row.status != "active" {
+                    return Err(AppError::IdentityDisabled);
+                }
+                (row.user_id, row.identity_id, IdentityKind::Salesperson)
+            } else {
+                let (user_id, identity_id, _) = self
+                    .identity
+                    .ensure_customer_identity(&mut *tx, phone)
+                    .await?;
+                (user_id, identity_id, IdentityKind::Customer)
+            };
+            let group = self
+                .identity
+                .load_permission_group(&mut *tx, identity_id)
+                .await?
+                .unwrap_or_else(PermissionGroupView::without_group);
             let auth_version = self.identity.auth_version(&mut *tx, identity_id).await?;
             self.identity
                 .create_session(
@@ -130,6 +150,8 @@ impl MiniLoginWorkflow {
                 token,
                 user_id,
                 identity_id,
+                identity_kind,
+                group,
                 expires_in_seconds: MINI_SESSION_HOURS * 3600,
             })
         }
@@ -158,6 +180,8 @@ mod tests {
             token: "opaque-mini-session-token".to_owned(),
             user_id: UserId::new(7),
             identity_id: IdentityId::new(3),
+            identity_kind: IdentityKind::Salesperson,
+            group: PermissionGroupView::without_group(),
             expires_in_seconds: 43_200,
         };
 

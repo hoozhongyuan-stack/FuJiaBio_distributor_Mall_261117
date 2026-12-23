@@ -13,6 +13,7 @@ import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 Page({
   data: {
     canAssist: false,
+    isSalesman: false,
     identityCode: '',
     groupName: '',
     actingCompany: '',
@@ -73,6 +74,7 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         canAssist: me.identity_kind !== 'customer',
+        isSalesman: me.identity_kind === 'salesperson',
         identityCode: me.identity_code,
         groupName: me.group_name === undefined ? '' : me.group_name,
       })
@@ -130,6 +132,14 @@ Page({
       return
     }
     wx.navigateTo({ url: '/packages/salesman/pages/assist/customers/index' })
+  },
+
+  goCommission() {
+    if (!this.data.isSalesman) {
+      wx.showToast({ title: '仅业务员可查看我的提成', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/commission/index' })
   },
 
   goOrders() {

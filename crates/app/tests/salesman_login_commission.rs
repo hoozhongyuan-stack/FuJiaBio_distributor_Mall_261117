@@ -1,0 +1,1138 @@
+//! 业务员端补齐切片（真库）：小程序业务员登录矩阵 + 我的提成。
+//!
+//! 运行方式：
+//! ```bash
+//! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
+//!   cargo test -p b2b-app --test salesman_login_commission -- --include-ignored --nocapture
+//! ```
+//! 默认 `#[ignore]`（无库时不静默假通过）：显式运行时缺 `B2B_TEST_DATABASE_URL` 直接 panic。
+//!
+//! 覆盖：
+//! - 登录矩阵：customer / salesperson / courier / staff / 混合 / 停用；
+//! - 业务员登录响应返回 identity_kind、权限组与 data_scope，且不获得员工权限；
+//! - 我的提成：仅本人可见、退货冲减、店铺时区月份边界、无数据空数组与合计 0；
+//! - 权限边界：客户/配送员/员工访问 `/salesman/commission` 403；业务员访问后台结算 403。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use b2b_adapters::pg::PgAdapter;
+use b2b_core::ShopTimeZone;
+use b2b_core::auth::session_token_hash;
+use chrono::{DateTime, Utc};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+fn database_url() -> String {
+    match std::env::var("B2B_TEST_DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => panic!("必须设置 B2B_TEST_DATABASE_URL；无库时测试不得静默通过"),
+    }
+}
+
+fn run_suffix() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+        .to_string()
+}
+
+fn utc(raw: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(raw)
+        .expect("合法时间")
+        .with_timezone(&Utc)
+}
+
+async fn send(router: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Value) {
+    let response = router.clone().oneshot(request).await.expect("路由响应");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, value)
+}
+
+async fn get(router: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("构造请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+async fn post_anon(router: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+struct SeededIdentity {
+    user_id: i64,
+    identity_id: i64,
+    phone: String,
+}
+
+struct SeededOrder {
+    order_id: i64,
+    order_item_id: i64,
+    order_no: String,
+}
+
+struct Fixture {
+    tag: String,
+    pool: PgPool,
+    router: Router,
+    warehouse_id: i64,
+    sku_id: i64,
+    unit_id: i64,
+    courier_id: i64,
+}
+
+async fn seed_identity(
+    pool: &PgPool,
+    tag: &str,
+    label: &str,
+    phone: &str,
+    kind: &str,
+    status: &str,
+) -> SeededIdentity {
+    let user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
+            .bind(format!("sl_{tag}_{label}"))
+            .bind(phone)
+            .fetch_one(pool)
+            .await
+            .expect("种用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code, status)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(format!("SL{tag}{label}"))
+    .bind(status)
+    .fetch_one(pool)
+    .await
+    .expect("种身份");
+    SeededIdentity {
+        user_id,
+        identity_id,
+        phone: phone.to_owned(),
+    }
+}
+
+async fn seed_group(
+    pool: &PgPool,
+    tag: &str,
+    label: &str,
+    warehouse_id: i64,
+    permissions: &[&str],
+) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, warehouse_ids, all_warehouses, salesperson_scope, customer_scope,
+            months_limit, permissions, can_view_cost)
+         VALUES ($1, $2, false, 'self', 'own', 12, $3, false)
+         RETURNING id",
+    )
+    .bind(format!("SL-{tag}-{label}"))
+    .bind(vec![warehouse_id])
+    .bind(
+        permissions
+            .iter()
+            .map(|permission| (*permission).to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_one(pool)
+    .await
+    .expect("种权限组")
+}
+
+async fn bind_staff_credentials(
+    pool: &PgPool,
+    identity_id: i64,
+    tag: &str,
+    label: &str,
+    group_id: i64,
+) {
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(identity_id)
+    .bind(format!("sl_{tag}_{label}"))
+    .bind("$argon2id$placeholder")
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .expect("种登录凭据");
+}
+
+async fn seed_session(pool: &PgPool, user_id: i64, identity_id: i64, token: &str) {
+    sqlx::query(
+        "INSERT INTO sessions (user_id, token_hash, channel, active_identity_id,
+                               auth_version, expires_at)
+         VALUES ($1, $2, 'mini', $3, 1, now() + interval '1 day')",
+    )
+    .bind(user_id)
+    .bind(session_token_hash(token))
+    .bind(identity_id)
+    .execute(pool)
+    .await
+    .expect("种会话");
+}
+
+async fn seed_customer(
+    pool: &PgPool,
+    tag: &str,
+    label: &str,
+    identity: &SeededIdentity,
+    salesperson_id: Option<i64>,
+) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO customers
+           (identity_id, company_name, phone, status, approved_at, salesperson_id)
+         VALUES ($1, $2, $3, 'approved', now(), $4) RETURNING id",
+    )
+    .bind(identity.identity_id)
+    .bind(format!("SL客户{tag}{label}"))
+    .bind(&identity.phone)
+    .bind(salesperson_id)
+    .fetch_one(pool)
+    .await
+    .expect("种客户")
+}
+
+impl Fixture {
+    #[allow(clippy::too_many_arguments)]
+    async fn seed_order(
+        &self,
+        customer_id: i64,
+        customer_user_id: i64,
+        suffix: &str,
+        commission_cent: i64,
+        task_status: &str,
+        signed_at: DateTime<Utc>,
+    ) -> SeededOrder {
+        let order_no = format!("XS2026{}{suffix}", self.tag);
+        let quote_id: i64 = sqlx::query_scalar(
+            "INSERT INTO quotes
+               (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+             VALUES ($1, 'self', $2, 10000, 10000, now() + interval '1 day')
+             RETURNING id",
+        )
+        .bind(customer_id)
+        .bind(self.warehouse_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种报价");
+        let order_id: i64 = sqlx::query_scalar(
+            "INSERT INTO orders
+               (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                payment_method, status, goods_amount_cent, payable_cent,
+                receiver, receiver_phone, receiver_address)
+             VALUES ($1, $2, $3, $4, 'self', $5, 'cod', 'completed', 10000, 10000,
+                     '收货人', '13900000000', '测试地址')
+             RETURNING id",
+        )
+        .bind(&order_no)
+        .bind(quote_id)
+        .bind(customer_id)
+        .bind(customer_user_id)
+        .bind(self.warehouse_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种订单");
+        let order_item_id: i64 = sqlx::query_scalar(
+            "INSERT INTO order_items
+               (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+                factor_to_base, qty, base_qty, unit_price_cent, price_source,
+                line_amount_cent, net_amount_cent, commission_kind,
+                commission_amount_cent, commission_cent)
+             VALUES ($1, $2, $3, 'SL 提成测试品', '500ml×12', '箱',
+                     12, 2, 24, 5000, 'base', 10000, 10000, 'fixed', 200, $4)
+             RETURNING id",
+        )
+        .bind(order_id)
+        .bind(self.sku_id)
+        .bind(self.unit_id)
+        .bind(commission_cent)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种订单行");
+        sqlx::query(
+            "INSERT INTO delivery_tasks
+               (task_no, order_id, warehouse_id, status, courier_id, signed_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(format!("PS2026{}{suffix}", self.tag))
+        .bind(order_id)
+        .bind(self.warehouse_id)
+        .bind(task_status)
+        .bind(self.courier_id)
+        .bind(signed_at)
+        .execute(&self.pool)
+        .await
+        .expect("种配送任务");
+        SeededOrder {
+            order_id,
+            order_item_id,
+            order_no,
+        }
+    }
+
+    async fn seed_after_sale(
+        &self,
+        order: &SeededOrder,
+        customer_id: i64,
+        suffix: &str,
+        status: &str,
+        reversal_cent: i64,
+    ) {
+        let after_sale_id: i64 = sqlx::query_scalar(
+            "INSERT INTO after_sales
+               (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason)
+             VALUES ($1, $2, $3, 'refund_only', $4, 'customer', '退货冲减测试')
+             RETURNING id",
+        )
+        .bind(format!("AS{}{suffix}", self.tag))
+        .bind(order.order_id)
+        .bind(customer_id)
+        .bind(status)
+        .fetch_one(&self.pool)
+        .await
+        .expect("种售后");
+        sqlx::query(
+            "INSERT INTO after_sale_items
+               (after_sale_id, order_item_id, qty, refund_cent, commission_reversal_cent)
+             VALUES ($1, $2, 1, 100, $3)",
+        )
+        .bind(after_sale_id)
+        .bind(order.order_item_id)
+        .bind(reversal_cent)
+        .execute(&self.pool)
+        .await
+        .expect("种售后明细");
+    }
+}
+
+async fn fixture(tag: &str) -> Fixture {
+    let url = database_url();
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .try_init();
+
+    let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库"));
+    let pool = PgPool::connect(&url).await.expect("测试用连接池");
+    cleanup(&pool, tag).await;
+
+    let warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'SL 提成仓', false)
+         RETURNING id",
+    )
+    .bind(format!("SLWH{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种仓库");
+    let category_id: i64 =
+        sqlx::query_scalar("INSERT INTO categories (name) VALUES ($1) RETURNING id")
+            .bind(format!("SL分类{tag}"))
+            .fetch_one(&pool)
+            .await
+            .expect("种分类");
+    let product_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products (code, name, category_id, status)
+         VALUES ($1, 'SL 提成测试品', $2, 'on') RETURNING id",
+    )
+    .bind(format!("SLPT{tag}"))
+    .bind(category_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种商品");
+    let sku_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, spec_text, base_unit, weight_kg, status)
+         VALUES ($1, $2, '500ml×12', '瓶', 0.5, 'on') RETURNING id",
+    )
+    .bind(product_id)
+    .bind(format!("SLSKU{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种规格");
+    let unit_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '箱', 12, 5000) RETURNING id",
+    )
+    .bind(sku_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种销售单位");
+
+    let courier = seed_identity(
+        &pool,
+        tag,
+        "courier",
+        &format!("158{}1", digits_of(tag)),
+        "courier",
+        "active",
+    )
+    .await;
+    let courier_id: i64 = sqlx::query_scalar(
+        "INSERT INTO couriers (identity_id, name, phone) VALUES ($1, 'SL配送员', $2) RETURNING id",
+    )
+    .bind(courier.identity_id)
+    .bind(&courier.phone)
+    .fetch_one(&pool)
+    .await
+    .expect("种配送员档案");
+
+    let state = b2b_app::AppState::new(
+        Some(Arc::clone(&adapter)),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Development,
+    );
+    let router = b2b_app::build_router(state);
+
+    Fixture {
+        tag: tag.to_owned(),
+        pool,
+        router,
+        warehouse_id,
+        sku_id,
+        unit_id,
+        courier_id,
+    }
+}
+
+fn digits_of(tag: &str) -> String {
+    tag.chars().filter(char::is_ascii_digit).collect()
+}
+
+async fn cleanup(pool: &PgPool, tag: &str) {
+    let order_filter = format!("order_no LIKE 'XS2026%{tag}%'");
+    let statements = [
+        format!(
+            "DELETE FROM after_sale_items WHERE after_sale_id IN
+               (SELECT id FROM after_sales WHERE after_sale_no LIKE 'AS{tag}%')"
+        ),
+        format!("DELETE FROM after_sales WHERE after_sale_no LIKE 'AS{tag}%'"),
+        format!(
+            "DELETE FROM commission_settlement_items WHERE settlement_id IN
+               (SELECT id FROM commission_settlements WHERE settlement_no LIKE 'JS{tag}%')"
+        ),
+        format!("DELETE FROM commission_settlements WHERE settlement_no LIKE 'JS{tag}%'"),
+        format!(
+            "DELETE FROM delivery_tasks WHERE task_no LIKE 'PS2026%{tag}%' OR order_id IN
+               (SELECT id FROM orders WHERE {order_filter})"
+        ),
+        format!(
+            "DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE {order_filter})"
+        ),
+        format!("DELETE FROM orders WHERE {order_filter}"),
+        format!(
+            "DELETE FROM quotes WHERE customer_id IN
+               (SELECT id FROM customers WHERE company_name LIKE 'SL客户{tag}%')"
+        ),
+        format!("DELETE FROM customers WHERE company_name LIKE 'SL客户{tag}%'"),
+        format!(
+            "DELETE FROM couriers WHERE identity_id IN (SELECT id FROM identities WHERE code LIKE 'SL{tag}%')"
+        ),
+        format!(
+            "DELETE FROM staff_credentials WHERE identity_id IN
+               (SELECT id FROM identities WHERE code LIKE 'SL{tag}%')"
+        ),
+        format!(
+            "DELETE FROM sessions WHERE user_id IN
+               (SELECT id FROM users WHERE openid LIKE 'sl_{tag}%')"
+        ),
+        format!(
+            "DELETE FROM principal_auth_version WHERE identity_id IN
+               (SELECT id FROM identities WHERE code LIKE 'SL{tag}%')"
+        ),
+        format!(
+            "DELETE FROM identities WHERE code LIKE 'SL{tag}%' OR user_id IN
+               (SELECT id FROM users WHERE openid LIKE 'sl_{tag}%')"
+        ),
+        format!("DELETE FROM users WHERE openid LIKE 'sl_{tag}%'"),
+        format!("DELETE FROM permission_groups WHERE name LIKE 'SL-{tag}-%'"),
+    ];
+    for statement in statements {
+        let _ = sqlx::query(&statement).execute(pool).await;
+    }
+    let _ =
+        sqlx::query("DELETE FROM sku_units WHERE sku_id IN (SELECT id FROM skus WHERE code = $1)")
+            .bind(format!("SLSKU{tag}"))
+            .execute(pool)
+            .await;
+    let _ = sqlx::query("DELETE FROM skus WHERE code = $1")
+        .bind(format!("SLSKU{tag}"))
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM products WHERE code = $1")
+        .bind(format!("SLPT{tag}"))
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM categories WHERE name = $1")
+        .bind(format!("SL分类{tag}"))
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM warehouses WHERE code = $1")
+        .bind(format!("SLWH{tag}"))
+        .execute(pool)
+        .await;
+}
+
+/// 登录矩阵：customer / salesperson / courier / staff / 混合 / 停用；
+/// 业务员登录返回权限组与 data_scope，且不获得员工权限。
+#[tokio::test]
+#[ignore]
+async fn mini_login_identity_matrix_and_salesperson_boundaries() {
+    let tag = format!("slm{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let digits = digits_of(&tag);
+
+    // 业务员：仅绑定 salesperson + active，带权限组。
+    let sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "sales",
+        &format!("138{digits}1"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_id = seed_group(
+        &fx.pool,
+        &tag,
+        "sales",
+        fx.warehouse_id,
+        &["order.view", "customer.view", "sales.edit"],
+    )
+    .await;
+    bind_staff_credentials(&fx.pool, sales.identity_id, &tag, "sales", group_id).await;
+
+    // 停用业务员。
+    let disabled_sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesdisabled",
+        &format!("138{digits}2"),
+        "salesperson",
+        "disabled",
+    )
+    .await;
+    bind_staff_credentials(
+        &fx.pool,
+        disabled_sales.identity_id,
+        &tag,
+        "salesdisabled",
+        group_id,
+    )
+    .await;
+
+    // 仅绑定 staff。
+    let staff = seed_identity(
+        &fx.pool,
+        &tag,
+        "staff",
+        &format!("138{digits}3"),
+        "staff",
+        "active",
+    )
+    .await;
+    bind_staff_credentials(&fx.pool, staff.identity_id, &tag, "staff", group_id).await;
+
+    // 混合绑定：salesperson + customer。
+    let mixed = seed_identity(
+        &fx.pool,
+        &tag,
+        "mixed",
+        &format!("138{digits}4"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let mixed_customer_identity: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2) RETURNING id",
+    )
+    .bind(mixed.user_id)
+    .bind(format!("SL{tag}mixedc"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种混合客户身份");
+    assert!(mixed_customer_identity > 0);
+
+    // 仅绑定 courier。
+    let courier = seed_identity(
+        &fx.pool,
+        &tag,
+        "courier2",
+        &format!("138{digits}5"),
+        "courier",
+        "active",
+    )
+    .await;
+    sqlx::query("INSERT INTO couriers (identity_id, name, phone) VALUES ($1, '矩阵配送员', $2)")
+        .bind(courier.identity_id)
+        .bind(&courier.phone)
+        .execute(&fx.pool)
+        .await
+        .expect("种配送员档案");
+
+    // 1) 业务员登录：激活 salesperson，返回对应权限组与 data_scope。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员登录失败：{body}");
+    assert_eq!(body["identity_kind"], "salesperson");
+    assert_eq!(body["identity_id"], sales.identity_id);
+    assert_eq!(body["group_name"], format!("SL-{tag}-sales"));
+    assert_eq!(
+        body["permissions"],
+        json!(["order.view", "customer.view", "sales.edit"])
+    );
+    assert_eq!(
+        body["data_scope"]["warehouse_ids"],
+        json!([fx.warehouse_id])
+    );
+    assert_eq!(body["data_scope"]["all_warehouses"], false);
+    assert_eq!(body["data_scope"]["salesperson_scope"], "self");
+    assert_eq!(body["data_scope"]["customer_scope"], "own");
+    assert_eq!(body["data_scope"]["months_limit"], 12);
+    assert_eq!(body["can_view_cost"], false);
+    assert!(
+        !body["permissions"]
+            .as_array()
+            .expect("permissions")
+            .iter()
+            .any(|item| item.as_str() == Some("commission.settle")
+                || item.as_str() == Some("admin.identity")),
+        "业务员不得通过登录获得员工权限：{body}"
+    );
+    let sales_token = body["token"].as_str().expect("token").to_owned();
+    let (status, me) = get(&fx.router, "/api/v1/auth/me", &sales_token).await;
+    assert_eq!(status, StatusCode::OK, "业务员 /auth/me 失败：{me}");
+    assert_eq!(me["identity_kind"], "salesperson");
+    assert_eq!(me["permissions"], body["permissions"]);
+    // 业务员可读本人提成（空数据也 200），但不能访问后台结算（无 commission.settle）。
+    let (status, commission) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &sales_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员本人提成应可读：{commission}");
+    let (status, denied) = get(
+        &fx.router,
+        "/api/v1/admin/commission/settlements",
+        &sales_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "业务员不得获得后台结算权限：{denied}"
+    );
+
+    // 2) 新手机号：沿用客户身份。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": format!("139{digits}6")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户登录失败：{body}");
+    assert_eq!(body["identity_kind"], "customer");
+    assert_eq!(body["permissions"], json!([]));
+
+    // 3) 仅 courier：激活 courier。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": courier.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "配送员登录失败：{body}");
+    assert_eq!(body["identity_kind"], "courier");
+
+    // 4) 仅 staff：仍 422 且不签发会话。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": staff.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "staff 登录应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "phone");
+    assert!(body.get("token").is_none());
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+        .bind(staff.user_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读 staff 会话数");
+    assert_eq!(sessions, 0, "staff 不得落会话");
+
+    // 5) 混合绑定（salesperson + customer）：保持 422，不静默降级。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": mixed.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "混合身份应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert!(
+        body["details"][0]["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("已关联其他身份"),
+        "需明确说明已关联其他身份：{body}"
+    );
+    let mixed_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+            .bind(mixed.user_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读混合会话数");
+    assert_eq!(mixed_sessions, 0, "混合身份不得落会话");
+
+    // 6) 停用业务员：403 IDENTITY_DISABLED，不签发会话。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": disabled_sales.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "停用业务员登录应 403：{body}"
+    );
+    assert_eq!(body["code"], "IDENTITY_DISABLED");
+    let disabled_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+            .bind(disabled_sales.user_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读停用业务员会话数");
+    assert_eq!(disabled_sessions, 0, "停用身份不得落会话");
+}
+
+/// 我的提成：仅本人可见、退货冲减、店铺时区月份边界、无数据与权限边界。
+#[tokio::test]
+#[ignore]
+async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
+    let tag = format!("slc{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let digits = digits_of(&tag);
+
+    // 业务员 A / B。
+    let sales_a = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesa",
+        &format!("137{digits}1"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let sales_b = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesb",
+        &format!("137{digits}2"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_id = seed_group(&fx.pool, &tag, "sales", fx.warehouse_id, &["order.view"]).await;
+    bind_staff_credentials(&fx.pool, sales_a.identity_id, &tag, "salesa", group_id).await;
+    bind_staff_credentials(&fx.pool, sales_b.identity_id, &tag, "salesb", group_id).await;
+
+    // 客户 A / B，各自归属对应业务员。
+    let customer_a = seed_identity(
+        &fx.pool,
+        &tag,
+        "customera",
+        &format!("136{digits}1"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_a_id =
+        seed_customer(&fx.pool, &tag, "a", &customer_a, Some(sales_a.identity_id)).await;
+    let customer_b = seed_identity(
+        &fx.pool,
+        &tag,
+        "customerb",
+        &format!("136{digits}2"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_b_id =
+        seed_customer(&fx.pool, &tag, "b", &customer_b, Some(sales_b.identity_id)).await;
+
+    // A：2026-12 已签收，计提 400，退货冲减 150 → 净 250。
+    let order_a1 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a1",
+            400,
+            "completed",
+            utc("2026-12-15T06:00:00Z"),
+        )
+        .await;
+    fx.seed_after_sale(&order_a1, customer_a_id, "a1", "refunded", 150)
+        .await;
+
+    // A：2026-12-31 15:59:59Z（UTC+8 仍为 12 月 31 日 23:59:59），计提 200。
+    let order_a2 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a2",
+            200,
+            "completed",
+            utc("2026-12-31T15:59:59Z"),
+        )
+        .await;
+    // 已确认结算单标记 order_a2 已结算（不改变本月净提成）。
+    let settlement_id: i64 = sqlx::query_scalar(
+        "INSERT INTO commission_settlements
+           (settlement_no, salesperson_id, period_start, period_end, status,
+            accrual_cent, reversal_cent, adjustment_cent, paid_cent, closing_unpaid_cent,
+            confirmed_by, confirmed_at)
+         VALUES ($1, $2, '2026-12-01', '2026-12-31', 'confirmed', 200, 0, 0, 0, 200, $3, now())
+         RETURNING id",
+    )
+    .bind(format!("JS{tag}a2"))
+    .bind(sales_a.identity_id)
+    .bind(sales_a.user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种结算单");
+    sqlx::query(
+        "INSERT INTO commission_settlement_items
+           (settlement_id, order_item_id, kind, amount_cent, source_type, source_id)
+         VALUES ($1, $2, 'accrual', 200, 'order', $3)",
+    )
+    .bind(settlement_id)
+    .bind(order_a2.order_item_id)
+    .bind(order_a2.order_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种结算明细");
+
+    // A：2026-12-31 16:00:00Z（UTC+8 已是 2027-01-01 00:00），归 2027-01。
+    let order_a3 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a3",
+            300,
+            "completed",
+            utc("2026-12-31T16:00:00Z"),
+        )
+        .await;
+    // A：2026-11-30 15:59:59Z（UTC+8 11 月 30 日 23:59:59），归 2026-11。
+    let order_a4 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a4",
+            500,
+            "completed",
+            utc("2026-11-30T15:59:59Z"),
+        )
+        .await;
+    // A：2026-11-30 16:00:00Z（UTC+8 12 月 1 日 00:00），归 2026-12。
+    let order_a5 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a5",
+            100,
+            "completed",
+            utc("2026-11-30T16:00:00Z"),
+        )
+        .await;
+    // A：未签收（delivering）不计提。
+    let order_a6 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a6",
+            700,
+            "delivering",
+            utc("2026-12-10T06:00:00Z"),
+        )
+        .await;
+    // A：售后未生效（pending_review）不冲减；计提 50 仍计入。
+    let order_a7 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            "a7",
+            50,
+            "completed",
+            utc("2026-12-20T06:00:00Z"),
+        )
+        .await;
+    fx.seed_after_sale(&order_a7, customer_a_id, "a7", "pending_review", 999)
+        .await;
+    // B：同月已签收，计提 999，不得出现在 A 的结果里。
+    let order_b1 = fx
+        .seed_order(
+            customer_b_id,
+            customer_b.user_id,
+            "b1",
+            999,
+            "completed",
+            utc("2026-12-15T06:00:00Z"),
+        )
+        .await;
+    // 登录业务员 A / B。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales_a.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员 A 登录失败：{body}");
+    let token_a = body["token"].as_str().expect("token").to_owned();
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales_b.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员 B 登录失败：{body}");
+    let token_b = body["token"].as_str().expect("token").to_owned();
+
+    // A 查 2026-12：仅本人 4 行；计提 750，冲减 150，净 600。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "A 查提成失败：{body}");
+    assert_eq!(body["month"], "2026-12");
+    assert_eq!(body["accrual_cent"], 750);
+    assert_eq!(body["reversal_cent"], 150);
+    assert_eq!(body["total_cent"], 600);
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 4, "应只含 A 本人 12 月已签收订单行：{body}");
+    let order_nos = items
+        .iter()
+        .map(|item| item["order_no"].as_str().expect("order_no"))
+        .collect::<Vec<_>>();
+    assert!(order_nos.contains(&order_a1.order_no.as_str()));
+    assert!(order_nos.contains(&order_a2.order_no.as_str()));
+    assert!(order_nos.contains(&order_a5.order_no.as_str()));
+    assert!(order_nos.contains(&order_a7.order_no.as_str()));
+    assert!(
+        !order_nos.contains(&order_a3.order_no.as_str()),
+        "跨月不归 12 月"
+    );
+    assert!(
+        !order_nos.contains(&order_a4.order_no.as_str()),
+        "跨月不归 12 月"
+    );
+    assert!(
+        !order_nos.contains(&order_a6.order_no.as_str()),
+        "未签收不计提"
+    );
+    assert!(
+        !order_nos.contains(&order_b1.order_no.as_str()),
+        "不得看到他人提成"
+    );
+    let item_a1 = items
+        .iter()
+        .find(|item| item["order_no"] == order_a1.order_no.as_str())
+        .expect("含 a1");
+    assert_eq!(item_a1["commission_cent"], 400);
+    assert_eq!(item_a1["reversal_cent"], 150);
+    assert_eq!(item_a1["net_cent"], 250);
+    assert_eq!(item_a1["settled"], false);
+    let item_a2 = items
+        .iter()
+        .find(|item| item["order_no"] == order_a2.order_no.as_str())
+        .expect("含 a2");
+    assert_eq!(item_a2["net_cent"], 200);
+    assert_eq!(item_a2["settled"], true, "已确认结算单应标记 settled");
+    let item_a7 = items
+        .iter()
+        .find(|item| item["order_no"] == order_a7.order_no.as_str())
+        .expect("含 a7");
+    assert_eq!(item_a7["reversal_cent"], 0, "未生效售后不冲减");
+    assert_eq!(item_a7["net_cent"], 50);
+
+    // 尝试传 salesperson_id 查他人：仍只返回本人数据。
+    let (status, body) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/salesman/commission?month=2026-12&salesperson_id={}",
+            sales_b.identity_id
+        ),
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_cent"], 600, "禁止通过参数查他人提成");
+    assert_eq!(body["items"].as_array().expect("items").len(), 4);
+
+    // 月份边界：11 月仅 a4；2027-01 仅 a3；无数据月返回空数组与合计 0。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-11",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_cent"], 500);
+    assert_eq!(body["items"].as_array().expect("items").len(), 1);
+    assert_eq!(body["items"][0]["order_no"], order_a4.order_no.as_str());
+
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2027-01",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_cent"], 300);
+    assert_eq!(body["items"].as_array().expect("items").len(), 1);
+    assert_eq!(body["items"][0]["order_no"], order_a3.order_no.as_str());
+
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-10",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_cent"], 0);
+    assert_eq!(body["accrual_cent"], 0);
+    assert_eq!(body["reversal_cent"], 0);
+    assert_eq!(body["items"], json!([]));
+
+    // B 查 2026-12：只看得到自己 999。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &token_b,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_cent"], 999);
+    assert_eq!(body["items"].as_array().expect("items").len(), 1);
+    assert_eq!(body["items"][0]["order_no"], order_b1.order_no.as_str());
+
+    // 月份非法 / 缺失：422 field=month。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-13",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["details"][0]["field"], "month");
+    let (status, body) = get(&fx.router, "/api/v1/salesman/commission", &token_a).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["details"][0]["field"], "month");
+
+    // 权限边界：客户 / 配送员 / 员工（无业务员身份）403。
+    let staff = seed_identity(
+        &fx.pool,
+        &tag,
+        "staff",
+        &format!("137{digits}3"),
+        "staff",
+        "active",
+    )
+    .await;
+    let staff_token = format!("sl-{tag}-staff-token");
+    seed_session(&fx.pool, staff.user_id, staff.identity_id, &staff_token).await;
+    let customer_token = format!("sl-{tag}-customer-token");
+    seed_session(
+        &fx.pool,
+        customer_a.user_id,
+        customer_a.identity_id,
+        &customer_token,
+    )
+    .await;
+    let courier = seed_identity(
+        &fx.pool,
+        &tag,
+        "boundcourier",
+        &format!("137{digits}4"),
+        "courier",
+        "active",
+    )
+    .await;
+    sqlx::query("INSERT INTO couriers (identity_id, name, phone) VALUES ($1, '边界配送员', $2)")
+        .bind(courier.identity_id)
+        .bind(&courier.phone)
+        .execute(&fx.pool)
+        .await
+        .expect("种配送员");
+    let courier_token = format!("sl-{tag}-courier-token");
+    seed_session(
+        &fx.pool,
+        courier.user_id,
+        courier.identity_id,
+        &courier_token,
+    )
+    .await;
+    for (label, token) in [
+        ("customer", customer_token.as_str()),
+        ("courier", courier_token.as_str()),
+        ("staff", staff_token.as_str()),
+    ] {
+        let (status, body) = get(
+            &fx.router,
+            "/api/v1/salesman/commission?month=2026-12",
+            token,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 不应可读业务员提成：{body}"
+        );
+    }
+}

@@ -1,0 +1,137 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：汇总卡 + LIST 形态明细（行高 152rpx / 缩略块 144rpx / 主条 28rpx / 辅条 24rpx） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row month-row">
+        <view class="sk-line-wrap sk-month-title"><view class="skeleton sk-month-title-bar"></view></view>
+        <view class="sk-line-wrap sk-month-picker"><view class="skeleton sk-month-picker-bar"></view></view>
+      </view>
+      <view class="sk-line-wrap sk-hero-label"><view class="skeleton sk-hero-label-bar"></view></view>
+      <view class="sk-line-wrap sk-hero-value"><view class="skeleton sk-hero-value-bar"></view></view>
+      <view class="summary-grid">
+        <view class="summary-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+          <view class="sk-line-wrap sk-summary-num"><view class="skeleton sk-summary-num-bar"></view></view>
+          <view class="sk-line-wrap sk-summary-label"><view class="skeleton sk-summary-label-bar"></view></view>
+        </view>
+      </view>
+      <view class="sk-line-wrap sk-tip-line"><view class="skeleton sk-tip-bar"></view></view>
+    </view>
+
+    <view class="skeleton-list">
+      <view class="skeleton-list__row" wx:for="{{[1, 2]}}" wx:key="*this">
+        <view class="skeleton skeleton-list__thumb"></view>
+        <view class="skeleton-list__main">
+          <view class="skeleton skeleton-list__line"></view>
+          <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+        </view>
+        <view class="skeleton skeleton-list__amount"></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 整页空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非业务员身份 / 身份停用 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">提</view>
+    <view class="empty__title">当前身份不能查看提成</view>
+    <view class="empty__desc">我的提成仅对业务员本人开放，请切换业务员账号后重试</view>
+    <view class="empty__action" bindtap="goHome">回到首页</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row month-row">
+        <view class="card-title month-title">我的提成</view>
+        <picker
+          class="month-picker"
+          mode="date"
+          fields="month"
+          value="{{month}}"
+          bindchange="onMonthChange"
+        >
+          <view class="picker-value num">{{month}} ›</view>
+        </picker>
+      </view>
+      <view class="summary-hero">
+        <view class="muted">{{month}} 净提成</view>
+        <view class="summary-total price num">{{totalText}}</view>
+      </view>
+      <view class="summary-grid">
+        <view class="summary-cell">
+          <view class="summary-num num">{{count}}</view>
+          <view class="summary-label">已签收订单行</view>
+        </view>
+        <view class="summary-cell">
+          <view class="summary-num num">{{accrualText}}</view>
+          <view class="summary-label">计提</view>
+        </view>
+        <view class="summary-cell">
+          <view class="summary-num num">{{reversalText}}</view>
+          <view class="summary-label">退货冲减</view>
+        </view>
+      </view>
+      <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；退货冲减在订单所属签收月份扣减。</view>
+    </view>
+
+    <!-- E1：本月没有已签收提成，只说明计算口径，不给跳转动作 -->
+    <view class="empty" wx:if="{{items.length === 0}}">
+      <view class="empty__icon empty-glyph">提</view>
+      <view class="empty__title">本月还没有提成</view>
+      <view class="empty__desc">按已签收订单、扣除退货后按月结算；切换上方月份查看其他月份</view>
+    </view>
+
+    <block wx:if="{{items.length > 0}}">
+      <view class="card-title list-title">提成明细</view>
+      <view class="cell commission-cell" wx:for="{{items}}" wx:key="order_item_id">
+        <view class="row">
+          <view class="strong mono num">{{item.order_no}}</view>
+          <view class="price num">{{item.net_text}}</view>
+        </view>
+        <view class="muted product-line">{{item.product_line}} · {{item.qty_text}}</view>
+        <view class="row meta-row">
+          <view class="muted">签收 {{item.signed_at_text}}</view>
+          <view class="tag-group">
+            <view class="tag tag--status status-tone--exception" wx:if="{{item.has_reversal}}">已冲减</view>
+            <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+          </view>
+        </view>
+        <view class="muted amount-line">
+          计提 {{item.commission_text}}<text wx:if="{{item.has_reversal}}"> · 退货冲减 {{item.reversal_text}}</text>
+        </view>
+      </view>
+    </block>
+  </block>
+</view>

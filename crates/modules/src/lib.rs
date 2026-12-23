@@ -172,11 +172,12 @@ pub use settlement::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
     NewSettlementItem, NewSettlementPayment, PendingAmountTriple, PendingCommissionAccrual,
-    PendingCommissionReversal, ReconciliationFilter, SettlementFacade, SettlementItemFilter,
-    SettlementItemRecord, SettlementListFilter, SettlementPaymentRecord, SettlementRepository,
-    commission_item_json, commission_settlement_json, courier_reconciliation_json,
-    customer_reconciliation_json, delivery_fee_item_json, delivery_fee_settlement_json,
-    settlement_allowed_actions, settlement_payment_json,
+    PendingCommissionReversal, ReconciliationFilter, SalespersonCommissionItemView,
+    SettlementFacade, SettlementItemFilter, SettlementItemRecord, SettlementListFilter,
+    SettlementPaymentRecord, SettlementRepository, commission_item_json,
+    commission_settlement_json, courier_reconciliation_json, customer_reconciliation_json,
+    delivery_fee_item_json, delivery_fee_settlement_json, settlement_allowed_actions,
+    settlement_payment_json,
 };
 pub use stock_ops::{
     CountEntry, InTransitFilter, InTransitRow, LossSummaryFilter, LossSummaryRow,

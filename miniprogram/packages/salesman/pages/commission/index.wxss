@@ -1,0 +1,174 @@
+.month-row {
+  min-height: var(--layout-tap-target-min);
+}
+
+.month-title {
+  margin-bottom: 0;
+}
+
+.month-picker {
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
+}
+
+.picker-value {
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.summary-hero {
+  margin-top: 8rpx;
+}
+
+.summary-total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.summary-cell {
+  min-width: 0;
+  text-align: center;
+}
+
+.summary-num {
+  height: 44rpx;
+  line-height: 44rpx;
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.summary-label {
+  height: 32rpx;
+  line-height: 32rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
+}
+
+.rule-tip {
+  margin-top: 16rpx;
+  line-height: var(--font-caption-line-height);
+}
+
+.list-title {
+  margin: 8rpx 4rpx 16rpx;
+}
+
+.commission-cell {
+  display: block;
+}
+
+.product-line {
+  margin-top: 8rpx;
+}
+
+.meta-row {
+  margin-top: 12rpx;
+}
+
+.tag-group {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.amount-line {
+  margin-top: 8rpx;
+}
+
+/* C9：列表金额用主文本色 */
+.commission-cell .price {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实首屏同构：汇总卡（月份行 + 主金额 + 3 指标 + 提示） + LIST 明细 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-month-title {
+  height: 44rpx;
+}
+
+.sk-month-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.sk-month-picker {
+  height: 44rpx;
+}
+
+.sk-month-picker-bar {
+  width: 130rpx;
+  height: 28rpx;
+}
+
+.sk-hero-label {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-hero-label-bar {
+  width: 140rpx;
+  height: 24rpx;
+}
+
+.sk-hero-value {
+  height: 52rpx;
+}
+
+.sk-hero-value-bar {
+  width: 220rpx;
+  height: 40rpx;
+}
+
+.sk-summary-num {
+  height: 44rpx;
+  justify-content: center;
+}
+
+.sk-summary-num-bar {
+  width: 96rpx;
+  height: 32rpx;
+}
+
+.sk-summary-label {
+  height: 32rpx;
+  justify-content: center;
+}
+
+.sk-summary-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-tip-line {
+  height: 34rpx;
+  margin-top: 16rpx;
+}
+
+.sk-tip-bar {
+  width: 92%;
+  height: 24rpx;
+}

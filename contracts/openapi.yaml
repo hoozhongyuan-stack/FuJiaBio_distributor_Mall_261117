@@ -67,11 +67,14 @@ paths:
   /auth/mini/login:
     post:
       tags: [auth]
-      summary: 小程序客户登录（M1 开发期：手机号）
+      summary: 小程序登录（M1 开发期：手机号；含客户/业务员/配送员身份分流）
       description: |
         M1 验收需要可复现的客户会话，开发/测试环境用手机号建立账号 + 客户身份并签发令牌；
         若该手机号已绑定且仅绑定 `courier` 身份（M3-14 配送员端），则激活该 `courier` 身份
-        签发会话（身份停用返回 403 `IDENTITY_DISABLED`）。
+        签发会话（身份停用返回 403 `IDENTITY_DISABLED`）；
+        若该手机号已绑定且仅绑定 `salesperson` 身份（业务员端），则激活该 `salesperson` 身份
+        签发会话并返回对应权限组与 `data_scope`（身份停用返回 403 `IDENTITY_DISABLED`）；
+        仅绑定 `staff` 或混合绑定仍返回 422 `VALIDATION_FAILED`（不自动补建/降级身份）。
         **生产环境由接口层直接 403**，等 V4 接入微信 `code2Session` 后改为 `code` 换 openid，
         响应形状不变（令牌 + 激活身份）。
       security: []
@@ -93,13 +96,37 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [token, identity_id, expires_in_seconds]
+                required:
+                  - token
+                  - identity_id
+                  - expires_in_seconds
+                  - identity_kind
+                  - group_name
+                  - permissions
+                  - data_scope
+                  - can_view_cost
                 properties:
                   token: { type: string }
                   identity_id: { type: integer, format: int64 }
                   expires_in_seconds: { type: integer, format: int64 }
+                  identity_kind: { type: string, enum: [customer, salesperson, courier, staff] }
+                  group_name: { type: string }
+                  permissions:
+                    type: array
+                    items: { type: string }
+                  data_scope:
+                    type: object
+                    properties:
+                      warehouse_ids:
+                        type: array
+                        items: { type: integer, format: int64 }
+                      all_warehouses: { type: boolean }
+                      salesperson_scope: { type: string, enum: [self, assigned, all] }
+                      customer_scope: { type: string, enum: [own, all] }
+                      months_limit: { type: [integer, 'null'] }
+                  can_view_cost: { type: boolean }
         '403':
-          description: 生产环境未开放手机号直登（`FORBIDDEN`），或绑定的配送员身份已停用（`IDENTITY_DISABLED`）
+          description: 生产环境未开放手机号直登（`FORBIDDEN`），或绑定的业务员/配送员身份已停用（`IDENTITY_DISABLED`）
           content:
             application/json:
               schema:
@@ -3754,6 +3781,77 @@ paths:
                         salesperson_id: { type: integer, format: int64 }
                         content: { type: string }
                         created_at: { type: string, format: date-time }
+
+  /salesman/commission:
+    get:
+      tags: [sales]
+      summary: 业务员本人提成（小程序「我的提成」，只读）
+      description: |
+        仅当前会话 `identity_kind=salesperson` 可读，按本人身份过滤、禁止查他人；
+        员工/管理员查他人走既有 `/admin/commission/*` 授权与数据范围，本接口不扩权。
+        口径：已签收订单（`delivery_tasks.status='completed'`）按签收时间归入店铺时区自然月
+        （`SHOP_TZ_OFFSET_MINUTES`），计提 `order_items.commission_cent` 扣除生效售后冲减
+        `after_sale_items.commission_reversal_cent` 后汇总；金额单位均为分（`*_cent`），
+        无数据返回 `items=[]` 且合计 0。
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, example: '2026-12' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, total_cent, accrual_cent, reversal_cent, items]
+                properties:
+                  month: { type: string }
+                  total_cent:
+                    type: integer
+                    format: int64
+                    description: 净提成合计 = accrual_cent - reversal_cent
+                  accrual_cent: { type: integer, format: int64 }
+                  reversal_cent: { type: integer, format: int64 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - order_item_id
+                        - order_no
+                        - product_name
+                        - spec_text
+                        - unit_name
+                        - qty
+                        - commission_kind
+                        - signed_at
+                        - commission_cent
+                        - reversal_cent
+                        - net_cent
+                        - settled
+                      properties:
+                        order_item_id: { type: integer, format: int64 }
+                        order_no: { type: string }
+                        product_name: { type: string }
+                        spec_text: { type: string }
+                        unit_name: { type: string }
+                        qty: { type: integer, format: int64 }
+                        commission_kind: { type: string, enum: [none, fixed, ratio] }
+                        signed_at: { type: string, format: date-time }
+                        commission_cent: { type: integer, format: int64 }
+                        reversal_cent: { type: integer, format: int64 }
+                        net_cent: { type: integer, format: int64 }
+                        settled: { type: boolean }
+        '403':
+          description: 非业务员身份（`FORBIDDEN`）或业务员身份已停用（`IDENTITY_DISABLED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   # ---------------------------------------------------------------------------
   # M2 交易主链：后台订单列表、我的券、领券、券配置（R10 契约先行）

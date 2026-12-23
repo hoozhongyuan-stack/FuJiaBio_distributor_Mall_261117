@@ -6,8 +6,9 @@ use b2b_modules::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
     NewSettlementItem, NewSettlementPayment, PendingAmountTriple, PendingCommissionAccrual,
-    PendingCommissionReversal, ReconciliationFilter, SettlementItemFilter, SettlementItemRecord,
-    SettlementListFilter, SettlementPaymentRecord, SettlementRepository,
+    PendingCommissionReversal, ReconciliationFilter, SalespersonCommissionItemView,
+    SettlementItemFilter, SettlementItemRecord, SettlementListFilter, SettlementPaymentRecord,
+    SettlementRepository,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::Row;
@@ -255,6 +256,85 @@ impl SettlementRepository for PgSettlements {
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
             Ok((items, total))
+        })
+    }
+
+    fn list_salesperson_commission_items<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+        signed_from: DateTime<Utc>,
+        signed_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 口径与提成结算候选一致：已签收（delivery_tasks.status='completed'）的订单行，
+            // 计提 = order_items.commission_cent，冲减 = 生效售后明细的 commission_reversal_cent；
+            // 期间按签收时间（店铺时区自然月换算的 UTC 半开区间）归属。
+            let sql = format!(
+                r#"
+                SELECT oi.id AS order_item_id,
+                       o.order_no,
+                       oi.product_name,
+                       oi.spec_text,
+                       oi.unit_name,
+                       oi.qty,
+                       oi.commission_kind,
+                       oi.commission_cent,
+                       COALESCE((
+                         SELECT SUM(asi.commission_reversal_cent)
+                           FROM after_sale_items asi
+                           JOIN after_sales s ON s.id = asi.after_sale_id
+                          WHERE asi.order_item_id = oi.id
+                            AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                       ), 0)::bigint AS reversal_cent,
+                       dt.signed_at,
+                       EXISTS (
+                         SELECT 1 FROM commission_settlement_items csi
+                           JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                          WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                            AND cs.status IN {SETTLED_STATUSES}
+                       ) AS settled
+                  FROM order_items oi
+                  JOIN orders o ON o.id = oi.order_id
+                  JOIN customers cu ON cu.id = o.customer_id
+                  JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
+                 WHERE cu.salesperson_id = $1
+                   AND dt.signed_at IS NOT NULL
+                   AND dt.signed_at >= $2 AND dt.signed_at < $3
+                   AND oi.commission_cent > 0
+                 ORDER BY dt.signed_at DESC, oi.id DESC
+                "#
+            );
+            let rows = sqlx::query(&sql)
+                .bind(salesperson_id)
+                .bind(signed_from)
+                .bind(signed_to)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    let commission_cent: i64 =
+                        row.try_get("commission_cent").map_err(map_sqlx_error)?;
+                    let reversal_cent: i64 =
+                        row.try_get("reversal_cent").map_err(map_sqlx_error)?;
+                    Ok(SalespersonCommissionItemView {
+                        order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+                        spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
+                        unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                        qty: row.try_get("qty").map_err(map_sqlx_error)?,
+                        commission_kind: row.try_get("commission_kind").map_err(map_sqlx_error)?,
+                        commission_cent,
+                        reversal_cent,
+                        net_cent: commission_cent - reversal_cent,
+                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
+                        signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 

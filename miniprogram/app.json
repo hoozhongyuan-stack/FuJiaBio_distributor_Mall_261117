@@ -18,7 +18,8 @@
       "pages": [
         "pages/home/index",
         "pages/assist/customers/index",
-        "pages/assist/cart/index"
+        "pages/assist/cart/index",
+        "pages/commission/index"
       ]
     },
     {

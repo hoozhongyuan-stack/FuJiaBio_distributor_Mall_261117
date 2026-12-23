@@ -34,6 +34,23 @@ pub struct CommissionItemView {
     pub signed_at: Option<DateTime<Utc>>,
 }
 
+/// 业务员本人提成明细行（小程序「我的提成」）。
+#[derive(Debug, Clone)]
+pub struct SalespersonCommissionItemView {
+    pub order_item_id: i64,
+    pub order_no: String,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub qty: i64,
+    pub commission_kind: String,
+    pub commission_cent: i64,
+    pub reversal_cent: i64,
+    pub net_cent: i64,
+    pub settled: bool,
+    pub signed_at: DateTime<Utc>,
+}
+
 /// 可结算配送费明细行（`GET /admin/delivery-fee/items`）。
 #[derive(Debug, Clone)]
 pub struct DeliveryFeeItemView {
@@ -231,6 +248,21 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::list_commission_items",
+            ))
+        })
+    }
+
+    /// 业务员本人按店铺时区自然月（签收时间区间）的提成明细（含退货冲减）。
+    fn list_salesperson_commission_items<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+        _signed_from: DateTime<Utc>,
+        _signed_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::list_salesperson_commission_items",
             ))
         })
     }
@@ -638,6 +670,18 @@ impl SettlementFacade {
         filter: &SettlementItemFilter,
     ) -> Result<(Vec<CommissionItemView>, i64), AppError> {
         self.repo.list_commission_items(tx, filter).await
+    }
+
+    pub async fn list_salesperson_commission_items(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        salesperson_id: i64,
+        signed_from: DateTime<Utc>,
+        signed_to: DateTime<Utc>,
+    ) -> Result<Vec<SalespersonCommissionItemView>, AppError> {
+        self.repo
+            .list_salesperson_commission_items(tx, salesperson_id, signed_from, signed_to)
+            .await
     }
 
     pub async fn list_delivery_fee_items(
