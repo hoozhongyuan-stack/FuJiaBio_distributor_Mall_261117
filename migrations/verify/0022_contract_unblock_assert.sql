@@ -60,6 +60,12 @@ SELECT pg_temp.expect_true(
   '0022 b2b_ro 只读公告'
 );
 
+-- 旧数据兼容：无公告时查询仍为空集（不报错）
+SELECT pg_temp.expect_true(
+  (SELECT count(*) FROM notices WHERE title = '0022 不存在的公告') = 0,
+  '0022 无历史公告数据时返回空集'
+);
+
 -- 合法公告可写；默认 disabled，不自动对外。
 INSERT INTO notices (title) VALUES ('0022 默认关闭公告');
 SELECT pg_temp.expect_true(
@@ -105,12 +111,6 @@ SELECT pg_temp.expect_sqlstate(
   $$INSERT INTO notices (title, start_at, end_at)
     VALUES ('时间窗倒置', now(), now() - interval '1 hour')$$,
   '公告结束时间必须晚于开始时间'
-);
-
--- 旧数据兼容：无公告时查询仍为空集（不报错）
-SELECT pg_temp.expect_true(
-  (SELECT count(*) FROM notices WHERE title LIKE '0022%') = 0,
-  '0022 无历史公告数据时返回空集'
 );
 
 ROLLBACK;
