@@ -28,6 +28,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+#[path = "support/unique_mobile.rs"]
+mod unique_mobile;
+
+use unique_mobile::unique_mobile;
+
 fn database_url() -> String {
     match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
@@ -407,7 +412,7 @@ async fn fixture(tag: &str) -> Fixture {
         &pool,
         tag,
         "courier",
-        &format!("158{}1", digits_of(tag)),
+        &unique_mobile("158"),
         "courier",
         "active",
     )
@@ -439,10 +444,6 @@ async fn fixture(tag: &str) -> Fixture {
         unit_id,
         courier_id,
     }
-}
-
-fn digits_of(tag: &str) -> String {
-    tag.chars().filter(char::is_ascii_digit).collect()
 }
 
 async fn cleanup(pool: &PgPool, tag: &str) {
@@ -526,14 +527,13 @@ async fn cleanup(pool: &PgPool, tag: &str) {
 async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     let tag = format!("slm{}", run_suffix());
     let fx = fixture(&tag).await;
-    let digits = digits_of(&tag);
 
     // 业务员：仅绑定 salesperson + active，带权限组。
     let sales = seed_identity(
         &fx.pool,
         &tag,
         "sales",
-        &format!("138{digits}1"),
+        &unique_mobile("138"),
         "salesperson",
         "active",
     )
@@ -553,7 +553,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "salesdisabled",
-        &format!("138{digits}2"),
+        &unique_mobile("138"),
         "salesperson",
         "disabled",
     )
@@ -572,7 +572,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "salesnogroup",
-        &format!("138{digits}7"),
+        &unique_mobile("138"),
         "salesperson",
         "active",
     )
@@ -583,7 +583,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "salesdisabledmixed",
-        &format!("138{digits}9"),
+        &unique_mobile("138"),
         "salesperson",
         "disabled",
     )
@@ -608,7 +608,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "staff",
-        &format!("138{digits}3"),
+        &unique_mobile("138"),
         "staff",
         "active",
     )
@@ -620,7 +620,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "mixed",
-        &format!("138{digits}4"),
+        &unique_mobile("138"),
         "salesperson",
         "active",
     )
@@ -641,7 +641,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "staffmixed",
-        &format!("138{digits}8"),
+        &unique_mobile("138"),
         "staff",
         "active",
     )
@@ -666,7 +666,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &fx.pool,
         &tag,
         "courier2",
-        &format!("138{digits}5"),
+        &unique_mobile("138"),
         "courier",
         "active",
     )
@@ -740,7 +740,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     let (status, body) = post_anon(
         &fx.router,
         "/api/v1/auth/mini/login",
-        json!({"phone": format!("139{digits}6")}),
+        json!({"phone": unique_mobile("139")}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "客户登录失败：{body}");
@@ -930,14 +930,13 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
 async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     let tag = format!("slc{}", run_suffix());
     let fx = fixture(&tag).await;
-    let digits = digits_of(&tag);
 
     // 业务员 A / B。
     let sales_a = seed_identity(
         &fx.pool,
         &tag,
         "salesa",
-        &format!("137{digits}1"),
+        &unique_mobile("137"),
         "salesperson",
         "active",
     )
@@ -946,7 +945,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         &fx.pool,
         &tag,
         "salesb",
-        &format!("137{digits}2"),
+        &unique_mobile("137"),
         "salesperson",
         "active",
     )
@@ -960,7 +959,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         &fx.pool,
         &tag,
         "customera",
-        &format!("136{digits}1"),
+        &unique_mobile("136"),
         "customer",
         "active",
     )
@@ -971,7 +970,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         &fx.pool,
         &tag,
         "customerb",
-        &format!("136{digits}2"),
+        &unique_mobile("136"),
         "customer",
         "active",
     )
@@ -1441,7 +1440,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         &fx.pool,
         &tag,
         "staff",
-        &format!("137{digits}3"),
+        &unique_mobile("137"),
         "staff",
         "active",
     )
@@ -1460,7 +1459,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         &fx.pool,
         &tag,
         "boundcourier",
-        &format!("137{digits}4"),
+        &unique_mobile("137"),
         "courier",
         "active",
     )
@@ -1504,12 +1503,11 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
 async fn salesman_commission_months_limit_is_not_hard_limit() {
     let tag = format!("sll{}", run_suffix());
     let fx = fixture(&tag).await;
-    let digits = digits_of(&tag);
     let sales = seed_identity(
         &fx.pool,
         &tag,
         "sales",
-        &format!("135{digits}1"),
+        &unique_mobile("135"),
         "salesperson",
         "active",
     )
@@ -1528,7 +1526,7 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
         &fx.pool,
         &tag,
         "customer",
-        &format!("135{digits}2"),
+        &unique_mobile("135"),
         "customer",
         "active",
     )
