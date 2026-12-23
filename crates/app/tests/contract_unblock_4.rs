@@ -33,6 +33,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+#[path = "support/unique_mobile.rs"]
+mod unique_mobile;
+
+use unique_mobile::unique_mobile;
+
 const PASSWORD: &str = "CU4-pass";
 
 fn database_url() -> String {
@@ -209,9 +214,7 @@ async fn seed_customer(
     suffix: &str,
     level_id: Option<i64>,
 ) -> CustomerFixture {
-    let digits: String = tag.chars().filter(char::is_ascii_digit).collect();
-    let short = &digits[digits.len().saturating_sub(6)..];
-    let phone = format!("135{short}{suffix}");
+    let phone = unique_mobile("135");
     let token = format!("cu4-customer-{tag}-{suffix}");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
@@ -266,9 +269,7 @@ struct CourierFixture {
 }
 
 async fn seed_courier(pool: &PgPool, tag: &str, index: usize) -> CourierFixture {
-    let digits: String = tag.chars().filter(char::is_ascii_digit).collect();
-    let short = &digits[digits.len().saturating_sub(6)..];
-    let phone = format!("137{short}{index}");
+    let phone = unique_mobile("137");
     let token = format!("cu4-courier-{tag}-{index}");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")

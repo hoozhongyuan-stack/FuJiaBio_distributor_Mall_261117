@@ -31,6 +31,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+#[path = "support/unique_mobile.rs"]
+mod unique_mobile;
+
+use unique_mobile::unique_mobile;
+
 struct CourierFixture {
     courier_id: i64,
     identity_id: i64,
@@ -149,9 +154,8 @@ async fn add_courier(
     archive_status: &str,
 ) -> CourierFixture {
     let token = format!("m3-14-{tag}-courier-{index}");
-    // 小程序登录按手机号（纯数字）校验；tag 含用例字母前缀，这里只取数字段。
-    let digits: String = tag.chars().filter(char::is_ascii_digit).collect();
-    let phone = format!("137{digits}{index}");
+    // 小程序登录按手机号（纯数字）校验；用 11 位合法号段避免过滤 tag 后并行撞号/超长。
+    let phone = unique_mobile("137");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
             .bind(format!("m3_14_courier_{tag}_{index}"))
@@ -396,8 +400,7 @@ async fn fixture(tag: &str) -> Fixture {
     .await
     .expect("种箱");
 
-    let digits: String = tag.chars().filter(char::is_ascii_digit).collect();
-    let customer_phone = format!("136{digits}");
+    let customer_phone = unique_mobile("136");
     let customer_token = format!("m3-14-{tag}-customer");
     let customer_user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
@@ -992,8 +995,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
 async fn mixed_identity_and_disabled_archive_login_guards() {
     let tag = format!("14e{}", run_suffix());
     let fx = fixture(&tag).await;
-    let digits: String = tag.chars().filter(char::is_ascii_digit).collect();
-    let phone = format!("135{digits}9");
+    let phone = unique_mobile("135");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
             .bind(format!("m3_14_mixed_{tag}"))
