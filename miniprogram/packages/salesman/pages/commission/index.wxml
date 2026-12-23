@@ -103,11 +103,11 @@
           <view class="summary-label">退货冲减</view>
         </view>
       </view>
-      <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；退货冲减在订单所属签收月份扣减。</view>
+      <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；退货冲减按退货生效月归属，历史签收月不因后续退货变化。</view>
     </view>
 
-    <!-- E1：本月没有已签收提成，只说明计算口径，不给跳转动作 -->
-    <view class="empty" wx:if="{{items.length === 0}}">
+    <!-- E1：本月没有计提也没有冲减，只说明计算口径，不给跳转动作 -->
+    <view class="empty" wx:if="{{items.length === 0 && reversals.length === 0}}">
       <view class="empty__icon empty-glyph">提</view>
       <view class="empty__title">本月还没有提成</view>
       <view class="empty__desc">按已签收订单、扣除退货后按月结算；切换上方月份查看其他月份</view>
@@ -118,19 +118,29 @@
       <view class="cell commission-cell" wx:for="{{items}}" wx:key="order_item_id">
         <view class="row">
           <view class="strong mono num">{{item.order_no}}</view>
-          <view class="price num">{{item.net_text}}</view>
+          <view class="price num">{{item.commission_text}}</view>
         </view>
         <view class="muted product-line">{{item.product_line}} · {{item.qty_text}}</view>
         <view class="row meta-row">
           <view class="muted">签收 {{item.signed_at_text}}</view>
-          <view class="tag-group">
-            <view class="tag tag--status status-tone--exception" wx:if="{{item.has_reversal}}">已冲减</view>
-            <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
-          </view>
+          <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
         </view>
-        <view class="muted amount-line">
-          计提 {{item.commission_text}}<text wx:if="{{item.has_reversal}}"> · 退货冲减 {{item.reversal_text}}</text>
+      </view>
+    </block>
+
+    <block wx:if="{{reversals.length > 0}}">
+      <view class="card-title list-title">退货冲减（{{reversalCount}} 笔）</view>
+      <view class="cell commission-cell" wx:for="{{reversals}}" wx:key="after_sale_item_id">
+        <view class="row">
+          <view class="strong mono num">{{item.order_no}}</view>
+          <view class="price num">{{item.reversal_text}}</view>
         </view>
+        <view class="muted product-line">{{item.product_line}} · 退货 {{item.qty_text}}</view>
+        <view class="row meta-row">
+          <view class="muted">生效 {{item.reversal_at_text}}</view>
+          <view class="tag tag--status status-tone--exception">已冲减</view>
+        </view>
+        <view class="muted amount-line">售后单 <text class="mono num">{{item.after_sale_no}}</text></view>
       </view>
     </block>
   </block>

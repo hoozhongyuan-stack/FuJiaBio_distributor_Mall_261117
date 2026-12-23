@@ -100,6 +100,7 @@ struct SeededOrder {
 struct Fixture {
     tag: String,
     pool: PgPool,
+    adapter: Arc<PgAdapter>,
     router: Router,
     warehouse_id: i64,
     sku_id: i64,
@@ -147,15 +148,27 @@ async fn seed_group(
     warehouse_id: i64,
     permissions: &[&str],
 ) -> i64 {
+    seed_group_with_limit(pool, tag, label, warehouse_id, permissions, Some(12)).await
+}
+
+async fn seed_group_with_limit(
+    pool: &PgPool,
+    tag: &str,
+    label: &str,
+    warehouse_id: i64,
+    permissions: &[&str],
+    months_limit: Option<i32>,
+) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, warehouse_ids, all_warehouses, salesperson_scope, customer_scope,
             months_limit, permissions, can_view_cost)
-         VALUES ($1, $2, false, 'self', 'own', 12, $3, false)
+         VALUES ($1, $2, false, 'self', 'own', $3, $4, false)
          RETURNING id",
     )
     .bind(format!("SL-{tag}-{label}"))
     .bind(vec![warehouse_id])
+    .bind(months_limit)
     .bind(
         permissions
             .iter()
@@ -228,10 +241,11 @@ impl Fixture {
         &self,
         customer_id: i64,
         customer_user_id: i64,
+        salesperson_id: i64,
         suffix: &str,
         commission_cent: i64,
         task_status: &str,
-        signed_at: DateTime<Utc>,
+        signed_at: Option<DateTime<Utc>>,
     ) -> SeededOrder {
         let order_no = format!("XS2026{}{suffix}", self.tag);
         let quote_id: i64 = sqlx::query_scalar(
@@ -247,10 +261,10 @@ impl Fixture {
         .expect("种报价");
         let order_id: i64 = sqlx::query_scalar(
             "INSERT INTO orders
-               (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
-                payment_method, status, goods_amount_cent, payable_cent,
+               (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id,
+                warehouse_id, payment_method, status, goods_amount_cent, payable_cent,
                 receiver, receiver_phone, receiver_address)
-             VALUES ($1, $2, $3, $4, 'self', $5, 'cod', 'completed', 10000, 10000,
+             VALUES ($1, $2, $3, $4, 'self', $5, $6, 'cod', 'completed', 10000, 10000,
                      '收货人', '13900000000', '测试地址')
              RETURNING id",
         )
@@ -258,6 +272,7 @@ impl Fixture {
         .bind(quote_id)
         .bind(customer_id)
         .bind(customer_user_id)
+        .bind(salesperson_id)
         .bind(self.warehouse_id)
         .fetch_one(&self.pool)
         .await
@@ -307,17 +322,19 @@ impl Fixture {
         suffix: &str,
         status: &str,
         reversal_cent: i64,
+        closed_at: Option<DateTime<Utc>>,
     ) {
         let after_sale_id: i64 = sqlx::query_scalar(
             "INSERT INTO after_sales
-               (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason)
-             VALUES ($1, $2, $3, 'refund_only', $4, 'customer', '退货冲减测试')
+               (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason, closed_at)
+             VALUES ($1, $2, $3, 'refund_only', $4, 'customer', '退货冲减测试', $5)
              RETURNING id",
         )
         .bind(format!("AS{}{suffix}", self.tag))
         .bind(order.order_id)
         .bind(customer_id)
         .bind(status)
+        .bind(closed_at)
         .fetch_one(&self.pool)
         .await
         .expect("种售后");
@@ -415,6 +432,7 @@ async fn fixture(tag: &str) -> Fixture {
     Fixture {
         tag: tag.to_owned(),
         pool,
+        adapter,
         router,
         warehouse_id,
         sku_id,
@@ -546,6 +564,17 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         &tag,
         "salesdisabled",
         group_id,
+    )
+    .await;
+
+    // 业务员但未配置权限组：不得签发空权限会话。
+    let nogroup_sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesnogroup",
+        &format!("138{digits}7"),
+        "salesperson",
+        "active",
     )
     .await;
 
@@ -747,6 +776,56 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
             .await
             .expect("读停用业务员会话数");
     assert_eq!(disabled_sessions, 0, "停用身份不得落会话");
+
+    // 7) 业务员无权限组：422，不签发空权限会话。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": nogroup_sales.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "无权限组业务员登录应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "phone");
+    assert!(body.get("token").is_none(), "不得签发空权限会话");
+    let nogroup_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+            .bind(nogroup_sales.user_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读无权限组业务员会话数");
+    assert_eq!(nogroup_sessions, 0, "无权限组业务员不得落会话");
+
+    // 8) 生产环境：手机号直登 403 FORBIDDEN（不签发会话）。
+    let prod_state = b2b_app::AppState::new(
+        Some(Arc::clone(&fx.adapter)),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Production,
+    );
+    let prod_router = b2b_app::build_router(prod_state);
+    let (status, body) = post_anon(
+        &prod_router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "生产环境手机号直登应 403：{body}"
+    );
+    assert_eq!(body["code"], "FORBIDDEN");
+    let prod_sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
+        .bind(sales.user_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读生产环境会话数");
+    assert_eq!(prod_sessions, 1, "仅开发环境那一次业务员登录会话");
 }
 
 /// 我的提成：仅本人可见、退货冲减、店铺时区月份边界、无数据与权限边界。
@@ -804,32 +883,41 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     let customer_b_id =
         seed_customer(&fx.pool, &tag, "b", &customer_b, Some(sales_b.identity_id)).await;
 
-    // A：2026-12 已签收，计提 400，退货冲减 150 → 净 250。
+    // A：2026-12 签收，计提 400；退货冲减 150 在 2027-01 生效（按生效月归属，不改 12 月）。
     let order_a1 = fx
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a1",
             400,
             "completed",
-            utc("2026-12-15T06:00:00Z"),
+            Some(utc("2026-12-15T06:00:00Z")),
         )
         .await;
-    fx.seed_after_sale(&order_a1, customer_a_id, "a1", "refunded", 150)
-        .await;
+    fx.seed_after_sale(
+        &order_a1,
+        customer_a_id,
+        "a1",
+        "closed",
+        150,
+        Some(utc("2027-01-10T04:00:00Z")),
+    )
+    .await;
 
-    // A：2026-12-31 15:59:59Z（UTC+8 仍为 12 月 31 日 23:59:59），计提 200。
+    // A：2026-12-31 15:59:59Z（UTC+8 仍为 12 月 31 日 23:59:59），计提 200；已确认结算。
     let order_a2 = fx
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a2",
             200,
             "completed",
-            utc("2026-12-31T15:59:59Z"),
+            Some(utc("2026-12-31T15:59:59Z")),
         )
         .await;
-    // 已确认结算单标记 order_a2 已结算（不改变本月净提成）。
+    // 已确认结算单标记 order_a2 已结算（不改变 12 月计提）。
     let settlement_id: i64 = sqlx::query_scalar(
         "INSERT INTO commission_settlements
            (settlement_no, salesperson_id, period_start, period_end, status,
@@ -855,16 +943,36 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     .execute(&fx.pool)
     .await
     .expect("种结算明细");
+    // 同一订单行两笔生效冲减（60 + 40 = 100），均在 2027-01 生效，验证多笔求和。
+    fx.seed_after_sale(
+        &order_a2,
+        customer_a_id,
+        "a2r1",
+        "closed",
+        60,
+        Some(utc("2027-01-15T04:00:00Z")),
+    )
+    .await;
+    fx.seed_after_sale(
+        &order_a2,
+        customer_a_id,
+        "a2r2",
+        "closed",
+        40,
+        Some(utc("2027-01-16T04:00:00Z")),
+    )
+    .await;
 
     // A：2026-12-31 16:00:00Z（UTC+8 已是 2027-01-01 00:00），归 2027-01。
     let order_a3 = fx
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a3",
             300,
             "completed",
-            utc("2026-12-31T16:00:00Z"),
+            Some(utc("2026-12-31T16:00:00Z")),
         )
         .await;
     // A：2026-11-30 15:59:59Z（UTC+8 11 月 30 日 23:59:59），归 2026-11。
@@ -872,10 +980,11 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a4",
             500,
             "completed",
-            utc("2026-11-30T15:59:59Z"),
+            Some(utc("2026-11-30T15:59:59Z")),
         )
         .await;
     // A：2026-11-30 16:00:00Z（UTC+8 12 月 1 日 00:00），归 2026-12。
@@ -883,10 +992,11 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a5",
             100,
             "completed",
-            utc("2026-11-30T16:00:00Z"),
+            Some(utc("2026-11-30T16:00:00Z")),
         )
         .await;
     // A：未签收（delivering）不计提。
@@ -894,10 +1004,11 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a6",
             700,
             "delivering",
-            utc("2026-12-10T06:00:00Z"),
+            Some(utc("2026-12-10T06:00:00Z")),
         )
         .await;
     // A：售后未生效（pending_review）不冲减；计提 50 仍计入。
@@ -905,25 +1016,40 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         .seed_order(
             customer_a_id,
             customer_a.user_id,
+            sales_a.identity_id,
             "a7",
             50,
             "completed",
-            utc("2026-12-20T06:00:00Z"),
+            Some(utc("2026-12-20T06:00:00Z")),
         )
         .await;
-    fx.seed_after_sale(&order_a7, customer_a_id, "a7", "pending_review", 999)
+    fx.seed_after_sale(&order_a7, customer_a_id, "a7", "pending_review", 999, None)
+        .await;
+    // A：completed 但 signed_at IS NULL，不计提且不报错。
+    let order_a_null = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_a.identity_id,
+            "anull",
+            999,
+            "completed",
+            None,
+        )
         .await;
     // B：同月已签收，计提 999，不得出现在 A 的结果里。
     let order_b1 = fx
         .seed_order(
             customer_b_id,
             customer_b.user_id,
+            sales_b.identity_id,
             "b1",
             999,
             "completed",
-            utc("2026-12-15T06:00:00Z"),
+            Some(utc("2026-12-15T06:00:00Z")),
         )
         .await;
+
     // 登录业务员 A / B。
     let (status, body) = post_anon(
         &fx.router,
@@ -942,7 +1068,44 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     assert_eq!(status, StatusCode::OK, "业务员 B 登录失败：{body}");
     let token_b = body["token"].as_str().expect("token").to_owned();
 
-    // A 查 2026-12：仅本人 4 行；计提 750，冲减 150，净 600。
+    // 客户转移前：A 的 2026-12 为 750，B 为 999。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "A 查提成失败：{body}");
+    assert_eq!(body["total_cent"], 750, "A 12 月计提合计：{body}");
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &token_b,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "B 查提成失败：{body}");
+    assert_eq!(body["total_cent"], 999, "B 12 月计提合计：{body}");
+
+    // 客户 A 转移给业务员 B：历史提成仍归订单快照 salesperson_id（A）；新订单归 B。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(sales_b.identity_id)
+        .bind(customer_a_id)
+        .execute(&fx.pool)
+        .await
+        .expect("转移客户归属");
+    let order_a8 = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_b.identity_id,
+            "a8",
+            80,
+            "completed",
+            Some(utc("2026-12-25T06:00:00Z")),
+        )
+        .await;
+
+    // A 查 2026-12：客户转移后历史提成仍归 A；12 月计提 750（400+200+100+50），无冲减行。
     let (status, body) = get(
         &fx.router,
         "/api/v1/salesman/commission?month=2026-12",
@@ -951,9 +1114,12 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     .await;
     assert_eq!(status, StatusCode::OK, "A 查提成失败：{body}");
     assert_eq!(body["month"], "2026-12");
-    assert_eq!(body["accrual_cent"], 750);
-    assert_eq!(body["reversal_cent"], 150);
-    assert_eq!(body["total_cent"], 600);
+    assert_eq!(
+        body["accrual_cent"], 750,
+        "历史提成不因客户转移易主：{body}"
+    );
+    assert_eq!(body["reversal_cent"], 0, "12 月无生效退货冲减：{body}");
+    assert_eq!(body["total_cent"], 750);
     let items = body["items"].as_array().expect("items");
     assert_eq!(items.len(), 4, "应只含 A 本人 12 月已签收订单行：{body}");
     let order_nos = items
@@ -977,29 +1143,35 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         "未签收不计提"
     );
     assert!(
+        !order_nos.contains(&order_a_null.order_no.as_str()),
+        "signed_at IS NULL 不计提"
+    );
+    assert!(
         !order_nos.contains(&order_b1.order_no.as_str()),
         "不得看到他人提成"
+    );
+    assert!(
+        !order_nos.contains(&order_a8.order_no.as_str()),
+        "客户转移后的新订单归 B，不归 A"
     );
     let item_a1 = items
         .iter()
         .find(|item| item["order_no"] == order_a1.order_no.as_str())
         .expect("含 a1");
     assert_eq!(item_a1["commission_cent"], 400);
-    assert_eq!(item_a1["reversal_cent"], 150);
-    assert_eq!(item_a1["net_cent"], 250);
     assert_eq!(item_a1["settled"], false);
     let item_a2 = items
         .iter()
         .find(|item| item["order_no"] == order_a2.order_no.as_str())
         .expect("含 a2");
-    assert_eq!(item_a2["net_cent"], 200);
+    assert_eq!(item_a2["commission_cent"], 200);
     assert_eq!(item_a2["settled"], true, "已确认结算单应标记 settled");
     let item_a7 = items
         .iter()
         .find(|item| item["order_no"] == order_a7.order_no.as_str())
         .expect("含 a7");
-    assert_eq!(item_a7["reversal_cent"], 0, "未生效售后不冲减");
-    assert_eq!(item_a7["net_cent"], 50);
+    assert_eq!(item_a7["commission_cent"], 50);
+    assert_eq!(body["reversals"], json!([]), "12 月不应有冲减行");
 
     // 尝试传 salesperson_id 查他人：仍只返回本人数据。
     let (status, body) = get(
@@ -1012,10 +1184,10 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total_cent"], 600, "禁止通过参数查他人提成");
+    assert_eq!(body["total_cent"], 750, "禁止通过参数查他人提成");
     assert_eq!(body["items"].as_array().expect("items").len(), 4);
 
-    // 月份边界：11 月仅 a4；2027-01 仅 a3；无数据月返回空数组与合计 0。
+    // 月份边界：11 月仅 a4；2027-01 计提 a3=300，冲减 a1=150 + a2 两笔 60+40=250，净 50。
     let (status, body) = get(
         &fx.router,
         "/api/v1/salesman/commission?month=2026-11",
@@ -1034,9 +1206,29 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total_cent"], 300);
+    assert_eq!(body["accrual_cent"], 300);
+    assert_eq!(body["reversal_cent"], 250, "多笔冲减应求和：{body}");
+    assert_eq!(body["total_cent"], 50);
     assert_eq!(body["items"].as_array().expect("items").len(), 1);
     assert_eq!(body["items"][0]["order_no"], order_a3.order_no.as_str());
+    let reversals = body["reversals"].as_array().expect("reversals");
+    assert_eq!(reversals.len(), 3, "a1 一笔 + a2 两笔：{body}");
+    let reversal_sum: i64 = reversals
+        .iter()
+        .map(|item| item["reversal_cent"].as_i64().expect("reversal_cent"))
+        .sum();
+    assert_eq!(reversal_sum, 250);
+    assert!(reversals.iter().any(|item| {
+        item["after_sale_no"] == format!("AS{}a1", fx.tag)
+            && item["reversal_cent"] == 150
+            && item["settled"] == false
+    }));
+    assert!(reversals.iter().any(|item| {
+        item["after_sale_no"] == format!("AS{}a2r1", fx.tag) && item["settled"] == true
+    }));
+    assert!(reversals.iter().any(|item| {
+        item["after_sale_no"] == format!("AS{}a2r2", fx.tag) && item["reversal_cent"] == 40
+    }));
 
     let (status, body) = get(
         &fx.router,
@@ -1049,8 +1241,9 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     assert_eq!(body["accrual_cent"], 0);
     assert_eq!(body["reversal_cent"], 0);
     assert_eq!(body["items"], json!([]));
+    assert_eq!(body["reversals"], json!([]));
 
-    // B 查 2026-12：只看得到自己 999。
+    // B 查 2026-12：只看到自己 b1=999 与客户转移后新单 a8=80，不继承 A 的历史提成。
     let (status, body) = get(
         &fx.router,
         "/api/v1/salesman/commission?month=2026-12",
@@ -1058,19 +1251,39 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total_cent"], 999);
-    assert_eq!(body["items"].as_array().expect("items").len(), 1);
-    assert_eq!(body["items"][0]["order_no"], order_b1.order_no.as_str());
+    assert_eq!(
+        body["accrual_cent"], 1079,
+        "B 应含 b1 与转移后新单 a8：{body}"
+    );
+    assert_eq!(body["total_cent"], 1079);
+    let b_items = body["items"].as_array().expect("items");
+    assert_eq!(b_items.len(), 2);
+    let b_order_nos = b_items
+        .iter()
+        .map(|item| item["order_no"].as_str().expect("order_no"))
+        .collect::<Vec<_>>();
+    assert!(b_order_nos.contains(&order_b1.order_no.as_str()));
+    assert!(b_order_nos.contains(&order_a8.order_no.as_str()));
+    assert!(
+        !b_order_nos.contains(&order_a1.order_no.as_str()),
+        "客户转移后 B 不得继承 A 的历史提成"
+    );
 
-    // 月份非法 / 缺失：422 field=month。
-    let (status, body) = get(
-        &fx.router,
-        "/api/v1/salesman/commission?month=2026-13",
-        &token_a,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(body["details"][0]["field"], "month");
+    // 月份非法 / 缺失：422 field=month（含 -123-01 这类伪四位年）。
+    for bad in ["2026-13", "-123-01", "2026-1", "2026-00"] {
+        let (status, body) = get(
+            &fx.router,
+            &format!("/api/v1/salesman/commission?month={bad}"),
+            &token_a,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "非法月份 {bad} 应 422：{body}"
+        );
+        assert_eq!(body["details"][0]["field"], "month");
+    }
     let (status, body) = get(&fx.router, "/api/v1/salesman/commission", &token_a).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["details"][0]["field"], "month");
@@ -1135,4 +1348,72 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             "{label} 不应可读业务员提成：{body}"
         );
     }
+}
+
+/// `months_limit` 不作为「我的提成」硬限制：业务员本人仍可查看本人历史月份。
+#[tokio::test]
+#[ignore]
+async fn salesman_commission_months_limit_is_not_hard_limit() {
+    let tag = format!("sll{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let digits = digits_of(&tag);
+    let sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "sales",
+        &format!("135{digits}1"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_id = seed_group_with_limit(
+        &fx.pool,
+        &tag,
+        "sales",
+        fx.warehouse_id,
+        &["order.view"],
+        Some(1),
+    )
+    .await;
+    bind_staff_credentials(&fx.pool, sales.identity_id, &tag, "sales", group_id).await;
+    let customer = seed_identity(
+        &fx.pool,
+        &tag,
+        "customer",
+        &format!("135{digits}2"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_id =
+        seed_customer(&fx.pool, &tag, "old", &customer, Some(sales.identity_id)).await;
+    let order = fx
+        .seed_order(
+            customer_id,
+            customer.user_id,
+            sales.identity_id,
+            "old",
+            120,
+            "completed",
+            Some(utc("2025-01-15T06:00:00Z")),
+        )
+        .await;
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员登录失败：{body}");
+    let token = body["token"].as_str().expect("token").to_owned();
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2025-01",
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "历史月查询失败：{body}");
+    assert_eq!(body["total_cent"], 120);
+    assert_eq!(body["items"].as_array().expect("items").len(), 1);
+    assert_eq!(body["items"][0]["order_no"], order.order_no.as_str());
 }

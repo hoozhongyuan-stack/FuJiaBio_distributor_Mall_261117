@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, Clock, IdentityId, UserId, auth};
+use b2b_core::{AppError, Clock, FieldError, IdentityId, UserId, auth};
 use b2b_modules::{
     DeliveryFacade, IdentityFacade, IdentityKind, PermissionGroupView, SessionChannel,
 };
@@ -127,11 +127,21 @@ impl MiniLoginWorkflow {
                     .await?;
                 (user_id, identity_id, IdentityKind::Customer)
             };
-            let group = self
+            let loaded_group = self
                 .identity
                 .load_permission_group(&mut *tx, identity_id)
-                .await?
-                .unwrap_or_else(PermissionGroupView::without_group);
+                .await?;
+            // 业务员必须有权限组：缺失时不得签发空权限会话（与客户/配送员无组兜底区分）。
+            let group = if identity_kind == IdentityKind::Salesperson {
+                loaded_group.ok_or_else(|| {
+                    AppError::Validation(vec![FieldError::new(
+                        "phone",
+                        "该业务员未配置权限组，不能登录",
+                    )])
+                })?
+            } else {
+                loaded_group.unwrap_or_else(PermissionGroupView::without_group)
+            };
             let auth_version = self.identity.auth_version(&mut *tx, identity_id).await?;
             self.identity
                 .create_session(

@@ -370,13 +370,14 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
     .expect("种报价");
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', (SELECT id FROM warehouses WHERE code = $4), 'online', 'completed',
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 (SELECT id FROM warehouses WHERE code = $4), 'online', 'completed',
                  9000, 9000, 9000, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
          RETURNING id",
     )
@@ -1623,13 +1624,14 @@ async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
     .expect("种注入报价");
     sqlx::query(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', $4, 'online', 'completed', 0, 0, 0, '丁老板', '13900005555', '上海市 M4 结算路 6 号')",
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 $4, 'online', 'completed', 0, 0, 0, '丁老板', '13900005555', '上海市 M4 结算路 6 号')",
     )
     .bind(format!("=1+1{tag}"))
     .bind(quote_id)
@@ -1701,13 +1703,14 @@ async fn seed_minimal_order_line(
     .expect("种报价");
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', $4, 'online', 'completed', $5, $5, $5, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 $4, 'online', 'completed', $5, $5, $5, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
          RETURNING id",
     )
     .bind(&order_no)

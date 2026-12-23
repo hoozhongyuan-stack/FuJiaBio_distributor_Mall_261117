@@ -13,6 +13,7 @@ import {
   isDevMockEnabled,
 } from './devMock'
 import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
+import { setIdentityKind } from './session'
 
 // ---------- 会话 ----------
 
@@ -47,19 +48,27 @@ export interface MeInfo {
 }
 
 /** 开发期手机号直登（生产环境后端会 403）；仅开发者工具 develop 环境走本地 Mock。 */
-export function miniLogin(phone: string): Promise<LoginResult> {
+export async function miniLogin(phone: string): Promise<LoginResult> {
   if (isDevMockEnabled()) {
     applyDevMockLogin()
-    return Promise.resolve(devMockLoginResult())
+    const result = devMockLoginResult()
+    setIdentityKind(result.identity_kind)
+    return result
   }
-  return post<LoginResult>('/auth/mini/login', { phone })
+  const result = await post<LoginResult>('/auth/mini/login', { phone })
+  setIdentityKind(result.identity_kind)
+  return result
 }
 
-export function fetchMe(): Promise<MeInfo> {
+export async function fetchMe(): Promise<MeInfo> {
   if (hasDevMockToken()) {
-    return Promise.resolve(devMockMeInfo())
+    const me = devMockMeInfo()
+    setIdentityKind(me.identity_kind)
+    return me
   }
-  return get<MeInfo>('/auth/me')
+  const me = await get<MeInfo>('/auth/me')
+  setIdentityKind(me.identity_kind)
+  return me
 }
 
 // ---------- 仓库 ----------
@@ -765,8 +774,20 @@ export interface SalesmanCommissionItem {
   commission_kind: string
   signed_at: string
   commission_cent: number
+  settled: boolean
+}
+
+export interface SalesmanCommissionReversal {
+  after_sale_item_id: number
+  after_sale_no: string
+  order_item_id: number
+  order_no: string
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+  reversal_at: string
   reversal_cent: number
-  net_cent: number
   settled: boolean
 }
 
@@ -776,6 +797,7 @@ export interface SalesmanCommission {
   accrual_cent: number
   reversal_cent: number
   items: SalesmanCommissionItem[]
+  reversals: SalesmanCommissionReversal[]
 }
 
 /** 我的提成（仅业务员本人；月份按店铺时区自然月）。 */

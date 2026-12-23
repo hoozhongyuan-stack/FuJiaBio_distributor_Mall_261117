@@ -5,7 +5,11 @@
  * 空数据 E1 只说明口径、不给跳转动作；月份切换通过顶部 picker（88rpx 触控区）。
  */
 
-import { fetchSalesmanCommission, SalesmanCommissionItem } from '../../../../utils/api'
+import {
+  fetchSalesmanCommission,
+  SalesmanCommissionItem,
+  SalesmanCommissionReversal,
+} from '../../../../utils/api'
 import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
@@ -20,11 +24,18 @@ interface CommissionItemView {
   qty_text: string
   signed_at_text: string
   commission_text: string
-  reversal_text: string
-  net_text: string
-  has_reversal: boolean
   status_text: string
   status_tone: string
+}
+
+interface CommissionReversalView {
+  after_sale_item_id: number
+  after_sale_no: string
+  order_no: string
+  product_line: string
+  qty_text: string
+  reversal_at_text: string
+  reversal_text: string
 }
 
 interface CommissionData {
@@ -33,10 +44,12 @@ interface CommissionData {
   loaded: boolean
   loadSeq: number
   count: number
+  reversalCount: number
   totalText: string
   accrualText: string
   reversalText: string
   items: CommissionItemView[]
+  reversals: CommissionReversalView[]
   errorMessage: string
   requestId: string
   errorKind: string
@@ -60,21 +73,32 @@ function currentMonth(): string {
   return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`
 }
 
+function productLine(productName: string, specText: string): string {
+  return specText === '' ? productName : `${productName} · ${specText}`
+}
+
 function toView(item: SalesmanCommissionItem): CommissionItemView {
-  const productLine =
-    item.spec_text === '' ? item.product_name : `${item.product_name} · ${item.spec_text}`
   return {
     order_item_id: item.order_item_id,
     order_no: item.order_no,
-    product_line: productLine,
+    product_line: productLine(item.product_name, item.spec_text),
     qty_text: `${item.qty}${item.unit_name}`,
     signed_at_text: formatDateTime(item.signed_at),
     commission_text: `¥${fenToYuan(item.commission_cent)}`,
-    reversal_text: `¥${fenToYuan(item.reversal_cent)}`,
-    net_text: `¥${fenToYuan(item.net_cent)}`,
-    has_reversal: item.reversal_cent > 0,
     status_text: item.settled ? '已结算' : '待结算',
     status_tone: item.settled ? 'completed' : 'to-ship',
+  }
+}
+
+function toReversalView(item: SalesmanCommissionReversal): CommissionReversalView {
+  return {
+    after_sale_item_id: item.after_sale_item_id,
+    after_sale_no: item.after_sale_no,
+    order_no: item.order_no,
+    product_line: productLine(item.product_name, item.spec_text),
+    qty_text: `${item.qty}${item.unit_name}`,
+    reversal_at_text: formatDateTime(item.reversal_at),
+    reversal_text: `-¥${fenToYuan(item.reversal_cent)}`,
   }
 }
 
@@ -85,10 +109,12 @@ Page({
     loaded: false,
     loadSeq: 0,
     count: 0,
+    reversalCount: 0,
     totalText: '¥0.00',
     accrualText: '¥0.00',
     reversalText: '¥0.00',
     items: [],
+    reversals: [],
     errorMessage: '',
     requestId: '',
     errorKind: '',
@@ -118,7 +144,9 @@ Page({
     this.setData({
       month,
       items: [],
+      reversals: [],
       count: 0,
+      reversalCount: 0,
       totalText: '¥0.00',
       accrualText: '¥0.00',
       reversalText: '¥0.00',
@@ -170,10 +198,12 @@ Page({
       if (settled === null) return
       const patch = {
         count: commission.items.length,
+        reversalCount: commission.reversals.length,
         totalText: `¥${fenToYuan(commission.total_cent)}`,
         accrualText: `¥${fenToYuan(commission.accrual_cent)}`,
         reversalText: `¥${fenToYuan(commission.reversal_cent)}`,
         items: commission.items.map(toView),
+        reversals: commission.reversals.map(toReversalView),
       }
       if (showSkeleton) {
         this.setData(patch)

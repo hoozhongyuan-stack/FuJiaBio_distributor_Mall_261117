@@ -2,9 +2,9 @@
 //!
 //! 只读：按当前会话业务员身份过滤，禁止查他人；员工/管理员查他人仍走既有
 //! `/admin/commission/*` 权限与数据范围，本用例不扩权。
-//! 口径：已签收订单（`delivery_tasks.status='completed'`）按签收时间归入店铺时区自然月，
-//! 计提 `order_items.commission_cent` 扣除生效售后冲减 `after_sale_items.commission_reversal_cent`；
-//! 空数据返回空数组与合计 0。
+//! 口径：计提按已签收订单（`delivery_tasks.status='completed'`）的签收时间归入店铺时区自然月；
+//! 退货冲减按售后生效时间归入其生效月（与结算单「冲减计入后续结算期」一致，历史签收月不因
+//! 后续退货变化）；归属人取订单快照 `orders.salesperson_id`；空数据返回空数组与合计 0。
 
 use std::sync::Arc;
 
@@ -66,9 +66,18 @@ impl SalesmanCommissionWorkflow {
                     to,
                 )
                 .await?;
+            let reversals = self
+                .settlements
+                .list_salesperson_commission_reversals(
+                    &mut *tx,
+                    session.session.identity_id.get(),
+                    from,
+                    to,
+                )
+                .await?;
             let accrual_cent: i64 = items.iter().map(|item| item.commission_cent).sum();
-            let reversal_cent: i64 = items.iter().map(|item| item.reversal_cent).sum();
-            let total_cent: i64 = items.iter().map(|item| item.net_cent).sum();
+            let reversal_cent: i64 = reversals.iter().map(|item| item.reversal_cent).sum();
+            let total_cent = accrual_cent - reversal_cent;
             Ok(json!({
                 "month": month,
                 "total_cent": total_cent,
@@ -86,8 +95,22 @@ impl SalesmanCommissionWorkflow {
                         "commission_kind": item.commission_kind,
                         "signed_at": item.signed_at,
                         "commission_cent": item.commission_cent,
+                        "settled": item.settled,
+                    }))
+                    .collect::<Vec<_>>(),
+                "reversals": reversals
+                    .iter()
+                    .map(|item| json!({
+                        "after_sale_item_id": item.after_sale_item_id,
+                        "after_sale_no": item.after_sale_no,
+                        "order_item_id": item.order_item_id,
+                        "order_no": item.order_no,
+                        "product_name": item.product_name,
+                        "spec_text": item.spec_text,
+                        "unit_name": item.unit_name,
+                        "qty": item.qty,
+                        "reversal_at": item.reversal_at,
                         "reversal_cent": item.reversal_cent,
-                        "net_cent": item.net_cent,
                         "settled": item.settled,
                     }))
                     .collect::<Vec<_>>(),
@@ -109,17 +132,21 @@ impl SalesmanCommissionWorkflow {
 }
 
 /// 解析 `YYYY-MM` 为店铺时区自然月的 `[start, next_start)` 日期区间。
+///
+/// 严格等价于 `^\d{4}-(0[1-9]|1[0-2])$`：拒绝 `-123-01`、`+2026-01`、`2026-1` 等写法。
 fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
     let invalid =
         || AppError::Validation(vec![FieldError::new("month", "month 必须是 YYYY-MM 格式")]);
-    let mut parts = month.split('-');
-    let year = parts.next().ok_or_else(invalid)?;
-    let mon = parts.next().ok_or_else(invalid)?;
-    if parts.next().is_some() || year.len() != 4 || mon.len() != 2 {
+    let bytes = month.as_bytes();
+    if bytes.len() != 7
+        || bytes[4] != b'-'
+        || !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..].iter().all(u8::is_ascii_digit)
+    {
         return Err(invalid());
     }
-    let year: i32 = year.parse().map_err(|_| invalid())?;
-    let mon: u32 = mon.parse().map_err(|_| invalid())?;
+    let year: i32 = month[..4].parse().map_err(|_| invalid())?;
+    let mon: u32 = month[5..].parse().map_err(|_| invalid())?;
     if !(1..=12).contains(&mon) {
         return Err(invalid());
     }
@@ -131,4 +158,32 @@ fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
     };
     let end = NaiveDate::from_ymd_opt(end_year, end_mon, 1).ok_or_else(invalid)?;
     Ok((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn month_parser_is_strict_yyyy_mm() {
+        for bad in [
+            "",
+            "-123-01",
+            "+2026-01",
+            "2026-1",
+            "2026-00",
+            "2026-13",
+            "2026-01-01",
+            "2026/01",
+            "abcd-01",
+        ] {
+            assert!(parse_month_range(bad).is_err(), "非法月份必须拒绝：{bad}");
+        }
+        let (start, end) = parse_month_range("2026-12").expect("合法月份");
+        assert_eq!(start, NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        assert_eq!(end, NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+        let (start, end) = parse_month_range("2026-01").expect("合法月份");
+        assert_eq!(start, NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        assert_eq!(end, NaiveDate::from_ymd_opt(2026, 2, 1).unwrap());
+    }
 }

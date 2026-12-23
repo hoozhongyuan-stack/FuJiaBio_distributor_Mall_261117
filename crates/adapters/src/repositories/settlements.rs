@@ -7,8 +7,8 @@ use b2b_modules::{
     CustomerReconciliationRow, DeliveryFeeItemView, DeliveryFeeSettlementRecord, NewSettlement,
     NewSettlementItem, NewSettlementPayment, PendingAmountTriple, PendingCommissionAccrual,
     PendingCommissionReversal, ReconciliationFilter, SalespersonCommissionItemView,
-    SettlementItemFilter, SettlementItemRecord, SettlementListFilter, SettlementPaymentRecord,
-    SettlementRepository,
+    SalespersonCommissionReversalView, SettlementItemFilter, SettlementItemRecord,
+    SettlementListFilter, SettlementPaymentRecord, SettlementRepository,
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::Row;
@@ -181,14 +181,14 @@ impl SettlementRepository for PgSettlements {
             const FROM_CLAUSE: &str = r#"
                 FROM order_items oi
                 JOIN orders o ON o.id = oi.order_id
-                JOIN customers cu ON cu.id = o.customer_id
                 JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
             "#;
+            // 提成归属人取订单快照 o.salesperson_id（客户转移不改历史提成归属）；
             // 已结算判定只看 confirmed/paid：草稿不算已结算（评审 P2-1 / P2-2）。
             let where_clause = format!(
                 r#"
-                WHERE cu.salesperson_id IS NOT NULL
-                  AND ($1::bigint IS NULL OR cu.salesperson_id = $1)
+                WHERE o.salesperson_id IS NOT NULL
+                  AND ($1::bigint IS NULL OR o.salesperson_id = $1)
                   AND ($2::timestamptz IS NULL OR dt.signed_at >= $2)
                   AND ($3::timestamptz IS NULL OR dt.signed_at < $3)
                   AND (NOT $4 OR NOT EXISTS (
@@ -197,7 +197,7 @@ impl SettlementRepository for PgSettlements {
                          WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
                            AND cs.status IN {SETTLED_STATUSES}))
                   AND ($5::bigint[] IS NULL OR o.warehouse_id = ANY($5))
-                  AND ($6::bigint IS NULL OR cu.salesperson_id = $6)
+                  AND ($6::bigint IS NULL OR o.salesperson_id = $6)
                   AND ($7::timestamptz IS NULL OR dt.signed_at >= $7)
             "#
             );
@@ -215,7 +215,7 @@ impl SettlementRepository for PgSettlements {
                 .map_err(map_sqlx_error)?;
             let sql = format!(
                 "SELECT oi.id AS order_item_id, o.id AS order_id, o.order_no,
-                        cu.salesperson_id, oi.commission_kind, oi.commission_cent, dt.signed_at,
+                        o.salesperson_id, oi.commission_kind, oi.commission_cent, dt.signed_at,
                         EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
                             JOIN commission_settlements cs ON cs.id = csi.settlement_id
@@ -268,9 +268,9 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 口径与提成结算候选一致：已签收（delivery_tasks.status='completed'）的订单行，
-            // 计提 = order_items.commission_cent，冲减 = 生效售后明细的 commission_reversal_cent；
-            // 期间按签收时间（店铺时区自然月换算的 UTC 半开区间）归属。
+            // 口径：已签收（delivery_tasks.status='completed'）的订单行，按签收时间归入
+            // 店铺时区自然月；归属人取订单快照 orders.salesperson_id（客户转移不改历史提成）。
+            // 退货冲减不在此处扣减，由 list_salesperson_commission_reversals 按生效月单列。
             let sql = format!(
                 r#"
                 SELECT oi.id AS order_item_id,
@@ -281,13 +281,6 @@ impl SettlementRepository for PgSettlements {
                        oi.qty,
                        oi.commission_kind,
                        oi.commission_cent,
-                       COALESCE((
-                         SELECT SUM(asi.commission_reversal_cent)
-                           FROM after_sale_items asi
-                           JOIN after_sales s ON s.id = asi.after_sale_id
-                          WHERE asi.order_item_id = oi.id
-                            AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
-                       ), 0)::bigint AS reversal_cent,
                        dt.signed_at,
                        EXISTS (
                          SELECT 1 FROM commission_settlement_items csi
@@ -297,9 +290,8 @@ impl SettlementRepository for PgSettlements {
                        ) AS settled
                   FROM order_items oi
                   JOIN orders o ON o.id = oi.order_id
-                  JOIN customers cu ON cu.id = o.customer_id
                   JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
-                 WHERE cu.salesperson_id = $1
+                 WHERE o.salesperson_id = $1
                    AND dt.signed_at IS NOT NULL
                    AND dt.signed_at >= $2 AND dt.signed_at < $3
                    AND oi.commission_cent > 0
@@ -315,10 +307,6 @@ impl SettlementRepository for PgSettlements {
                 .map_err(map_sqlx_error)?;
             rows.iter()
                 .map(|row| {
-                    let commission_cent: i64 =
-                        row.try_get("commission_cent").map_err(map_sqlx_error)?;
-                    let reversal_cent: i64 =
-                        row.try_get("reversal_cent").map_err(map_sqlx_error)?;
                     Ok(SalespersonCommissionItemView {
                         order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
                         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
@@ -327,11 +315,105 @@ impl SettlementRepository for PgSettlements {
                         unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
                         qty: row.try_get("qty").map_err(map_sqlx_error)?,
                         commission_kind: row.try_get("commission_kind").map_err(map_sqlx_error)?,
-                        commission_cent,
-                        reversal_cent,
-                        net_cent: commission_cent - reversal_cent,
+                        commission_cent: row.try_get("commission_cent").map_err(map_sqlx_error)?,
                         settled: row.try_get("settled").map_err(map_sqlx_error)?,
                         signed_at: row.try_get("signed_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn list_salesperson_commission_reversals<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: i64,
+        reversal_from: DateTime<Utc>,
+        reversal_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionReversalView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 冲减按生效时间归属（售后关闭时间优先，其次退款成功时间/收货/审核/创建），
+            // 与结算单「冲减计入后续结算期」口径一致；归属人同样取订单快照 salesperson_id。
+            let sql = format!(
+                r#"
+                SELECT asi.id AS after_sale_item_id,
+                       s.after_sale_no,
+                       oi.id AS order_item_id,
+                       o.order_no,
+                       oi.product_name,
+                       oi.spec_text,
+                       oi.unit_name,
+                       asi.qty,
+                       asi.commission_reversal_cent,
+                       COALESCE(
+                         s.closed_at,
+                         (SELECT MAX(r.finished_at)
+                            FROM refunds r
+                           WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.received_at,
+                         s.reviewed_at,
+                         s.created_at
+                       ) AS reversal_at,
+                       EXISTS (
+                         SELECT 1 FROM commission_settlement_items csi
+                           JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                          WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
+                            AND cs.status IN {SETTLED_STATUSES}
+                       ) AS settled
+                  FROM after_sale_items asi
+                  JOIN after_sales s ON s.id = asi.after_sale_id
+                  JOIN orders o ON o.id = s.order_id
+                  JOIN order_items oi ON oi.id = asi.order_item_id
+                 WHERE o.salesperson_id = $1
+                   AND asi.commission_reversal_cent > 0
+                   AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                   AND COALESCE(
+                         s.closed_at,
+                         (SELECT MAX(r.finished_at)
+                            FROM refunds r
+                           WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.received_at,
+                         s.reviewed_at,
+                         s.created_at
+                       ) >= $2
+                   AND COALESCE(
+                         s.closed_at,
+                         (SELECT MAX(r.finished_at)
+                            FROM refunds r
+                           WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.received_at,
+                         s.reviewed_at,
+                         s.created_at
+                       ) < $3
+                 ORDER BY reversal_at DESC, asi.id DESC
+                "#
+            );
+            let rows = sqlx::query(&sql)
+                .bind(salesperson_id)
+                .bind(reversal_from)
+                .bind(reversal_to)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(SalespersonCommissionReversalView {
+                        after_sale_item_id: row
+                            .try_get("after_sale_item_id")
+                            .map_err(map_sqlx_error)?,
+                        after_sale_no: row.try_get("after_sale_no").map_err(map_sqlx_error)?,
+                        order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+                        spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
+                        unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                        qty: row.try_get("qty").map_err(map_sqlx_error)?,
+                        reversal_cent: row
+                            .try_get("commission_reversal_cent")
+                            .map_err(map_sqlx_error)?,
+                        reversal_at: row.try_get("reversal_at").map_err(map_sqlx_error)?,
+                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()
@@ -537,9 +619,8 @@ impl SettlementRepository for PgSettlements {
                         o.order_no
                    FROM order_items oi
                    JOIN orders o ON o.id = oi.order_id
-                   JOIN customers cu ON cu.id = o.customer_id
                    JOIN delivery_tasks dt ON dt.order_id = o.id AND dt.status = 'completed'
-                  WHERE cu.salesperson_id = $1
+                  WHERE o.salesperson_id = $1
                     AND dt.signed_at >= $2 AND dt.signed_at < $3
                     AND oi.commission_cent > 0
                     AND NOT EXISTS (
@@ -593,8 +674,7 @@ impl SettlementRepository for PgSettlements {
                    FROM after_sale_items asi
                    JOIN after_sales s ON s.id = asi.after_sale_id
                    JOIN orders o ON o.id = s.order_id
-                   JOIN customers cu ON cu.id = o.customer_id
-                  WHERE cu.salesperson_id = $1
+                  WHERE o.salesperson_id = $1
                     AND asi.commission_reversal_cent > 0
                     AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
                     AND EXISTS (

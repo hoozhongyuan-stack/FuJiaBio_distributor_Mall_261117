@@ -199,8 +199,21 @@ function makeCommission(overrides = {}) {
         commission_kind: 'fixed',
         signed_at: '2026-12-15T06:20:00Z',
         commission_cent: 2000,
+        settled: false,
+      },
+    ],
+    reversals: [
+      {
+        after_sale_item_id: 21,
+        after_sale_no: 'AS20261218001',
+        order_item_id: 11,
+        order_no: 'XS20261215001',
+        product_name: '青屿小麦啤酒',
+        spec_text: '500ml×12',
+        unit_name: '箱',
+        qty: 1,
+        reversal_at: '2026-12-18T03:00:00Z',
         reversal_cent: 800,
-        net_cent: 1200,
         settled: false,
       },
     ],
@@ -230,6 +243,7 @@ test('commission：首屏 LIST 骨架 → 列表与汇总渲染（金额/冲减/
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.skeletonState, 'done')
   assert.equal(page.data.count, 1)
+  assert.equal(page.data.reversalCount, 1)
   assert.equal(page.data.totalText, '¥12.00')
   assert.equal(page.data.accrualText, '¥20.00')
   assert.equal(page.data.reversalText, '¥8.00')
@@ -237,12 +251,15 @@ test('commission：首屏 LIST 骨架 → 列表与汇总渲染（金额/冲减/
   assert.equal(item.order_no, 'XS20261215001')
   assert.equal(item.product_line, '青屿小麦啤酒 · 500ml×12')
   assert.equal(item.qty_text, '2箱')
-  assert.equal(item.net_text, '¥12.00')
   assert.equal(item.commission_text, '¥20.00')
-  assert.equal(item.reversal_text, '¥8.00')
-  assert.equal(item.has_reversal, true)
   assert.equal(item.status_text, '待结算')
   assert.equal(item.status_tone, 'to-ship')
+  const reversal = page.data.reversals[0]
+  assert.equal(reversal.after_sale_no, 'AS20261218001')
+  assert.equal(reversal.order_no, 'XS20261215001')
+  assert.equal(reversal.reversal_text, '-¥8.00')
+  assert.equal(reversal.qty_text, '1箱')
+  assert.ok(reversal.reversal_at_text.includes('2026-12-18'))
 })
 
 test('commission：E1 空态只给口径说明且不跳转；月份切换重新进入骨架', async (t) => {
@@ -254,7 +271,14 @@ test('commission：E1 空态只给口径说明且不跳转；月份切换重新�
     fetchSalesmanCommission: async (requested) => {
       month = requested
       if (requested === '2026-11') return makeCommission({ month: requested })
-      return makeCommission({ month: requested, total_cent: 0, accrual_cent: 0, reversal_cent: 0, items: [] })
+      return makeCommission({
+        month: requested,
+        total_cent: 0,
+        accrual_cent: 0,
+        reversal_cent: 0,
+        items: [],
+        reversals: [],
+      })
     },
   })
   const page = loadPage('packages/salesman/pages/commission/index.ts', { api, session })
@@ -264,7 +288,9 @@ test('commission：E1 空态只给口径说明且不跳转；月份切换重新�
   tickSkeletonExit(t)
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.items.length, 0)
+  assert.equal(page.data.reversals.length, 0)
   assert.equal(page.data.count, 0)
+  assert.equal(page.data.reversalCount, 0)
   assert.equal(page.data.totalText, '¥0.00')
   assert.equal(wxState.navigateTo.length, 0, 'E1 不得自动跳转')
   assert.equal(wxState.reLaunch.length, 0, 'E1 不得自动跳转')
@@ -273,13 +299,48 @@ test('commission：E1 空态只给口径说明且不跳转；月份切换重新�
   assert.equal(page.data.month, '2026-11')
   assert.equal(page.data.loaded, false)
   assert.equal(page.data.items.length, 0)
+  assert.equal(page.data.reversals.length, 0)
   assert.equal(page.data.skeletonState, 'loading')
   await flush()
   tickSkeletonExit(t)
   assert.equal(month, '2026-11')
   assert.equal(page.data.loaded, true)
   assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.reversals.length, 1)
   assert.equal(page.data.totalText, '¥12.00')
+})
+
+test('commission：无冲减月不渲染冲减行（reversals 为空）', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  const { api } = makeApi({
+    fetchSalesmanCommission: async () =>
+      makeCommission({
+        total_cent: 2000,
+        accrual_cent: 2000,
+        reversal_cent: 0,
+        reversals: [],
+      }),
+  })
+  const page = loadPage('packages/salesman/pages/commission/index.ts', { api, session })
+  page.onLoad()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.reversals.length, 0)
+  assert.equal(page.data.reversalCount, 0)
+  assert.equal(page.data.reversalText, '¥0.00')
+  const wxml = readFileSync(
+    path.join(ROOT, 'packages/salesman/pages/commission/index.wxml'),
+    'utf8',
+  )
+  assert.ok(wxml.includes('wx:if="{{reversals.length > 0}}"'), '无冲减时冲减区必须条件隐藏')
+  assert.ok(wxml.includes('wx:for="{{reversals}}"'), '有冲减时必须渲染冲减行')
+  assert.ok(wxml.includes('item.reversal_text'))
+  assert.ok(wxml.includes('item.after_sale_no'))
 })
 
 test('commission：失败保持 E6，300ms 不翻内容；重试重新骨架并恢复', async (t) => {
@@ -453,6 +514,36 @@ test('Mock 登录仍只做 customer（避免真机误判）', () => {
   assert.equal(mock.devMockMeInfo().identity_kind, 'customer')
 })
 
+test('api：fetchSalesmanCommission 必须把 month 传给后端（杀掉丢参变异）', async () => {
+  const calls = []
+  const api = loadTsModule(path.join(ROOT, 'utils/api.ts'), {
+    'utils/request': {
+      get: async (requestPath, data) => {
+        calls.push({ requestPath, data })
+        return makeCommission()
+      },
+      post: async () => {
+        throw new Error('不应调用 post')
+      },
+      patch: async () => {
+        throw new Error('不应调用 patch')
+      },
+      del: async () => {
+        throw new Error('不应调用 del')
+      },
+      upload: async () => {
+        throw new Error('不应调用 upload')
+      },
+      downloadStoredFile: async () => '',
+    },
+    'utils/session': { setIdentityKind: () => {} },
+  })
+  await api.fetchSalesmanCommission('2026-12')
+  assert.deepEqual(calls, [
+    { requestPath: '/salesman/commission', data: { month: '2026-12' } },
+  ])
+})
+
 // ---------- 静态守卫 ----------
 
 test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义状态色/无十六进制/无原生 button', () => {
@@ -476,6 +567,8 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
   assert.ok(wxml.includes('按已签收订单、扣除退货后按月结算'))
   assert.ok(wxml.includes('内容没加载出来'))
   assert.ok(wxml.includes('网络已断开'))
+  assert.ok(wxml.includes('wx:if="{{reversals.length > 0}}"'))
+  assert.ok(wxml.includes('wx:for="{{reversals}}"'))
   assert.ok(wxml.includes('tag--status'))
   assert.ok(wxml.includes('status-tone--'))
   assert.ok(wxml.includes('status-tone--exception'))
