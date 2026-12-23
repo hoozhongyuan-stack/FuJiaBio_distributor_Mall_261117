@@ -88,7 +88,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -97,9 +98,9 @@
         "padding": "0px 20px",
         "borderTopWidth": "1px",
         "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 1 行 · 第 1 页"
+        "paginationMinHeight": "0px",
+        "fontSize": "12px",
+        "note": null
       }
     ],
     "cardPads": [
@@ -126,7 +127,9 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1250,
-          "rightGap": -136
+          "columnDelta": 136,
+          "fillsCard": false,
+          "overflowsCard": true
         },
         "horizontal": {
           "scrollable": true,
@@ -137,6 +140,7 @@
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -233,7 +237,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -242,9 +247,9 @@
         "padding": "0px 20px",
         "borderTopWidth": "1px",
         "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 1 行 · 第 1 页"
+        "paginationMinHeight": "0px",
+        "fontSize": "12px",
+        "note": null
       }
     ],
     "cardPads": [
@@ -271,17 +276,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -378,7 +386,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -387,9 +396,9 @@
         "padding": "0px 20px",
         "borderTopWidth": "1px",
         "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 1 行 · 第 1 页"
+        "paginationMinHeight": "0px",
+        "fontSize": "12px",
+        "note": null
       }
     ],
     "cardPads": [
@@ -416,17 +425,169 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
+    "moduleTabs": [
+      "经营报表",
+      "报表快照",
+      "导出任务"
+    ],
+    "activeModuleTab": "经营报表"
+  },
+  "reports-stock-1920x1080": {
+    "page": "reports",
+    "state": "content",
+    "tab": "reports",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 8,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "cards": [
+      {
+        "listCard": true,
+        "width": 1670,
+        "borderRadius": "12px",
+        "bodyPadding": "0px",
+        "cardHeaderPresent": false,
+        "filterCardPresent": false
+      }
+    ],
+    "blockheads": [
+      {
+        "height": 65,
+        "paddingLeft": "20px",
+        "paddingRight": "20px",
+        "title": "经营报表",
+        "hint": "按店铺时区业务日 + 仓库聚合；金额单位：元",
+        "titleFontSize": "16px",
+        "countInTitle": false,
+        "borderBottomWidth": "0px"
+      }
+    ],
+    "toolbars": [
+      {
+        "padding": "18px 20px",
+        "gap": "12px",
+        "insideListCard": true,
+        "controls": [
+          {
+            "tag": "select",
+            "width": 78,
+            "height": 32
+          },
+          {
+            "tag": "div",
+            "width": 170,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 170,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 150,
+            "height": 36
+          },
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 88,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 88,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          }
+        ],
+        "hiddenControlCount": 0
+      }
+    ],
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideListCard": true,
+        "paginationMinHeight": "0px",
+        "fontSize": "12px",
+        "note": null
+      }
+    ],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
+    "tables": [
+      {
+        "columnCount": 8,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "widthValues": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "layout": {
+          "tableWidth": 1668,
+          "cardBodyWidth": 1668,
+          "columnsTotal": 1668,
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
+        },
+        "horizontal": {
+          "scrollable": false,
+          "scrollInsideTable": false,
+          "pageHorizontalOverflow": false
+        }
+      }
+    ],
+    "empty": null,
+    "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -488,7 +649,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -526,17 +688,134 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
+    "moduleTabs": [
+      "经营报表",
+      "报表快照",
+      "导出任务"
+    ],
+    "activeModuleTab": "报表快照"
+  },
+  "reports-snapshots-1920x1080": {
+    "page": "reports-snapshots",
+    "state": "content",
+    "tab": "snapshots",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "cards": [
+      {
+        "listCard": true,
+        "width": 1670,
+        "borderRadius": "12px",
+        "bodyPadding": "0px",
+        "cardHeaderPresent": false,
+        "filterCardPresent": false
+      }
+    ],
+    "blockheads": [
+      {
+        "height": 65,
+        "paddingLeft": "20px",
+        "paddingRight": "20px",
+        "title": "已确认报表快照",
+        "hint": "只追加；已确认期间不可变",
+        "titleFontSize": "16px",
+        "countInTitle": false,
+        "borderBottomWidth": "0px"
+      }
+    ],
+    "toolbars": [
+      {
+        "padding": "18px 20px",
+        "gap": "12px",
+        "insideListCard": true,
+        "controls": [
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          }
+        ],
+        "hiddenControlCount": 0
+      }
+    ],
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideListCard": true,
+        "paginationMinHeight": null,
+        "fontSize": null,
+        "note": "共 1 条快照"
+      }
+    ],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
+    "tables": [
+      {
+        "columnCount": 9,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "widthValues": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "layout": {
+          "tableWidth": 1668,
+          "cardBodyWidth": 1668,
+          "columnsTotal": 1668,
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
+        },
+        "horizontal": {
+          "scrollable": false,
+          "scrollInsideTable": false,
+          "pageHorizontalOverflow": false
+        }
+      }
+    ],
+    "empty": null,
+    "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -636,7 +915,8 @@
             "width": 116,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -648,7 +928,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -686,17 +967,20 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -796,7 +1080,8 @@
             "width": 116,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -808,7 +1093,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -846,17 +1132,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -953,20 +1242,11 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
-    "pagers": [
-      {
-        "height": 56,
-        "padding": "0px 20px",
-        "borderTopWidth": "1px",
-        "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 0 行 · 第 1 页"
-      }
-    ],
+    "pagers": [],
     "cardPads": [
       {
         "padding": "12px 20px",
@@ -990,6 +1270,7 @@
       "actionText": "重新查询"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -1086,20 +1367,11 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
-    "pagers": [
-      {
-        "height": 56,
-        "padding": "0px 20px",
-        "borderTopWidth": "1px",
-        "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 0 行 · 第 1 页"
-      }
-    ],
+    "pagers": [],
     "cardPads": [
       {
         "padding": "12px 20px",
@@ -1114,9 +1386,11 @@
     "skeleton": {
       "rows": 8,
       "width": 1114,
+      "height": 392,
       "insideListCard": true,
-      "rightGap": 0
+      "gapToCardBody": 0
     },
+    "formSkeleton": null,
     "moduleTabs": [
       "经营报表",
       "报表快照",
@@ -1188,7 +1462,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -1226,17 +1501,20 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1309,7 +1587,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -1347,17 +1626,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1435,7 +1717,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -1473,17 +1756,20 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1561,7 +1847,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -1599,17 +1886,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1692,7 +1982,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -1730,17 +2021,155 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
+    "moduleTabs": [
+      "打印设置",
+      "归档中心",
+      "订单冷表",
+      "库存流水冷表"
+    ],
+    "activeModuleTab": "库存流水冷表"
+  },
+  "archive-stock-1920x1080": {
+    "page": "archive-stock",
+    "state": "content",
+    "tab": "stock",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "cards": [
+      {
+        "listCard": true,
+        "width": 1670,
+        "borderRadius": "12px",
+        "bodyPadding": "0px",
+        "cardHeaderPresent": false,
+        "filterCardPresent": false
+      }
+    ],
+    "blockheads": [
+      {
+        "height": 65,
+        "paddingLeft": "20px",
+        "paddingRight": "20px",
+        "title": "库存流水冷表查询",
+        "hint": "archived_stock_movements；显式日期区间必填",
+        "titleFontSize": "16px",
+        "countInTitle": false,
+        "borderBottomWidth": "0px"
+      }
+    ],
+    "toolbars": [
+      {
+        "padding": "18px 20px",
+        "gap": "12px",
+        "insideListCard": true,
+        "controls": [
+          {
+            "tag": "div",
+            "width": 180,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 180,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 140,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 140,
+            "height": 36
+          },
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          }
+        ],
+        "hiddenControlCount": 0
+      }
+    ],
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideListCard": true,
+        "paginationMinHeight": null,
+        "fontSize": null,
+        "note": "共 1 条流水冷数据"
+      }
+    ],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": true,
+        "alertCount": 1,
+        "emptyCount": 0
+      }
+    ],
+    "tables": [
+      {
+        "columnCount": 8,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "widthValues": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "layout": {
+          "tableWidth": 1668,
+          "cardBodyWidth": 1668,
+          "columnsTotal": 1668,
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
+        },
+        "horizontal": {
+          "scrollable": false,
+          "scrollInsideTable": false,
+          "pageHorizontalOverflow": false
+        }
+      }
+    ],
+    "empty": null,
+    "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1813,20 +2242,11 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
-    "pagers": [
-      {
-        "height": 56,
-        "padding": "0px 20px",
-        "borderTopWidth": "1px",
-        "insideListCard": true,
-        "paginationMinHeight": null,
-        "fontSize": null,
-        "note": "共 0 个批次"
-      }
-    ],
+    "pagers": [],
     "cardPads": [
       {
         "padding": "12px 20px",
@@ -1850,6 +2270,7 @@
       "actionText": "创建归档批次"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -1935,7 +2356,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -1962,7 +2384,8 @@
             "width": 88,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -2001,7 +2424,9 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1430,
-          "rightGap": 0
+          "columnDelta": 316,
+          "fillsCard": false,
+          "overflowsCard": true
         },
         "horizontal": {
           "scrollable": true,
@@ -2023,7 +2448,9 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1230,
-          "rightGap": 0
+          "columnDelta": 116,
+          "fillsCard": false,
+          "overflowsCard": true
         },
         "horizontal": {
           "scrollable": true,
@@ -2034,6 +2461,7 @@
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "优惠券配置"
     ],
@@ -2116,7 +2544,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -2143,7 +2572,8 @@
             "width": 88,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -2182,11 +2612,13 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       },
@@ -2204,17 +2636,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "优惠券配置"
     ],
@@ -2297,7 +2732,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -2324,7 +2760,8 @@
             "width": 88,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [],
@@ -2351,6 +2788,7 @@
       "actionText": "新建优惠券"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "优惠券配置"
     ],
@@ -2433,7 +2871,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       },
       {
         "padding": "18px 20px",
@@ -2460,7 +2899,8 @@
             "width": 88,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [],
@@ -2470,9 +2910,11 @@
     "skeleton": {
       "rows": 5,
       "width": 1114,
+      "height": 260,
       "insideListCard": true,
-      "rightGap": 0
+      "gapToCardBody": 0
     },
+    "formSkeleton": null,
     "moduleTabs": [
       "优惠券配置"
     ],
@@ -2537,7 +2979,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -2551,7 +2994,15 @@
         "note": "共 1 个微页面"
       }
     ],
-    "cardPads": [],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
     "tables": [
       {
         "columnCount": 6,
@@ -2567,17 +3018,20 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "营销装修",
       "Banner",
@@ -2645,7 +3099,8 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -2659,7 +3114,15 @@
         "note": "共 1 个微页面"
       }
     ],
-    "cardPads": [],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
     "tables": [
       {
         "columnCount": 6,
@@ -2675,17 +3138,20 @@
           "tableWidth": 1668,
           "cardBodyWidth": 1668,
           "columnsTotal": 1668,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "营销装修",
       "Banner",
@@ -2753,7 +3219,8 @@
             "width": 105.16,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [
@@ -2767,7 +3234,15 @@
         "note": "共 1 项Banner"
       }
     ],
-    "cardPads": [],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
     "tables": [
       {
         "columnCount": 6,
@@ -2783,17 +3258,140 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
+    "moduleTabs": [
+      "营销装修",
+      "Banner",
+      "导航",
+      "弹窗广告"
+    ],
+    "activeModuleTab": "Banner"
+  },
+  "decoration-banners-1920x1080": {
+    "page": "decoration",
+    "state": "content",
+    "tab": "banners",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 0,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "cards": [
+      {
+        "listCard": true,
+        "width": 1670,
+        "borderRadius": "12px",
+        "bodyPadding": "0px",
+        "cardHeaderPresent": false,
+        "filterCardPresent": false
+      }
+    ],
+    "blockheads": [
+      {
+        "height": 65,
+        "paddingLeft": "20px",
+        "paddingRight": "20px",
+        "title": "Banner",
+        "hint": "配置链接类型、排序与上下线状态；启用后在小程序展示",
+        "titleFontSize": "16px",
+        "countInTitle": false,
+        "borderBottomWidth": "0px"
+      }
+    ],
+    "toolbars": [
+      {
+        "padding": "18px 20px",
+        "gap": "12px",
+        "insideListCard": true,
+        "controls": [
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 105.16,
+            "height": 32
+          }
+        ],
+        "hiddenControlCount": 0
+      }
+    ],
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideListCard": true,
+        "paginationMinHeight": null,
+        "fontSize": null,
+        "note": "共 1 项Banner"
+      }
+    ],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
+    "tables": [
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "widthValues": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "layout": {
+          "tableWidth": 1668,
+          "cardBodyWidth": 1668,
+          "columnsTotal": 1668,
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
+        },
+        "horizontal": {
+          "scrollable": false,
+          "scrollInsideTable": false,
+          "pageHorizontalOverflow": false
+        }
+      }
+    ],
+    "empty": null,
+    "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "营销装修",
       "Banner",
@@ -2852,9 +3450,9 @@
         "insideListCard": true,
         "controls": [
           {
-            "tag": "input",
-            "width": 253,
-            "height": 25
+            "tag": "button",
+            "width": 88,
+            "height": 32
           },
           {
             "tag": "div",
@@ -2876,7 +3474,8 @@
             "width": 60,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 1
       }
     ],
     "pagers": [
@@ -2890,7 +3489,15 @@
         "note": "共 1 个素材"
       }
     ],
-    "cardPads": [],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
     "tables": [
       {
         "columnCount": 8,
@@ -2906,17 +3513,152 @@
           "tableWidth": 1114,
           "cardBodyWidth": 1114,
           "columnsTotal": 1114,
-          "rightGap": 0
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
         },
         "horizontal": {
           "scrollable": false,
-          "scrollInsideTable": true,
+          "scrollInsideTable": false,
           "pageHorizontalOverflow": false
         }
       }
     ],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": null,
+    "moduleTabs": [
+      "素材库"
+    ],
+    "activeModuleTab": "素材库"
+  },
+  "decoration-materials-1920x1080": {
+    "page": "decoration-materials",
+    "state": "content",
+    "tab": "materials",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 0,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "cards": [
+      {
+        "listCard": true,
+        "width": 1670,
+        "borderRadius": "12px",
+        "bodyPadding": "0px",
+        "cardHeaderPresent": false,
+        "filterCardPresent": false
+      }
+    ],
+    "blockheads": [
+      {
+        "height": 65,
+        "paddingLeft": "20px",
+        "paddingRight": "20px",
+        "title": "素材库",
+        "hint": "仅公开文件可被装修引用；支持图片与文件素材",
+        "titleFontSize": "16px",
+        "countInTitle": false,
+        "borderBottomWidth": "0px"
+      }
+    ],
+    "toolbars": [
+      {
+        "padding": "18px 20px",
+        "gap": "12px",
+        "insideListCard": true,
+        "controls": [
+          {
+            "tag": "button",
+            "width": 88,
+            "height": 32
+          },
+          {
+            "tag": "div",
+            "width": 220,
+            "height": 36
+          },
+          {
+            "tag": "div",
+            "width": 120,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 88,
+            "height": 32
+          },
+          {
+            "tag": "button",
+            "width": 60,
+            "height": 32
+          }
+        ],
+        "hiddenControlCount": 1
+      }
+    ],
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideListCard": true,
+        "paginationMinHeight": null,
+        "fontSize": null,
+        "note": "共 1 个素材"
+      }
+    ],
+    "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      }
+    ],
+    "tables": [
+      {
+        "columnCount": 8,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "widthValues": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "layout": {
+          "tableWidth": 1668,
+          "cardBodyWidth": 1668,
+          "columnsTotal": 1668,
+          "columnDelta": 0,
+          "fillsCard": true,
+          "overflowsCard": false
+        },
+        "horizontal": {
+          "scrollable": false,
+          "scrollInsideTable": false,
+          "pageHorizontalOverflow": false
+        }
+      }
+    ],
+    "empty": null,
+    "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "素材库"
     ],
@@ -2981,11 +3723,19 @@
             "width": 102,
             "height": 32
           }
-        ]
+        ],
+        "hiddenControlCount": 0
       }
     ],
     "pagers": [],
     "cardPads": [
+      {
+        "padding": "12px 20px",
+        "gap": "12px",
+        "rendered": false,
+        "alertCount": 0,
+        "emptyCount": 0
+      },
       {
         "padding": "12px 20px",
         "gap": "12px",
@@ -3001,6 +3751,7 @@
       "actionText": "新建微页面"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "营销装修",
       "Banner",
@@ -3061,6 +3812,8 @@
       "templateColumns": "529px 529px",
       "gap": "16px",
       "padding": "4px 20px 0px",
+      "width": 1114,
+      "height": 324,
       "itemCount": 6,
       "columnsInFirstRow": 2,
       "labelPosition": "top",
@@ -3084,6 +3837,7 @@
       "actionText": "测试打印"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -3144,6 +3898,8 @@
       "templateColumns": "806px 806px",
       "gap": "16px",
       "padding": "4px 20px 0px",
+      "width": 1668,
+      "height": 324,
       "itemCount": 6,
       "columnsInFirstRow": 2,
       "labelPosition": "top",
@@ -3167,6 +3923,7 @@
       "actionText": "测试打印"
     },
     "skeleton": null,
+    "formSkeleton": null,
     "moduleTabs": [
       "打印设置",
       "归档中心",
@@ -3224,6 +3981,16 @@
     "tables": [],
     "empty": null,
     "skeleton": null,
+    "formSkeleton": {
+      "display": "grid",
+      "templateColumns": "529px 529px",
+      "gap": "16px",
+      "width": 1114,
+      "height": 324,
+      "itemCount": 6,
+      "columnsInFirstRow": 2,
+      "insideListCard": true
+    },
     "moduleTabs": [
       "打印设置",
       "归档中心",

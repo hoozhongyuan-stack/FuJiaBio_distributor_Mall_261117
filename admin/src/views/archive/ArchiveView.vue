@@ -394,7 +394,7 @@ watch(
               </template>
             </el-table-column>
           </el-table>
-          <div class="list-pager">
+          <div v-if="batches.length > 0" class="list-pager">
             <span class="pager-note">共 {{ batchTotal }} 个批次</span>
           </div>
         </el-card>
@@ -458,7 +458,7 @@ watch(
             </el-table-column>
             <el-table-column prop="placed_at" label="下单时间" min-width="190" />
           </el-table>
-          <div class="list-pager">
+          <div v-if="orderRows.length > 0" class="list-pager">
             <span class="pager-note">共 {{ orderTotal }} 条订单冷数据</span>
           </div>
         </el-card>
@@ -532,7 +532,7 @@ watch(
             </el-table-column>
             <el-table-column prop="created_at" label="发生时间" min-width="190" />
           </el-table>
-          <div class="list-pager">
+          <div v-if="stockRows.length > 0" class="list-pager">
             <span class="pager-note">共 {{ stockTotal }} 条流水冷数据</span>
           </div>
         </el-card>

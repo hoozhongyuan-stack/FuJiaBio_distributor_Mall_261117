@@ -94,11 +94,19 @@ onMounted(load)
       </div>
 
       <div v-if="loading" class="form-skeleton" role="status" aria-label="加载中">
-        <div v-for="n in 5" :key="n" class="form-skeleton__row">
+        <div
+          v-for="n in 6"
+          :key="n"
+          class="form-skeleton__item"
+          :class="{ 'form-skeleton__item--wide': n === 5 }"
+        >
           <span class="skeleton form-skeleton__label" />
           <span
             class="skeleton form-skeleton__control"
-            :class="{ 'form-skeleton__control--area': n === 5 }"
+            :class="{
+              'form-skeleton__control--area': n === 5,
+              'form-skeleton__control--tag': n === 6,
+            }"
           />
         </div>
       </div>
@@ -225,26 +233,28 @@ onMounted(load)
   border-top: 1px solid var(--color-border-subtle);
 }
 
+/* 加载骨架与内容同构：2 列 grid、gap 16、6 项（第 5 项跨两列），label 顶部、控件 36 */
 .form-skeleton {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   padding: 4px 20px 0;
 }
 
-.form-skeleton__row {
-  display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  min-height: 36px;
+.form-skeleton__item {
+  display: flex;
+  flex-direction: column;
+}
+
+.form-skeleton__item--wide {
+  grid-column: 1 / -1;
 }
 
 .form-skeleton__label {
   display: block;
-  justify-self: end;
-  width: 72%;
+  width: 88px;
   height: 14px;
+  margin-bottom: 12px;
 }
 
 .form-skeleton__control {
@@ -254,8 +264,14 @@ onMounted(load)
   border-radius: var(--radius-input);
 }
 
+/* 页脚说明 textarea（rows=2 + 字数统计）实测 72px，骨架同高，慢网到内容不跳 */
 .form-skeleton__control--area {
-  height: 60px;
+  height: 72px;
+}
+
+.form-skeleton__control--tag {
+  width: 72px;
+  height: 24px;
 }
 
 .error-body {

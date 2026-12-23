@@ -571,18 +571,14 @@ watch(
             </el-table>
           </template>
 
-          <div class="list-pager">
-            <span class="pager-note">共 {{ reportPage.total }} 行 · 第 {{ reportPage.page }} 页</span>
-            <el-button size="small" :disabled="reportPage.page <= 1 || reportLoading" @click="goReportPage(reportPage.page - 1)">
-              上一页
-            </el-button>
-            <el-button
-              size="small"
-              :disabled="reportPage.page * reportPage.pageSize >= reportPage.total || reportLoading"
-              @click="goReportPage(reportPage.page + 1)"
-            >
-              下一页
-            </el-button>
+          <div v-if="orderRows.length + stockRows.length > 0" class="list-pager">
+            <el-pagination
+              :current-page="reportPage.page"
+              :page-size="reportPage.pageSize"
+              :total="reportPage.total"
+              layout="total, prev, pager, next"
+              @current-change="goReportPage"
+            />
           </div>
         </el-card>
     </template>
@@ -650,7 +646,7 @@ watch(
             </el-table-column>
             <el-table-column prop="created_at" label="确认时间" min-width="180" />
           </el-table>
-          <div class="list-pager">
+          <div v-if="snapshots.length > 0" class="list-pager">
             <span class="pager-note">共 {{ snapshotTotal }} 条快照</span>
           </div>
         </el-card>
@@ -779,7 +775,7 @@ watch(
               </template>
             </el-table-column>
           </el-table>
-          <div class="list-pager">
+          <div v-if="exportJobs.length > 0" class="list-pager">
             <span class="pager-note">共 {{ exportPage.total }} 条任务</span>
           </div>
         </el-card>

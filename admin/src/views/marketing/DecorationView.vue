@@ -303,6 +303,7 @@ const materials = ref<Material[]>([])
 const materialsTotal = ref(0)
 const materialsLoading = ref(false)
 const materialFile = ref<File | null>(null)
+const materialFileInput = ref<HTMLInputElement | null>(null)
 const materialName = ref('')
 const materialKind = ref<'image' | 'file'>('image')
 const materialUploading = ref(false)
@@ -605,23 +606,6 @@ watch(
   <div class="decoration-view">
     <PageHeader title="装修配置" description="维护微页面、Banner、导航、弹窗广告与素材库" />
 
-    <el-alert
-      v-if="forbidden"
-      type="error"
-      :closable="false"
-      show-icon
-      title="无权限访问装修配置（需要 marketing.decorate 授权）"
-      style="margin-bottom: 12px"
-    />
-    <el-alert
-      v-if="errorMessage"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="errorMessage"
-      style="margin-bottom: 12px"
-    />
-
     <template v-if="activeTab === 'pages'">
       <el-card shadow="never" class="list-card">
         <div class="blockhead">
@@ -631,6 +615,16 @@ watch(
         <div class="card-toolbar">
           <el-button @click="loadPages">刷新</el-button>
           <el-button type="primary" @click="openCreatePage">新建微页面</el-button>
+        </div>
+        <div class="card-pad">
+          <el-alert
+            v-if="forbidden"
+            type="error"
+            :closable="false"
+            show-icon
+            title="无权限访问装修配置（需要 marketing.decorate 授权）"
+          />
+          <el-alert v-if="errorMessage" type="error" :closable="false" show-icon :title="errorMessage" />
         </div>
 
         <TableSkeleton v-if="pagesLoading && pages.length === 0" :rows="8" :columns="pageSkeletonColumns" />
@@ -693,11 +687,14 @@ watch(
         </div>
         <div class="card-toolbar">
           <input
+            ref="materialFileInput"
             type="file"
             accept="image/png,image/jpeg,application/pdf"
             class="material-file-input"
             @change="onMaterialFileChange"
           />
+          <el-button @click="materialFileInput?.click()">选择文件</el-button>
+          <span v-if="materialFile" class="material-file-name">{{ materialFile.name }}</span>
           <el-input v-model="materialName" placeholder="素材名称" style="width: 220px" maxlength="100" />
           <el-select v-model="materialKind" style="width: 120px">
             <el-option label="图片" value="image" />
@@ -707,6 +704,16 @@ watch(
             上传素材
           </el-button>
           <el-button @click="loadMaterials">刷新</el-button>
+        </div>
+        <div class="card-pad">
+          <el-alert
+            v-if="forbidden"
+            type="error"
+            :closable="false"
+            show-icon
+            title="无权限访问装修配置（需要 marketing.decorate 授权）"
+          />
+          <el-alert v-if="errorMessage" type="error" :closable="false" show-icon :title="errorMessage" />
         </div>
 
         <TableSkeleton v-if="materialsLoading && materials.length === 0" :rows="8" :columns="materialSkeletonColumns" />
@@ -757,6 +764,16 @@ watch(
         <div class="card-toolbar">
           <el-button @click="loadSlots">刷新</el-button>
           <el-button type="primary" @click="openCreateSlot">新建{{ currentResourceLabel }}</el-button>
+        </div>
+        <div class="card-pad">
+          <el-alert
+            v-if="forbidden"
+            type="error"
+            :closable="false"
+            show-icon
+            title="无权限访问装修配置（需要 marketing.decorate 授权）"
+          />
+          <el-alert v-if="errorMessage" type="error" :closable="false" show-icon :title="errorMessage" />
         </div>
 
         <TableSkeleton v-if="slotsLoading && slots.length === 0" :rows="8" :columns="slotSkeletonColumns" />
@@ -967,6 +984,29 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
+}
+
+/* 素材上传：原生 file 控件视觉隐藏（保留可聚焦与 change），由相邻 el-button 触发 */
+.material-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.material-file-name {
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

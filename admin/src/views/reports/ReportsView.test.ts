@@ -453,4 +453,39 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
     await switchTab(wrapper, '导出任务')
     expect(wrapper.find('[data-test="export-forbidden"]').text()).toContain('export.execute')
   })
+
+  it('D 片骨架：首屏加载出 8 行 TableSkeleton（卡内 .list-card/.blockhead/.card-toolbar），加载态不出卡底', async () => {
+    api.fetchDailyOrders.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountView()
+
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('经营报表')
+    expect(card.find('.blockhead__hint').text()).not.toContain('共')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.table-skeleton').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(8)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('D 片分页：内容态用默认尺寸 el-pagination（32px 口径），空态隐藏卡底', async () => {
+    api.fetchDailyOrders.mockResolvedValue(orderList([orderRow()]))
+    const wrapper = await mountView()
+
+    const pager = wrapper.find('.list-pager')
+    expect(pager.exists()).toBe(true)
+    expect(pager.find('.pager-note').exists()).toBe(false)
+    const pagination = pager.find('.el-pagination')
+    expect(pagination.exists()).toBe(true)
+    expect(pagination.classes()).not.toContain('el-pagination--small')
+    expect(pagination.find('.el-pagination__total').text()).toContain('1')
+    expect(pager.findAll('button').filter((item) => item.text().includes('上一页'))).toHaveLength(0)
+
+    // 空态：不渲染卡底（计数与分页一起隐藏，与 B 片一致）
+    api.fetchDailyOrders.mockResolvedValue(orderList([]))
+    const emptyWrapper = await mountView()
+    expect(emptyWrapper.find('.el-empty').exists()).toBe(true)
+    expect(emptyWrapper.find('.list-pager').exists()).toBe(false)
+  })
 })

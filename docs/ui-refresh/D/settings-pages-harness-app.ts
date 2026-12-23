@@ -435,16 +435,26 @@ function collect(): void {
   }))
 
   const toolbars = Array.from(document.querySelectorAll('.card-toolbar')) as HTMLElement[]
-  out.toolbars = toolbars.map((node) => ({
-    padding: css(node).padding,
-    gap: css(node).gap,
-    insideListCard: Boolean(node.closest('.el-card.list-card')),
-    controls: Array.from(node.children).map((child) => ({
-      tag: child.tagName.toLowerCase(),
-      width: rect(child).width,
-      height: rect(child).height,
-    })),
-  }))
+  out.toolbars = toolbars.map((node) => {
+    const children = Array.from(node.children)
+    // 1×1 视觉隐藏控件（素材库原生 file input）不计入可见控件高度口径
+    const visibleChildren = children.filter((child) => {
+      const r = child.getBoundingClientRect()
+      return r.width > 2 && r.height > 2
+    })
+    return {
+      padding: css(node).padding,
+      gap: css(node).gap,
+      insideListCard: Boolean(node.closest('.el-card.list-card')),
+      controls: visibleChildren.map((child) => ({
+        tag: child.tagName.toLowerCase(),
+        width: rect(child).width,
+        height: rect(child).height,
+      })),
+      // 视觉隐藏控件（如素材库原生 file input）不计入可见控件高度口径
+      hiddenControlCount: children.length - visibleChildren.length,
+    }
+  })
 
   const pagers = Array.from(document.querySelectorAll('.list-pager')) as HTMLElement[]
   out.pagers = pagers.map((node) => {
@@ -474,14 +484,14 @@ function collect(): void {
     const ths = Array.from(table.querySelectorAll('thead th.el-table__cell')) as HTMLElement[]
     const tr = table.querySelector('tbody tr') as HTMLElement | null
     const inner = table.querySelector('.el-table__body') as HTMLElement | null
-    const scrollHost =
-      (table.querySelector('.el-scrollbar__wrap') as HTMLElement | null) ??
-      (table.querySelector('.el-table__body-wrapper') as HTMLElement | null)
     const thRects = ths.map(rect)
     const columnsTotal = Math.round(thRects.reduce((sum, item) => sum + item.width, 0) * 100) / 100
     const body = table.closest('.el-card')?.querySelector('.el-card__body') as HTMLElement | null
     const bodyRect = body ? rect(body) : null
-    const lastTh = thRects[thRects.length - 1]
+    const scrollHost =
+      (table.querySelector('.el-scrollbar__wrap') as HTMLElement | null) ??
+      (table.querySelector('.el-table__body-wrapper') as HTMLElement | null)
+    const scrollable = inner && scrollHost ? inner.scrollWidth > scrollHost.clientWidth + 1 : null
     return {
       columnCount: ths.length,
       thHeight: ths[0] ? rect(ths[0]).height : null,
@@ -491,11 +501,15 @@ function collect(): void {
         tableWidth: rect(table).width,
         cardBodyWidth: bodyRect ? bodyRect.width : null,
         columnsTotal,
-        rightGap: bodyRect && lastTh ? Math.round((bodyRect.right - lastTh.right) * 100) / 100 : null,
+        columnDelta: bodyRect
+          ? Math.round((columnsTotal - bodyRect.width) * 100) / 100
+          : null,
+        fillsCard: bodyRect ? Math.abs(columnsTotal - bodyRect.width) <= 1 : null,
+        overflowsCard: bodyRect ? columnsTotal > bodyRect.width + 1 : null,
       },
       horizontal: {
-        scrollable: inner && scrollHost ? inner.scrollWidth > scrollHost.clientWidth + 1 : null,
-        scrollInsideTable: Boolean(scrollHost),
+        scrollable,
+        scrollInsideTable: scrollable === true,
         pageHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       },
     }
@@ -513,6 +527,8 @@ function collect(): void {
       templateColumns: css(form).gridTemplateColumns,
       gap: css(form).gap,
       padding: css(form).padding,
+      width: rect(form).width,
+      height: rect(form).height,
       itemCount: items.length,
       columnsInFirstRow: row1Count,
       labelPosition: form.classList.contains('el-form--label-top') ? 'top' : 'left',
@@ -549,12 +565,32 @@ function collect(): void {
     ? {
         rows: skeleton.querySelectorAll('.table-skeleton__row').length,
         width: rect(skeleton).width,
+        height: rect(skeleton).height,
         insideListCard: Boolean(skeleton.closest('.el-card.list-card')),
-        rightGap: (() => {
+        gapToCardBody: (() => {
           const body = skeleton.closest('.el-card')?.querySelector('.el-card__body')
           return body ? Math.round((rect(body).right - rect(skeleton).right) * 100) / 100 : null
         })(),
       }
+    : null
+
+  // 表单骨架（打印设置）：与内容同构的两列 + 6 项；height 用来对比内容态，验证「加载→内容」不跳
+  const formSkeleton = document.querySelector('.form-skeleton') as HTMLElement | null
+  out.formSkeleton = formSkeleton
+    ? (() => {
+        const items = Array.from(formSkeleton.querySelectorAll('.form-skeleton__item')) as HTMLElement[]
+        const firstTop = items[0] ? rect(items[0]).top : null
+        return {
+          display: css(formSkeleton).display,
+          templateColumns: css(formSkeleton).gridTemplateColumns,
+          gap: css(formSkeleton).gap,
+          width: rect(formSkeleton).width,
+          height: rect(formSkeleton).height,
+          itemCount: items.length,
+          columnsInFirstRow: items.filter((item) => Math.abs(rect(item).top - (firstTop ?? 0)) < 1).length,
+          insideListCard: Boolean(formSkeleton.closest('.el-card.list-card')),
+        }
+      })()
     : null
 
   out.moduleTabs = Array.from(document.querySelectorAll('.module-tabs .el-tabs__item')).map((item) =>
