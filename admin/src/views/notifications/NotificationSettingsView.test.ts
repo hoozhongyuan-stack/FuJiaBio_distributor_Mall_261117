@@ -93,8 +93,8 @@ describe('NotificationSettingsView 通知设置（M5-03）', () => {
     expect(wrapper.text()).toContain('内置默认')
   })
 
-  // B 片（PC 轻列表页批）：页头统一 PageHeader；模板表格用卡内块头承载标题与条数
-  it('B 片布局：PageHeader + 模板卡片块头，骨架只在无模板时出现', async () => {
+  // B 片（PC 轻列表页批）：页头统一 PageHeader；模板表格用卡内块头承载标题与条数（无分页器）
+  it('B 片布局：PageHeader + 模板卡片块头（标题 + 共 N 条），已加载模板时不出骨架', async () => {
     const wrapper = mountView()
     await flushPromises()
 
