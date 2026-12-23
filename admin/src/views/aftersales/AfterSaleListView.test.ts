@@ -914,4 +914,43 @@ describe('售后与退款页（组件）', () => {
     expect(api.fetchAdminAfterSales).toHaveBeenCalledTimes(1)
     warnSpy.mockRestore()
   })
+
+  // B 片（PC 轻列表页批）：页头 → 卡内筛选 → 块头 → 表 → 分页，两个页签同构
+  it('B 片布局：PageHeader + 筛选在列表卡首行 + 块头随页签切换', async () => {
+    api.fetchAdminAfterSales.mockResolvedValue(paged([afterSale()]))
+    api.fetchAdminRefunds.mockResolvedValue(
+      paged([
+        {
+          refund_no: 'TK202612210001',
+          order_no: 'XS202612210001',
+          amount_cent: 3_000,
+          channel: 'wechat',
+          status: 'processing',
+          out_refund_no: 'WX202612210001',
+          refund_id: 'R001',
+          fail_reason: null,
+          attempt_no: 1,
+          refund_person: null,
+          payee: null,
+          voucher_file_id: null,
+          remark: null,
+          confirmed_at: null,
+          finished_at: null,
+          allowed_actions: [],
+        },
+      ]),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.page-head--light .page-title').text()).toBe('售后与退款')
+    const card = wrapper.find('.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('售后单')
+    expect(card.find('.el-card__header').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(true)
+
+    await switchTab(wrapper, '退款单')
+    expect(wrapper.find('.list-card .blockhead__title').text()).toBe('退款单')
+  })
 })

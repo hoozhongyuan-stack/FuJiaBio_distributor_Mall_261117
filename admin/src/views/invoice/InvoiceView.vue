@@ -8,6 +8,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import PageHeader from '@/components/layout/PageHeader.vue'
 import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -404,29 +405,32 @@ onMounted(search)
 
 <template>
   <div class="m4-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">发票管理</h1>
-        <p class="page-desc">开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载</p>
+    <PageHeader
+      title="发票管理"
+      description="开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载"
+    />
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="订单号">
+            <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
+          </el-form-item>
+          <el-form-item label="状态">
+            <el-input v-model="filters.status" clearable placeholder="如 submitted" style="width: 160px" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+          </el-form-item>
+        </el-form>
       </div>
-    </div>
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="订单号">
-          <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-input v-model="filters.status" clearable placeholder="如 submitted" style="width: 160px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      <div class="blockhead">
+        <span class="blockhead__title">{{ activeTab === 'applications' ? '开票申请' : '发票列表' }}</span>
+        <span class="blockhead__hint">共 {{ activeTab === 'applications' ? appTotal : invTotal }} 条</span>
+      </div>
 
-    <el-card shadow="never">
       <template v-if="activeTab === 'applications'">
           <TableSkeleton v-if="appLoading && applications.length === 0" :rows="8" :columns="applicationSkeletonColumns" />
           <el-alert v-else-if="appForbidden" type="error" :closable="false" show-icon :title="appForbidden" />
@@ -492,7 +496,7 @@ onMounted(search)
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="appPage"
                 :page-size="PAGE_SIZE"
@@ -557,7 +561,7 @@ onMounted(search)
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="invPage"
                 :page-size="PAGE_SIZE"
@@ -686,14 +690,6 @@ onMounted(search)
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 
 .detail-title {

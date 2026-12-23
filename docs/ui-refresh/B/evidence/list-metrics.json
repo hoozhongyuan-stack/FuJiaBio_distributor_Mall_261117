@@ -1,0 +1,7478 @@
+{
+  "order-list-content-1366x900": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "order-list-empty-1366x900": {
+    "page": "order-list",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有订单 新订单提交后会显示在这里 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "order-list-loading-1366x900": {
+    "page": "order-list",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "order-list-refresh-1366x900": {
+    "page": "order-list",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "print-queue-content-1366x900": {
+    "page": "print-queue",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "bulk",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "print-queue-empty-1366x900": {
+    "page": "print-queue",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有待打印订单 订单出库前会进入待打印队列 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "print-queue-loading-1366x900": {
+    "page": "print-queue",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "print-queue-refresh-1366x900": {
+    "page": "print-queue",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "bulk",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 180,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "delivery-tasks-content-1366x900": {
+    "page": "delivery-tasks",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 112,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "delivery-tasks-empty-1366x900": {
+    "page": "delivery-tasks",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 112,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "delivery-tasks-loading-1366x900": {
+    "page": "delivery-tasks",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 112,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "delivery-tasks-refresh-1366x900": {
+    "page": "delivery-tasks",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 112,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "cash-collections-content-1366x900": {
+    "page": "cash-collections",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "cash-collections-empty-1366x900": {
+    "page": "cash-collections",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "cash-collections-loading-1366x900": {
+    "page": "cash-collections",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "cash-collections-refresh-1366x900": {
+    "page": "cash-collections",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "paper-receipts-content-1366x900": {
+    "page": "paper-receipts",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "paper-receipts-empty-1366x900": {
+    "page": "paper-receipts",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "paper-receipts-loading-1366x900": {
+    "page": "paper-receipts",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "paper-receipts-refresh-1366x900": {
+    "page": "paper-receipts",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "after-sales-content-1366x900": {
+    "page": "after-sales",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 6,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "after-sales-empty-1366x900": {
+    "page": "after-sales",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-loading-1366x900": {
+    "page": "after-sales",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refresh-1366x900": {
+    "page": "after-sales",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 6,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "after-sales-refunds-content-1366x900": {
+    "page": "after-sales-refunds",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 5,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "after-sales-refunds-empty-1366x900": {
+    "page": "after-sales-refunds",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无退款单 试试调整售后状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refunds-loading-1366x900": {
+    "page": "after-sales-refunds",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refunds-refresh-1366x900": {
+    "page": "after-sales-refunds",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 5,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "invoices-content-1366x900": {
+    "page": "invoices",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "invoices-empty-1366x900": {
+    "page": "invoices",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-loading-1366x900": {
+    "page": "invoices",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-refresh-1366x900": {
+    "page": "invoices",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "invoices-issued-content-1366x900": {
+    "page": "invoices-issued",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "invoices-issued-empty-1366x900": {
+    "page": "invoices-issued",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无发票 试试调整申请状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-issued-loading-1366x900": {
+    "page": "invoices-issued",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-issued-refresh-1366x900": {
+    "page": "invoices-issued",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "couriers-content-1366x900": {
+    "page": "couriers",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "couriers-empty-1366x900": {
+    "page": "couriers",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有配送员 新建档案后即可分配配送任务 新建配送员"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "couriers-loading-1366x900": {
+    "page": "couriers",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "couriers-refresh-1366x900": {
+    "page": "couriers",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "recovery-content-1366x900": {
+    "page": "recovery",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "recovery-empty-1366x900": {
+    "page": "recovery",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "empty",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有回收商品 签收时无法登记回收抵扣 新建回收商品"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "recovery-loading-1366x900": {
+    "page": "recovery",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "skeleton",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "recovery-refresh-1366x900": {
+    "page": "recovery",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "notification-settings-content-1366x900": {
+    "page": "notification-settings",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "table"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": null,
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "notification-settings-empty-1366x900": {
+    "page": "notification-settings",
+    "state": "empty",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "empty"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有通知模板 模板由后端 9 个节点提供，可刷新重新拉取 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "notification-settings-loading-1366x900": {
+    "page": "notification-settings",
+    "state": "loading",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 5,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "notification-settings-refresh-1366x900": {
+    "page": "notification-settings",
+    "state": "refresh",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "table"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": null,
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "order-list-content-1920x1080": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "order-list-empty-1920x1080": {
+    "page": "order-list",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有订单 新订单提交后会显示在这里 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "order-list-loading-1920x1080": {
+    "page": "order-list",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "order-list-refresh-1920x1080": {
+    "page": "order-list",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "订单管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "订单列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 数据范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "print-queue-content-1920x1080": {
+    "page": "print-queue",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "bulk",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "print-queue-empty-1920x1080": {
+    "page": "print-queue",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有待打印订单 订单出库前会进入待打印队列 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "print-queue-loading-1920x1080": {
+    "page": "print-queue",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "print-queue-refresh-1920x1080": {
+    "page": "print-queue",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "待打印队列",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅人工确认出纸才算已打印；已打印订单默认跳过",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "bulk",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 128,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "待打印订单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 仅人工确认出纸才算已打印",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "delivery-tasks-content-1920x1080": {
+    "page": "delivery-tasks",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "delivery-tasks-empty-1920x1080": {
+    "page": "delivery-tasks",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "delivery-tasks-loading-1920x1080": {
+    "page": "delivery-tasks",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "delivery-tasks-refresh-1920x1080": {
+    "page": "delivery-tasks",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送任务",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "配送任务列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条 · 范围由后端注入",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "cash-collections-content-1920x1080": {
+    "page": "cash-collections",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "cash-collections-empty-1920x1080": {
+    "page": "cash-collections",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "cash-collections-loading-1920x1080": {
+    "page": "cash-collections",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "cash-collections-refresh-1920x1080": {
+    "page": "cash-collections",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "代收交款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按配送员与签收日期核对代收金额，登记交款不改订单状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "代收交款",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "三轴独立：登记交款不改订单状态、不新增支付单",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "paper-receipts-content-1920x1080": {
+    "page": "paper-receipts",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "paper-receipts-empty-1920x1080": {
+    "page": "paper-receipts",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "paper-receipts-loading-1920x1080": {
+    "page": "paper-receipts",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "paper-receipts-refresh-1920x1080": {
+    "page": "paper-receipts",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "纸质回单核对",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按送货单聚合两联回单交回情况，缺联与欠款分列",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "纸质回单核对",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "after-sales-content-1920x1080": {
+    "page": "after-sales",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 6,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "after-sales-empty-1920x1080": {
+    "page": "after-sales",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-loading-1920x1080": {
+    "page": "after-sales",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refresh-1920x1080": {
+    "page": "after-sales",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 6,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "售后单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "after-sales-refunds-content-1920x1080": {
+    "page": "after-sales-refunds",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 5,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "after-sales-refunds-empty-1920x1080": {
+    "page": "after-sales-refunds",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无退款单 试试调整售后状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refunds-loading-1920x1080": {
+    "page": "after-sales-refunds",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 2,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "after-sales-refunds-refresh-1920x1080": {
+    "page": "after-sales-refunds",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 5,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "售后与退款",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "退款单",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "invoices-content-1920x1080": {
+    "page": "invoices",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "invoices-empty-1920x1080": {
+    "page": "invoices",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-loading-1920x1080": {
+    "page": "invoices",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-refresh-1920x1080": {
+    "page": "invoices",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "开票申请",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "invoices-issued-content-1920x1080": {
+    "page": "invoices-issued",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "invoices-issued-empty-1920x1080": {
+    "page": "invoices-issued",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "暂无发票 试试调整申请状态或订单号后再查询 清空筛选"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-issued-loading-1920x1080": {
+    "page": "invoices-issued",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "invoices-issued-refresh-1920x1080": {
+    "page": "invoices-issued",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 3,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "发票管理",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "blockhead",
+        "table",
+        "pager"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 72,
+      "insideListCard": true
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "发票列表",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 40 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "pager": {
+      "height": 56,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "borderTopWidth": "1px",
+      "justifyContent": "flex-end",
+      "fontSize": "12px",
+      "buttonHeight": "32px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "couriers-content-1920x1080": {
+    "page": "couriers",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "couriers-empty-1920x1080": {
+    "page": "couriers",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "empty"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有配送员 新建档案后即可分配配送任务 新建配送员"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "couriers-loading-1920x1080": {
+    "page": "couriers",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "skeleton"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "couriers-refresh-1920x1080": {
+    "page": "couriers",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "配送员档案",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "维护配送员档案与启停状态",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "recovery-content-1920x1080": {
+    "page": "recovery",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "recovery-empty-1920x1080": {
+    "page": "recovery",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "empty",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有回收商品 签收时无法登记回收抵扣 新建回收商品"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "recovery-loading-1920x1080": {
+    "page": "recovery",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "skeleton",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 8,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "recovery-refresh-1920x1080": {
+    "page": "recovery",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "回收商品维护",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "仅限货到付款，按回收数量抵扣本单应收款",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "toolbar",
+        "table",
+        "hint"
+      ]
+    },
+    "toolbar": {
+      "paddingTop": "18px",
+      "paddingLeft": "20px",
+      "gap": "12px",
+      "flexWrap": "wrap",
+      "minHeight": "64px",
+      "height": 68,
+      "insideListCard": true
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": "lining-nums tabular-nums",
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 1
+    },
+    "visibleTables": 1
+  },
+  "notification-settings-content-1920x1080": {
+    "page": "notification-settings",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "table"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": null,
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  },
+  "notification-settings-empty-1920x1080": {
+    "page": "notification-settings",
+    "state": "empty",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "empty"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "empty": {
+      "minHeight": "320px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "hasPrimaryAction": true,
+      "actionHeight": 32,
+      "text": "还没有通知模板 模板由后端 9 个节点提供，可刷新重新拉取 刷新"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "notification-settings-loading-1920x1080": {
+    "page": "notification-settings",
+    "state": "loading",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "skeleton"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 0 条",
+      "hintSize": "12px"
+    },
+    "skeleton": {
+      "count": 1,
+      "rows": 5,
+      "headHeight": 40,
+      "rowHeight": 44
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "notification-settings-refresh-1920x1080": {
+    "page": "notification-settings",
+    "state": "refresh",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "通知设置",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "通知开关与本地订阅网关（不接真微信）",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 0
+    },
+    "sectionGap": 24,
+    "listCard": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "hasLegacyHeader": false,
+      "childOrder": [
+        "blockhead",
+        "table"
+      ]
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "titleText": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "titleSize": "16px",
+      "titleWeight": "600",
+      "hintText": "共 1 条",
+      "hintSize": "12px"
+    },
+    "table": {
+      "count": 1,
+      "hasStripeClass": false,
+      "hasBorderClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rightCellFontVariant": null,
+      "firstCellPaddingLeft": "20px"
+    },
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 1
+  }
+}
