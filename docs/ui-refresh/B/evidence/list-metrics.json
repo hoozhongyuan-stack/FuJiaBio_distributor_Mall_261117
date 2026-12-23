@@ -46,7 +46,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -55,7 +55,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -134,7 +134,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -143,7 +143,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "empty": {
@@ -213,7 +213,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -222,7 +222,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -283,7 +283,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -292,7 +292,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -373,7 +373,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -382,7 +382,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "table": {
@@ -461,7 +461,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -470,7 +470,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "empty": {
@@ -540,7 +540,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -549,7 +549,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -611,7 +611,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 180,
+      "height": 156,
       "insideListCard": true
     },
     "blockhead": {
@@ -620,7 +620,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "table": {
@@ -709,7 +709,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -797,7 +797,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "empty": {
@@ -808,7 +808,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+      "text": "还没有配送任务 订单进入待配送后，可在这里发布抢单或派单 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -876,7 +876,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -946,7 +946,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -1134,7 +1134,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+      "text": "还没有待交款记录 签收并产生代收后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -1460,7 +1460,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+      "text": "还没有纸质回单 签收后的纸质回单待交回时会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -1687,7 +1687,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "table": {
@@ -1775,7 +1775,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "empty": {
@@ -1786,7 +1786,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+      "text": "还没有售后单 客户提交售后申请后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -1854,7 +1854,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -1924,7 +1924,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "table": {
@@ -2013,7 +2013,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "table": {
@@ -2101,7 +2101,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "empty": {
@@ -2112,7 +2112,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无退款单 试试调整售后状态或订单号后再查询 清空筛选"
+      "text": "还没有退款单 售后审核通过并发起退款后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -2180,7 +2180,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -2250,7 +2250,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "table": {
@@ -2339,7 +2339,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "table": {
@@ -2427,7 +2427,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "empty": {
@@ -2438,7 +2438,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+      "text": "还没有开票申请 客户提交开票申请后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -2506,7 +2506,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -2576,7 +2576,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "table": {
@@ -2665,7 +2665,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "table": {
@@ -2753,7 +2753,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "empty": {
@@ -2764,7 +2764,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无发票 试试调整申请状态或订单号后再查询 清空筛选"
+      "text": "还没有发票 登记开票后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -2832,7 +2832,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -2902,7 +2902,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "table": {
@@ -3784,7 +3784,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -3793,7 +3793,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -3872,7 +3872,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -3881,7 +3881,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "empty": {
@@ -3951,7 +3951,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -3960,7 +3960,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -4021,7 +4021,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -4030,7 +4030,7 @@
       "titleText": "订单列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 数据范围由后端注入",
+      "hintText": "数据范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -4111,7 +4111,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -4120,7 +4120,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "table": {
@@ -4199,7 +4199,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -4208,7 +4208,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "empty": {
@@ -4278,7 +4278,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -4287,7 +4287,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -4349,7 +4349,7 @@
       "gap": "12px",
       "flexWrap": "wrap",
       "minHeight": "64px",
-      "height": 128,
+      "height": 112,
       "insideListCard": true
     },
     "blockhead": {
@@ -4358,7 +4358,7 @@
       "titleText": "待打印订单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 仅人工确认出纸才算已打印",
+      "hintText": "仅人工确认出纸才算已打印",
       "hintSize": "12px"
     },
     "table": {
@@ -4447,7 +4447,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -4535,7 +4535,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "empty": {
@@ -4546,7 +4546,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "没有符合条件的配送任务 试试调整任务状态、配送员或仓库条件后再查询 清空筛选"
+      "text": "还没有配送任务 订单进入待配送后，可在这里发布抢单或派单 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -4614,7 +4614,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -4684,7 +4684,7 @@
       "titleText": "配送任务列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条 · 范围由后端注入",
+      "hintText": "范围由后端注入，条数见分页器",
       "hintSize": "12px"
     },
     "table": {
@@ -4872,7 +4872,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无待交款记录 签收后的代收记录会显示在这里，可先清空筛选查看全部 清空筛选"
+      "text": "还没有待交款记录 签收并产生代收后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -5198,7 +5198,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无待交回单 签收后的纸质回单待交回时会显示在这里 清空筛选"
+      "text": "还没有纸质回单 签收后的纸质回单待交回时会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -5425,7 +5425,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "table": {
@@ -5513,7 +5513,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "empty": {
@@ -5524,7 +5524,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无售后单 试试调整售后状态或订单号后再查询 清空筛选"
+      "text": "还没有售后单 客户提交售后申请后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -5592,7 +5592,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -5662,7 +5662,7 @@
       "titleText": "售后单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "通过 / 驳回 / 登记实收 / 发起退款",
       "hintSize": "12px"
     },
     "table": {
@@ -5751,7 +5751,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "table": {
@@ -5839,7 +5839,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "empty": {
@@ -5850,7 +5850,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无退款单 试试调整售后状态或订单号后再查询 清空筛选"
+      "text": "还没有退款单 售后审核通过并发起退款后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -5918,7 +5918,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -5988,7 +5988,7 @@
       "titleText": "退款单",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "查单收敛 / 线下确认 / 重试",
       "hintSize": "12px"
     },
     "table": {
@@ -6077,7 +6077,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "table": {
@@ -6165,7 +6165,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "empty": {
@@ -6176,7 +6176,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无开票申请 试试调整申请状态或订单号后再查询 清空筛选"
+      "text": "还没有开票申请 客户提交开票申请后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -6244,7 +6244,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -6314,7 +6314,7 @@
       "titleText": "开票申请",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "受理 / 退回 / 登记开票",
       "hintSize": "12px"
     },
     "table": {
@@ -6403,7 +6403,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 1 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "table": {
@@ -6491,7 +6491,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "empty": {
@@ -6502,7 +6502,7 @@
       "descSize": "13px",
       "hasPrimaryAction": true,
       "actionHeight": 32,
-      "text": "暂无发票 试试调整申请状态或订单号后再查询 清空筛选"
+      "text": "还没有发票 登记开票后会显示在这里 刷新"
     },
     "skeleton": {
       "count": 0,
@@ -6570,7 +6570,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 0 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "skeleton": {
@@ -6640,7 +6640,7 @@
       "titleText": "发票列表",
       "titleSize": "16px",
       "titleWeight": "600",
-      "hintText": "共 40 条",
+      "hintText": "净额 = 原票金额 − 已红冲",
       "hintSize": "12px"
     },
     "table": {
@@ -7474,5 +7474,55 @@
       "count": 0
     },
     "visibleTables": 1
+  },
+  "dashboard-content-1920x1080": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 10,
+    "pageHead": {
+      "height": 56,
+      "minHeight": "56px",
+      "titleText": "工作台",
+      "titleSize": "20px",
+      "titleLine": "28px",
+      "titleWeight": "600",
+      "descText": "按模块权限裁剪、四维范围与成本双条件；只读",
+      "descSize": "12px",
+      "descLine": "18px",
+      "descWhiteSpace": "nowrap",
+      "descOverflow": "ellipsis",
+      "actionCount": 1
+    },
+    "sectionGap": 24,
+    "skeleton": {
+      "count": 0,
+      "rows": 0,
+      "headHeight": null,
+      "rowHeight": null
+    },
+    "loadingMask": {
+      "count": 0
+    },
+    "visibleTables": 0
+  },
+  "paper-receipts-detail-skeleton-1366x900": {
+    "opened": true,
+    "rows": 12
+  },
+  "after-sales-detail-skeleton-1366x900": {
+    "opened": true,
+    "rows": 12
+  },
+  "invoices-detail-skeleton-1366x900": {
+    "opened": true,
+    "rows": 12
   }
 }

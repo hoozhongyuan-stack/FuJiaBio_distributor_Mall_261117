@@ -190,6 +190,21 @@ const STATE_SHOTS = [
   { state: 'refresh', shots: false },
 ]
 
+// 评审 P1-3：1920 此前只度量没截图 → 工作台 / 订单 / 售后 / 发票补 1920 宽屏图
+const WIDE_PAGES = [
+  { key: 'dashboard', page: 'dashboard' },
+  { key: 'order-list', page: 'order-list' },
+  { key: 'after-sales', page: 'after-sales' },
+  { key: 'invoices', page: 'invoices' },
+]
+
+// 评审 P2：明细弹窗 / 抽屉的 12 行骨架截图（列表已加载，明细请求挂起）
+const DETAIL_SHOTS = [
+  { key: 'paper-receipts-detail', page: 'paper-receipts', label: '核对明细' },
+  { key: 'after-sales-detail', page: 'after-sales', label: '详情' },
+  { key: 'invoices-detail', page: 'invoices', label: '详情' },
+]
+
 async function main() {
   if (!CHROME) throw new Error('Chrome not found; set CHROME_BIN')
   fs.mkdirSync(EVIDENCE, { recursive: true })
@@ -245,6 +260,46 @@ async function main() {
           console.log(`captured ${key}`)
         }
       }
+    }
+
+    // 1920 宽屏补图（工作台 / 订单 / 售后 / 发票）
+    await setViewport(cdp, 1920, 1080)
+    for (const item of WIDE_PAGES) {
+      const url = `${DEV_URL}/pc-light-list-harness.html?page=${encodeURIComponent(item.page)}&state=content`
+      await navigateAndWait(cdp, url)
+      metrics[`${item.key}-content-1920x1080`] = await readMetrics(cdp)
+      await screenshot(cdp, path.join(EVIDENCE, `list-${item.key}-content-1920x1080.png`), 1920, 1080)
+      console.log(`captured wide ${item.key}-1920x1080`)
+    }
+
+    // 明细弹窗 / 抽屉 12 行骨架（1366×900）
+    await setViewport(cdp, 1366, 900)
+    for (const item of DETAIL_SHOTS) {
+      const url = `${DEV_URL}/pc-light-list-harness.html?page=${encodeURIComponent(item.page)}&state=detail`
+      await navigateAndWait(cdp, url)
+      const opened = await cdp.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const ok = window.__bHarnessOpenDetail(${JSON.stringify(item.label)});
+          const started = Date.now();
+          while (Date.now() - started < 8000) {
+            if (document.querySelector('.el-dialog .table-skeleton, .el-drawer .table-skeleton')) {
+              return JSON.stringify({ opened: ok, rows: document.querySelectorAll('.el-dialog .table-skeleton__row, .el-drawer .table-skeleton__row').length });
+            }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          return JSON.stringify({ opened: ok, rows: 0 });
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      })
+      const detail = JSON.parse(opened.result.value)
+      metrics[`${item.key}-skeleton-1366x900`] = detail
+      if (detail.rows > 0) {
+        // 等抽屉 / 弹窗的入场动画收尾，避免截到过渡帧（文字重影）
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        await screenshot(cdp, path.join(EVIDENCE, `list-${item.key}-skeleton-1366x900.png`), 1366, 900)
+      }
+      console.log(`captured detail ${item.key} rows=${detail.rows}`)
     }
 
     fs.writeFileSync(path.join(EVIDENCE, 'list-metrics.json'), JSON.stringify(metrics, null, 2))

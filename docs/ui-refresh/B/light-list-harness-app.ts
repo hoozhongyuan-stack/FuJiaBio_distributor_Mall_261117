@@ -282,6 +282,34 @@ const notificationTemplate = {
   custom: false,
 }
 
+// 工作台（P1-3 补 1920 截图用）：只读聚合摘要，字段按 DashboardSummary
+const dashboardSummary = {
+  as_of: '2026-12-22',
+  scope: { warehouse_ids: null, owner_salesperson: null, months_limit: null },
+  cost_visible: true,
+  cards: [
+    { key: 'pending_print', label: '待打印', count: 3 },
+    { key: 'pending_outbound', label: '待出库', count: 2 },
+    { key: 'pending_delivery', label: '待配送', count: 5 },
+    { key: 'after_sale_pending_review', label: '待审售后', count: 1 },
+    { key: 'refund_pending', label: '待退款', count: 1 },
+  ],
+  metrics: {
+    today_order_count: 12,
+    today_net_received_cent: 456000,
+    today_sale_cost: '1280.50',
+    today_gross_profit: '328.40',
+  },
+}
+
+// 明细骨架（P2）：这三条路径在 state=detail 时挂起，用于截 12 行 TableSkeleton
+// 注意：详情接口不带 /admin 前缀（列表接口带），见 api/finance.ts、api/m4.ts
+const DETAIL_PATHS = [
+  /^\/paper-receipts\/[^/]+$/,
+  /^\/after-sales\/[^/]+$/,
+  /^\/invoice-applications\/[^/]+$/,
+]
+
 function paged(items: unknown[]) {
   return { items, page: { page: 1, page_size: 20, total: items.length } }
 }
@@ -348,6 +376,10 @@ window.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input), location.origin)
   const apiPath = url.pathname.replace(/^\/api\/v1/, '')
   if (apiPath === '/auth/me') return jsonResponse(me)
+  if (apiPath === '/admin/dashboard') return jsonResponse(dashboardSummary)
+  if (state === 'detail' && DETAIL_PATHS.some((pattern) => pattern.test(apiPath))) {
+    return new Promise<Response>(() => {})
+  }
   if (state === 'loading' && LIST_PATHS.includes(apiPath)) {
     return new Promise<Response>(() => {})
   }
@@ -374,6 +406,7 @@ stableIcon.textContent = '.el-icon.is-loading{animation:none!important}'
 document.head.appendChild(stableIcon)
 
 const pathMap: Record<string, { path: string; query?: Record<string, string> }> = {
+  dashboard: { path: '/dashboard' },
   'order-list': { path: '/orders' },
   'print-queue': { path: '/orders', query: { tab: 'to_print' } },
   'delivery-tasks': { path: '/delivery/tasks' },
@@ -588,6 +621,16 @@ function collect(): void {
 
   const metrics = document.getElementById('harness-metrics')
   if (metrics) metrics.textContent = JSON.stringify(out, null, 2)
+}
+
+// 明细弹窗骨架截图用：按按钮文字点击（评审 P2「明细弹窗 12 行骨架补截图」）
+;(window as unknown as { __bHarnessOpenDetail?: (label: string) => boolean }).__bHarnessOpenDetail = (
+  label: string,
+): boolean => {
+  const buttons = Array.from(document.querySelectorAll('button')) as HTMLElement[]
+  const target = buttons.find((item) => (item.innerText ?? '').trim() === label && rect(item).width > 0)
+  target?.click()
+  return Boolean(target)
 }
 
 syncElementRgbTokens()
