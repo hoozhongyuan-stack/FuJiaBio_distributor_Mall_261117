@@ -1,0 +1,144 @@
+import type { RouteLocationNormalizedLoaded, RouteMeta } from 'vue-router'
+import { describe, expect, it } from 'vitest'
+
+import { ADMIN_MODULES, resolveActiveNav } from './adminNav'
+
+function route(
+  path: string,
+  query: Record<string, string> = {},
+  meta: RouteMeta = {},
+): RouteLocationNormalizedLoaded {
+  return { path, query, meta } as unknown as RouteLocationNormalizedLoaded
+}
+
+describe('adminNav 单行页签配置与 active 解析', () => {
+  it('14 个一级模块按 3 段组织，全部页签 key 唯一', () => {
+    expect(ADMIN_MODULES.map((item) => item.key)).toEqual([
+      '工作台',
+      '商品',
+      '客户',
+      '业务员',
+      '采购',
+      '仓库',
+      '订单',
+      '配送员',
+      '财务',
+      '数据',
+      '店铺',
+      '营销',
+      '素材',
+      '设置',
+    ])
+    expect(ADMIN_MODULES.filter((item) => item.segment === 1).map((item) => item.key)).toEqual([
+      '工作台',
+    ])
+    expect(ADMIN_MODULES.filter((item) => item.segment === 3).map((item) => item.key)).toEqual([
+      '店铺',
+      '营销',
+      '素材',
+      '设置',
+    ])
+    const keys = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.key))
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(ADMIN_MODULES.find((item) => item.key === '客户')?.tabs).toEqual([])
+  })
+
+  it('原 26 个页签标签全部保留（子页签并入单行后不丢入口）', () => {
+    const labels = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.label))
+    const original = [
+      '经营概览',
+      '回收商品',
+      '提成结算',
+      '提成明细',
+      '采购与供应商',
+      '库存作业',
+      '订单管理',
+      '待打印队列',
+      '打印工作台',
+      '配送任务',
+      '售后与退款',
+      '发票管理',
+      '配送员档案',
+      '配送费结算',
+      '配送费明细',
+      '代收交款',
+      '纸质回单',
+      '客户净付款对账',
+      '配送员代收对账',
+      '经营报表',
+      '营销装修',
+      '优惠券配置',
+      '素材库',
+      '打印设置',
+      '通知设置',
+      '归档中心',
+    ]
+    expect(original).toHaveLength(26)
+    for (const label of original) expect(labels).toContain(label)
+  })
+
+  it('每个页签的 path + query 都能解析回自身（模块 / 页签 / 面包屑稳定）', () => {
+    for (const module of ADMIN_MODULES) {
+      for (const tab of module.tabs) {
+        const active = resolveActiveNav(
+          route(tab.path, tab.query ?? {}, {
+            module: module.key,
+            pageKey: tab.key,
+            pageTitle: tab.pageTitle ?? tab.label,
+          }),
+        )
+        expect(active).toEqual({
+          moduleKey: module.key,
+          tabKey: tab.key,
+          pageTitle: tab.pageTitle ?? tab.label,
+        })
+      }
+    }
+  })
+
+  it('店铺 / 素材共享装修路由：按 query 稳定归属，切店铺子页签不跳模块', () => {
+    const shopTabs = ['pages', 'banners', 'nav-items', 'popup-ads']
+    for (const tab of shopTabs) {
+      const active = resolveActiveNav(route('/marketing/decoration', { tab }))
+      expect(active.moduleKey).toBe('店铺')
+      expect(active.pageTitle).toBe('营销装修')
+    }
+    expect(resolveActiveNav(route('/marketing/decoration')).moduleKey).toBe('店铺')
+    expect(resolveActiveNav(route('/marketing/decoration', { tab: 'materials' }))).toEqual({
+      moduleKey: '素材',
+      tabKey: 'decoration-materials',
+      pageTitle: '素材库',
+    })
+  })
+
+  it('结算 6 个 query 页签分别归属业务员 / 配送员 / 财务', () => {
+    expect(resolveActiveNav(route('/settlement', { tab: 'commission' })).moduleKey).toBe('业务员')
+    expect(resolveActiveNav(route('/settlement', { tab: 'commission-items' })).moduleKey).toBe(
+      '业务员',
+    )
+    expect(resolveActiveNav(route('/settlement', { tab: 'delivery-fee' })).moduleKey).toBe('配送员')
+    expect(resolveActiveNav(route('/settlement', { tab: 'delivery-fee-items' })).moduleKey).toBe(
+      '配送员',
+    )
+    expect(resolveActiveNav(route('/settlement', { tab: 'customers' })).moduleKey).toBe('财务')
+    expect(resolveActiveNav(route('/settlement', { tab: 'couriers' })).moduleKey).toBe('财务')
+  })
+
+  it('详情页与 403 不解析出页签', () => {
+    expect(resolveActiveNav(route('/orders/XS202612210001'))).toEqual({
+      moduleKey: '订单',
+      tabKey: '',
+      pageTitle: '订单详情',
+    })
+    expect(resolveActiveNav(route('/delivery/tasks/PT202612210001'))).toEqual({
+      moduleKey: '订单',
+      tabKey: '',
+      pageTitle: '配送任务详情',
+    })
+    expect(resolveActiveNav(route('/forbidden'))).toEqual({
+      moduleKey: null,
+      tabKey: '',
+      pageTitle: '无权访问',
+    })
+  })
+})

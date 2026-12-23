@@ -40,6 +40,7 @@ import type {
   ShortageTicketActionBody,
 } from '@/api/m4'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import { hasPermission, useSession } from '@/stores/session'
 import { rowActions, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import {
@@ -98,7 +99,15 @@ const detailSkeletonColumns = [
   { span: 160, bar: 58 },
 ]
 const { state } = useSession()
-const activeTab = ref<Tab>('counts')
+const STOCK_TAB_KEYS: readonly Tab[] = [
+  'counts',
+  'tickets',
+  'transfers',
+  'outbounds',
+  'in-transit',
+  'loss',
+]
+const activeTab = useQueryTab<Tab>(STOCK_TAB_KEYS, 'counts')
 const filters = reactive({ status: '', warehouseId: '' })
 
 const items = ref<Row[]>([])
@@ -731,15 +740,6 @@ onMounted(load)
     </el-card>
 
     <el-card shadow="never">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="盘点单" name="counts" />
-        <el-tab-pane label="缺货工单" name="tickets" />
-        <el-tab-pane label="调拨单" name="transfers" />
-        <el-tab-pane label="报损/其他出库" name="outbounds" />
-        <el-tab-pane label="在途" name="in-transit" />
-        <el-tab-pane label="损耗指标" name="loss" />
-      </el-tabs>
-
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"

@@ -9,6 +9,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
@@ -114,7 +115,16 @@ const detailSkeletonColumns = [
   { span: 160, bar: 58 },
 ]
 const { state } = useSession()
-const activeTab = ref<Tab>('orders')
+const PURCHASE_TAB_KEYS: readonly Tab[] = [
+  'orders',
+  'receipts',
+  'returns',
+  'payments',
+  'settlements',
+  'suppliers',
+  'reconciliation',
+]
+const activeTab = useQueryTab<Tab>(PURCHASE_TAB_KEYS, 'orders')
 const filters = reactive({ status: '', supplierId: '', warehouseId: '' })
 
 const items = ref<Row[]>([])
@@ -858,16 +868,6 @@ onMounted(load)
     </el-card>
 
     <el-card shadow="never">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="采购单" name="orders" />
-        <el-tab-pane label="入库单" name="receipts" />
-        <el-tab-pane label="退货单" name="returns" />
-        <el-tab-pane label="付款/收回退款" name="payments" />
-        <el-tab-pane label="供应商对账单" name="settlements" />
-        <el-tab-pane label="供应商档案" name="suppliers" />
-        <el-tab-pane label="往来对账" name="reconciliation" />
-      </el-tabs>
-
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
       <el-alert
         v-else-if="forbiddenText"

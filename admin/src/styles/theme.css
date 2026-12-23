@@ -343,13 +343,14 @@ body {
 }
 
 .el-tabs__item {
-  height: auto;
+  box-sizing: border-box;
+  height: 36.69px;
   padding: 0 2px 12px;
   margin-right: 24px;
   color: var(--color-text-secondary);
   font-size: var(--font-body-size);
   font-weight: var(--font-body-strong-weight);
-  line-height: var(--font-body-line-height);
+  line-height: 24.69px;
 }
 
 .el-tabs__item:last-child {

@@ -20,6 +20,7 @@ import {
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import type { ArchiveBatch, ArchivedOrderRow, ArchivedStockRow } from '@/api/types'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import { formatCent } from '@/utils/money'
 import { decimalYuanText } from '@/views/reports/reports'
 import {
@@ -33,7 +34,8 @@ import type { ArchiveType } from './archiveCenter'
 
 type Tab = 'batches' | 'orders' | 'stock'
 
-const activeTab = ref<Tab>('batches')
+const ARCHIVE_TAB_KEYS: readonly Tab[] = ['batches', 'orders', 'stock']
+const activeTab = useQueryTab<Tab>(ARCHIVE_TAB_KEYS, 'batches')
 
 const batchSkeletonColumns = [
   { span: 170, bar: 72 },
@@ -296,8 +298,7 @@ watch(
       </div>
     </div>
 
-    <el-tabs v-model="activeTab">
-      <el-tab-pane label="归档批次" name="batches">
+    <template v-if="activeTab === 'batches'">
         <el-alert
           v-if="batchForbidden"
           type="error"
@@ -396,9 +397,9 @@ watch(
           </el-table>
           <div class="pager">共 {{ batchTotal }} 个批次</div>
         </el-card>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="订单冷表" name="orders">
+    <template v-else-if="activeTab === 'orders'">
         <el-alert
           v-if="ordersForbidden"
           type="error"
@@ -451,9 +452,9 @@ watch(
           </el-table>
           <div class="pager">共 {{ orderTotal }} 条订单冷数据</div>
         </el-card>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="库存流水冷表" name="stock">
+    <template v-else>
         <el-alert
           v-if="stockForbidden"
           type="error"
@@ -517,8 +518,7 @@ watch(
           </el-table>
           <div class="pager">共 {{ stockTotal }} 条流水冷数据</div>
         </el-card>
-      </el-tab-pane>
-    </el-tabs>
+    </template>
 
     <el-dialog v-model="detailVisible" title="归档批次详情" width="560px">
       <div v-if="detailLoading" data-test="batch-detail-loading">加载中…</div>

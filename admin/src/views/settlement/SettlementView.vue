@@ -9,6 +9,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
@@ -81,7 +82,15 @@ const detailSkeletonColumns = [
   { span: 180, bar: 64 },
   { span: 160, bar: 58 },
 ]
-const activeTab = ref<Tab>('commission')
+const SETTLEMENT_TAB_KEYS: readonly Tab[] = [
+  'commission',
+  'commission-items',
+  'delivery-fee',
+  'delivery-fee-items',
+  'customers',
+  'couriers',
+]
+const activeTab = useQueryTab<Tab>(SETTLEMENT_TAB_KEYS, 'commission')
 const filters = reactive({
   status: '',
   subjectId: '',
@@ -527,15 +536,6 @@ onMounted(load)
         show-icon
         title="当前账号无 finance.reconcile 授权项，对账列表将由后端按 403 处理"
       />
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="提成结算" name="commission" />
-        <el-tab-pane label="提成明细" name="commission-items" />
-        <el-tab-pane label="配送费结算" name="delivery-fee" />
-        <el-tab-pane label="配送费明细" name="delivery-fee-items" />
-        <el-tab-pane label="客户净付款对账" name="customers" />
-        <el-tab-pane label="配送员代收对账" name="couriers" />
-      </el-tabs>
-
       <el-alert
         v-if="ledgerNote"
         type="info"

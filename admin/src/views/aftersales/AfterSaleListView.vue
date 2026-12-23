@@ -13,6 +13,7 @@ import { routeLocationKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { fetchAdminCustomers, fetchOrderDetail } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
@@ -107,7 +108,8 @@ const { state } = useSession()
 /** 路由查询（订单页带 `action=refund-and-close` 跳入时用；无路由环境为 null）。 */
 const route = inject(routeLocationKey, null)
 
-const activeTab = ref<'after-sales' | 'refunds'>('after-sales')
+const AFTERSALE_TAB_KEYS = ['after-sales', 'refunds'] as const
+const activeTab = useQueryTab<'after-sales' | 'refunds'>(AFTERSALE_TAB_KEYS, 'after-sales')
 const filters = reactive({ status: '', orderNo: '' })
 const page = ref(1)
 const total = ref(0)
@@ -850,8 +852,7 @@ onMounted(async () => {
     </el-card>
 
     <el-card shadow="never">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="售后单" name="after-sales">
+      <template v-if="activeTab === 'after-sales'">
           <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
           <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
@@ -944,9 +945,9 @@ onMounted(async () => {
               />
             </div>
           </template>
-        </el-tab-pane>
+      </template>
 
-        <el-tab-pane label="退款单" name="refunds">
+      <template v-else>
           <TableSkeleton v-if="refundLoading && refunds.length === 0" :rows="8" :columns="refundSkeletonColumns" />
           <el-alert v-else-if="refundForbidden" type="error" :closable="false" show-icon :title="refundForbidden" />
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
@@ -1026,8 +1027,7 @@ onMounted(async () => {
               />
             </div>
           </template>
-        </el-tab-pane>
-      </el-tabs>
+      </template>
     </el-card>
 
     <!-- 售后单详情 -->

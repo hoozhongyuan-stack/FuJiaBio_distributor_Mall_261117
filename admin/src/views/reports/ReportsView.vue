@@ -31,6 +31,7 @@ import type {
   ReportSnapshot,
 } from '@/api/types'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { formatCent } from '@/utils/money'
@@ -48,7 +49,8 @@ import type { ReportType } from './reports'
 
 type Tab = 'reports' | 'snapshots' | 'exports'
 
-const activeTab = ref<Tab>('reports')
+const REPORT_TAB_KEYS: readonly Tab[] = ['reports', 'snapshots', 'exports']
+const activeTab = useQueryTab<Tab>(REPORT_TAB_KEYS, 'reports')
 
 const orderSkeletonColumns = [
   { span: 120, bar: 58 },
@@ -411,8 +413,7 @@ watch(
       </div>
     </div>
 
-    <el-tabs v-model="activeTab">
-      <el-tab-pane label="报表查询" name="reports">
+    <template v-if="activeTab === 'reports'">
         <el-alert
           v-if="reportForbidden"
           type="error"
@@ -587,9 +588,9 @@ watch(
             </el-button>
           </div>
         </el-card>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="报表快照" name="snapshots">
+    <template v-else-if="activeTab === 'snapshots'">
         <el-alert
           v-if="snapshotForbidden"
           type="error"
@@ -651,9 +652,9 @@ watch(
           </el-table>
           <div class="pager">共 {{ snapshotTotal }} 条快照</div>
         </el-card>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="导出任务" name="exports">
+    <template v-else>
         <el-alert
           v-if="exportForbidden"
           type="error"
@@ -773,8 +774,7 @@ watch(
           </el-table>
           <div class="pager">共 {{ exportPage.total }} 条任务</div>
         </el-card>
-      </el-tab-pane>
-    </el-tabs>
+    </template>
   </div>
 </template>
 

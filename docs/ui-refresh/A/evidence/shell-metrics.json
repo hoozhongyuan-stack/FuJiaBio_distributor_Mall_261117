@@ -1,0 +1,2024 @@
+{
+  "dashboard-1366x900": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 9,
+    "pageTitle": {
+      "fontSize": "18px",
+      "lineHeight": "26px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "count": 5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "dashboardContent": {
+      "count": 4,
+      "height": 100,
+      "width": 267,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "background": "rgb(255, 255, 255)",
+      "paddingTop": "0px",
+      "paddingBottom": "0px",
+      "bodyPaddingTop": "20px",
+      "bodyPaddingBottom": "20px",
+      "borderTopWidth": "1px",
+      "labelHeight": 18,
+      "labelLineHeight": "18px",
+      "countHeight": 32,
+      "countLineHeight": "32px",
+      "countMarginTop": "8px"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "经营概览",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "工作台",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 43.64,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(36, 99, 235)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 828,
+        "clientHeight": 828,
+        "hasScroll": false,
+        "lastItemBottom": 771.97,
+        "viewportHeight": 900,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 工作台 经营概览",
+        "root": "青屿订货",
+        "module": "工作台",
+        "current": "经营概览",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 1,
+        "labels": [
+          "经营概览"
+        ],
+        "activeLabel": "经营概览",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "0px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": {
+        "height": 56,
+        "minHeight": "56px",
+        "titleText": "工作台",
+        "titleFontSize": "18px",
+        "titleLineHeight": "26px",
+        "titleFontWeight": "600",
+        "descText": "按模块权限裁剪、四维范围与成本双条件；只读",
+        "descFontSize": "12px",
+        "descLineHeight": "18px",
+        "descWhiteSpace": "nowrap",
+        "descOverflow": "ellipsis",
+        "actionCount": 1
+      }
+    }
+  },
+  "orders-1366x900": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "18px",
+      "lineHeight": "26px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 数据范围由后端注入"
+    ],
+    "tabs": {
+      "activeText": "订单管理",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "订单",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 43.64,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 828,
+        "clientHeight": 828,
+        "hasScroll": false,
+        "lastItemBottom": 771.97,
+        "viewportHeight": 900,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 订单 订单管理",
+        "root": "青屿订货",
+        "module": "订单",
+        "current": "订单管理",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 8,
+        "labels": [
+          "订单管理",
+          "待打印队列",
+          "打印工作台",
+          "配送任务",
+          "售后与退款",
+          "退款单",
+          "发票管理",
+          "发票"
+        ],
+        "activeLabel": "订单管理",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": {
+        "height": 56,
+        "minHeight": "56px",
+        "titleText": "订单管理",
+        "titleFontSize": "18px",
+        "titleLineHeight": "26px",
+        "titleFontWeight": "600",
+        "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+        "descFontSize": "12px",
+        "descLineHeight": "18px",
+        "descWhiteSpace": "nowrap",
+        "descOverflow": "ellipsis",
+        "actionCount": 0
+      }
+    }
+  },
+  "decoration-1366x900": {
+    "page": "decoration",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "营销装修",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "店铺",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 43.64,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 828,
+        "clientHeight": 828,
+        "hasScroll": false,
+        "lastItemBottom": 771.97,
+        "viewportHeight": 900,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 店铺 营销装修",
+        "root": "青屿订货",
+        "module": "店铺",
+        "current": "营销装修",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 4,
+        "labels": [
+          "营销装修",
+          "Banner",
+          "导航",
+          "弹窗广告"
+        ],
+        "activeLabel": "营销装修",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  },
+  "decoration-materials-1366x900": {
+    "page": "decoration-materials",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有素材 在上方上传图片或文件素材后，可在装修组件中引用 刷新"
+    },
+    "visibleEmptyTexts": [
+      "还没有素材 在上方上传图片或文件素材后，可在装修组件中引用 刷新"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "素材库",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "素材",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 43.64,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 828,
+        "clientHeight": 828,
+        "hasScroll": false,
+        "lastItemBottom": 771.97,
+        "viewportHeight": 900,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 素材 素材库",
+        "root": "青屿订货",
+        "module": "素材",
+        "current": "素材库",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 1,
+        "labels": [
+          "素材库"
+        ],
+        "activeLabel": "素材库",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "0px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  },
+  "settlement-1366x900": {
+    "page": "settlement",
+    "state": "content",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "业务员",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 43.64,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 828,
+        "clientHeight": 828,
+        "hasScroll": false,
+        "lastItemBottom": 771.97,
+        "viewportHeight": 900,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 业务员 提成结算",
+        "root": "青屿订货",
+        "module": "业务员",
+        "current": "提成结算",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 2,
+        "labels": [
+          "提成结算",
+          "提成明细"
+        ],
+        "activeLabel": "提成结算",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  },
+  "dashboard-1920x1080": {
+    "page": "dashboard",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 9,
+    "pageTitle": {
+      "fontSize": "18px",
+      "lineHeight": "26px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "工作台"
+    },
+    "card": {
+      "count": 5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "dashboardContent": {
+      "count": 4,
+      "height": 100,
+      "width": 405.5,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "background": "rgb(255, 255, 255)",
+      "paddingTop": "0px",
+      "paddingBottom": "0px",
+      "bodyPaddingTop": "20px",
+      "bodyPaddingBottom": "20px",
+      "borderTopWidth": "1px",
+      "labelHeight": 18,
+      "labelLineHeight": "18px",
+      "countHeight": 32,
+      "countLineHeight": "32px",
+      "countMarginTop": "8px"
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "经营概览",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "工作台",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 48,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(36, 99, 235)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 1008,
+        "clientHeight": 1008,
+        "hasScroll": false,
+        "lastItemBottom": 833,
+        "viewportHeight": 1080,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 工作台 经营概览",
+        "root": "青屿订货",
+        "module": "工作台",
+        "current": "经营概览",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 1,
+        "labels": [
+          "经营概览"
+        ],
+        "activeLabel": "经营概览",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "0px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": {
+        "height": 56,
+        "minHeight": "56px",
+        "titleText": "工作台",
+        "titleFontSize": "18px",
+        "titleLineHeight": "26px",
+        "titleFontWeight": "600",
+        "descText": "按模块权限裁剪、四维范围与成本双条件；只读",
+        "descFontSize": "12px",
+        "descLineHeight": "18px",
+        "descWhiteSpace": "nowrap",
+        "descOverflow": "ellipsis",
+        "actionCount": 1
+      }
+    }
+  },
+  "orders-1920x1080": {
+    "page": "order-list",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 1,
+    "pageTitle": {
+      "fontSize": "18px",
+      "lineHeight": "26px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "订单管理"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [
+      "共 1 条 · 数据范围由后端注入"
+    ],
+    "tabs": {
+      "activeText": "订单管理",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "订单",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 48,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 1008,
+        "clientHeight": 1008,
+        "hasScroll": false,
+        "lastItemBottom": 833,
+        "viewportHeight": 1080,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 订单 订单管理",
+        "root": "青屿订货",
+        "module": "订单",
+        "current": "订单管理",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 8,
+        "labels": [
+          "订单管理",
+          "待打印队列",
+          "打印工作台",
+          "配送任务",
+          "售后与退款",
+          "退款单",
+          "发票管理",
+          "发票"
+        ],
+        "activeLabel": "订单管理",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": {
+        "height": 56,
+        "minHeight": "56px",
+        "titleText": "订单管理",
+        "titleFontSize": "18px",
+        "titleLineHeight": "26px",
+        "titleFontWeight": "600",
+        "descText": "按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定",
+        "descFontSize": "12px",
+        "descLineHeight": "18px",
+        "descWhiteSpace": "nowrap",
+        "descOverflow": "ellipsis",
+        "actionCount": 0
+      }
+    }
+  },
+  "decoration-1920x1080": {
+    "page": "decoration",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "营销装修",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "店铺",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 48,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 1008,
+        "clientHeight": 1008,
+        "hasScroll": false,
+        "lastItemBottom": 833,
+        "viewportHeight": 1080,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 店铺 营销装修",
+        "root": "青屿订货",
+        "module": "店铺",
+        "current": "营销装修",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 4,
+        "labels": [
+          "营销装修",
+          "Banner",
+          "导航",
+          "弹窗广告"
+        ],
+        "activeLabel": "营销装修",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  },
+  "decoration-materials-1920x1080": {
+    "page": "decoration-materials",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 0,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "装修配置"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "empty": {
+      "count": 1,
+      "minHeight": "320px",
+      "paddingTop": "56px",
+      "paddingLeft": "24px",
+      "imageWidth": 72,
+      "imageHeight": 72,
+      "imageColor": "rgb(169, 179, 194)",
+      "titleSize": "16px",
+      "titleLine": "24px",
+      "titleWeight": "600",
+      "descSize": "13px",
+      "descLine": "20px",
+      "descColor": "rgb(85, 99, 122)",
+      "actionHeight": 32,
+      "actionMinWidth": "96px",
+      "hasPrimaryAction": true,
+      "text": "还没有素材 在上方上传图片或文件素材后，可在装修组件中引用 刷新"
+    },
+    "visibleEmptyTexts": [
+      "还没有素材 在上方上传图片或文件素材后，可在装修组件中引用 刷新"
+    ],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "素材库",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "素材",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 48,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 1008,
+        "clientHeight": 1008,
+        "hasScroll": false,
+        "lastItemBottom": 833,
+        "viewportHeight": 1080,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 素材 素材库",
+        "root": "青屿订货",
+        "module": "素材",
+        "current": "素材库",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 1,
+        "labels": [
+          "素材库"
+        ],
+        "activeLabel": "素材库",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "0px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  },
+  "settlement-1920x1080": {
+    "page": "settlement",
+    "state": "content",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "bodyScrollWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "dataTestCount": 4,
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": "600",
+      "color": "rgb(26, 41, 64)",
+      "text": "结算与对账"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "borderColor": "rgb(231, 235, 242)",
+      "boxShadow": "none"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "anyStripeClass": false,
+      "anyBusinessBorderClass": false,
+      "hasBorderClass": false,
+      "hasStripeClass": false,
+      "thBg": "rgb(250, 251, 253)",
+      "thHeight": 40,
+      "thFontSize": "13px",
+      "thFontWeight": "500",
+      "rowHeight": 44,
+      "tdHeight": 44,
+      "tdPaddingTop": "12px",
+      "tdPaddingBottom": "12px",
+      "cellPaddingLeft": "20px",
+      "tdBorderRightWidth": "0px",
+      "tdBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "firstRowCellHeights": [
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44,
+        44
+      ],
+      "checkbox": null
+    },
+    "visibleEmptyTexts": [],
+    "visibleHints": [],
+    "tabs": {
+      "activeText": "提成结算",
+      "activeColor": "rgb(36, 99, 235)",
+      "activeFontWeight": "600",
+      "barHeight": 3,
+      "barBackground": "rgb(36, 99, 235)"
+    },
+    "sectionGap": 24,
+    "shell": {
+      "sidebar": {
+        "width": 198,
+        "background": "rgb(255, 255, 255)",
+        "borderRightWidth": "1px",
+        "borderRightColor": "rgb(231, 235, 242)"
+      },
+      "brand": {
+        "height": 72,
+        "paddingLeft": "22px",
+        "paddingRight": "22px",
+        "fontSize": "21px",
+        "fontWeight": "750",
+        "letterSpacing": "0.5px",
+        "borderBottomWidth": "0px",
+        "text": "青屿订货",
+        "markWidth": 34,
+        "markHeight": 36
+      },
+      "nav": {
+        "moduleCount": 14,
+        "labels": [
+          "工作台",
+          "商品",
+          "客户",
+          "业务员",
+          "采购",
+          "仓库",
+          "订单",
+          "配送员",
+          "财务",
+          "数据",
+          "店铺",
+          "营销",
+          "素材",
+          "设置"
+        ],
+        "activeLabel": "业务员",
+        "activeBackground": "rgb(234, 241, 255)",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "itemHeight": 48,
+        "itemMarginBottom": "3px",
+        "itemPaddingLeft": "16px",
+        "itemGap": "15px",
+        "itemRadius": "8px",
+        "itemFontSize": "15px",
+        "itemColor": "rgb(70, 85, 107)",
+        "iconCount": 14,
+        "chevronCount": 12,
+        "disabledLabels": [
+          "客户"
+        ],
+        "separatorCount": 2,
+        "separators": [
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          },
+          {
+            "marginTop": "12px",
+            "marginBottom": "12px",
+            "borderTopWidth": "1px",
+            "borderTopColor": "rgb(231, 235, 242)",
+            "height": 1
+          }
+        ],
+        "scrollHeight": 1008,
+        "clientHeight": 1008,
+        "hasScroll": false,
+        "lastItemBottom": 833,
+        "viewportHeight": 1080,
+        "lastItemVisibleInViewport": true
+      },
+      "header": {
+        "height": 64,
+        "paddingLeft": "28px",
+        "paddingRight": "28px",
+        "background": "rgb(255, 255, 255)",
+        "borderBottomWidth": "1px",
+        "borderBottomColor": "rgb(231, 235, 242)"
+      },
+      "breadcrumb": {
+        "text": "青屿订货 / 业务员 提成结算",
+        "root": "青屿订货",
+        "module": "业务员",
+        "current": "提成结算",
+        "separatorCount": 1,
+        "separatorColor": "rgb(205, 212, 223)",
+        "rootFontWeight": "600"
+      },
+      "avatar": {
+        "width": 34,
+        "height": 34,
+        "background": "rgb(226, 237, 255)",
+        "color": "rgb(36, 95, 212)",
+        "borderRadius": "50%",
+        "text": "超"
+      },
+      "main": {
+        "paddingTop": "23px",
+        "paddingRight": "26px",
+        "paddingBottom": "40px",
+        "paddingLeft": "26px",
+        "maxWidth": "1920px",
+        "marginLeft": "0px",
+        "marginRight": "0px"
+      },
+      "moduleTabs": {
+        "count": 2,
+        "labels": [
+          "提成结算",
+          "提成明细"
+        ],
+        "activeLabel": "提成结算",
+        "activeColor": "rgb(36, 99, 235)",
+        "activeFontWeight": "600",
+        "barHeight": 3,
+        "barBackground": "rgb(36, 99, 235)",
+        "headerMarginBottom": "20px",
+        "itemHeight": 36.69,
+        "itemPaddingBottom": "12px",
+        "itemMarginRight": "24px",
+        "itemFontSize": "14px",
+        "itemColor": "rgb(36, 99, 235)"
+      },
+      "lightHeader": null
+    }
+  }
+}

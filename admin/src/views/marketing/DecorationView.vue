@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import {
@@ -24,6 +23,7 @@ import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
 import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 
 import {
   LINK_TYPES,
@@ -44,10 +44,14 @@ import {
   versionStatusLabel,
 } from './decoration'
 
-interface TabItem {
-  key: 'pages' | SlotResource | 'materials'
-  label: string
-}
+type DecorationTab = 'pages' | SlotResource | 'materials'
+const DECORATION_TAB_KEYS: readonly DecorationTab[] = [
+  'pages',
+  'banners',
+  'nav-items',
+  'popup-ads',
+  'materials',
+]
 
 const pageSkeletonColumns = [
   { span: 70, bar: 42 },
@@ -84,23 +88,7 @@ const pickerSkeletonColumns = [
   { span: 80, bar: 45 },
 ]
 
-const tabs: TabItem[] = [
-  { key: 'pages', label: '微页面' },
-  { key: 'banners', label: 'Banner' },
-  { key: 'nav-items', label: '导航' },
-  { key: 'popup-ads', label: '弹窗广告' },
-  { key: 'materials', label: '素材库' },
-]
-
-const route = useRoute()
-const router = useRouter()
-
-function tabFromQuery(): TabItem | undefined {
-  const raw = route?.query?.tab
-  return typeof raw === 'string' ? tabs.find((tab) => tab.key === raw) : undefined
-}
-
-const activeTab = ref<'pages' | SlotResource | 'materials'>(tabFromQuery()?.key ?? 'pages')
+const activeTab = useQueryTab<DecorationTab>(DECORATION_TAB_KEYS, 'pages')
 const forbidden = ref(false)
 const errorMessage = ref('')
 
@@ -298,33 +286,15 @@ async function loadSlots(): Promise<void> {
   }
 }
 
-async function switchTab(tab: TabItem): Promise<void> {
-  activeTab.value = tab.key
+async function loadTab(tab: DecorationTab): Promise<void> {
   errorMessage.value = ''
-  if (router && route?.path === '/marketing/decoration') {
-    const nextTab = tab.key === 'pages' ? undefined : tab.key
-    if (route.query.tab !== nextTab) {
-      const nextQuery = { ...route.query }
-      if (nextTab) {
-        nextQuery.tab = nextTab
-      } else {
-        delete nextQuery.tab
-      }
-      void router.replace({ path: route.path, query: nextQuery })
-    }
-  }
-  if (tab.key === 'pages') {
+  if (tab === 'pages') {
     await loadPages()
-  } else if (tab.key === 'materials') {
+  } else if (tab === 'materials') {
     await loadMaterials()
   } else {
     await loadSlots()
   }
-}
-
-function onTabChange(name: string | number): void {
-  const tab = tabs.find((item) => item.key === name)
-  if (tab) void switchTab(tab)
 }
 
 // ------------------------------ 素材库（M5-02） ------------------------------
@@ -622,17 +592,12 @@ async function toggleSlot(slot: DecorationSlot): Promise<void> {
 const currentResourceLabel = computed(() => SLOT_RESOURCE_LABELS[slotResource()])
 
 watch(
-  () => route?.query?.tab,
-  (raw) => {
-    const target =
-      (typeof raw === 'string' ? tabs.find((tab) => tab.key === raw) : undefined) ?? tabs[0]
-    if (target && target.key !== activeTab.value) void switchTab(target)
+  activeTab,
+  (tab) => {
+    void loadTab(tab)
   },
+  { immediate: true },
 )
-
-onMounted(() => {
-  void switchTab(tabFromQuery() ?? tabs[0]!)
-})
 </script>
 
 <template>
@@ -643,14 +608,6 @@ onMounted(() => {
         <p class="page-desc">维护微页面、Banner、导航、弹窗广告与素材库</p>
       </div>
     </div>
-
-    <el-tabs class="decoration-tabs" :model-value="activeTab" @tab-change="onTabChange">
-      <el-tab-pane v-for="tab in tabs" :key="tab.key" :name="tab.key">
-        <template #label>
-          <button type="button" class="decoration-tab-label">{{ tab.label }}</button>
-        </template>
-      </el-tab-pane>
-    </el-tabs>
 
     <el-alert
       v-if="forbidden"
@@ -999,23 +956,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.decoration-tabs :deep(.el-tabs__header) {
-  margin-bottom: 0;
-}
-
-.decoration-tabs :deep(.el-tabs__content) {
-  display: none;
-}
-
-.decoration-tab-label {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
 }
 
 .card-header {

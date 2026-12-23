@@ -189,7 +189,7 @@ const routes = [
           meta: {
             permission: 'purchase.view',
             module: '采购',
-            pageKey: 'purchase',
+            pageKey: 'purchase-orders',
             pageTitle: '采购与供应商',
           },
         },
@@ -200,7 +200,7 @@ const routes = [
           meta: {
             permission: 'stock.operate',
             module: '仓库',
-            pageKey: 'stock-ops',
+            pageKey: 'stock-ops-counts',
             pageTitle: '库存作业',
           },
         },
@@ -234,7 +234,7 @@ const routes = [
           meta: {
             permission: 'marketing.decorate',
             module: '店铺',
-            pageKey: 'decoration',
+            pageKey: 'decoration-pages',
             pageTitle: '营销装修',
           },
         },

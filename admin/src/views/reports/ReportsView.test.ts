@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
+import { createQueryRoute } from '@/test/queryRoute'
 import type {
   DailyOrderReportList,
   DailyOrderReportRow,
@@ -169,18 +171,29 @@ function snapshotList(items: ReportSnapshot[]): ReportSnapshotList {
   return { items, page: { page: 1, page_size: 50, total: items.length } }
 }
 
+let routeQuery: Record<string, string> = {}
+
+const TAB_KEYS: Record<string, string> = {
+  '报表查询': 'reports',
+  '报表快照': 'snapshots',
+  '导出任务': 'exports',
+}
+
 async function mountView() {
+  const queryRoute = createQueryRoute()
+  routeQuery = queryRoute.query
   const wrapper = mount(ReportsView, {
-    global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
   })
   await flushPromises()
   return wrapper
 }
 
-async function switchTab(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
-  const tab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === label)
-  if (!tab) throw new Error(`页签不存在：${label}`)
-  await tab.trigger('click')
+async function switchTab(_wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const key = TAB_KEYS[label]
+  if (!key) throw new Error(`页签不存在：${label}`)
+  routeQuery.tab = key
+  await nextTick()
   await flushPromises()
 }
 

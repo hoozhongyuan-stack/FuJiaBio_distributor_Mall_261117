@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import ModuleTabs from '@/components/layout/ModuleTabs.vue'
 import NavIcon from '@/components/nav/NavIcon.vue'
-import { ADMIN_MODULES, firstVisiblePage, resolveActiveNav } from '@/layouts/adminNav'
+import { ADMIN_MODULES, firstVisibleTab, resolveActiveNav } from '@/layouts/adminNav'
 import type { AdminModule } from '@/layouts/adminNav'
 import { hasPermission, signOut, useSession } from '@/stores/session'
 
@@ -23,15 +23,23 @@ function navVisible(permission: string | string[]): boolean {
 
 /**
  * 设计稿 14 模块（工作台 / 商品 / 客户 / 业务员 / 采购 / 仓库 / 订单 / 配送员 / 财务 / 数据 / 店铺 / 营销 / 素材 / 设置）。
- * 有页面的模块按权限过滤页面；整模块无可见页面时隐藏；设计稿有、现无页面的「客户」保留置灰入口。
+ * 有页签的模块按权限过滤页签；整模块无可见页签时隐藏；设计稿有、现无页面的「客户」保留置灰入口。
  */
 const visibleModules = computed<AdminModule[]>(() =>
   ADMIN_MODULES.map((module) => ({
     ...module,
-    pages: module.pages.filter((page) => navVisible(page.permission)),
+    tabs: module.tabs.filter((tab) => navVisible(tab.permission)),
   })).filter(
-    (module, index) => module.pages.length > 0 || ADMIN_MODULES[index]?.pages.length === 0,
+    (module, index) => module.tabs.length > 0 || ADMIN_MODULES[index]?.tabs.length === 0,
   ),
+)
+
+/** 段间分隔线按可见模块的 segment 变化生成，避免受限权限下分隔线漂移。 */
+const visibleModulesWithSep = computed(() =>
+  visibleModules.value.map((module, index) => ({
+    module,
+    showSeparator: index > 0 && module.segment > visibleModules.value[index - 1]!.segment,
+  })),
 )
 
 const activeNav = computed(() => resolveActiveNav(route))
@@ -39,9 +47,9 @@ const activeNav = computed(() => resolveActiveNav(route))
 const avatarText = computed(() => (groupName.value || state.me?.identity_code || '青').slice(0, 1))
 
 function onSelectModule(module: AdminModule): void {
-  const page = firstVisiblePage(module.pages, navVisible)
-  if (!page) return
-  const target = page.query ? { path: page.path, query: page.query } : { path: page.path }
+  const tab = firstVisibleTab(module.tabs, navVisible)
+  if (!tab) return
+  const target = tab.query ? { path: tab.path, query: tab.query } : { path: tab.path }
   if (route.fullPath === router.resolve(target).fullPath) return
   void router.push(target)
 }
@@ -72,25 +80,25 @@ onMounted(() => {
         <span class="brand-name">青屿订货</span>
       </div>
       <nav class="nav" aria-label="主导航">
-        <template v-for="module in visibleModules" :key="module.key">
-          <hr v-if="module.separatorBefore" class="nav-sep" role="separator" />
+        <template v-for="entry in visibleModulesWithSep" :key="entry.module.key">
+          <hr v-if="entry.showSeparator" class="nav-sep" role="separator" />
           <button
             type="button"
             class="nav-item"
             :class="{
-              'is-active': activeNav.moduleKey === module.key,
-              'is-disabled': module.pages.length === 0,
+              'is-active': activeNav.moduleKey === entry.module.key,
+              'is-disabled': entry.module.tabs.length === 0,
             }"
-            :disabled="module.pages.length === 0"
-            :aria-current="activeNav.moduleKey === module.key ? 'page' : undefined"
-            :title="module.pages.length === 0 ? '该模块暂未上线' : undefined"
-            @click="onSelectModule(module)"
+            :disabled="entry.module.tabs.length === 0"
+            :aria-current="activeNav.moduleKey === entry.module.key ? 'page' : undefined"
+            :title="entry.module.tabs.length === 0 ? '该模块暂未上线' : undefined"
+            @click="onSelectModule(entry.module)"
           >
-            <NavIcon :name="module.key" :size="19" class="nav-icon" />
-            <span class="nav-label">{{ module.key }}</span>
-            <span v-if="module.pages.length === 0" class="nav-soon">未上线</span>
+            <NavIcon :name="entry.module.key" :size="19" class="nav-icon" />
+            <span class="nav-label">{{ entry.module.key }}</span>
+            <span v-if="entry.module.tabs.length === 0" class="nav-soon">未上线</span>
             <NavIcon
-              v-else-if="module.key !== '工作台'"
+              v-else-if="entry.module.key !== '工作台'"
               name="more"
               :size="13"
               class="nav-chevron"
@@ -107,15 +115,14 @@ onMounted(() => {
           <span class="crumb-sep" aria-hidden="true">/</span>
           <template v-if="activeNav.moduleKey">
             <span class="crumb-module">{{ activeNav.moduleKey }}</span>
-            <span class="crumb-sep" aria-hidden="true">/</span>
           </template>
           <span class="crumb-current">{{ activeNav.pageTitle }}</span>
         </nav>
         <span class="spacer" />
         <div class="meta">
           <span class="avatar" aria-hidden="true">{{ avatarText }}</span>
-          <span class="identity">{{ state.me?.identity_code ?? '' }}</span>
           <span class="group">{{ groupName }}</span>
+          <span class="identity">{{ state.me?.identity_code ?? '' }}</span>
         </div>
         <span class="meta-sep" aria-hidden="true" />
         <el-button link type="primary" @click="onSignOut">退出登录</el-button>
@@ -156,7 +163,7 @@ onMounted(() => {
   padding: 0 22px;
   color: var(--color-text-primary);
   font-size: 21px;
-  font-weight: 700;
+  font-weight: 750;
   letter-spacing: 0.5px;
   line-height: 1;
   white-space: nowrap;
@@ -178,7 +185,7 @@ onMounted(() => {
   align-items: center;
   gap: 15px;
   width: 100%;
-  height: 38px;
+  height: clamp(39px, 4.85vh, 48px);
   padding: 0 16px;
   margin: 0 0 3px;
   border: 0;
@@ -187,7 +194,7 @@ onMounted(() => {
   color: var(--color-text-nav);
   font-family: inherit;
   font-size: 15px;
-  line-height: 38px;
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
 }
@@ -317,7 +324,7 @@ onMounted(() => {
   font-weight: var(--font-weight-semibold);
 }
 
-.identity {
+.group {
   font-size: var(--font-body-strong-size);
   font-weight: var(--font-body-strong-weight);
   line-height: var(--font-body-strong-line-height);
@@ -325,7 +332,9 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.group {
+.identity {
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
   color: var(--color-text-tertiary);
   white-space: nowrap;
 }

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ADMIN_MODULES, resolveActiveNav } from '@/layouts/adminNav'
-import type { AdminPage } from '@/layouts/adminNav'
+import type { AdminTab } from '@/layouts/adminNav'
 import { hasPermission } from '@/stores/session'
 
 const route = useRoute()
@@ -18,31 +18,31 @@ function navVisible(permission: string | string[]): boolean {
 
 const activeNav = computed(() => resolveActiveNav(route))
 
-const visiblePages = computed<AdminPage[]>(() => {
+const visibleTabs = computed<AdminTab[]>(() => {
   const module = ADMIN_MODULES.find((item) => item.key === activeNav.value.moduleKey)
   if (!module) return []
-  const pages = module.pages.filter((page) => navVisible(page.permission))
+  const tabs = module.tabs.filter((tab) => navVisible(tab.permission))
   // 详情页 / 无权访问等非页签页面不显示模块页签行。
-  return pages.some((page) => page.key === activeNav.value.pageKey) ? pages : []
+  return tabs.some((tab) => tab.key === activeNav.value.tabKey) ? tabs : []
 })
 
-const activeKey = computed(() => activeNav.value.pageKey)
+const activeKey = computed(() => activeNav.value.tabKey)
 
 function onTabChange(name: string | number): void {
-  const page = visiblePages.value.find((item) => item.key === name)
-  if (!page) return
-  void router.push(page.query ? { path: page.path, query: page.query } : { path: page.path })
+  const tab = visibleTabs.value.find((item) => item.key === name)
+  if (!tab) return
+  void router.push(tab.query ? { path: tab.path, query: tab.query } : { path: tab.path })
 }
 </script>
 
 <template>
-  <div v-if="visiblePages.length" class="module-tabs">
+  <div v-if="visibleTabs.length" class="module-tabs">
     <el-tabs :model-value="activeKey" @tab-change="onTabChange">
       <el-tab-pane
-        v-for="page in visiblePages"
-        :key="page.key"
-        :label="page.label"
-        :name="page.key"
+        v-for="tab in visibleTabs"
+        :key="tab.key"
+        :label="tab.label"
+        :name="tab.key"
       />
     </el-tabs>
   </div>
