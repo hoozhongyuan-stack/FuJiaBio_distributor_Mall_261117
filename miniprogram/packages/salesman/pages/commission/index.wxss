@@ -1,0 +1,296 @@
+.month-row {
+  min-height: var(--layout-tap-target-min);
+}
+
+.month-title {
+  margin-bottom: 0;
+}
+
+.month-picker {
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
+}
+
+.picker-value {
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.summary-hero {
+  margin-top: 8rpx;
+}
+
+.summary-total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+  word-break: break-all;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.summary-cell {
+  min-width: 0;
+  text-align: center;
+}
+
+/* 大额不截断：用说明字号并取消省略号，避免 ¥1,234,567.00 被裁切 */
+.summary-num {
+  height: 44rpx;
+  line-height: 44rpx;
+  font-size: var(--font-caption-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  overflow: visible;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+.summary-label {
+  height: 32rpx;
+  line-height: 32rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
+}
+
+.rule-tip {
+  margin-top: 16rpx;
+  line-height: var(--font-caption-line-height);
+}
+
+.list-title {
+  margin: 8rpx 4rpx 16rpx;
+}
+
+.commission-cell {
+  display: block;
+}
+
+.product-line {
+  margin-top: 8rpx;
+}
+
+.meta-row {
+  margin-top: 12rpx;
+  height: 40rpx;
+}
+
+.amount-line {
+  margin-top: 8rpx;
+}
+
+.commission-cell .order-no {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* C9：列表金额用主文本色；大额不截断（金额字号收敛到 section-title，右侧不收缩） */
+.commission-cell .price {
+  flex: none;
+  color: var(--color-text-primary);
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* 提成状态语义：待结算中性 / 已冲减信息蓝，不借 to-ship / exception */
+.tag--status.status-tone--commission-pending {
+  background: var(--color-status-commission-pending-bg);
+  color: var(--color-status-commission-pending-fg);
+  border-color: var(--color-status-commission-pending-border);
+}
+
+.tag--status.status-tone--commission-reversal {
+  background: var(--color-status-commission-reversal-bg);
+  color: var(--color-status-commission-reversal-fg);
+  border-color: var(--color-status-commission-reversal-border);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 切月列表区：保留旧内容，仅列表区遮罩 + 错误提示（不整页骨架/不显示 0） */
+.list-area {
+  position: relative;
+  min-height: 240rpx;
+}
+
+.list-notice {
+  margin-bottom: 16rpx;
+}
+
+.list-request-id {
+  margin-bottom: 12rpx;
+  word-break: break-all;
+}
+
+.list-mask {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-page);
+  opacity: 0.72;
+  border-radius: var(--radius-card);
+}
+
+.list-mask__text {
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-size);
+}
+
+/* 骨架与真实首屏同构：汇总卡 + 真实 .cell 3/4 行结构（无缩略图） */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-month-title {
+  height: 44rpx;
+}
+
+.sk-month-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.sk-month-picker {
+  height: 44rpx;
+}
+
+.sk-month-picker-bar {
+  width: 130rpx;
+  height: 28rpx;
+}
+
+.sk-hero-label {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-hero-label-bar {
+  width: 140rpx;
+  height: 24rpx;
+}
+
+.sk-hero-value {
+  height: 52rpx;
+}
+
+.sk-hero-value-bar {
+  width: 220rpx;
+  height: 40rpx;
+}
+
+.sk-summary-num {
+  height: 44rpx;
+  justify-content: center;
+}
+
+.sk-summary-num-bar {
+  width: 96rpx;
+  height: 32rpx;
+}
+
+.sk-summary-label {
+  height: 32rpx;
+  justify-content: center;
+}
+
+.sk-summary-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-tip-line {
+  height: 34rpx;
+  margin-top: 16rpx;
+}
+
+.sk-tip-bar {
+  width: 92%;
+  height: 24rpx;
+}
+
+.skeleton-title-row {
+  height: var(--font-section-title-line-height);
+  display: flex;
+  align-items: center;
+}
+
+.sk-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.skeleton-cell {
+  background: var(--color-bg-card);
+}
+
+.sk-row-main {
+  height: var(--font-section-title-line-height);
+}
+
+.sk-order {
+  width: 240rpx;
+  height: 28rpx;
+}
+
+.sk-amount {
+  width: 120rpx;
+  height: 40rpx;
+}
+
+.skeleton-line-row {
+  display: flex;
+  align-items: center;
+}
+
+.skeleton-cell .product-line {
+  height: 34rpx;
+}
+
+.sk-product {
+  width: 62%;
+  height: 24rpx;
+}
+
+.sk-meta {
+  width: 180rpx;
+  height: 24rpx;
+}
+
+.sk-meta--short {
+  width: 48%;
+}
+
+.sk-tag {
+  width: 96rpx;
+  height: 32rpx;
+  border-radius: var(--radius-tag);
+}
+
+.skeleton-cell .amount-line {
+  height: 34rpx;
+}
