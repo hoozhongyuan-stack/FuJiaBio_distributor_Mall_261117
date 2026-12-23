@@ -292,7 +292,7 @@ impl DeliveryTransferWorkflow {
             )
             .await?;
 
-            let response = task_json(&updated, false);
+            let response = task_json(&updated, false, false);
             self.save_response(
                 &mut *tx,
                 session,

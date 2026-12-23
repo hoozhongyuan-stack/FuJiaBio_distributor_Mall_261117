@@ -49,6 +49,8 @@ pub struct TransferCreateBody {
 pub struct TaskListQuery {
     pub scope: String,
     pub status: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 /// 后台任务列表查询（契约 `GET /admin/delivery-tasks`）。
@@ -451,6 +453,8 @@ pub async fn list(
     let request = TaskListRequest {
         scope: query.scope,
         status: query.status,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(20),
     };
     let body = state
         .delivery_task_workflow()

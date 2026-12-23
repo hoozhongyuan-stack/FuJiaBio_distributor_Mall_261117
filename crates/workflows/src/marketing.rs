@@ -1396,7 +1396,7 @@ impl MarketingWorkflow {
         }
     }
 
-    /// 小程序首页：Banner/导航/弹窗（启用且在时间窗内、公开图片）+ 已发布微页面摘要（M5-02）。
+    /// 小程序首页：Banner/导航/弹窗/公告条（启用且在时间窗内、公开图片）+ 已发布微页面摘要（M5-02）。
     pub async fn public_home_layout(&self) -> Result<Value, AppError> {
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
@@ -1412,12 +1412,17 @@ impl MarketingWorkflow {
             .coupons
             .list_public_slots(&mut *tx, DecorationSlotKind::PopupAd, now)
             .await?;
+        let notices = self
+            .coupons
+            .list_public_slots(&mut *tx, DecorationSlotKind::Notice, now)
+            .await?;
         let pages = self.coupons.list_published_pages(&mut *tx).await?;
         commit(tx).await?;
         Ok(json!({
             "banners": banners.iter().map(slot_json).collect::<Vec<_>>(),
             "nav_items": nav_items.iter().map(slot_json).collect::<Vec<_>>(),
             "popup_ads": popup_ads.iter().map(slot_json).collect::<Vec<_>>(),
+            "notices": notices.iter().map(slot_json).collect::<Vec<_>>(),
             "pages": pages.iter().map(|page| json!({
                 "slug": page.slug,
                 "title": page.title,

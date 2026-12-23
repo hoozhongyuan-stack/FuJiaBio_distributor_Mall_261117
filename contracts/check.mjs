@@ -666,6 +666,9 @@ const M5_DECORATION_PATHS = [
   '/admin/popup-ads',
   '/admin/popup-ads/{slot_id}',
   '/admin/popup-ads/{slot_id}/status',
+  '/admin/notices',
+  '/admin/notices/{slot_id}',
+  '/admin/notices/{slot_id}/status',
 ]
 for (const path of M5_DECORATION_PATHS) {
   check(raw.includes(`\n  ${path}:\n`), `缺少 M5-01 装修端点 ${path}（R10 契约先行）`)
@@ -756,7 +759,7 @@ for (const path of M5_02_PATHS) {
       'created_by',
       'created_at',
     ],
-    HomeLayout: ['banners', 'nav_items', 'popup_ads', 'pages'],
+    HomeLayout: ['banners', 'nav_items', 'popup_ads', 'notices', 'pages'],
     PublishedPage: ['page_id', 'slug', 'title', 'version_id', 'version_no', 'published_at', 'components'],
     PublishedComponent: ['component_type', 'sort_no', 'title', 'config', 'ref_ids'],
     PageRollbackResult: ['superseded_draft_version_ids'],
@@ -1124,6 +1127,93 @@ for (const path of M5_05_PATHS) {
   )
 }
 
+// ---------- 3k. 契约阻塞四项（公告槽位 / 订单筛选 / 商品详情与加购 / 配送分页与单笔配送费） ----------
+{
+  const summary = schemaProperties('ProductSummary')
+  for (const field of [
+    'sku_unit_id',
+    'sku_id',
+    'unit_name',
+    'min_order_qty',
+    'can_add_to_cart',
+  ]) {
+    check(summary.has(field), `契约阻塞四项 ProductSummary 缺少字段 ${field}`)
+  }
+  const detailBlock = raw.slice(
+    raw.indexOf('\n    ProductDetail:\n'),
+    raw.indexOf('\n    PricePreview:\n'),
+  )
+  for (const field of ['category_id', 'category_name', 'status', 'skus']) {
+    check(
+      new RegExp(`^ {8}${field}:`, 'm').test(detailBlock),
+      `契约阻塞四项 ProductDetail 缺少字段 ${field}`,
+    )
+  }
+  for (const field of [
+    'sku_unit_id',
+    'base_price_cent',
+    'min_order_qty',
+    'price_cent',
+    'price_source',
+    'stock_available',
+    'can_add_to_cart',
+    'estimated_weight_gram',
+  ]) {
+    check(
+      new RegExp(`^ {20}${field}:`, 'm').test(detailBlock),
+      `契约阻塞四项 ProductDetail.units 缺少字段 ${field}`,
+    )
+  }
+
+  const ordersGet = doc?.paths?.['/orders']?.get
+  const orderParams = new Set(
+    (ordersGet?.parameters ?? []).map((item) => item?.name).filter(Boolean),
+  )
+  for (const param of ['date_from', 'date_to', 'keyword']) {
+    check(orderParams.has(param), `契约阻塞四项 GET /orders 缺少查询参数 ${param}`)
+  }
+  check(
+    raw.includes('SHOP_TZ_OFFSET_MINUTES'),
+    '契约阻塞四项 GET /orders 必须声明按 SHOP_TZ_OFFSET_MINUTES 换算下单日期区间',
+  )
+  check(
+    raw.includes('ix_orders_customer_time'),
+    '契约阻塞四项 GET /orders 必须声明复用既有客户时间索引（不做全表扫描）',
+  )
+
+  const tasksGet = doc?.paths?.['/delivery-tasks']?.get
+  const taskParams = new Set(
+    (tasksGet?.parameters ?? []).map((item) => item?.name).filter(Boolean),
+  )
+  for (const param of ['scope', 'status', 'page', 'page_size']) {
+    check(taskParams.has(param), `契约阻塞四项 GET /delivery-tasks 缺少查询参数 ${param}`)
+  }
+  const tasksOkSchema = tasksGet?.responses?.['200']?.content?.['application/json']?.schema
+  check(
+    tasksOkSchema?.type === 'object' &&
+      tasksOkSchema?.properties?.items?.type === 'array' &&
+      Boolean(tasksOkSchema?.properties?.meta),
+    '契约阻塞四项 GET /delivery-tasks 响应必须为 {items, meta} 服务端分页对象',
+  )
+  const deliveryTask = schemaProperties('DeliveryTask')
+  for (const field of ['courier_fee_cent', 'courier_fee_estimated']) {
+    check(deliveryTask.has(field), `契约阻塞四项 DeliveryTask 缺少字段 ${field}`)
+  }
+  const courierDetail = schemaProperties('CourierTaskDetail')
+  for (const field of ['courier_fee_cent', 'courier_fee_estimated']) {
+    check(courierDetail.has(field), `契约阻塞四项 CourierTaskDetail 缺少字段 ${field}`)
+  }
+  for (const marker of [
+    '首页公告条',
+    'notices',
+    'courier_fee_cent',
+    '收益口径',
+    '永不返回',
+  ]) {
+    check(raw.includes(marker), `契约阻塞四项缺少口径标记 ${marker}`)
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -1167,4 +1257,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，$ref 无悬空')

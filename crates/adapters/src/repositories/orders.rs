@@ -211,12 +211,7 @@ impl OrderRepository for PgOrders {
             let mut count: QueryBuilder<Postgres> =
                 QueryBuilder::new("SELECT count(*) FROM orders o WHERE o.customer_id = ");
             count.push_bind(customer_id.get());
-            if let Some(statuses) = &statuses {
-                count
-                    .push(" AND o.status = ANY(")
-                    .push_bind(statuses.clone())
-                    .push(")");
-            }
+            push_customer_order_filters(&mut count, filter, statuses.as_ref());
             let total: i64 = count
                 .build_query_scalar()
                 .fetch_one(&mut **tx)
@@ -231,12 +226,7 @@ impl OrderRepository for PgOrders {
                   WHERE o.customer_id = "
             ));
             query.push_bind(customer_id.get());
-            if let Some(statuses) = &statuses {
-                query
-                    .push(" AND o.status = ANY(")
-                    .push_bind(statuses.clone())
-                    .push(")");
-            }
+            push_customer_order_filters(&mut query, filter, statuses.as_ref());
             query
                 .push(" ORDER BY o.placed_at DESC, o.id DESC LIMIT ")
                 .push_bind(page_size(filter.page_size))
@@ -1069,6 +1059,46 @@ fn statuses_for_customer_status(raw: Option<&str>) -> Result<Option<Vec<String>>
     Ok(Some(
         statuses.iter().map(|value| (*value).to_owned()).collect(),
     ))
+}
+
+/// 客户侧筛选（状态 / 下单日期区间 / 关键词）。
+///
+/// 所有条件都叠加在 `o.customer_id = $1` 之后：日期区间与排序命中既有
+/// `ix_orders_customer_time (customer_id, placed_at DESC)`，关键词只在该客户的行内过滤，
+/// 不会退化成全表扫描。
+fn push_customer_order_filters(
+    builder: &mut QueryBuilder<'_, Postgres>,
+    filter: &OrderListFilter,
+    statuses: Option<&Vec<String>>,
+) {
+    if let Some(statuses) = statuses {
+        builder
+            .push(" AND o.status = ANY(")
+            .push_bind(statuses.clone())
+            .push(")");
+    }
+    if let Some(from) = filter.placed_from {
+        builder.push(" AND o.placed_at >= ").push_bind(from);
+    }
+    if let Some(to) = filter.placed_to_exclusive {
+        builder.push(" AND o.placed_at < ").push_bind(to);
+    }
+    if let Some(keyword) = filter
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let pattern = format!("%{keyword}%");
+        builder
+            .push(" AND (o.order_no ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" OR o.receiver ILIKE ")
+            .push_bind(pattern.clone())
+            .push(" OR o.receiver_phone ILIKE ")
+            .push_bind(pattern)
+            .push(")");
+    }
 }
 
 fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOrderFilter) {

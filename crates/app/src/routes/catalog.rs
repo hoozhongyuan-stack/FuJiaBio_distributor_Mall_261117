@@ -56,6 +56,12 @@ pub struct ProductSummaryBody {
     pub cover_url: Option<String>,
     pub status: &'static str,
     pub sku_count: usize,
+    /// 默认可加购销售单位（首个上架规格的可售单位）；无可用单位时为 null。
+    pub sku_unit_id: Option<i64>,
+    pub sku_id: Option<i64>,
+    pub unit_name: Option<String>,
+    pub min_order_qty: Option<i64>,
+    pub can_add_to_cart: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_range_cent: Option<PriceRangeBody>,
 }
@@ -86,6 +92,9 @@ pub struct ProductDetailBody {
     pub product_id: i64,
     pub name: String,
     pub code: String,
+    pub category_id: i64,
+    pub category_name: String,
+    pub status: &'static str,
     pub detail_html: String,
     pub images: Vec<String>,
     pub skus: Vec<SkuBody>,
@@ -116,6 +125,7 @@ pub struct UnitBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coupon_allowed: Option<bool>,
     pub stock_available: Option<i64>,
+    pub can_add_to_cart: bool,
     pub estimated_weight_gram: Option<i64>,
 }
 
@@ -231,6 +241,11 @@ pub async fn products(
                 cover_url: item.cover_key,
                 status: item.status,
                 sku_count: item.sku_count,
+                sku_unit_id: item.sku_unit_id,
+                sku_id: item.sku_id,
+                unit_name: item.unit_name,
+                min_order_qty: item.min_order_qty,
+                can_add_to_cart: item.can_add_to_cart,
                 price_range_cent: item
                     .price_range_cent
                     .map(|(min, max)| PriceRangeBody { min, max }),
@@ -261,6 +276,9 @@ pub async fn product(
         product_id: detail.product_id,
         name: detail.name,
         code: detail.code,
+        category_id: detail.category_id,
+        category_name: detail.category_name,
+        status: detail.status,
         detail_html: detail.detail_html,
         images: detail.image_keys,
         skus: detail
@@ -285,6 +303,7 @@ pub async fn product(
                         price_source: unit.price_source,
                         coupon_allowed: unit.coupon_allowed,
                         stock_available: unit.stock_available,
+                        can_add_to_cart: unit.can_add_to_cart,
                         estimated_weight_gram: unit.estimated_weight_gram,
                     })
                     .collect(),

@@ -591,6 +591,7 @@ pub enum DecorationSlotKind {
     Banner,
     NavItem,
     PopupAd,
+    Notice,
 }
 
 impl DecorationSlotKind {
@@ -600,6 +601,7 @@ impl DecorationSlotKind {
             Self::Banner => "banners",
             Self::NavItem => "nav_items",
             Self::PopupAd => "popup_ads",
+            Self::Notice => "notices",
         }
     }
     #[must_use]
@@ -608,6 +610,7 @@ impl DecorationSlotKind {
             Self::Banner => "banner",
             Self::NavItem => "nav_item",
             Self::PopupAd => "popup_ad",
+            Self::Notice => "notice",
         }
     }
     #[must_use]
@@ -616,6 +619,7 @@ impl DecorationSlotKind {
             Self::Banner => "Banner",
             Self::NavItem => "导航",
             Self::PopupAd => "弹窗广告",
+            Self::Notice => "公告",
         }
     }
 }

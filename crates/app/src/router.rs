@@ -317,6 +317,18 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/popup-ads/{slot_id}/status",
             post(marketing::admin_popup_ads_status),
         )
+        .route(
+            "/admin/notices",
+            get(marketing::admin_notices_list).post(marketing::admin_notices_create),
+        )
+        .route(
+            "/admin/notices/{slot_id}",
+            get(marketing::admin_notices_detail).put(marketing::admin_notices_update),
+        )
+        .route(
+            "/admin/notices/{slot_id}/status",
+            post(marketing::admin_notices_status),
+        )
         // 营销素材（M5-02）：公开文件上传（原始字节，6 MiB 上限）+ CRUD；R12 全店 marketing.decorate
         .route(
             "/admin/materials",

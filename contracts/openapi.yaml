@@ -660,7 +660,12 @@ paths:
                 $ref: '#/components/schemas/Error'
     get:
       tags: [order]
-      summary: 订单列表（客户侧按 5 态筛选）
+      summary: 订单列表（客户侧 5 态 + 下单日期区间 + 关键词筛选）
+      description: |
+        客户本人订单（未登录 401；非客户身份/无档案 403）。日期区间按**下单时间**（`orders.placed_at`）与
+        店铺时区 `SHOP_TZ_OFFSET_MINUTES` 换算为 UTC 半开区间（`date_from` 当日 00:00 起、`date_to` 次日 00:00 止），
+        不是数据库会话时区；`keyword` 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。
+        所有条件都叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描。
       parameters:
         - name: customer_status
           in: query
@@ -668,6 +673,18 @@ paths:
           schema:
             type: string
             enum: [pending_payment, pending_shipment, shipping, completed, cancelled]
+        - name: date_from
+          in: query
+          description: 下单业务日起（含，`YYYY-MM-DD`，按店铺时区 SHOP_TZ_OFFSET_MINUTES 换算 UTC）
+          schema: { type: string, format: date, example: '2026-12-01' }
+        - name: date_to
+          in: query
+          description: 下单业务日止（含，`YYYY-MM-DD`；换算为次日 00:00 UTC 的半开上界）；早于 date_from 返回 422
+          schema: { type: string, format: date, example: '2026-12-31' }
+        - name: keyword
+          in: query
+          description: 关键词（订单号 / 收货人 / 收货手机号模糊匹配，去空白后 ≤50 字；空串忽略）
+          schema: { type: string, maxLength: 50 }
         - name: page
           in: query
           schema: { type: integer, minimum: 1, default: 1 }
@@ -689,6 +706,12 @@ paths:
                       $ref: '#/components/schemas/OrderSummary'
                   page:
                     $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /orders/{order_no}:
     get:
@@ -2096,7 +2119,17 @@ paths:
   /delivery-tasks:
     get:
       tags: [delivery]
-      summary: 抢单大厅 / 我的配送
+      summary: 抢单大厅 / 我的配送（服务端分页）
+      description: |
+        `scope=pool` 仅返回 `pending_grab`（传其他 `status` 视为空页）；`scope=mine` 仅本人任务。
+        服务端分页沿用项目风格 `page` / `page_size`，响应 `{items, meta:{page,page_size,total}}`
+        （与 `/admin/delivery-tasks` 一致）；`page` 最小 1，`page_size` 默认 20、上限 100。
+        **字段级可见性（R12）**：配送员端始终下发收益口径单笔配送费 `courier_fee_cent`（已签收=实际计提，
+        未签收=预估，已取消=0）与 `courier_fee_estimated`；`estimated_delivery_fee_cent` 仍属成本可见性字段，
+        仅后台 `cost.view` + `can_view_cost` 双条件满足时返回，配送员端**永不返回**；不返回任何成本/毛利/成本价。
+        收件资料按 C17 完整展示。未登录 401、非配送员/停用身份 403（`IDENTITY_DISABLED`）、scope 非法 422。
+      security:
+        - miniBearer: []
       parameters:
         - name: scope
           in: query
@@ -2109,17 +2142,33 @@ paths:
           schema:
             type: string
             enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
         '200':
-          description: |
-            `scope=pool` 仅返回 `pending_grab` 且展示完整收件资料（C17）；
-            行级字段与详情一致，不做脱敏。
+          description: 分页任务列表
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/DeliveryTask'
+                type: object
+                required: [items, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeliveryTask'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /delivery-tasks/{task_no}/grab:
     post:
@@ -4770,6 +4819,195 @@ paths:
       responses:
         '200':
           description: 更新后的弹窗广告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notices:
+    get:
+      tags: [admin, marketing]
+      summary: 首页公告条列表（契约阻塞四项；marketing.decorate）
+      description: |
+        公告条运营位与 Banner/导航/弹窗同形态（`notices` 表），按 `sort_no` 升序、`id` 升序；
+        `status` 可筛 `enabled` / `disabled`；列表只读不加锁。权限 `marketing.decorate`（R12 全店），未授权 403。
+      security:
+        - pcSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [enabled, disabled] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 公告条列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DecorationSlot'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建首页公告条（契约阻塞四项）
+      description: |
+        字段形态与 Banner 一致：`title` 即公告正文（纯文本 1–100 字）；`link_type` 闭集
+        none/page/product/category/coupon/url；非 none 必填 `link_ref`（url 须 http:// 或 https://）；
+        `sort_no >= 0`；`end_at > start_at`；`enabled` 且 `end_at <= now` 422 `end_at`；`image_file_id` 须为
+        `visibility='public'` 的公开文件（私有/不存在 422 `image_file_id`）；写审计 `notice.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url], default: none }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0, default: 0 }
+                status: { type: string, enum: [enabled, disabled], default: disabled }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notices/{slot_id}:
+    get:
+      tags: [admin, marketing]
+      summary: 首页公告条详情
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 公告条详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, marketing]
+      summary: 编辑首页公告条内容
+      description: |
+        只改内容字段，不改状态：请求 `status` 必须等于当前状态，夹带状态变更 409（顶层 `current_status`
+        + `allowed_actions=[set_status]`，上下线走 `/status`）。写审计 `notice.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status]
+              properties:
+                title: { type: string, maxLength: 100 }
+                image_file_id: { type: [integer, 'null'], format: int64 }
+                link_type: { type: string, enum: [none, page, product, category, coupon, url] }
+                link_ref: { type: string, maxLength: 500 }
+                sort_no: { type: integer, minimum: 0 }
+                status: { type: string, enum: [enabled, disabled] }
+                start_at: { type: [string, 'null'], format: date-time }
+                end_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: 更新后的公告条
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecorationSlot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/notices/{slot_id}/status:
+    post:
+      tags: [admin, marketing]
+      summary: 首页公告条上下线
+      description: |
+        状态机 `enabled ↔ disabled`：条件更新 `WHERE id=$1 AND status=$2`；同状态重复设置 409（顶层
+        `current_status` + `allowed_actions=[另一状态]`）；`enabled` 且 `end_at <= now` 422 `end_at`。
+        写审计 `notice.status_changed`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: slot_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [enabled, disabled] }
+      responses:
+        '200':
+          description: 更新后的公告条
           content:
             application/json:
               schema:
@@ -9597,6 +9835,10 @@ components:
 
     ProductSummary:
       type: object
+      description: |
+        商品列表行（契约阻塞四项：补默认可加购单位标识）。新增字段为向后兼容的增量字段，
+        旧客户端可忽略；`sku_unit_id` 为默认可加购销售单位（首个上架规格的可售单位），
+        无可用单位时为 null 且 `can_add_to_cart=false`。
       properties:
         product_id: { type: integer, format: int64 }
         name: { type: string }
@@ -9604,6 +9846,24 @@ components:
         cover_url: { type: [string, 'null'] }
         status: { type: string, enum: [draft, on, off] }
         sku_count: { type: integer }
+        sku_unit_id:
+          type: [integer, 'null']
+          format: int64
+          description: 默认可加购销售单位 id（直接加购 POST /cart/items 用）；无可用单位时为 null
+        sku_id:
+          type: [integer, 'null']
+          format: int64
+          description: 默认单位所属规格 id
+        unit_name:
+          type: [string, 'null']
+          description: 默认单位名称
+        min_order_qty:
+          type: [integer, 'null']
+          format: int64
+          description: 默认单位起订量；无可用单位时为 null
+        can_add_to_cart:
+          type: boolean
+          description: 是否至少有一个可加购单位（上架商品 + 上架规格 + 可售单位）
         price_range_cent:
           type: object
           description: 未获准查看价格时不返回该字段
@@ -9613,10 +9873,16 @@ components:
 
     ProductDetail:
       type: object
+      description: |
+        商品详情（`GET /products/{product_id}`，分享/游客同一接口；未获准看价时价格字段为 null 且不返回 price_source）。
+        返回规格、单位、库存、价格/等级价（price_cent + price_source）、起订量与可加购标识 `can_add_to_cart`。
       properties:
         product_id: { type: integer, format: int64 }
         name: { type: string }
         code: { type: string }
+        category_id: { type: integer, format: int64 }
+        category_name: { type: string }
+        status: { type: string, enum: [draft, on, off] }
         detail_html: { type: string }
         images:
           type: array
@@ -9641,11 +9907,12 @@ components:
                     sku_unit_id: { type: integer, format: int64 }
                     unit_name: { type: string }
                     factor_to_base: { type: integer }
+                    base_price_cent: { type: integer, format: int64 }
                     min_order_qty: { type: integer }
                     price_cent:
                       type: [integer, 'null']
                       format: int64
-                      description: 未获准查看价格时为 null 且不返回 price_source
+                      description: 当前客户价/等级价（未获准查看价格时为 null 且不返回 price_source）
                     price_source:
                       type: [string, 'null']
                       enum: [customer, level_fixed, level_discount, base, null]
@@ -9654,6 +9921,13 @@ components:
                       type: [integer, 'null']
                       format: int64
                       description: 可用=实际−锁定；仅返回汇总，不暴露分仓明细
+                    can_add_to_cart:
+                      type: boolean
+                      description: 该销售单位当前是否可直接加入购物车（商品/规格/单位均在售且可售）
+                    estimated_weight_gram:
+                      type: [integer, 'null']
+                      format: int64
+                      description: 估重（克）；重量未配置时为 null（C15）
 
     PricePreview:
       type: object
@@ -10150,8 +10424,10 @@ components:
 
     HomeLayout:
       type: object
-      description: 小程序首页已发布配置（M5-02；U201）
-      required: [banners, nav_items, popup_ads, pages]
+      description: |
+        小程序首页已发布配置（M5-02；U201；契约阻塞四项补 `notices`）。
+        `notices` 为首页公告条槽位：启用且在时间窗内按 `sort_no,id` 升序；旧数据/无公告时固定返回空数组 `[]`，不报错。
+      required: [banners, nav_items, popup_ads, notices, pages]
       properties:
         banners:
           type: array
@@ -10161,6 +10437,10 @@ components:
           items: { $ref: '#/components/schemas/DecorationSlot' }
         popup_ads:
           type: array
+          items: { $ref: '#/components/schemas/DecorationSlot' }
+        notices:
+          type: array
+          description: 首页公告条（纯文本 `title` + 可选链接/图片；无公告时为空数组）
           items: { $ref: '#/components/schemas/DecorationSlot' }
         pages:
           type: array
@@ -10582,7 +10862,7 @@ components:
 
     DecorationSlot:
       type: object
-      description: 首页 Banner / 导航项 / 弹窗广告（M5-01；U199）
+      description: 首页 Banner / 导航项 / 弹窗广告 / 公告条（M5-01；U199；公告条见 notices 表）
       required: [id, title, link_type, link_ref, sort_no, status, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
@@ -10990,7 +11270,17 @@ components:
         distance_km: { type: [number, 'null'], description: 高德路径规划，失败返回 null 不阻断 }
         eta_minutes: { type: [integer, 'null'] }
         receivable_cent: { type: integer, format: int64 }
-        estimated_delivery_fee_cent: { type: integer, format: int64 }
+        estimated_delivery_fee_cent:
+          type: integer
+          format: int64
+          description: 预估配送费（成本可见性口径）；仅后台 cost.view + can_view_cost 双条件满足时返回，配送员端永不返回
+        courier_fee_cent:
+          type: integer
+          format: int64
+          description: 配送员单笔配送费（收益口径，非成本/毛利/成本价）；配送员端列表/详情返回，已签收=实际计提、未签收=预估、已取消=0
+        courier_fee_estimated:
+          type: boolean
+          description: courier_fee_cent 是否为预估口径（未签收 true；已签收/已取消 false）
         courier_id: { type: [integer, 'null'], format: int64 }
         courier_name: { type: [string, 'null'] }
         courier_phone: { type: [string, 'null'] }
@@ -11152,6 +11442,13 @@ components:
         distance_km: { type: [number, 'null'] }
         eta_minutes: { type: [integer, 'null'] }
         receivable_cent: { type: integer, format: int64 }
+        courier_fee_cent:
+          type: integer
+          format: int64
+          description: 配送员单笔配送费（收益口径）；已签收=实际计提、未签收=预估、已取消=0
+        courier_fee_estimated:
+          type: boolean
+          description: courier_fee_cent 是否为预估口径
         recovery_cent: { type: integer, format: int64 }
         collected_cent: { type: integer, format: int64 }
         courier_id: { type: [integer, 'null'], format: int64 }

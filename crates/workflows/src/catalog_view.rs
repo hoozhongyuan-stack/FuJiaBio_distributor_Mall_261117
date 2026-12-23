@@ -36,6 +36,13 @@ pub struct ProductSummaryView {
     pub cover_key: Option<String>,
     pub status: &'static str,
     pub sku_count: usize,
+    /// 默认可加购销售单位（首个上架规格的可售单位）；无可用单位时为 `None`。
+    pub sku_unit_id: Option<i64>,
+    pub sku_id: Option<i64>,
+    pub unit_name: Option<String>,
+    pub min_order_qty: Option<i64>,
+    /// 是否至少有一个可加购单位（上架商品 + 上架规格 + 可售单位）。
+    pub can_add_to_cart: bool,
     /// 未获准看价时为 `None`（连字段都不返回）。
     pub price_range_cent: Option<(i64, i64)>,
 }
@@ -52,6 +59,8 @@ pub struct ProductUnitView {
     pub price_source: Option<&'static str>,
     pub coupon_allowed: Option<bool>,
     pub stock_available: Option<i64>,
+    /// 该销售单位当前是否可直接加入购物车（商品/规格/单位均在售且可售）。
+    pub can_add_to_cart: bool,
     /// 估重（克）；重量未配置为 `None`（显示「—」，C15）。
     pub estimated_weight_gram: Option<i64>,
 }
@@ -197,6 +206,11 @@ impl CatalogQueryWorkflow {
 
             let mut items = Vec::with_capacity(products.len());
             for product in &products {
+                let default_unit = if product.status.as_str() == "on" {
+                    product.purchasable_units().next()
+                } else {
+                    None
+                };
                 let prices = self.product_unit_prices(&mut *tx, viewer, product).await?;
                 let range = if viewer.can_view_price() {
                     let mut range: Option<(i64, i64)> = None;
@@ -218,6 +232,11 @@ impl CatalogQueryWorkflow {
                     cover_key: product.image_keys.first().cloned(),
                     status: product.status.as_str(),
                     sku_count: product.skus.len(),
+                    sku_unit_id: default_unit.map(|(_, unit)| unit.sku_unit_id.get()),
+                    sku_id: default_unit.map(|(sku, _)| sku.sku_id.get()),
+                    unit_name: default_unit.map(|(_, unit)| unit.unit_name.clone()),
+                    min_order_qty: default_unit.map(|(_, unit)| unit.min_order_qty),
+                    can_add_to_cart: default_unit.is_some(),
                     price_range_cent: range,
                 });
             }
@@ -285,6 +304,10 @@ impl CatalogQueryWorkflow {
                                 price_source: priced.map(|(_, source, _)| *source),
                                 coupon_allowed: priced.map(|(_, _, coupon)| *coupon),
                                 stock_available: stock.get(&sku.sku_id.get()).copied(),
+                                can_add_to_cart: product.status.as_str() == "on"
+                                    && sku.on_sale
+                                    && unit.sellable
+                                    && unit.on_sale,
                                 estimated_weight_gram: b2b_core::pricing::estimated_weight_gram(
                                     sku.weight_kg_milli,
                                     unit.factor_to_base,

@@ -291,10 +291,16 @@ pub struct NewCancellation {
     pub initiated_by: Option<UserId>,
 }
 
-/// 客户侧订单列表条件（5 态派生过滤）。
+/// 客户侧订单列表条件（5 态派生过滤 + 下单日期区间 + 关键词）。
 #[derive(Debug, Clone)]
 pub struct OrderListFilter {
     pub customer_status: Option<String>,
+    /// 下单时间下界（含）；由业务日按店铺时区换算为 UTC。
+    pub placed_from: Option<DateTime<Utc>>,
+    /// 下单时间上界（不含）；业务日含当日 → 次日 00:00 的 UTC。
+    pub placed_to_exclusive: Option<DateTime<Utc>>,
+    /// 订单号 / 收货人 / 收货手机号关键词（已去空白，≤50 字）。
+    pub keyword: Option<String>,
     /// COD 超期阈值：店铺业务日下「今天 − 6 天」的 00:00 对应 UTC（第 8 天命中）；
     /// `placed_at` 早于该时刻才标记 `cod_overdue`。
     pub cod_overdue_before: DateTime<Utc>,

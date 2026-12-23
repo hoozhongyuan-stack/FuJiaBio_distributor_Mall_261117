@@ -84,8 +84,9 @@ pub struct CourierIdentityBinding {
 /// 配送任务视图（契约 `DeliveryTask`）。
 ///
 /// **字段白名单**：不含成本、提成、等级与内部备注（C17 的例外只放开收件资料，
-/// 不放开经营数据）。`estimated_delivery_fee_cent` 属费用字段，只在
-/// `cost.view` + `can_view_cost` 双条件满足时由用例层输出（R12 / U102）。
+/// 不放开经营数据）。`estimated_delivery_fee_cent` 属成本可见性字段，只在
+/// `cost.view` + `can_view_cost` 双条件满足时由用例层输出（R12 / U102）；
+/// 配送员端的收益口径单笔配送费由用例层另行输出 `courier_fee_cent`（不泄露成本）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeliveryTaskRecord {
     pub task_id: i64,

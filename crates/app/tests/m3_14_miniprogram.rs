@@ -868,9 +868,9 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     // 进厅：C17 不脱敏（公司/收货人/电话/详细地址），不含预估配送费。
     let (status, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &token).await;
     assert_eq!(status, StatusCode::OK, "进厅失败：{pool}");
-    let row = pool
+    let row = pool["items"]
         .as_array()
-        .expect("数组")
+        .expect("items 数组")
         .iter()
         .find(|item| item["task_no"] == task_no.as_str())
         .expect("大厅应包含待抢任务");
