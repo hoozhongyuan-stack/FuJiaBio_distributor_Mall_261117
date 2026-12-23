@@ -255,7 +255,7 @@ body {
   flex-wrap: wrap;
 }
 
-/* ---- 轻页头（A 片共享组件）：56px 高、标题 18/26/600、说明单行压缩、操作区保留 ---- */
+/* ---- 轻页头（A/B 片共享组件）：56px 高、标题 20/28/600、说明 12/18 单行压缩、操作区保留 ---- */
 .page-head--light {
   align-items: center;
   min-height: 56px;
@@ -266,9 +266,12 @@ body {
   min-width: 0;
 }
 
+/* 标题字号直接吃排版阶梯 token：--font-display = 600 20px/28px（tokens.css），
+   A 片 18/26 属临时口径，B 片按审计 D-6 决策 C「轻页头」统一回阶梯 */
 .page-head--light .page-title {
-  font-size: 18px;
-  line-height: 26px;
+  font-size: var(--font-display-size);
+  line-height: var(--font-display-line-height);
+  font-weight: var(--font-display-weight);
 }
 
 .page-head--light .page-desc {
