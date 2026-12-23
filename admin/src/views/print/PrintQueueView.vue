@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import { fetchAdminOrders } from '@/api/endpoints'
 import { ApiError } from '@/api/http'
 import type { OrderSummary, PrintJobBatchResult } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
 import PrintStatusTag from '@/components/print/PrintStatusTag.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -170,22 +171,17 @@ onMounted(async () => {
 
 <template>
   <div class="print-queue">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">待打印队列</h1>
-        <p class="page-desc">仅人工确认出纸才算已打印；已打印订单默认跳过</p>
+    <PageHeader title="待打印队列" description="仅人工确认出纸才算已打印；已打印订单默认跳过" />
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
       </div>
-    </div>
 
-    <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
-
-    <el-card shadow="never" class="card">
-      <template #header>
-        <div class="card-header">
-          <span>待打印订单</span>
-          <span class="hint">共 {{ total }} 条 · 仅人工确认出纸才算已打印</span>
-        </div>
-      </template>
+      <div class="blockhead">
+        <span class="blockhead__title">待打印订单</span>
+        <span class="blockhead__hint">共 {{ total }} 条 · 仅人工确认出纸才算已打印</span>
+      </div>
 
       <el-alert
         v-if="!canPrint"
@@ -193,7 +189,6 @@ onMounted(async () => {
         :closable="false"
         show-icon
         title="当前账号没有 print.execute 权限：可查看列表，但不能打印或批量打印。"
-        class="notice"
       />
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
@@ -234,7 +229,7 @@ onMounted(async () => {
       </el-empty>
 
       <template v-else>
-        <div v-if="canPrint" class="toolbar">
+        <div v-if="canPrint" class="bulk-bar">
           <el-button
             type="primary"
             :disabled="selected.length === 0"
@@ -242,7 +237,7 @@ onMounted(async () => {
           >
             批量打印（{{ selected.length }}）
           </el-button>
-          <span class="hint">已打印订单默认跳过；服务端生成任务后逐单打开打印窗口</span>
+          <span class="bulk-hint">已打印订单默认跳过；服务端生成任务后逐单打开打印窗口</span>
         </div>
 
         <el-table
@@ -300,7 +295,7 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -328,27 +323,10 @@ onMounted(async () => {
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.hint {
+.bulk-hint {
   color: var(--color-text-tertiary);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
-}
-
-.notice {
-  margin-bottom: 12px;
-}
-
-.toolbar {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  margin-bottom: 12px;
 }
 
 .error-body {
@@ -356,13 +334,5 @@ onMounted(async () => {
   gap: 12px;
   align-items: center;
   font-size: var(--font-caption-size);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 </style>

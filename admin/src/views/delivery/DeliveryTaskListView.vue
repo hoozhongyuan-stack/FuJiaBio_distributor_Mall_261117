@@ -12,6 +12,7 @@ import {
 } from '@/api/delivery'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import type { Courier, DeliveryTask } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import CourierCell from '@/components/delivery/CourierCell.vue'
 import TaskStatusTag from '@/components/delivery/TaskStatusTag.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -253,54 +254,50 @@ onMounted(load)
 
 <template>
   <div class="task-list">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">配送任务</h1>
-        <p class="page-desc">按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定</p>
+    <PageHeader
+      title="配送任务"
+      description="按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定"
+    />
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="任务状态">
+            <el-select v-model="filters.status" clearable placeholder="全部" style="width: 120px">
+              <el-option label="待分配" value="pending_assign" />
+              <el-option label="待抢单" value="pending_grab" />
+              <el-option label="待配送" value="pending_delivery" />
+              <el-option label="配送中" value="delivering" />
+              <el-option label="已签收" value="completed" />
+              <el-option label="已取消" value="cancelled" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="配送员 id">
+            <el-input v-model="filters.courierId" clearable style="width: 100px" />
+          </el-form-item>
+          <el-form-item label="仓库 id">
+            <el-input v-model="filters.warehouseId" clearable style="width: 100px" />
+          </el-form-item>
+          <el-form-item label="配送区域 id">
+            <el-input v-model="filters.deliveryAreaId" clearable style="width: 100px" />
+          </el-form-item>
+          <el-form-item label="仅 COD">
+            <el-switch v-model="filters.codOnly" />
+          </el-form-item>
+          <el-form-item label="仅异常">
+            <el-switch v-model="filters.abnormalOnly" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+          </el-form-item>
+        </el-form>
       </div>
-    </div>
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="任务状态">
-          <el-select v-model="filters.status" clearable placeholder="全部" style="width: 120px">
-            <el-option label="待分配" value="pending_assign" />
-            <el-option label="待抢单" value="pending_grab" />
-            <el-option label="待配送" value="pending_delivery" />
-            <el-option label="配送中" value="delivering" />
-            <el-option label="已签收" value="completed" />
-            <el-option label="已取消" value="cancelled" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="配送员 id">
-          <el-input v-model="filters.courierId" clearable style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="仓库 id">
-          <el-input v-model="filters.warehouseId" clearable style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="配送区域 id">
-          <el-input v-model="filters.deliveryAreaId" clearable style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="仅 COD">
-          <el-switch v-model="filters.codOnly" />
-        </el-form-item>
-        <el-form-item label="仅异常">
-          <el-switch v-model="filters.abnormalOnly" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <el-card shadow="never" class="card">
-      <template #header>
-        <div class="card-header">
-          <span>配送任务列表</span>
-          <span class="hint">共 {{ total }} 条 · 范围由后端注入</span>
-        </div>
-      </template>
+      <div class="blockhead">
+        <span class="blockhead__title">配送任务列表</span>
+        <span class="blockhead__hint">共 {{ total }} 条 · 范围由后端注入</span>
+      </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
@@ -402,7 +399,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -478,30 +475,10 @@ onMounted(load)
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--font-caption-size);
-  line-height: var(--font-caption-line-height);
-}
-
 .error-body {
   display: flex;
   gap: 12px;
   align-items: center;
   font-size: var(--font-caption-size);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 </style>

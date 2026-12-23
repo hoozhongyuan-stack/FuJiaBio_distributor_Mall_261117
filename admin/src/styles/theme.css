@@ -255,7 +255,7 @@ body {
   flex-wrap: wrap;
 }
 
-/* ---- 轻页头（A 片共享组件）：56px 高、标题 18/26/600、说明单行压缩、操作区保留 ---- */
+/* ---- 轻页头（A/B 片共享组件）：56px 高、标题 20/28/600、说明 12/18 单行压缩、操作区保留 ---- */
 .page-head--light {
   align-items: center;
   min-height: 56px;
@@ -267,8 +267,9 @@ body {
 }
 
 .page-head--light .page-title {
-  font-size: 18px;
-  line-height: 26px;
+  font-size: var(--font-display-size);
+  line-height: var(--font-display-line-height);
+  font-weight: var(--font-display-weight);
 }
 
 .page-head--light .page-desc {
@@ -389,6 +390,87 @@ body {
 
 .filter-card .el-form-item {
   margin-bottom: 0;
+}
+
+/* ---- 轻列表卡（B 片）：筛选入卡首行 → 块头 → 表 → 分页；表格贴卡边，首末列 20px ---- */
+.list-card > .el-card__body {
+  padding: 0;
+}
+
+.card-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--table-toolbar-height);
+  padding: 18px 20px;
+  box-sizing: border-box;
+}
+
+.card-toolbar .el-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  width: 100%;
+}
+
+.card-toolbar .el-form-item {
+  margin-bottom: 0;
+}
+
+/* 卡内提示条（无权限/错误/口径）不贴卡边 */
+.list-card > .el-card__body > .el-alert {
+  margin: 0 20px 12px;
+}
+
+/* 块头：高 65、左右 20、标题 16/24/600、右侧口径 12/18 */
+.blockhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 65px;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+.blockhead__title {
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
+}
+
+.blockhead__hint {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+/* 表前批量操作条：48px，左右 20 */
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--table-bulk-bar-height);
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+/* 卡底分页：56px、左右 20、上分隔线、控件 32 / 字号 12 */
+.list-pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
+  padding: 0 20px;
+  border-top: 1px solid var(--color-border-subtle);
+  box-sizing: border-box;
+}
+
+.list-pager .el-pagination {
+  min-height: 0;
 }
 
 /* ---- 表格：仅作用于后台业务表格（显式排除打印预览 .preview-table 与批量打印结果 .result-table） ----

@@ -160,4 +160,43 @@ describe('订单列表页（组件）', () => {
       action: 'refund-and-close',
     })
   })
+
+  // B 片（PC 轻列表页批）：页头 → 卡内筛选 → 块头 → 表 → 分页
+  it('B 片布局：PageHeader + 筛选在列表卡首行 + 块头承载「列表名 / 共 N 条」', async () => {
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('.page-head--light .page-title').text()).toBe('订单管理')
+    const card = wrapper.find('.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('订单列表')
+    expect(card.find('.blockhead__hint').text()).toContain('共 1 条')
+    // 旧卡片头已移入卡内块头
+    expect(card.find('.el-card__header').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(true)
+  })
+
+  it('B 片骨架：仅首屏（列表为空）出 TableSkeleton，翻页保留表格走 v-loading', async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined
+    endpoints.fetchAdminOrders.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve
+      }),
+    )
+    const { wrapper } = await mountView()
+    expect(wrapper.find('.table-skeleton').exists()).toBe(true)
+    expect(wrapper.find('.el-table').exists()).toBe(false)
+
+    resolveFirst?.({ items: [order()], page: { page: 1, page_size: 20, total: 40 } })
+    await flushPromises()
+    expect(wrapper.find('.table-skeleton').exists()).toBe(false)
+    expect(wrapper.find('.el-table').exists()).toBe(true)
+
+    // 翻页请求挂起：保留当前表格，不出骨架
+    endpoints.fetchAdminOrders.mockReturnValue(new Promise(() => {}))
+    await wrapper.find('.el-pagination .btn-next').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.table-skeleton').exists()).toBe(false)
+    expect(wrapper.find('.el-table').exists()).toBe(true)
+  })
 })

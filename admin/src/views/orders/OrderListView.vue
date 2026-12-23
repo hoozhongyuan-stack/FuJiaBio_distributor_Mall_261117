@@ -206,15 +206,15 @@ onMounted(async () => {
       description="按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定"
     />
 
-    <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
+      </div>
 
-    <el-card shadow="never" class="card">
-      <template #header>
-        <div class="card-header">
-          <span>订单列表</span>
-          <span class="hint">共 {{ total }} 条 · 数据范围由后端注入</span>
-        </div>
-      </template>
+      <div class="blockhead">
+        <span class="blockhead__title">订单列表</span>
+        <span class="blockhead__hint">共 {{ total }} 条 · 数据范围由后端注入</span>
+      </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
@@ -314,7 +314,7 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -335,18 +335,6 @@ onMounted(async () => {
   gap: var(--layout-section-gap);
 }
 
-.card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.hint {
-  color: var(--color-text-tertiary);
-  font-size: var(--font-caption-size);
-  line-height: var(--font-caption-line-height);
-}
-
 .error-body {
   display: flex;
   gap: 12px;
@@ -356,13 +344,5 @@ onMounted(async () => {
 
 .request-id {
   color: var(--color-text-tertiary);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 </style>

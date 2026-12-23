@@ -109,16 +109,12 @@ function onReset(): void {
 </template>
 
 <style scoped>
+/* B 片：筛选条不再自带卡片，由列表卡的 .card-toolbar 提供 18px 内边距与卡边 */
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  min-height: var(--table-toolbar-height);
-  box-sizing: border-box;
-  padding: 12px var(--layout-card-padding);
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  width: 100%;
   margin-bottom: 0;
 }
 
