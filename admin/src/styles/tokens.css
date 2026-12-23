@@ -93,8 +93,16 @@
   --color-bg-disabled: #EDF0F5;
   --color-bg-mask: rgba(20, 37, 68, 0.40);
   --color-bg-nav: #FFFFFF;
-  --color-bg-nav-hover: #F4F6FA;
-  --color-bg-nav-active: #F0F4FC;
+  --color-bg-nav-hover: #EAF1FF;
+  --color-bg-nav-active: #EAF1FF;
+  --color-text-nav: #46556B;
+  --color-text-nav-active: #2463EB;
+  --color-text-breadcrumb-sep: #CDD4DF;
+  --color-bg-avatar: #E2EDFF;
+  --color-text-avatar: #245FD4;
+  --color-logo-primary: #215BEA;
+  --color-logo-secondary: #4D9DFF;
+  --color-logo-tertiary: #8BD9FF;
   --color-bg-notice: rgba(21, 41, 69, 0.92);
 
   /* ---- 边框与分隔 ---- */
@@ -304,7 +312,7 @@
   --layout-page-gutter: 24px;
   --layout-card-padding: 20px;
   --layout-section-gap: 24px;
-  --layout-sidebar-width: 200px;
+  --layout-sidebar-width: 198px;
   --layout-topbar-height: 64px;
   --layout-grid-gap: 16px;
 
@@ -454,8 +462,16 @@
   --color-bg-disabled: #EDF0F5;
   --color-bg-mask: rgba(20, 37, 68, 0.40);
   --color-bg-nav: #FFFFFF;
-  --color-bg-nav-hover: #F4F6FA;
-  --color-bg-nav-active: #F0F4FC;
+  --color-bg-nav-hover: #EAF1FF;
+  --color-bg-nav-active: #EAF1FF;
+  --color-text-nav: #46556B;
+  --color-text-nav-active: #2463EB;
+  --color-text-breadcrumb-sep: #CDD4DF;
+  --color-bg-avatar: #E2EDFF;
+  --color-text-avatar: #245FD4;
+  --color-logo-primary: #215BEA;
+  --color-logo-secondary: #4D9DFF;
+  --color-logo-tertiary: #8BD9FF;
   --color-bg-notice: rgba(21, 41, 69, 0.92);
 
   /* ---- 边框与分隔 ---- */
@@ -665,7 +681,7 @@
   --layout-page-gutter: 24px;
   --layout-card-padding: 20px;
   --layout-section-gap: 24px;
-  --layout-sidebar-width: 200px;
+  --layout-sidebar-width: 198px;
   --layout-topbar-height: 64px;
   --layout-grid-gap: 16px;
 

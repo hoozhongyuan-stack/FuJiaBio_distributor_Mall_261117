@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
+import { createQueryRoute } from '@/test/queryRoute'
 import type { DecorationSlot, Material, PageItem, PageRollbackResult } from '@/api/types'
 
 import DecorationView from './DecorationView.vue'
@@ -156,13 +158,34 @@ function paged<T>(items: T[]) {
   return { items, page: { page: 1, page_size: 50, total: items.length } }
 }
 
-function mountView() {
+let routeQuery: Record<string, string> = {}
+
+const TAB_KEYS: Record<string, string> = {
+  '微页面': 'pages',
+  Banner: 'banners',
+  '导航': 'nav-items',
+  '弹窗广告': 'popup-ads',
+  '素材库': 'materials',
+}
+
+function mountView(query: Record<string, string> = {}) {
+  const queryRoute = createQueryRoute(query)
+  routeQuery = queryRoute.query
   return mount(DecorationView, {
     global: {
       plugins: [ElementPlus],
       stubs: { teleport: true, ElSelect: true, ElOption: true },
+      provide: queryRoute.provide,
     },
   })
+}
+
+async function switchTab(label: string) {
+  const key = TAB_KEYS[label]
+  if (!key) throw new Error(`页签不存在：${label}`)
+  routeQuery.tab = key
+  await nextTick()
+  await flushPromises()
 }
 
 function buttonByText(wrapper: ReturnType<typeof mountView>, text: string) {
@@ -355,8 +378,7 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await buttonByText(wrapper, 'Banner').trigger('click')
-    await flushPromises()
+    await switchTab('Banner')
     expect(mockedFetchSlots).toHaveBeenCalledWith('banners', { page: 1, page_size: 50 })
     expect(wrapper.text()).toContain('首页 Banner')
 
@@ -496,8 +518,7 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await buttonByText(wrapper, '素材库').trigger('click')
-    await flushPromises()
+    await switchTab('素材库')
     expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('首页Banner')
 
@@ -530,8 +551,7 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await buttonByText(wrapper, '素材库').trigger('click')
-    await flushPromises()
+    await switchTab('素材库')
     await buttonByText(wrapper, '删除').trigger('click')
     await flushPromises()
 
@@ -545,8 +565,7 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await buttonByText(wrapper, 'Banner').trigger('click')
-    await flushPromises()
+    await switchTab('Banner')
     await buttonByText(wrapper, '新建Banner').trigger('click')
     await flushPromises()
     await buttonByText(wrapper, '从素材库选择').trigger('click')
@@ -616,13 +635,31 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await buttonByText(wrapper, 'Banner').trigger('click')
-    await flushPromises()
+    await switchTab('Banner')
     await buttonByText(wrapper, '停用').trigger('click')
     await flushPromises()
 
     expect(mockedFetchSlots).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('当前状态 enabled')
     expect(wrapper.text()).toContain('disabled')
+  })
+
+  it('URL ?tab=materials 真实切到素材库内容（不加载微页面）', async () => {
+    const wrapper = mountView({ tab: 'materials' })
+    await flushPromises()
+
+    expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
+    expect(mockedFetchPages).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('素材库（共 1 个')
+    expect(wrapper.text()).not.toContain('微页面（共')
+  })
+
+  it('URL ?tab=banners 真实切到 Banner 内容', async () => {
+    const wrapper = mountView({ tab: 'banners' })
+    await flushPromises()
+
+    expect(mockedFetchSlots).toHaveBeenCalledWith('banners', { page: 1, page_size: 50 })
+    expect(wrapper.text()).toContain('首页 Banner')
+    expect(mockedFetchPages).not.toHaveBeenCalled()
   })
 })

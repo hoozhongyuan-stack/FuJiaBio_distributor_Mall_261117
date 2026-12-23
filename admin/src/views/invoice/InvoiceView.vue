@@ -9,6 +9,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
@@ -67,7 +68,8 @@ const detailSkeletonColumns = [
   { span: 180, bar: 64 },
   { span: 160, bar: 58 },
 ]
-const activeTab = ref<'applications' | 'invoices'>('applications')
+const INVOICE_TAB_KEYS = ['applications', 'invoices'] as const
+const activeTab = useQueryTab<'applications' | 'invoices'>(INVOICE_TAB_KEYS, 'applications')
 const filters = reactive({ status: '', orderNo: '' })
 
 const applications = ref<InvoiceApplication[]>([])
@@ -425,8 +427,7 @@ onMounted(search)
     </el-card>
 
     <el-card shadow="never">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="开票申请" name="applications">
+      <template v-if="activeTab === 'applications'">
           <TableSkeleton v-if="appLoading && applications.length === 0" :rows="8" :columns="applicationSkeletonColumns" />
           <el-alert v-else-if="appForbidden" type="error" :closable="false" show-icon :title="appForbidden" />
           <el-alert v-else-if="appError" type="error" :closable="false" show-icon :title="appError" />
@@ -501,9 +502,9 @@ onMounted(search)
               />
             </div>
           </template>
-        </el-tab-pane>
+      </template>
 
-        <el-tab-pane label="发票" name="invoices">
+      <template v-else>
           <TableSkeleton v-if="invLoading && invoices.length === 0" :rows="8" :columns="invoiceSkeletonColumns" />
           <el-alert v-else-if="invForbidden" type="error" :closable="false" show-icon :title="invForbidden" />
           <el-alert v-else-if="invError" type="error" :closable="false" show-icon :title="invError" />
@@ -566,8 +567,7 @@ onMounted(search)
               />
             </div>
           </template>
-        </el-tab-pane>
-      </el-tabs>
+      </template>
     </el-card>
 
     <!-- 开票申请详情 -->

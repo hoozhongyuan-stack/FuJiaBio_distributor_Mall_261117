@@ -1,0 +1,1210 @@
+{
+  "autotest": true,
+  "viewport": {
+    "width": 1366,
+    "height": 900
+  },
+  "moduleCount": 14,
+  "tabCount": 46,
+  "allOk": true,
+  "modules": [
+    {
+      "module": "工作台",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "经营概览"
+      ],
+      "expected": [
+        "经营概览"
+      ],
+      "tabs": [
+        {
+          "tab": "经营概览",
+          "key": "dashboard",
+          "path": "/dashboard",
+          "query": null,
+          "clicked": true,
+          "route": "/dashboard",
+          "activeTab": "经营概览",
+          "activeNav": "工作台",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "工作台",
+            "current": "经营概览"
+          },
+          "contentProbe": "今日订单数：12",
+          "contentOk": true,
+          "mainText": "经营概览 工作台 按模块权限裁剪、四维范围与成本双条件；只读 刷新 数据范围：仓库：全店 · 不限时间 · 统计业务日：2026-12-22 待打印订单 2 待出库订单 1 待配送订单 1 待审核售后 1 今日经营指标 今日订单数：12 今日净收：6,840.00 元 今日销售成本：3,120.00 元 今日毛利：3,720.00 元",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "商品",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "回收商品"
+      ],
+      "expected": [
+        "回收商品"
+      ],
+      "tabs": [
+        {
+          "tab": "回收商品",
+          "key": "products-recovery",
+          "path": "/products/recovery",
+          "query": null,
+          "clicked": true,
+          "route": "/products/recovery",
+          "activeTab": "回收商品",
+          "activeNav": "商品",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "商品",
+            "current": "回收商品"
+          },
+          "contentProbe": "回收商品维护",
+          "contentOk": true,
+          "mainText": "回收商品 回收商品维护 仅限货到付款，按回收数量抵扣本单应收款 全部状态 新建回收商品 名称唯一、单价必须大于 0（金额到分）；停用不影响历史 `recovery_items` 快照，停用后签收不可再抵扣。",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "客户",
+      "tabCount": 0,
+      "disabled": true,
+      "ok": true
+    },
+    {
+      "module": "业务员",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "提成结算",
+        "提成明细"
+      ],
+      "expected": [
+        "提成结算",
+        "提成明细"
+      ],
+      "tabs": [
+        {
+          "tab": "提成结算",
+          "key": "settlement-commission",
+          "path": "/settlement",
+          "query": {
+            "tab": "commission"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=commission",
+          "activeTab": "提成结算",
+          "activeNav": "业务员",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "业务员",
+            "current": "提成结算"
+          },
+          "contentProbe": "JS202612210001",
+          "contentOk": true,
+          "mainText": "提成结算 提成明细 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 状态 对象 id 查询 清空筛选 生成结算单 导出结算单 结算单号 对象 id 期间 计提 冲减 调整 已付 待付 状态 操作 JS202612210001 7 2026-12-01 ~ 2026-12-15 120.00 0.00 0.00 0.00 — 草稿 详情 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "提成明细",
+          "key": "settlement-commission-items",
+          "path": "/settlement",
+          "query": {
+            "tab": "commission-items"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=commission-items",
+          "activeTab": "提成明细",
+          "activeNav": "业务员",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "业务员",
+            "current": "提成明细"
+          },
+          "contentProbe": "暂无提成明细",
+          "contentOk": true,
+          "mainText": "提成结算 提成明细 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 对象 id 期间起 期间止 只看未结算 查询 清空筛选 暂无提成明细 试试调整期间、状态或对象条件后再查询 清空筛选",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "采购",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "采购与供应商",
+        "入库单",
+        "退货单",
+        "付款/收回退款",
+        "供应商对账单",
+        "供应商档案",
+        "往来对账"
+      ],
+      "expected": [
+        "采购与供应商",
+        "入库单",
+        "退货单",
+        "付款/收回退款",
+        "供应商对账单",
+        "供应商档案",
+        "往来对账"
+      ],
+      "tabs": [
+        {
+          "tab": "采购与供应商",
+          "key": "purchase-orders",
+          "path": "/purchase",
+          "query": {
+            "tab": "orders"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=orders",
+          "activeTab": "采购与供应商",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "采购与供应商"
+          },
+          "contentProbe": "CG202612210001",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 仓库 id 状态 查询 清空筛选 新建采购单 采购单号 供应商 id 仓库 id 业务日 金额 待收量 状态 操作 CG202612210001 7 3 2026-12-20 1,200.00 20 已提交 详情 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "入库单",
+          "key": "purchase-receipts",
+          "path": "/purchase",
+          "query": {
+            "tab": "receipts"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=receipts",
+          "activeTab": "入库单",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "入库单"
+          },
+          "contentProbe": "暂无入库单",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 仓库 id 状态 查询 清空筛选 新建入库单 暂无入库单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "退货单",
+          "key": "purchase-returns",
+          "path": "/purchase",
+          "query": {
+            "tab": "returns"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=returns",
+          "activeTab": "退货单",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "退货单"
+          },
+          "contentProbe": "暂无退货单",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 仓库 id 状态 查询 清空筛选 新建退货单 暂无退货单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "付款/收回退款",
+          "key": "purchase-payments",
+          "path": "/purchase",
+          "query": {
+            "tab": "payments"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=payments",
+          "activeTab": "付款/收回退款",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "付款/收回退款"
+          },
+          "contentProbe": "暂无付款/收回退款单",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 状态 查询 清空筛选 登记付款/收回退款 暂无付款/收回退款单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "供应商对账单",
+          "key": "purchase-settlements",
+          "path": "/purchase",
+          "query": {
+            "tab": "settlements"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=settlements",
+          "activeTab": "供应商对账单",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "供应商对账单"
+          },
+          "contentProbe": "暂无供应商对账单",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 状态 查询 清空筛选 生成对账单 暂无供应商对账单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "供应商档案",
+          "key": "purchase-suppliers",
+          "path": "/purchase",
+          "query": {
+            "tab": "suppliers"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=suppliers",
+          "activeTab": "供应商档案",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "供应商档案"
+          },
+          "contentProbe": "新建供应商",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 状态 查询 清空筛选 新建供应商 暂无供应商 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "往来对账",
+          "key": "purchase-reconciliation",
+          "path": "/purchase",
+          "query": {
+            "tab": "reconciliation"
+          },
+          "clicked": true,
+          "route": "/purchase?tab=reconciliation",
+          "activeTab": "往来对账",
+          "activeNav": "采购",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "采购",
+            "current": "往来对账"
+          },
+          "contentProbe": "暂无供应商往来数据",
+          "contentOk": true,
+          "mainText": "采购与供应商 入库单 退货单 付款/收回退款 供应商对账单 供应商档案 往来对账 采购与结算 采购单、入库单、退货单、供应商付款、对账单、供应商档案与往来对账 供应商 id 查询 清空筛选 导出往来对账 暂无供应商往来数据 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "仓库",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "库存作业",
+        "缺货工单",
+        "调拨单",
+        "报损/其他出库",
+        "在途",
+        "损耗指标"
+      ],
+      "expected": [
+        "库存作业",
+        "缺货工单",
+        "调拨单",
+        "报损/其他出库",
+        "在途",
+        "损耗指标"
+      ],
+      "tabs": [
+        {
+          "tab": "库存作业",
+          "key": "stock-ops-counts",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "counts"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=counts",
+          "activeTab": "库存作业",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "库存作业"
+          },
+          "contentProbe": "PD202612210001",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 状态 查询 清空筛选 新建盘点单 盘点单号 仓库 id 范围 状态 快照时间 操作 PD202612210001 3 全仓 草稿 2026-12-22T09:00:00Z 详情 开始盘点 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "缺货工单",
+          "key": "stock-ops-tickets",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "tickets"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=tickets",
+          "activeTab": "缺货工单",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "缺货工单"
+          },
+          "contentProbe": "暂无缺货工单",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 状态 查询 清空筛选 暂无缺货工单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "调拨单",
+          "key": "stock-ops-transfers",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "transfers"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=transfers",
+          "activeTab": "调拨单",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "调拨单"
+          },
+          "contentProbe": "暂无调拨单",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 状态 查询 清空筛选 新建调拨单 暂无调拨单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "报损/其他出库",
+          "key": "stock-ops-outbounds",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "outbounds"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=outbounds",
+          "activeTab": "报损/其他出库",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "报损/其他出库"
+          },
+          "contentProbe": "暂无报损/其他出库单",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 状态 查询 清空筛选 新建报损/其他出库 暂无报损/其他出库单 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "在途",
+          "key": "stock-ops-in-transit",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "in-transit"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=in-transit",
+          "activeTab": "在途",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "在途"
+          },
+          "contentProbe": "暂无在途",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 查询 清空筛选 暂无在途 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "损耗指标",
+          "key": "stock-ops-loss",
+          "path": "/stock-ops",
+          "query": {
+            "tab": "loss"
+          },
+          "clicked": true,
+          "route": "/stock-ops?tab=loss",
+          "activeTab": "损耗指标",
+          "activeNav": "仓库",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "仓库",
+            "current": "损耗指标"
+          },
+          "contentProbe": "暂无损耗指标",
+          "contentOk": true,
+          "mainText": "库存作业 缺货工单 调拨单 报损/其他出库 在途 损耗指标 库存作业 盘点单、缺货工单、调拨单、报损与其他出库、在途与损耗指标 仓库 id 查询 清空筛选 暂无损耗指标 试试调整筛选条件或清空筛选后查看全部单据 清空筛选",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "订单",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "订单管理",
+        "待打印队列",
+        "打印工作台",
+        "配送任务",
+        "售后与退款",
+        "退款单",
+        "发票管理",
+        "发票"
+      ],
+      "expected": [
+        "订单管理",
+        "待打印队列",
+        "打印工作台",
+        "配送任务",
+        "售后与退款",
+        "退款单",
+        "发票管理",
+        "发票"
+      ],
+      "tabs": [
+        {
+          "tab": "订单管理",
+          "key": "orders-list",
+          "path": "/orders",
+          "query": null,
+          "clicked": true,
+          "route": "/orders",
+          "activeTab": "订单管理",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "订单管理"
+          },
+          "contentProbe": "订单列表",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 订单管理 按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定 订单号 下单日期 - 公司 手机号 业务员 仓库 支付方式 全部 状态 全部 打印状态 全部 COD 超期 查询 清空筛选 订单列表 共 1 条 · 数据范围由后端注入 订单号 下单时间 客户公司 渠道 业务员 仓库 商品合计 优惠 应付 支付方式 状态 客户侧状态 操作 XS202612210001 2026/12/22 17:00:00 青屿测试客户 mini 7 一号仓 120.00 10.00 110.00 在线支付 待出",
+          "ok": true
+        },
+        {
+          "tab": "待打印队列",
+          "key": "orders-print-queue",
+          "path": "/orders",
+          "query": {
+            "tab": "to_print"
+          },
+          "clicked": true,
+          "route": "/orders?tab=to_print",
+          "activeTab": "待打印队列",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "待打印队列"
+          },
+          "contentProbe": "待打印订单",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 待打印队列 仅人工确认出纸才算已打印；已打印订单默认跳过 订单号 下单日期 - 公司 手机号 业务员 仓库 支付方式 全部 状态 待打印 打印状态 全部 COD 超期 查询 清空筛选 待打印订单 共 1 条 · 仅人工确认出纸才算已打印 批量打印（0） 已打印订单默认跳过；服务端生成任务后逐单打开打印窗口 订单号 客户公司 仓库 商品种数/总件数 应付 支付方式 打印状态 版次 最近打印时间 补打次数 操作 XS202612210001 青屿测试客户 一号仓 2 种 / 5 件 110.00 在线支付 未打印 V1",
+          "ok": true
+        },
+        {
+          "tab": "打印工作台",
+          "key": "print-workbench",
+          "path": "/print/workbench",
+          "query": null,
+          "clicked": true,
+          "route": "/print/workbench",
+          "activeTab": "打印工作台",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "打印工作台"
+          },
+          "contentProbe": "返回待打印队列",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 打印工作台 查看打印任务、三联预览并确认实际出纸；仅确认出纸才算已打印 返回待打印队列 打印任务 共 1 条 · 按任务状态与补打筛选 任务状态 全部 仅补打 查询 任务 id 订单号 送货单号 状态 尝试 补打 页数 创建时间 确认出纸时间 操作 101 XS202612210001 SH202612210001 未打印 1 — 1 2026/12/22 17:00:00 — 预览 共 1 条 1 前往 页 三联预览与出纸确认 选择订单开始打印 从上方列表选择一条打印任务，查看三联预览并确认出纸 去待打印队列",
+          "ok": true
+        },
+        {
+          "tab": "配送任务",
+          "key": "delivery-tasks",
+          "path": "/delivery/tasks",
+          "query": null,
+          "clicked": true,
+          "route": "/delivery/tasks",
+          "activeTab": "配送任务",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "配送任务"
+          },
+          "contentProbe": "配送任务列表",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 配送任务 按状态、配送员、仓库与区域筛选配送任务，动作由后端 allowed_actions 决定 任务状态 全部 配送员 id 仓库 id 配送区域 id 仅 COD 仅异常 查询 清空筛选 配送任务列表 共 1 条 · 范围由后端注入 任务号 订单号 客户公司 仓库 区域 件数/箱数 应收（COD） 配送费 配送员 状态 期望时段 发布时间 异常 操作 PT202612210001 XS202612210001 青屿测试客户 一号仓 南山区 2 110.00 8.00 李四 13800000001 待配送 上午",
+          "ok": true
+        },
+        {
+          "tab": "售后与退款",
+          "key": "aftersales",
+          "path": "/aftersales",
+          "query": {
+            "tab": "after-sales"
+          },
+          "clicked": true,
+          "route": "/aftersales?tab=after-sales",
+          "activeTab": "售后与退款",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "售后与退款"
+          },
+          "contentProbe": "AS202612210001",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 售后与退款 售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定 订单号 状态 查询 清空筛选 代客发起 退款并关单 售后单号 订单号 客户 类型 状态 退款额 实收不符 创建时间 操作 AS202612210001 XS202612210001 青屿测试客户 仅退款 待审核 30.00 否 2026/12/22 17:00:00 详情 通过 驳回 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "退款单",
+          "key": "aftersales-refunds",
+          "path": "/aftersales",
+          "query": {
+            "tab": "refunds"
+          },
+          "clicked": true,
+          "route": "/aftersales?tab=refunds",
+          "activeTab": "退款单",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "退款单"
+          },
+          "contentProbe": "TK202612210001",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 售后与退款 售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定 订单号 状态 查询 清空筛选 代客发起 退款并关单 退款单号 订单号 渠道 金额 状态 尝试次数 失败原因 操作 TK202612210001 XS202612210001 在线（微信） 30.00 渠道处理中 1 — 详情 查单收敛 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "发票管理",
+          "key": "invoices",
+          "path": "/invoices",
+          "query": {
+            "tab": "applications"
+          },
+          "clicked": true,
+          "route": "/invoices?tab=applications",
+          "activeTab": "发票管理",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "发票管理"
+          },
+          "contentProbe": "KP202612210001",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 发票管理 开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载 订单号 状态 查询 清空筛选 申请号 订单号 抬头 申请金额 可开票额度 状态 操作 KP202612210001 XS202612210001 青屿测试客户有限公司 110.00 110.00 待受理 详情 受理 退回 共 1 条 1",
+          "ok": true
+        },
+        {
+          "tab": "发票",
+          "key": "invoices-list",
+          "path": "/invoices",
+          "query": {
+            "tab": "invoices"
+          },
+          "clicked": true,
+          "route": "/invoices?tab=invoices",
+          "activeTab": "发票",
+          "activeNav": "订单",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "订单",
+            "current": "发票"
+          },
+          "contentProbe": "FP202612210001",
+          "contentOk": true,
+          "mainText": "订单管理 待打印队列 打印工作台 配送任务 售后与退款 退款单 发票管理 发票 发票管理 开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载 订单号 状态 查询 清空筛选 发票号 订单号 类型 原票金额 已红冲 净额 状态 开票日期 操作 FP202612210001 XS202612210001 普票 110.00 0.00 110.00 已开票 2026-12-21 详情 红冲 共 1 条 1",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "配送员",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "配送员档案",
+        "配送费结算",
+        "配送费明细"
+      ],
+      "expected": [
+        "配送员档案",
+        "配送费结算",
+        "配送费明细"
+      ],
+      "tabs": [
+        {
+          "tab": "配送员档案",
+          "key": "delivery-couriers",
+          "path": "/delivery/couriers",
+          "query": null,
+          "clicked": true,
+          "route": "/delivery/couriers",
+          "activeTab": "配送员档案",
+          "activeNav": "配送员",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "配送员",
+            "current": "配送员档案"
+          },
+          "contentProbe": "新建配送员",
+          "contentOk": true,
+          "mainText": "配送员档案 配送费结算 配送费明细 配送员档案 维护配送员档案与启停状态 全部状态 新建配送员",
+          "ok": true
+        },
+        {
+          "tab": "配送费结算",
+          "key": "settlement-delivery-fee",
+          "path": "/settlement",
+          "query": {
+            "tab": "delivery-fee"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=delivery-fee",
+          "activeTab": "配送费结算",
+          "activeNav": "配送员",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "配送员",
+            "current": "配送费结算"
+          },
+          "contentProbe": "暂无配送费结算单",
+          "contentOk": true,
+          "mainText": "配送员档案 配送费结算 配送费明细 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 状态 对象 id 查询 清空筛选 生成结算单 导出结算单 暂无配送费结算单 试试调整期间、状态或对象条件后再查询 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "配送费明细",
+          "key": "settlement-delivery-fee-items",
+          "path": "/settlement",
+          "query": {
+            "tab": "delivery-fee-items"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=delivery-fee-items",
+          "activeTab": "配送费明细",
+          "activeNav": "配送员",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "配送员",
+            "current": "配送费明细"
+          },
+          "contentProbe": "暂无配送费明细",
+          "contentOk": true,
+          "mainText": "配送员档案 配送费结算 配送费明细 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 对象 id 期间起 期间止 只看未结算 查询 清空筛选 暂无配送费明细 试试调整期间、状态或对象条件后再查询 清空筛选",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "财务",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "代收交款",
+        "纸质回单",
+        "客户净付款对账",
+        "配送员代收对账"
+      ],
+      "expected": [
+        "代收交款",
+        "纸质回单",
+        "客户净付款对账",
+        "配送员代收对账"
+      ],
+      "tabs": [
+        {
+          "tab": "代收交款",
+          "key": "cash-collections",
+          "path": "/finance/cash-collections",
+          "query": null,
+          "clicked": true,
+          "route": "/finance/cash-collections",
+          "activeTab": "代收交款",
+          "activeNav": "财务",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "财务",
+            "current": "代收交款"
+          },
+          "contentProbe": "待上交合计",
+          "contentOk": true,
+          "mainText": "代收交款 纸质回单 客户净付款对账 配送员代收对账 代收交款 按配送员与签收日期核对代收金额，登记交款不改订单状态 配送员 id 交款状态 全部 签收日期 - 查询 清空筛选 待上交合计 80.00 元 共 1 条 · 口径 = Σ 应收 − Σ 已确认 代收交款 三轴独立：登记交款不改订单状态、不新增支付单 任务号 订单号 配送员 签收时间 原应收 已确认上交 待上交 状态 操作 PT202612210001 XS202612210001 李四 2026/12/22 17:00:00 110.00 30.00 80.00 部分上交 登记交款 共 1 条 1 前往 页",
+          "ok": true
+        },
+        {
+          "tab": "纸质回单",
+          "key": "paper-receipts",
+          "path": "/finance/paper-receipts",
+          "query": null,
+          "clicked": true,
+          "route": "/finance/paper-receipts",
+          "activeTab": "纸质回单",
+          "activeNav": "财务",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "财务",
+            "current": "纸质回单"
+          },
+          "contentProbe": "纸质回单核对",
+          "contentOk": true,
+          "mainText": "代收交款 纸质回单 客户净付款对账 配送员代收对账 纸质回单核对 按送货单聚合两联回单交回情况，缺联与欠款分列 单号 配送员 id 回单状态 全部 查询 清空筛选 纸质回单核对 按送货单聚合：应交页数 = active 版本页数 × 2 联，客户联不计应交；缺联与欠款分列 送货单号 订单号 配送员 签收时间 应交页数（每联） 两联实收 缺联清单 代收金额 已交货款 差异（欠款） 回单状态 操作 SH202612210001 XS202612210001 李四 2026/12/22 17:00:00 2 财务联 2/2 · 回单联 1/2 回单联第 2 页 110.00 30.00 80.00 ",
+          "ok": true
+        },
+        {
+          "tab": "客户净付款对账",
+          "key": "settlement-customers",
+          "path": "/settlement",
+          "query": {
+            "tab": "customers"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=customers",
+          "activeTab": "客户净付款对账",
+          "activeNav": "财务",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "财务",
+            "current": "客户净付款对账"
+          },
+          "contentProbe": "暂无客户对账数据",
+          "contentOk": true,
+          "mainText": "代收交款 纸质回单 客户净付款对账 配送员代收对账 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 期间起 期间止 查询 清空筛选 导出客户对账 暂无客户对账数据 试试调整期间、状态或对象条件后再查询 清空筛选",
+          "ok": true
+        },
+        {
+          "tab": "配送员代收对账",
+          "key": "settlement-couriers",
+          "path": "/settlement",
+          "query": {
+            "tab": "couriers"
+          },
+          "clicked": true,
+          "route": "/settlement?tab=couriers",
+          "activeTab": "配送员代收对账",
+          "activeNav": "财务",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "财务",
+            "current": "配送员代收对账"
+          },
+          "contentProbe": "暂无配送员对账数据",
+          "contentOk": true,
+          "mainText": "代收交款 纸质回单 客户净付款对账 配送员代收对账 结算与对账 提成结算、配送费结算、客户净付款对账与配送员代收对账 期间起 期间止 查询 清空筛选 暂无配送员对账数据 试试调整期间、状态或对象条件后再查询 清空筛选",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "数据",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "经营报表",
+        "报表快照",
+        "导出任务"
+      ],
+      "expected": [
+        "经营报表",
+        "报表快照",
+        "导出任务"
+      ],
+      "tabs": [
+        {
+          "tab": "经营报表",
+          "key": "reports",
+          "path": "/reports",
+          "query": {
+            "tab": "reports"
+          },
+          "clicked": true,
+          "route": "/reports?tab=reports",
+          "activeTab": "经营报表",
+          "activeNav": "数据",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "数据",
+            "current": "经营报表"
+          },
+          "contentProbe": "重算报表",
+          "contentOk": true,
+          "mainText": "经营报表 报表快照 导出任务 经营报表 按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出 经营报表（按店铺时区业务日 + 仓库聚合；金额单位：元） 刷新 日订单 日库存 查询 重算报表 确认快照 业务日 仓库编码 仓库名称 订单数 货款(元) 优惠(元) 净收(元) 退款(元) 销售成本(元) 毛利(元) 2026-12-20 M5R4W001 0020仓,东区 1 576.00 96.00 384.00 96.00 312.00 72.00 共 1 行 · 第 1 页 上一页 下一页",
+          "ok": true
+        },
+        {
+          "tab": "报表快照",
+          "key": "reports-snapshots",
+          "path": "/reports",
+          "query": {
+            "tab": "snapshots"
+          },
+          "clicked": true,
+          "route": "/reports?tab=snapshots",
+          "activeTab": "报表快照",
+          "activeNav": "数据",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "数据",
+            "current": "报表快照"
+          },
+          "contentProbe": "还没有报表快照",
+          "contentOk": true,
+          "mainText": "经营报表 报表快照 导出任务 经营报表 按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出 已确认报表快照（只追加；已确认期间不可变） 刷新 还没有报表快照 确认报表后生成的快照会显示在这里 刷新 共 0 条快照",
+          "ok": true
+        },
+        {
+          "tab": "导出任务",
+          "key": "reports-exports",
+          "path": "/reports",
+          "query": {
+            "tab": "exports"
+          },
+          "clicked": true,
+          "route": "/reports?tab=exports",
+          "activeTab": "导出任务",
+          "activeNav": "数据",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "数据",
+            "current": "导出任务"
+          },
+          "contentProbe": "还没有导出任务",
+          "contentOk": true,
+          "mainText": "经营报表 报表快照 导出任务 经营报表 按店铺时区业务日与仓库聚合的报表查询、快照确认与异步导出 创建异步导出任务（CSV 私有文件；仅本人可下载） 日订单 日库存 创建导出任务 我的导出任务（仅显示本人创建；失败可重试且不重复产物） 刷新 还没有导出任务 创建异步导出任务后可在这里下载 CSV 刷新 共 0 条任务",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "店铺",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "营销装修",
+        "Banner",
+        "导航",
+        "弹窗广告"
+      ],
+      "expected": [
+        "营销装修",
+        "Banner",
+        "导航",
+        "弹窗广告"
+      ],
+      "tabs": [
+        {
+          "tab": "营销装修",
+          "key": "decoration-pages",
+          "path": "/marketing/decoration",
+          "query": {
+            "tab": "pages"
+          },
+          "clicked": true,
+          "route": "/marketing/decoration?tab=pages",
+          "activeTab": "营销装修",
+          "activeNav": "店铺",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "店铺",
+            "current": "营销装修"
+          },
+          "contentProbe": "微页面（共 1 个）",
+          "contentOk": true,
+          "mainText": "营销装修 Banner 导航 弹窗广告 装修配置 维护微页面、Banner、导航、弹窗广告与素材库 微页面（共 1 个） 刷新 新建微页面 ID slug 标题 状态 最新版本 操作 1 member-day 会员日 已发布 1 编辑/版本 发布 下线",
+          "ok": true
+        },
+        {
+          "tab": "Banner",
+          "key": "decoration-banners",
+          "path": "/marketing/decoration",
+          "query": {
+            "tab": "banners"
+          },
+          "clicked": true,
+          "route": "/marketing/decoration?tab=banners",
+          "activeTab": "Banner",
+          "activeNav": "店铺",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "店铺",
+            "current": "营销装修"
+          },
+          "contentProbe": "Banner（共 0 项）",
+          "contentOk": true,
+          "mainText": "营销装修 Banner 导航 弹窗广告 装修配置 维护微页面、Banner、导航、弹窗广告与素材库 Banner（共 0 项） 刷新 新建Banner 还没有Banner 新建Banner后可配置链接与上下线状态 新建Banner",
+          "ok": true
+        },
+        {
+          "tab": "导航",
+          "key": "decoration-nav-items",
+          "path": "/marketing/decoration",
+          "query": {
+            "tab": "nav-items"
+          },
+          "clicked": true,
+          "route": "/marketing/decoration?tab=nav-items",
+          "activeTab": "导航",
+          "activeNav": "店铺",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "店铺",
+            "current": "营销装修"
+          },
+          "contentProbe": "导航（共 0 项）",
+          "contentOk": true,
+          "mainText": "营销装修 Banner 导航 弹窗广告 装修配置 维护微页面、Banner、导航、弹窗广告与素材库 导航（共 0 项） 刷新 新建导航 还没有导航 新建导航后可配置链接与上下线状态 新建导航",
+          "ok": true
+        },
+        {
+          "tab": "弹窗广告",
+          "key": "decoration-popup-ads",
+          "path": "/marketing/decoration",
+          "query": {
+            "tab": "popup-ads"
+          },
+          "clicked": true,
+          "route": "/marketing/decoration?tab=popup-ads",
+          "activeTab": "弹窗广告",
+          "activeNav": "店铺",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "店铺",
+            "current": "营销装修"
+          },
+          "contentProbe": "弹窗广告（共 0 项）",
+          "contentOk": true,
+          "mainText": "营销装修 Banner 导航 弹窗广告 装修配置 维护微页面、Banner、导航、弹窗广告与素材库 弹窗广告（共 0 项） 刷新 新建弹窗广告 还没有弹窗广告 新建弹窗广告后可配置链接与上下线状态 新建弹窗广告",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "营销",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "优惠券配置"
+      ],
+      "expected": [
+        "优惠券配置"
+      ],
+      "tabs": [
+        {
+          "tab": "优惠券配置",
+          "key": "coupons",
+          "path": "/coupons",
+          "query": null,
+          "clicked": true,
+          "route": "/coupons",
+          "activeTab": "优惠券配置",
+          "activeNav": "营销",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "营销",
+            "current": "优惠券配置"
+          },
+          "contentProbe": "新客券",
+          "contentOk": true,
+          "mainText": "优惠券配置 优惠券配置 维护优惠券草稿、状态与定向发放批次 优惠券配置 全部状态 新建优惠券 名称 类型 面额 门槛 总量/已发/余量 每人限领 领取窗口 有效期 适用等级 状态 操作 新客券 满减 10.00 50.00 100 / 20 / 80 1 不限 2026/12/1 08:00:00 ~ 2027/1/1 07:59:59 — 启用中 暂停 结束 共 1 条 1 定向发放批次 全部券 全部状态 刷新批次 新建发放 批次号 券 ID 目标 发放计数 撤回计数 状态 创建时间 操作 FF202612210001 1 指定客户 目标 3 / 成功 1 / 失败 2 — 已发放 2026",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "素材",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "素材库"
+      ],
+      "expected": [
+        "素材库"
+      ],
+      "tabs": [
+        {
+          "tab": "素材库",
+          "key": "decoration-materials",
+          "path": "/marketing/decoration",
+          "query": {
+            "tab": "materials"
+          },
+          "clicked": true,
+          "route": "/marketing/decoration?tab=materials",
+          "activeTab": "素材库",
+          "activeNav": "素材",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "素材",
+            "current": "素材库"
+          },
+          "contentProbe": "素材库（共 0 个",
+          "contentOk": true,
+          "mainText": "素材库 装修配置 维护微页面、Banner、导航、弹窗广告与素材库 素材库（共 0 个；仅公开文件可被装修引用） 刷新 图片 上传素材 还没有素材 在上方上传图片或文件素材后，可在装修组件中引用 刷新",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "module": "设置",
+      "navOk": true,
+      "tabsOk": true,
+      "tabLabels": [
+        "打印设置",
+        "通知设置",
+        "归档中心",
+        "订单冷表",
+        "库存流水冷表"
+      ],
+      "expected": [
+        "打印设置",
+        "通知设置",
+        "归档中心",
+        "订单冷表",
+        "库存流水冷表"
+      ],
+      "tabs": [
+        {
+          "tab": "打印设置",
+          "key": "print-settings",
+          "path": "/print/settings",
+          "query": null,
+          "clicked": true,
+          "route": "/print/settings",
+          "activeTab": "打印设置",
+          "activeNav": "设置",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "设置",
+            "current": "打印设置"
+          },
+          "contentProbe": "抬头名称",
+          "contentOk": true,
+          "mainText": "打印设置 通知设置 归档中心 订单冷表 库存流水冷表 打印设置与版式校准 保存后仅影响下一次打印，不回溯修改已打印版本 抬头名称 联系电话 单页明细行数 1–40 行，超出分页并标注「续页，不单独收款」 页边距（mm） 0–30 mm，用于版式校准，避免撕纸线切断正文 页脚说明 10 / 200 纸型 A4（只读） 保存设置 测试打印（生成样张） 版式校准样张 样张不绑定订单、不落 `print_jobs`、不推进任何订单状态 还没有校准样张 点击「测试打印」生成一份不绑定订单的样张 测试打印",
+          "ok": true
+        },
+        {
+          "tab": "通知设置",
+          "key": "notification-settings",
+          "path": "/notifications/config",
+          "query": null,
+          "clicked": true,
+          "route": "/notifications/config",
+          "activeTab": "通知设置",
+          "activeNav": "设置",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "设置",
+            "current": "通知设置"
+          },
+          "contentProbe": "站内通知",
+          "contentOk": true,
+          "mainText": "打印设置 通知设置 归档中心 订单冷表 库存流水冷表 通知设置 通知开关与本地订阅网关（不接真微信） 通知开关 站内通知 开启站内通知 订阅消息 开启订阅消息尝试 本地网关模式 成功（success） 保存设置 通知模板（9 节点；{{字段}} 取事件 payload） 还没有通知模板 模板由后端 9 个节点提供，可刷新重新拉取 刷新 人工重发通知 重发通知",
+          "ok": true
+        },
+        {
+          "tab": "归档中心",
+          "key": "archive",
+          "path": "/archive",
+          "query": {
+            "tab": "batches"
+          },
+          "clicked": true,
+          "route": "/archive?tab=batches",
+          "activeTab": "归档中心",
+          "activeNav": "设置",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "设置",
+            "current": "归档中心"
+          },
+          "contentProbe": "AR202612210001",
+          "contentOk": true,
+          "mainText": "打印设置 通知设置 归档中心 订单冷表 库存流水冷表 归档中心 归档批次执行、订单冷表与库存流水冷表查询 归档执行（订单保留 24 个月 / 库存流水保留 12 个月；只追加冷表、不删热表） 刷新 订单（24 个月） 库存流水（12 个月） 创建归档批次 批次号 类型 状态 保留期 结果摘要 错误 操作 AR202612210001 订单 已完成 24 个月 2 单 / 实付合计 3000 分 — 详情 共 1 个批次",
+          "ok": true
+        },
+        {
+          "tab": "订单冷表",
+          "key": "archive-orders",
+          "path": "/archive",
+          "query": {
+            "tab": "orders"
+          },
+          "clicked": true,
+          "route": "/archive?tab=orders",
+          "activeTab": "订单冷表",
+          "activeNav": "设置",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "设置",
+            "current": "订单冷表"
+          },
+          "contentProbe": "订单冷表查询（archived_orders",
+          "contentOk": true,
+          "mainText": "打印设置 通知设置 归档中心 订单冷表 库存流水冷表 归档中心 归档批次执行、订单冷表与库存流水冷表查询 订单冷表查询（archived_orders；显式日期区间必填） 查询 冷表查询必须提供开始与结束日期（YYYY-MM-DD） 订单号 客户 仓库 状态 应付(元) 实付(元) 已退(元) 下单时间 暂无数据 共 0 条订单冷数据",
+          "ok": true
+        },
+        {
+          "tab": "库存流水冷表",
+          "key": "archive-stock",
+          "path": "/archive",
+          "query": {
+            "tab": "stock"
+          },
+          "clicked": true,
+          "route": "/archive?tab=stock",
+          "activeTab": "库存流水冷表",
+          "activeNav": "设置",
+          "breadcrumb": {
+            "root": "青屿订货",
+            "module": "设置",
+            "current": "库存流水冷表"
+          },
+          "contentProbe": "库存流水冷表查询（archived_stock_movements",
+          "contentOk": true,
+          "mainText": "打印设置 通知设置 归档中心 订单冷表 库存流水冷表 归档中心 归档批次执行、订单冷表与库存流水冷表查询 库存流水冷表查询（archived_stock_movements；显式日期区间必填） 查询 冷表查询必须提供开始与结束日期（YYYY-MM-DD） 仓库 规格编码 商品 类型 数量变动 单位成本(元) 金额(元) 发生时间 暂无数据 共 0 条流水冷数据",
+          "ok": true
+        }
+      ],
+      "ok": true
+    }
+  ]
+}

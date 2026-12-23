@@ -7,6 +7,7 @@ import { cancelOrder, fetchAdminOrders } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import { REFUND_AND_CLOSE_ACTION } from '@/api/m4'
 import type { OrderSummary } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import AmountCell from '@/components/orders/AmountCell.vue'
 import OrderFilterBar from '@/components/orders/OrderFilterBar.vue'
 import OrderStatusTag from '@/components/orders/OrderStatusTag.vue'
@@ -200,12 +201,10 @@ onMounted(async () => {
 
 <template>
   <div class="order-list">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">订单管理</h1>
-        <p class="page-desc">按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定</p>
-      </div>
-    </div>
+    <PageHeader
+      title="订单管理"
+      description="按状态与渠道筛选订单，行内动作由后端 allowed_actions 决定"
+    />
 
     <OrderFilterBar v-model="filters" :loading="loading" @search="search" @reset="resetFilters" />
 

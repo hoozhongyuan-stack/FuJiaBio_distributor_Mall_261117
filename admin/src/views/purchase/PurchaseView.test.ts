@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
+import { createQueryRoute } from '@/test/queryRoute'
 import PurchaseView from './PurchaseView.vue'
 
 const session = vi.hoisted(() => ({
@@ -71,18 +73,33 @@ function purchaseOrder(overrides: Record<string, unknown> = {}): Record<string, 
   }
 }
 
+let routeQuery: Record<string, string> = {}
+
+const TAB_KEYS: Record<string, string> = {
+  '采购单': 'orders',
+  '入库单': 'receipts',
+  '退货单': 'returns',
+  '付款/收回退款': 'payments',
+  '供应商对账单': 'settlements',
+  '供应商档案': 'suppliers',
+  '往来对账': 'reconciliation',
+}
+
 async function mountView() {
+  const queryRoute = createQueryRoute()
+  routeQuery = queryRoute.query
   const wrapper = mount(PurchaseView, {
-    global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
   })
   await flushPromises()
   return wrapper
 }
 
-async function switchTab(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
-  const tab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === label)
-  if (!tab) throw new Error(`页签不存在：${label}`)
-  await tab.trigger('click')
+async function switchTab(_wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const key = TAB_KEYS[label]
+  if (!key) throw new Error(`页签不存在：${label}`)
+  routeQuery.tab = key
+  await nextTick()
   await flushPromises()
 }
 

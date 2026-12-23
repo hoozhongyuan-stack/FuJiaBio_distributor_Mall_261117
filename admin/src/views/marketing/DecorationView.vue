@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import {
@@ -23,6 +23,7 @@ import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
 import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useQueryTab } from '@/composables/useQueryTab'
 
 import {
   LINK_TYPES,
@@ -43,10 +44,14 @@ import {
   versionStatusLabel,
 } from './decoration'
 
-interface TabItem {
-  key: 'pages' | SlotResource | 'materials'
-  label: string
-}
+type DecorationTab = 'pages' | SlotResource | 'materials'
+const DECORATION_TAB_KEYS: readonly DecorationTab[] = [
+  'pages',
+  'banners',
+  'nav-items',
+  'popup-ads',
+  'materials',
+]
 
 const pageSkeletonColumns = [
   { span: 70, bar: 42 },
@@ -83,15 +88,7 @@ const pickerSkeletonColumns = [
   { span: 80, bar: 45 },
 ]
 
-const tabs: TabItem[] = [
-  { key: 'pages', label: '微页面' },
-  { key: 'banners', label: 'Banner' },
-  { key: 'nav-items', label: '导航' },
-  { key: 'popup-ads', label: '弹窗广告' },
-  { key: 'materials', label: '素材库' },
-]
-
-const activeTab = ref<'pages' | SlotResource | 'materials'>('pages')
+const activeTab = useQueryTab<DecorationTab>(DECORATION_TAB_KEYS, 'pages')
 const forbidden = ref(false)
 const errorMessage = ref('')
 
@@ -289,12 +286,11 @@ async function loadSlots(): Promise<void> {
   }
 }
 
-async function switchTab(tab: TabItem): Promise<void> {
-  activeTab.value = tab.key
+async function loadTab(tab: DecorationTab): Promise<void> {
   errorMessage.value = ''
-  if (tab.key === 'pages') {
+  if (tab === 'pages') {
     await loadPages()
-  } else if (tab.key === 'materials') {
+  } else if (tab === 'materials') {
     await loadMaterials()
   } else {
     await loadSlots()
@@ -595,9 +591,13 @@ async function toggleSlot(slot: DecorationSlot): Promise<void> {
 
 const currentResourceLabel = computed(() => SLOT_RESOURCE_LABELS[slotResource()])
 
-onMounted(() => {
-  void loadPages()
-})
+watch(
+  activeTab,
+  (tab) => {
+    void loadTab(tab)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -607,18 +607,6 @@ onMounted(() => {
         <h1 class="page-title">装修配置</h1>
         <p class="page-desc">维护微页面、Banner、导航、弹窗广告与素材库</p>
       </div>
-    </div>
-
-    <div class="tabs">
-      <el-button
-        v-for="tab in tabs"
-        :key="tab.key"
-        size="small"
-        :type="activeTab === tab.key ? 'primary' : 'default'"
-        @click="switchTab(tab)"
-      >
-        {{ tab.label }}
-      </el-button>
     </div>
 
     <el-alert
@@ -968,11 +956,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.tabs {
-  display: flex;
-  gap: 8px;
 }
 
 .card-header {

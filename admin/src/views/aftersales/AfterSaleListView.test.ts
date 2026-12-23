@@ -1,9 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
-import { routeLocationKey } from 'vue-router'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
+import { createQueryRoute } from '@/test/queryRoute'
 import type { AfterSale, Refund } from '@/api/m4'
 import type { CustomerSummary, OrderDetail } from '@/api/types'
 import AfterSaleListView from './AfterSaleListView.vue'
@@ -185,9 +186,18 @@ function customer(overrides: Partial<CustomerSummary> = {}): CustomerSummary {
   }
 }
 
+let routeQuery: Record<string, string> = {}
+
+const TAB_KEYS: Record<string, string> = {
+  '售后单': 'after-sales',
+  '退款单': 'refunds',
+}
+
 async function mountView() {
+  const queryRoute = createQueryRoute()
+  routeQuery = queryRoute.query
   const wrapper = mount(AfterSaleListView, {
-    global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
   })
   await flushPromises()
   return wrapper
@@ -195,21 +205,20 @@ async function mountView() {
 
 /** 订单页带上下文跳入：路由查询里带 `order_no` + `action`。 */
 async function mountViewWithQuery(query: Record<string, string>) {
+  const queryRoute = createQueryRoute(query)
+  routeQuery = queryRoute.query
   const wrapper = mount(AfterSaleListView, {
-    global: {
-      plugins: [ElementPlus],
-      stubs: { teleport: true },
-      provide: { [routeLocationKey as symbol]: { query } },
-    },
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
   })
   await flushPromises()
   return wrapper
 }
 
-async function switchTab(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
-  const tab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === label)
-  if (!tab) throw new Error(`页签不存在：${label}`)
-  await tab.trigger('click')
+async function switchTab(_wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const key = TAB_KEYS[label]
+  if (!key) throw new Error(`页签不存在：${label}`)
+  routeQuery.tab = key
+  await nextTick()
   await flushPromises()
 }
 

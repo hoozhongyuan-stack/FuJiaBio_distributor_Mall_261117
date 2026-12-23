@@ -8,6 +8,7 @@ import { ElMessage } from 'element-plus'
 
 import { fetchDashboard } from '@/api/endpoints'
 import { ApiError } from '@/api/http'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import type { DashboardSummary } from '@/api/types'
 import { formatCent } from '@/utils/money'
 import { dashboardYuanText, describeDashboardError, scopeText } from './dashboard'
@@ -40,15 +41,11 @@ onMounted(() => {
 
 <template>
   <div class="dashboard-view">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">工作台</h1>
-        <p class="page-desc">按模块权限裁剪、四维范围与成本双条件；只读</p>
-      </div>
-      <div class="page-actions">
+    <PageHeader title="工作台" description="按模块权限裁剪、四维范围与成本双条件；只读">
+      <template #actions>
         <el-button :loading="loading" data-test="dashboard-refresh" @click="load">刷新</el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <el-alert
       v-if="forbidden"

@@ -255,6 +255,29 @@ body {
   flex-wrap: wrap;
 }
 
+/* ---- 轻页头（A 片共享组件）：56px 高、标题 18/26/600、说明单行压缩、操作区保留 ---- */
+.page-head--light {
+  align-items: center;
+  min-height: 56px;
+  gap: 16px;
+}
+
+.page-head__main {
+  min-width: 0;
+}
+
+.page-head--light .page-title {
+  font-size: 18px;
+  line-height: 26px;
+}
+
+.page-head--light .page-desc {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- 骨架：PC 作用域已接入规范 --skeleton-* token，S5 页面改用 tokens.css 的 .skeleton 基类
    （底色 #E9EEF7、1100ms opacity 呼吸、prefers-reduced-motion 静止）；此处仅保留 Element 默认映射兜底 S6 存量页 ---- */
 .el-skeleton {
@@ -309,25 +332,34 @@ body {
   line-height: var(--font-body-line-height);
 }
 
-/* ---- 页签：下划线 2px 主色、未选中次级色、底部 1px 分隔 ---- */
+/* ---- 页签：下划线 3px 主色、未选中次级色、底部 1px 分隔；项间距 28px、下外边距 20px ---- */
 .el-tabs__header {
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 .el-tabs__nav-wrap::after {
   height: 1px;
-  background-color: var(--color-border-subtle);
+  background-color: var(--color-border-default);
 }
 
 .el-tabs__item {
+  box-sizing: border-box;
+  height: 36.69px;
+  padding: 0 2px 12px;
+  margin-right: 24px;
   color: var(--color-text-secondary);
   font-size: var(--font-body-size);
   font-weight: var(--font-body-strong-weight);
-  line-height: var(--font-body-line-height);
+  line-height: 24.69px;
+}
+
+.el-tabs__item:last-child {
+  margin-right: 0;
 }
 
 .el-tabs__item.is-active {
   color: var(--color-action-primary-bg);
+  font-weight: var(--font-weight-semibold);
 }
 
 .el-tabs__item:hover {
@@ -335,7 +367,7 @@ body {
 }
 
 .el-tabs__active-bar {
-  height: 2px;
+  height: 3px;
   background-color: var(--color-action-primary-bg);
 }
 

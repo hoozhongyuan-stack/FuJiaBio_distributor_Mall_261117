@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/http'
+import { createQueryRoute } from '@/test/queryRoute'
 import SettlementView from './SettlementView.vue'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
@@ -55,18 +57,42 @@ function settlement(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
+let routeQuery: Record<string, string> = {}
+
+const TAB_KEYS: Record<string, string> = {
+  '提成结算': 'commission',
+  '提成明细': 'commission-items',
+  '配送费结算': 'delivery-fee',
+  '配送费明细': 'delivery-fee-items',
+  '客户净付款对账': 'customers',
+  '配送员代收对账': 'couriers',
+}
+
 async function mountView() {
+  const queryRoute = createQueryRoute()
+  routeQuery = queryRoute.query
   const wrapper = mount(SettlementView, {
-    global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
   })
   await flushPromises()
   return wrapper
 }
 
-async function switchTab(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
-  const tab = wrapper.findAll('.el-tabs__item').find((node) => node.text() === label)
-  if (!tab) throw new Error(`页签不存在：${label}`)
-  await tab.trigger('click')
+async function mountViewWithTab(tab: string) {
+  const queryRoute = createQueryRoute({ tab })
+  routeQuery = queryRoute.query
+  const wrapper = mount(SettlementView, {
+    global: { plugins: [ElementPlus], stubs: { teleport: true }, provide: queryRoute.provide },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+async function switchTab(_wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const key = TAB_KEYS[label]
+  if (!key) throw new Error(`页签不存在：${label}`)
+  routeQuery.tab = key
+  await nextTick()
   await flushPromises()
 }
 
@@ -436,5 +462,31 @@ describe('结算与对账页（组件）', () => {
     expect(uncovered.find('[data-test="ledger-coverage"]').exists()).toBe(true)
     expect(uncovered.text()).toContain('含回填行/未覆盖')
     expect(uncovered.text()).toContain('0017 之前按汇总回填')
+  })
+
+  it.each([
+    ['commission', '暂无提成结算单', 'fetchCommissionSettlements'],
+    ['delivery-fee', '暂无配送费结算单', 'fetchDeliveryFeeSettlements'],
+    ['commission-items', '暂无提成明细', 'fetchCommissionItems'],
+    ['delivery-fee-items', '暂无配送费明细', 'fetchDeliveryFeeItems'],
+    ['customers', '暂无客户对账数据', 'fetchCustomerReconciliation'],
+    ['couriers', '暂无配送员对账数据', 'fetchCourierReconciliation'],
+  ])('URL ?tab=%s 真实驱动页面内容（%s）', async (tab, emptyText, apiName) => {
+    const wrapper = await mountViewWithTab(tab)
+    expect(wrapper.text()).toContain(emptyText)
+    const calls = (api as unknown as Record<string, ReturnType<typeof vi.fn>>)[apiName]?.mock.calls.length
+    expect(calls).toBe(1)
+  })
+
+  it('URL ?tab 变化时内容随 query 切换（不依赖页内第二行页签）', async () => {
+    const wrapper = await mountViewWithTab('commission')
+    expect(wrapper.text()).toContain('暂无提成结算单')
+
+    routeQuery.tab = 'customers'
+    await nextTick()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('暂无客户对账数据')
+    expect(wrapper.text()).not.toContain('暂无提成结算单')
   })
 })
