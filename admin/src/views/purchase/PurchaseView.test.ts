@@ -365,4 +365,54 @@ describe('采购与供应商页（组件）', () => {
     expect(wrapper.find('[data-test="detail-items"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('采购单号')
   })
+
+  it('列表卡骨架：轻页头 / 块头 / 卡内首行工具栏 / 沉底分页', async () => {
+    api.fetchPurchaseOrders.mockResolvedValue(paged([purchaseOrder()]))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.page-head--light').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .blockhead').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .card-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(true)
+    // 筛选不再单开一张卡（改为列表卡首行）
+    expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
+  })
+
+  it('金额/数量列全部右对齐且带 .num（含抽屉内展示表）', async () => {
+    api.fetchPurchaseOrders.mockResolvedValue(paged([purchaseOrder({ open_base: 20 })]))
+    api.fetchPurchaseOrderDetail.mockResolvedValue(
+      purchaseOrder({
+        items: [
+          {
+            id: 11,
+            sku_id: 5,
+            qty_ordered: 2,
+            qty_base_ordered: 24,
+            unit_price_cent: 12_000,
+            amount_cent: 24_000,
+            qty_received_base: 0,
+            open_base: 24,
+          },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+
+    const rightCells = wrapper.findAll('td.el-table__cell.is-right')
+    expect(rightCells.length).toBeGreaterThan(0)
+    for (const cell of rightCells) {
+      expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
+    }
+
+    const detailButton = wrapper.findAll('button').find((node) => node.text() === '详情')
+    if (!detailButton) throw new Error('详情按钮不存在')
+    await detailButton.trigger('click')
+    await flushPromises()
+
+    const drawerRightCells = wrapper.findAll('.el-drawer td.el-table__cell.is-right')
+    expect(drawerRightCells.length).toBeGreaterThan(0)
+    for (const cell of drawerRightCells) {
+      expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
+    }
+  })
 })

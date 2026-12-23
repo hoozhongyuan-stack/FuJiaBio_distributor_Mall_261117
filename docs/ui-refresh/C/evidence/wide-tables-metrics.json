@@ -1,0 +1,1285 @@
+{
+  "purchase-orders-1366x900": {
+    "page": "purchase",
+    "state": "content",
+    "tab": "orders",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 5,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "采购与供应商",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 8,
+      "rightColumnCount": 2,
+      "rightCellCount": 2,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1035,
+      "lastDataCellRight": 1035,
+      "horizontal": {
+        "scrollWidth": 1090,
+        "hostClientWidth": 1114,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "采购与供应商"
+  },
+  "purchase-orders-1920x1080": {
+    "page": "purchase",
+    "state": "content",
+    "tab": "orders",
+    "drawer": false,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 5,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "采购与供应商",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 8,
+      "rightColumnCount": 2,
+      "rightCellCount": 2,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1035,
+      "lastDataCellRight": 1035,
+      "horizontal": {
+        "scrollWidth": 1090,
+        "hostClientWidth": 1668,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "采购与供应商"
+  },
+  "purchase-returns-1366x900": {
+    "page": "purchase-returns",
+    "state": "content",
+    "tab": "returns",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 3,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "退货单",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 9,
+      "rightColumnCount": 4,
+      "rightCellCount": 4,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1159,
+      "lastDataCellRight": 1159,
+      "horizontal": {
+        "scrollWidth": 1210,
+        "hostClientWidth": 1114,
+        "scrollable": true,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "退货单"
+  },
+  "purchase-reconciliation-1366x900": {
+    "page": "purchase-reconciliation",
+    "state": "content",
+    "tab": "reconciliation",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 3,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "往来对账",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 2
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 9,
+      "rightColumnCount": 5,
+      "rightCellCount": 5,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1219,
+      "lastDataCellRight": 1219,
+      "horizontal": {
+        "scrollWidth": 1130,
+        "hostClientWidth": 1114,
+        "scrollable": true,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "往来对账"
+  },
+  "purchase-detail-drawer-1366x900": {
+    "page": "purchase",
+    "state": "content",
+    "tab": "orders",
+    "drawer": {
+      "width": 720,
+      "tableCount": 1,
+      "rightCellCount": 3,
+      "rightCellMissingNum": [],
+      "rowHeight": 44,
+      "thHeight": 40
+    },
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 6,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "采购与供应商",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 2,
+      "businessTableCount": 2,
+      "exceptionTableCount": 0,
+      "columnCount": 8,
+      "rightColumnCount": 2,
+      "rightCellCount": 2,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1035,
+      "lastDataCellRight": 1035,
+      "horizontal": {
+        "scrollWidth": 1090,
+        "hostClientWidth": 1114,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "采购与供应商"
+  },
+  "purchase-empty-1366x900": {
+    "page": "purchase",
+    "state": "empty",
+    "tab": "orders",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "采购与供应商",
+      "hint": "共 0 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "empty": {
+      "minHeight": "320px",
+      "iconWidth": 72,
+      "iconHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "actionText": "清空筛选",
+      "actionHeight": 32,
+      "hasPrimaryAction": true,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "采购与供应商"
+  },
+  "purchase-loading-1366x900": {
+    "page": "purchase",
+    "state": "loading",
+    "tab": "orders",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "采购与供应商",
+      "hint": "共 0 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "skeleton": {
+      "blockCount": 1,
+      "rows": 8,
+      "headerHeight": 40,
+      "rowHeight": 44,
+      "insideCard": true,
+      "onlyFirstScreen": true
+    },
+    "moduleTabs": [
+      "采购与供应商",
+      "入库单",
+      "退货单",
+      "付款/收回退款",
+      "供应商对账单",
+      "供应商档案",
+      "往来对账"
+    ],
+    "activeModuleTab": "采购与供应商"
+  },
+  "stockops-counts-1366x900": {
+    "page": "stock-ops",
+    "state": "content",
+    "tab": "counts",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 3,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存作业",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 6,
+      "rightColumnCount": 0,
+      "rightCellCount": 0,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 895,
+      "lastDataCellRight": 895,
+      "horizontal": {
+        "scrollWidth": 990,
+        "hostClientWidth": 1114,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存作业"
+  },
+  "stockops-counts-1920x1080": {
+    "page": "stock-ops",
+    "state": "content",
+    "tab": "counts",
+    "drawer": false,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 3,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存作业",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 6,
+      "rightColumnCount": 0,
+      "rightCellCount": 0,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 895,
+      "lastDataCellRight": 895,
+      "horizontal": {
+        "scrollWidth": 990,
+        "hostClientWidth": 1668,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存作业"
+  },
+  "stockops-loss-1366x900": {
+    "page": "stock-ops-loss",
+    "state": "content",
+    "tab": "loss",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "损耗指标",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 2
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 5,
+      "rightColumnCount": 3,
+      "rightCellCount": 3,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 0,
+      "fixedRightLeft": null,
+      "lastDataCellRight": 835,
+      "horizontal": {
+        "scrollWidth": 610,
+        "hostClientWidth": 1114,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "损耗指标"
+  },
+  "stockops-empty-1366x900": {
+    "page": "stock-ops",
+    "state": "empty",
+    "tab": "counts",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存作业",
+      "hint": "共 0 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "empty": {
+      "minHeight": "320px",
+      "iconWidth": 72,
+      "iconHeight": 72,
+      "titleSize": "16px",
+      "descSize": "13px",
+      "actionText": "清空筛选",
+      "actionHeight": 32,
+      "hasPrimaryAction": true,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存作业"
+  },
+  "settlement-commission-1366x900": {
+    "page": "settlement",
+    "state": "content",
+    "tab": "commission",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "提成结算",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 10,
+      "rightColumnCount": 5,
+      "rightCellCount": 5,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1079,
+      "lastDataCellRight": 1079,
+      "horizontal": {
+        "scrollWidth": 1410,
+        "hostClientWidth": 1114,
+        "scrollable": true,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "提成结算"
+  },
+  "settlement-commission-1920x1080": {
+    "page": "settlement",
+    "state": "content",
+    "tab": "commission",
+    "drawer": false,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "提成结算",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 10,
+      "rightColumnCount": 5,
+      "rightCellCount": 5,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1375,
+      "lastDataCellRight": 1375,
+      "horizontal": {
+        "scrollWidth": 1410,
+        "hostClientWidth": 1668,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "提成结算"
+  },
+  "settlement-couriers-1366x900": {
+    "page": "settlement-couriers",
+    "state": "content",
+    "tab": "couriers",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 1,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "配送员代收对账",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "exceptionTableCount": 0,
+      "columnCount": 7,
+      "rightColumnCount": 5,
+      "rightCellCount": 5,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 0,
+      "fixedRightLeft": null,
+      "lastDataCellRight": 1339,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "客户净付款对账",
+      "配送员代收对账"
+    ],
+    "activeModuleTab": "配送员代收对账"
+  },
+  "settlement-detail-drawer-1366x900": {
+    "page": "settlement",
+    "state": "content",
+    "tab": "commission",
+    "drawer": {
+      "width": 820,
+      "tableCount": 2,
+      "rightCellCount": 2,
+      "rightCellMissingNum": [],
+      "rowHeight": 44,
+      "thHeight": 40
+    },
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 10,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "提成结算",
+      "hint": "共 1 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "padding": "15px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "buttonHeight": 32,
+      "insideCard": true
+    },
+    "table": {
+      "count": 3,
+      "businessTableCount": 3,
+      "exceptionTableCount": 0,
+      "columnCount": 10,
+      "rightColumnCount": 5,
+      "rightCellCount": 5,
+      "rightCellMissingNum": [],
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "verticalBorderWidth": "0px",
+      "cellBoxShadow": "rgb(237, 240, 245) 0px -1px 0px 0px inset",
+      "fixedRightCellCount": 1,
+      "fixedRightLeft": 1079,
+      "lastDataCellRight": 1079,
+      "horizontal": {
+        "scrollWidth": 1410,
+        "hostClientWidth": 1114,
+        "scrollable": true,
+        "scrollInsideTable": true
+      }
+    },
+    "moduleTabs": [
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "提成结算"
+  },
+  "settlement-loading-1366x900": {
+    "page": "settlement",
+    "state": "loading",
+    "tab": "commission",
+    "drawer": false,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 2,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "titleSize": "18px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "提成结算",
+      "hint": "共 0 条",
+      "borderBottomWidth": "1px"
+    },
+    "toolbar": {
+      "padding": "18px",
+      "gap": "8px 0px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "skeleton": {
+      "blockCount": 1,
+      "rows": 8,
+      "headerHeight": 40,
+      "rowHeight": 44,
+      "insideCard": true,
+      "onlyFirstScreen": true
+    },
+    "moduleTabs": [
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "提成结算"
+  }
+}

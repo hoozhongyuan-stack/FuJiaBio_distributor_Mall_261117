@@ -9,6 +9,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { ApiError, newIdempotencyKey } from '@/api/http'
@@ -63,6 +64,16 @@ type Tab =
 type Row = Record<string, unknown>
 
 const PAGE_SIZE = 20
+
+/** 卡内块头标题：与侧栏单行页签同名，避免另造文案 */
+const TAB_TITLES: Record<Tab, string> = {
+  commission: '提成结算',
+  'commission-items': '提成明细',
+  'delivery-fee': '配送费结算',
+  'delivery-fee-items': '配送费明细',
+  customers: '客户净付款对账',
+  couriers: '配送员代收对账',
+}
 
 const skeletonColumns = [
   { span: 170, bar: 72 },
@@ -471,15 +482,18 @@ onMounted(load)
 
 <template>
   <div class="m4-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">结算与对账</h1>
-        <p class="page-desc">提成结算、配送费结算、客户净付款对账与配送员代收对账</p>
-      </div>
-    </div>
+    <PageHeader
+      title="结算与对账"
+      description="提成结算、配送费结算、客户净付款对账与配送员代收对账"
+    />
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
+    <el-card shadow="never" class="list-card">
+      <div class="blockhead">
+        <span class="blockhead__title">{{ TAB_TITLES[activeTab] }}</span>
+        <span class="blockhead__hint">共 {{ total }} 条</span>
+      </div>
+
+      <el-form :model="filters" inline class="card-toolbar">
         <el-form-item v-if="isSettlementTab" label="状态">
           <el-input v-model="filters.status" clearable placeholder="draft/confirmed/paid" style="width: 170px" />
         </el-form-item>
@@ -526,49 +540,51 @@ onMounted(load)
           </el-button>
         </el-form-item>
       </el-form>
-    </el-card>
 
-    <el-card shadow="never">
-      <el-alert
-        v-if="!isSettlementTab && !isItemsTab && !canReconcile()"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="当前账号无 finance.reconcile 授权项，对账列表将由后端按 403 处理"
-      />
-      <el-alert
-        v-if="ledgerNote"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="ledgerNote"
-        data-test="ledger-note"
-      />
-      <el-alert
-        v-if="ledgerCoverage"
-        :type="ledgerCovered ? 'success' : 'warning'"
-        :closable="false"
-        show-icon
-        :title="ledgerCoverage"
-        data-test="ledger-coverage"
-      />
+      <div class="card-pad">
+        <el-alert
+          v-if="!isSettlementTab && !isItemsTab && !canReconcile()"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="当前账号无 finance.reconcile 授权项，对账列表将由后端按 403 处理"
+        />
+        <el-alert
+          v-if="ledgerNote"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="ledgerNote"
+          data-test="ledger-note"
+        />
+        <el-alert
+          v-if="ledgerCoverage"
+          :type="ledgerCovered ? 'success' : 'warning'"
+          :closable="false"
+          show-icon
+          :title="ledgerCoverage"
+          data-test="ledger-coverage"
+        />
+      </div>
 
-      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
-      <el-alert
-        v-else-if="forbiddenText"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="forbiddenText"
-      />
-      <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
-      <el-empty v-else-if="items.length === 0">
-        <template #description>
-          <p>{{ settlementEmptyText(activeTab) }}</p>
-          <p class="el-empty__desc">试试调整期间、状态或对象条件后再查询</p>
-        </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
-      </el-empty>
+      <div v-if="loading && items.length === 0" class="card-pad">
+        <TableSkeleton :rows="8" :columns="skeletonColumns" />
+      </div>
+      <div v-else-if="forbiddenText" class="card-pad">
+        <el-alert type="error" :closable="false" show-icon :title="forbiddenText" />
+      </div>
+      <div v-else-if="errorText" class="card-pad">
+        <el-alert type="error" :closable="false" show-icon :title="errorText" />
+      </div>
+      <div v-else-if="items.length === 0" class="card-pad">
+        <el-empty>
+          <template #description>
+            <p>{{ settlementEmptyText(activeTab) }}</p>
+            <p class="el-empty__desc">试试调整期间、状态或对象条件后再查询</p>
+          </template>
+          <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        </el-empty>
+      </div>
 
       <template v-else>
         <el-table v-if="isSettlementTab" :data="items" v-loading="loading" data-test="settlements-table">
@@ -584,20 +600,20 @@ onMounted(load)
             </template>
           </el-table-column>
           <el-table-column label="计提" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'accrual_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'accrual_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="冲减" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'reversal_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'reversal_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="调整" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'adjustment_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'adjustment_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="已付" width="110" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'paid_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'paid_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="待付" width="120" align="right">
             <template #default="{ row }">
-              <strong>{{ closingText(row) }}</strong>
+              <strong class="num">{{ closingText(row) }}</strong>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="100">
@@ -685,7 +701,7 @@ onMounted(load)
             <template #default="{ row }">{{ rowText(row, 'commission_kind') }}</template>
           </el-table-column>
           <el-table-column label="提成" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'commission_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'commission_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="已结算" width="90">
             <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
@@ -711,10 +727,10 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
           </el-table-column>
           <el-table-column label="配送费" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'delivery_fee_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'delivery_fee_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="实收量" width="100" align="right">
-            <template #default="{ row }">{{ rowNumber(row, 'qty_received_base') }}</template>
+            <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_received_base') }}</span></template>
           </el-table-column>
           <el-table-column label="已结算" width="90">
             <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
@@ -737,14 +753,14 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'customer_id') }}</template>
           </el-table-column>
           <el-table-column label="已收款" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'paid_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'paid_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="已退款" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'refunded_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'refunded_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="净付款" width="130" align="right">
             <template #default="{ row }">
-              <strong>{{ money(rowCent(row, 'net_paid_cent')) }}</strong>
+              <strong class="num">{{ money(rowCent(row, 'net_paid_cent')) }}</strong>
             </template>
           </el-table-column>
         </el-table>
@@ -757,20 +773,20 @@ onMounted(load)
             <template #default="{ row }">{{ rowText(row, 'name') }}</template>
           </el-table-column>
           <el-table-column label="代收" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'collected_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'collected_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="已上交" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'remitted_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'remitted_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="退款抵扣" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'refund_offset_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'refund_offset_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="结算付款" width="120" align="right">
-            <template #default="{ row }">{{ money(rowCent(row, 'settlement_paid_cent')) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'settlement_paid_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="待上交" width="130" align="right">
             <template #default="{ row }">
-              <strong>{{ money(rowCent(row, 'outstanding_cent')) }}</strong>
+              <strong class="num">{{ money(rowCent(row, 'outstanding_cent')) }}</strong>
             </template>
           </el-table-column>
         </el-table>
@@ -810,7 +826,7 @@ onMounted(load)
             <template #default="{ row }">{{ settlementItemKindLabel(row.kind) }}</template>
           </el-table-column>
           <el-table-column label="金额" width="110" align="right">
-            <template #default="{ row }">{{ money(row.amount_cent) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(row.amount_cent) }}</span></template>
           </el-table-column>
           <el-table-column label="来源" min-width="150">
             <template #default="{ row }">{{ row.source_type }} #{{ row.source_id ?? '—' }}</template>
@@ -824,7 +840,7 @@ onMounted(load)
         <el-table :data="detail.payments ?? []" size="small" data-test="settlement-payments">
           <el-table-column prop="payment_no" label="付款单号" min-width="150" />
           <el-table-column label="金额" width="110" align="right">
-            <template #default="{ row }">{{ money(row.amount_cent) }}</template>
+            <template #default="{ row }"><span class="num">{{ money(row.amount_cent) }}</span></template>
           </el-table-column>
           <el-table-column label="方式" width="110">
             <template #default="{ row }">{{ payMethodLabel(row.method) }}</template>
@@ -937,7 +953,8 @@ onMounted(load)
   justify-content: flex-end;
   align-items: center;
   min-height: var(--table-pagination-height);
-  margin-top: 12px;
+  padding: 15px 20px;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .detail-title {

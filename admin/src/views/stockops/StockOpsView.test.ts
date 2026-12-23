@@ -426,4 +426,38 @@ describe('库存作业页（组件）', () => {
     })
     expect(typeof key).toBe('string')
   })
+
+  it('列表卡骨架：轻页头 / 块头 / 卡内首行工具栏 / 沉底分页', async () => {
+    api.fetchStockCounts.mockResolvedValue(paged([stockCount()]))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.page-head--light').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .blockhead').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .card-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(true)
+    // 筛选不再单开一张卡（改为列表卡首行）
+    expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
+  })
+
+  it('金额/数量列全部右对齐且带 .num（损耗指标页签）', async () => {
+    api.fetchLossSummary.mockResolvedValue(
+      paged([
+        {
+          warehouse_id: 3,
+          month: '2026-12',
+          doc_count: 2,
+          loss_qty_base: 5,
+          loss_value: '12.50000000',
+        },
+      ]),
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '损耗指标')
+
+    const rightCells = wrapper.findAll('td.el-table__cell.is-right')
+    expect(rightCells.length).toBeGreaterThan(0)
+    for (const cell of rightCells) {
+      expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
+    }
+  })
 })

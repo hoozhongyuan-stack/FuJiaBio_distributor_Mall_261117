@@ -489,4 +489,59 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.text()).toContain('暂无客户对账数据')
     expect(wrapper.text()).not.toContain('暂无提成结算单')
   })
+
+  it('列表卡骨架：轻页头 / 块头 / 卡内首行工具栏 / 沉底分页', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.page-head--light').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .blockhead').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .card-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.el-card.list-card .pager').exists()).toBe(true)
+    // 筛选不再单开一张卡（改为列表卡首行）
+    expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
+  })
+
+  it('金额/数量列全部右对齐且带 .num（含抽屉内展示表）', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    api.fetchCommissionSettlementDetail.mockResolvedValue(
+      settlement({
+        items: [
+          {
+            kind: 'accrual',
+            amount_cent: 100_000,
+            source_type: 'order_item',
+            source_id: 11,
+            note: '',
+          },
+        ],
+        payments: [
+          {
+            payment_no: 'JF202612210001',
+            amount_cent: 40_000,
+            method: 'bank',
+            account: '6222 **** 1234',
+            voucher_file_id: 42,
+            paid_at: '2026-12-21T03:00:00Z',
+          },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+
+    const rightCells = wrapper.findAll('td.el-table__cell.is-right')
+    expect(rightCells.length).toBeGreaterThan(0)
+    for (const cell of rightCells) {
+      expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
+    }
+
+    await wrapper.find('[data-test="open-detail"]').trigger('click')
+    await flushPromises()
+
+    const drawerRightCells = wrapper.findAll('.el-drawer td.el-table__cell.is-right')
+    expect(drawerRightCells.length).toBeGreaterThan(0)
+    for (const cell of drawerRightCells) {
+      expect(cell.element.querySelector('.num'), cell.text()).not.toBeNull()
+    }
+  })
 })

@@ -391,6 +391,64 @@ body {
   margin-bottom: 0;
 }
 
+/* ---- 列表卡骨架（宽表重页共用）：卡内块头 65px → 首行工具栏 18px → 表/空态 → 沉底分页 ----
+   卡主体不留内边距，表格与横向滚动容器贴卡片边缘；内边距由 .card-pad / .card-toolbar 各自提供 */
+.el-card.list-card > .el-card__body {
+  padding: 0;
+}
+
+.blockhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 65px;
+  padding: 0 20px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.blockhead__title {
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: var(--font-heading-weight);
+  line-height: var(--font-heading-line-height);
+}
+
+.blockhead__hint {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.card-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px;
+  box-sizing: border-box;
+}
+
+/* 筛选表单直接承载该 class：控件区 12px 列间距、行内表单项不留底部外边距 */
+.el-form.card-toolbar {
+  gap: 8px 0;
+  width: 100%;
+}
+
+.el-form.card-toolbar .el-form-item {
+  margin-bottom: 0;
+}
+
+.card-pad {
+  padding: 12px 20px;
+}
+
+/* 提示区为空时不占位（v-if 关闭后只剩注释节点，避免留下空白内边距） */
+.card-pad:empty {
+  display: none;
+}
+
 /* ---- 表格：仅作用于后台业务表格（显式排除打印预览 .preview-table 与批量打印结果 .result-table） ----
    44px 行高、40px 表头、12×12 内边距、表头/悬停 #FAFBFD、行间横线 #EDF0F5、斑马纹关闭、不画竖线 */
 :is(.app-root[data-platform="admin"], .el-overlay) .el-table:not(.preview-table):not(.result-table) {
