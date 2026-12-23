@@ -10,6 +10,12 @@ declare module 'vue-router' {
     public?: boolean
     /** 进入该页面所需的授权项；未授权直接去 403 页，不隐藏后直达。 */
     permission?: string
+    /** 所属一级模块（设计稿 14 模块）。 */
+    module?: string
+    /** 模块内页签键（与 layouts/adminNav.ts 的 AdminPage.key 对应）。 */
+    pageKey?: string
+    /** 面包屑末段 / 页签名称。 */
+    pageTitle?: string
   }
 }
 
@@ -35,96 +41,168 @@ const routes = [
           path: 'dashboard',
           name: 'dashboard',
           component: () => import('@/views/dashboard/DashboardView.vue'),
+          meta: { module: '工作台', pageKey: 'dashboard', pageTitle: '经营概览' },
         },
         {
           // M5-05：归档中心（archive.manage 批次 / archive.view 冷表查询，逐页签由后端 403 判定）。
           path: 'archive',
           name: 'archive',
           component: () => import('@/views/archive/ArchiveView.vue'),
+          meta: { module: '设置', pageKey: 'archive', pageTitle: '归档中心' },
         },
         {
           path: 'orders',
           name: 'orders',
           component: () => import('@/views/orders/OrdersEntryView.vue'),
-          meta: { permission: 'order.view' },
+          meta: {
+            permission: 'order.view',
+            module: '订单',
+            pageKey: 'orders-list',
+            pageTitle: '订单管理',
+          },
         },
         {
           path: 'orders/:orderNo',
           name: 'order-detail',
           component: () => import('@/views/orders/OrderDetailView.vue'),
-          meta: { permission: 'order.view' },
+          meta: {
+            permission: 'order.view',
+            module: '订单',
+            pageKey: 'order-detail',
+            pageTitle: '订单详情',
+          },
         },
         {
           path: 'print/workbench',
           name: 'print-workbench',
           component: () => import('@/views/print/PrintWorkbenchView.vue'),
-          meta: { permission: 'print.execute' },
+          meta: {
+            permission: 'print.execute',
+            module: '订单',
+            pageKey: 'print-workbench',
+            pageTitle: '打印工作台',
+          },
         },
         {
           path: 'print/settings',
           name: 'print-settings',
           component: () => import('@/views/print/PrintSettingsView.vue'),
-          meta: { permission: 'print.execute' },
+          meta: {
+            permission: 'print.execute',
+            module: '设置',
+            pageKey: 'print-settings',
+            pageTitle: '打印设置',
+          },
         },
         {
           path: 'delivery/tasks',
           name: 'delivery-tasks',
           component: () => import('@/views/delivery/DeliveryTaskListView.vue'),
-          meta: { permission: 'delivery.manage' },
+          meta: {
+            permission: 'delivery.manage',
+            module: '订单',
+            pageKey: 'delivery-tasks',
+            pageTitle: '配送任务',
+          },
         },
         {
           path: 'delivery/tasks/:taskNo',
           name: 'delivery-task-detail',
           component: () => import('@/views/delivery/DeliveryTaskDetailView.vue'),
-          meta: { permission: 'delivery.manage' },
+          meta: {
+            permission: 'delivery.manage',
+            module: '订单',
+            pageKey: 'delivery-task-detail',
+            pageTitle: '配送任务详情',
+          },
         },
         {
           path: 'delivery/couriers',
           name: 'delivery-couriers',
           component: () => import('@/views/delivery/CourierListView.vue'),
-          meta: { permission: 'delivery.manage' },
+          meta: {
+            permission: 'delivery.manage',
+            module: '配送员',
+            pageKey: 'delivery-couriers',
+            pageTitle: '配送员档案',
+          },
         },
         {
           path: 'finance/cash-collections',
           name: 'cash-collections',
           component: () => import('@/views/finance/CashCollectionListView.vue'),
-          meta: { permission: 'collection.confirm' },
+          meta: {
+            permission: 'collection.confirm',
+            module: '财务',
+            pageKey: 'cash-collections',
+            pageTitle: '代收交款',
+          },
         },
         {
           path: 'finance/paper-receipts',
           name: 'paper-receipts',
           component: () => import('@/views/finance/PaperReceiptListView.vue'),
-          meta: { permission: 'receipt.confirm' },
+          meta: {
+            permission: 'receipt.confirm',
+            module: '财务',
+            pageKey: 'paper-receipts',
+            pageTitle: '纸质回单',
+          },
         },
         {
           path: 'products/recovery',
           name: 'recovery-products',
           component: () => import('@/views/products/RecoveryView.vue'),
-          meta: { permission: 'catalog.edit' },
+          meta: {
+            permission: 'catalog.edit',
+            module: '商品',
+            pageKey: 'products-recovery',
+            pageTitle: '回收商品',
+          },
         },
         {
           path: 'aftersales',
           name: 'aftersales',
           component: () => import('@/views/aftersales/AfterSaleListView.vue'),
-          meta: { permission: 'after_sale.view' },
+          meta: {
+            permission: 'after_sale.view',
+            module: '订单',
+            pageKey: 'aftersales',
+            pageTitle: '售后与退款',
+          },
         },
         {
           path: 'invoices',
           name: 'invoices',
           component: () => import('@/views/invoice/InvoiceView.vue'),
-          meta: { permission: 'invoice.manage' },
+          meta: {
+            permission: 'invoice.manage',
+            module: '订单',
+            pageKey: 'invoices',
+            pageTitle: '发票管理',
+          },
         },
         {
           path: 'purchase',
           name: 'purchase',
           component: () => import('@/views/purchase/PurchaseView.vue'),
-          meta: { permission: 'purchase.view' },
+          meta: {
+            permission: 'purchase.view',
+            module: '采购',
+            pageKey: 'purchase',
+            pageTitle: '采购与供应商',
+          },
         },
         {
           path: 'stock-ops',
           name: 'stock-ops',
           component: () => import('@/views/stockops/StockOpsView.vue'),
-          meta: { permission: 'stock.operate' },
+          meta: {
+            permission: 'stock.operate',
+            module: '仓库',
+            pageKey: 'stock-ops',
+            pageTitle: '库存作业',
+          },
         },
         {
           // 结算与对账含三项独立授权（提成 / 配送费 / 对账），逐页签由后端 403 判定，
@@ -132,24 +210,44 @@ const routes = [
           path: 'settlement',
           name: 'settlement',
           component: () => import('@/views/settlement/SettlementView.vue'),
+          meta: {
+            module: '业务员',
+            pageKey: 'settlement-commission',
+            pageTitle: '提成结算',
+          },
         },
         {
           path: 'coupons',
           name: 'coupons',
           component: () => import('@/views/coupons/CouponListView.vue'),
-          meta: { permission: 'marketing.view' },
+          meta: {
+            permission: 'marketing.view',
+            module: '营销',
+            pageKey: 'coupons',
+            pageTitle: '优惠券配置',
+          },
         },
         {
           path: 'marketing/decoration',
           name: 'marketing-decoration',
           component: () => import('@/views/marketing/DecorationView.vue'),
-          meta: { permission: 'marketing.decorate' },
+          meta: {
+            permission: 'marketing.decorate',
+            module: '店铺',
+            pageKey: 'decoration',
+            pageTitle: '营销装修',
+          },
         },
         {
           path: 'notifications/config',
           name: 'notification-settings',
           component: () => import('@/views/notifications/NotificationSettingsView.vue'),
-          meta: { permission: 'notification.manage' },
+          meta: {
+            permission: 'notification.manage',
+            module: '设置',
+            pageKey: 'notification-settings',
+            pageTitle: '通知设置',
+          },
         },
         {
           // M5-04：报表查询（report.view）、重算/快照（report.manage）与导出任务（export.execute）
@@ -157,11 +255,17 @@ const routes = [
           path: 'reports',
           name: 'reports',
           component: () => import('@/views/reports/ReportsView.vue'),
+          meta: {
+            module: '数据',
+            pageKey: 'reports',
+            pageTitle: '经营报表',
+          },
         },
         {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('@/views/ForbiddenView.vue'),
+          meta: { pageKey: 'forbidden', pageTitle: '无权访问' },
         },
       ],
     },

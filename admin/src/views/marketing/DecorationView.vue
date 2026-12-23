@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import {
@@ -91,7 +92,15 @@ const tabs: TabItem[] = [
   { key: 'materials', label: '素材库' },
 ]
 
-const activeTab = ref<'pages' | SlotResource | 'materials'>('pages')
+const route = useRoute()
+const router = useRouter()
+
+function tabFromQuery(): TabItem | undefined {
+  const raw = route?.query?.tab
+  return typeof raw === 'string' ? tabs.find((tab) => tab.key === raw) : undefined
+}
+
+const activeTab = ref<'pages' | SlotResource | 'materials'>(tabFromQuery()?.key ?? 'pages')
 const forbidden = ref(false)
 const errorMessage = ref('')
 
@@ -292,6 +301,18 @@ async function loadSlots(): Promise<void> {
 async function switchTab(tab: TabItem): Promise<void> {
   activeTab.value = tab.key
   errorMessage.value = ''
+  if (router && route?.path === '/marketing/decoration') {
+    const nextTab = tab.key === 'pages' ? undefined : tab.key
+    if (route.query.tab !== nextTab) {
+      const nextQuery = { ...route.query }
+      if (nextTab) {
+        nextQuery.tab = nextTab
+      } else {
+        delete nextQuery.tab
+      }
+      void router.replace({ path: route.path, query: nextQuery })
+    }
+  }
   if (tab.key === 'pages') {
     await loadPages()
   } else if (tab.key === 'materials') {
@@ -299,6 +320,11 @@ async function switchTab(tab: TabItem): Promise<void> {
   } else {
     await loadSlots()
   }
+}
+
+function onTabChange(name: string | number): void {
+  const tab = tabs.find((item) => item.key === name)
+  if (tab) void switchTab(tab)
 }
 
 // ------------------------------ 素材库（M5-02） ------------------------------
@@ -595,8 +621,17 @@ async function toggleSlot(slot: DecorationSlot): Promise<void> {
 
 const currentResourceLabel = computed(() => SLOT_RESOURCE_LABELS[slotResource()])
 
+watch(
+  () => route?.query?.tab,
+  (raw) => {
+    const target =
+      (typeof raw === 'string' ? tabs.find((tab) => tab.key === raw) : undefined) ?? tabs[0]
+    if (target && target.key !== activeTab.value) void switchTab(target)
+  },
+)
+
 onMounted(() => {
-  void loadPages()
+  void switchTab(tabFromQuery() ?? tabs[0]!)
 })
 </script>
 
@@ -609,17 +644,13 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="tabs">
-      <el-button
-        v-for="tab in tabs"
-        :key="tab.key"
-        size="small"
-        :type="activeTab === tab.key ? 'primary' : 'default'"
-        @click="switchTab(tab)"
-      >
-        {{ tab.label }}
-      </el-button>
-    </div>
+    <el-tabs class="decoration-tabs" :model-value="activeTab" @tab-change="onTabChange">
+      <el-tab-pane v-for="tab in tabs" :key="tab.key" :name="tab.key">
+        <template #label>
+          <button type="button" class="decoration-tab-label">{{ tab.label }}</button>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
 
     <el-alert
       v-if="forbidden"
@@ -970,9 +1001,21 @@ onMounted(() => {
   gap: var(--layout-section-gap);
 }
 
-.tabs {
-  display: flex;
-  gap: 8px;
+.decoration-tabs :deep(.el-tabs__header) {
+  margin-bottom: 0;
+}
+
+.decoration-tabs :deep(.el-tabs__content) {
+  display: none;
+}
+
+.decoration-tab-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .card-header {

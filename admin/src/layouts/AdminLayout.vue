@@ -3,74 +3,48 @@ import { computed, onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
+import ModuleTabs from '@/components/layout/ModuleTabs.vue'
+import NavIcon from '@/components/nav/NavIcon.vue'
+import { ADMIN_MODULES, firstVisiblePage, resolveActiveNav } from '@/layouts/adminNav'
+import type { AdminModule } from '@/layouts/adminNav'
 import { hasPermission, signOut, useSession } from '@/stores/session'
 
 const route = useRoute()
 const router = useRouter()
 const { state, groupName } = useSession()
 
-interface NavItem {
-  path: string
-  label: string
-  /** 进入该页面所需的授权项；数组表示「任一满足即可」，逐页签仍由后端 403 判定。 */
-  permission: string | string[]
-}
-
 /** 导航按 `GET /auth/me` 的 permissions 渲染；未授权页面直接 403，不做「隐藏但可直达」。 */
-const allNav: NavItem[] = [
-  // 工作台：登录员工可见，卡片/指标由后端按模块权限裁剪（空数组 = 不设页面授权项）。
-  { path: '/dashboard', label: '工作台', permission: [] },
-  { path: '/archive', label: '归档中心', permission: ['archive.manage', 'archive.view'] },
-  { path: '/orders', label: '订单管理', permission: 'order.view' },
-  { path: '/orders?tab=to_print', label: '待打印队列', permission: 'order.view' },
-  { path: '/print/workbench', label: '打印工作台', permission: 'print.execute' },
-  { path: '/print/settings', label: '打印设置', permission: 'print.execute' },
-  { path: '/delivery/tasks', label: '配送任务', permission: 'delivery.manage' },
-  { path: '/delivery/couriers', label: '配送员档案', permission: 'delivery.manage' },
-  { path: '/finance/cash-collections', label: '代收交款', permission: 'collection.confirm' },
-  { path: '/finance/paper-receipts', label: '纸质回单', permission: 'receipt.confirm' },
-  { path: '/products/recovery', label: '回收商品', permission: 'catalog.edit' },
-  { path: '/coupons', label: '优惠券配置', permission: 'marketing.view' },
-  { path: '/marketing/decoration', label: '营销装修', permission: 'marketing.decorate' },
-  { path: '/notifications/config', label: '通知设置', permission: 'notification.manage' },
-  { path: '/reports', label: '经营报表', permission: ['report.view', 'report.manage', 'export.execute'] },
-  { path: '/aftersales', label: '售后与退款', permission: 'after_sale.view' },
-  { path: '/invoices', label: '发票管理', permission: 'invoice.manage' },
-  { path: '/purchase', label: '采购与供应商', permission: 'purchase.view' },
-  { path: '/stock-ops', label: '库存作业', permission: 'stock.operate' },
-  {
-    path: '/settlement',
-    label: '结算与对账',
-    permission: ['commission.settle', 'delivery_fee.settle', 'finance.reconcile'],
-  },
-]
-
-function navVisible(item: NavItem): boolean {
-  if (Array.isArray(item.permission)) {
-    return item.permission.length === 0 || item.permission.some((code) => hasPermission(code))
+function navVisible(permission: string | string[]): boolean {
+  if (Array.isArray(permission)) {
+    return permission.length === 0 || permission.some((code) => hasPermission(code))
   }
-  return hasPermission(item.permission)
+  return hasPermission(permission)
 }
 
-const navItems = computed(() => allNav.filter(navVisible))
+/**
+ * 设计稿 14 模块（工作台 / 商品 / 客户 / 业务员 / 采购 / 仓库 / 订单 / 配送员 / 财务 / 数据 / 店铺 / 营销 / 素材 / 设置）。
+ * 有页面的模块按权限过滤页面；整模块无可见页面时隐藏；设计稿有、现无页面的「客户」保留置灰入口。
+ */
+const visibleModules = computed<AdminModule[]>(() =>
+  ADMIN_MODULES.map((module) => ({
+    ...module,
+    pages: module.pages.filter((page) => navVisible(page.permission)),
+  })).filter(
+    (module, index) => module.pages.length > 0 || ADMIN_MODULES[index]?.pages.length === 0,
+  ),
+)
 
-const activePath = computed(() => {
-  if (route.path === '/orders') {
-    return route.query.tab === 'to_print' ? '/orders?tab=to_print' : '/orders'
-  }
-  if (route.path.startsWith('/delivery/tasks')) return '/delivery/tasks'
-  return route.path
-})
+const activeNav = computed(() => resolveActiveNav(route))
 
-/** 顶栏面包屑：当前导航项名称；详情页等非导航项按路径兜底。 */
-const currentNavLabel = computed(() => {
-  const found = allNav.find((item) => item.path === activePath.value)
-  if (found) return found.label
-  if (route.path.startsWith('/orders/')) return '订单详情'
-  if (route.path.startsWith('/delivery/tasks/')) return '配送任务详情'
-  if (route.path === '/forbidden') return '无权访问'
-  return '工作台'
-})
+const avatarText = computed(() => (groupName.value || state.me?.identity_code || '青').slice(0, 1))
+
+function onSelectModule(module: AdminModule): void {
+  const page = firstVisiblePage(module.pages, navVisible)
+  if (!page) return
+  const target = page.query ? { path: page.path, query: page.query } : { path: page.path }
+  if (route.fullPath === router.resolve(target).fullPath) return
+  void router.push(target)
+}
 
 async function onSignOut(): Promise<void> {
   try {
@@ -89,12 +63,41 @@ onMounted(() => {
 <template>
   <el-container class="layout">
     <el-aside width="var(--layout-sidebar-width)" class="aside">
-      <div class="brand">青屿订货</div>
-      <el-menu :default-active="activePath" router class="menu">
-        <el-menu-item v-for="item in navItems" :key="item.path" :index="item.path">
-          {{ item.label }}
-        </el-menu-item>
-      </el-menu>
+      <div class="brand">
+        <svg class="brand-mark" width="34" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="var(--color-logo-primary)" d="M2 11L18 2l16 9-16 9zM2 15l14 8v12L2 27z" />
+          <path fill="var(--color-logo-secondary)" d="M20 23l14-8v12l-14 8z" />
+          <path fill="var(--color-logo-tertiary)" d="M2 11l16-9 6 3-16 9z" />
+        </svg>
+        <span class="brand-name">青屿订货</span>
+      </div>
+      <nav class="nav" aria-label="主导航">
+        <template v-for="module in visibleModules" :key="module.key">
+          <hr v-if="module.separatorBefore" class="nav-sep" role="separator" />
+          <button
+            type="button"
+            class="nav-item"
+            :class="{
+              'is-active': activeNav.moduleKey === module.key,
+              'is-disabled': module.pages.length === 0,
+            }"
+            :disabled="module.pages.length === 0"
+            :aria-current="activeNav.moduleKey === module.key ? 'page' : undefined"
+            :title="module.pages.length === 0 ? '该模块暂未上线' : undefined"
+            @click="onSelectModule(module)"
+          >
+            <NavIcon :name="module.key" :size="19" class="nav-icon" />
+            <span class="nav-label">{{ module.key }}</span>
+            <span v-if="module.pages.length === 0" class="nav-soon">未上线</span>
+            <NavIcon
+              v-else-if="module.key !== '工作台'"
+              name="more"
+              :size="13"
+              class="nav-chevron"
+            />
+          </button>
+        </template>
+      </nav>
     </el-aside>
 
     <el-container class="workspace">
@@ -102,16 +105,23 @@ onMounted(() => {
         <nav class="breadcrumb" aria-label="面包屑">
           <span class="crumb-root">青屿订货</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb-current">{{ currentNavLabel }}</span>
+          <template v-if="activeNav.moduleKey">
+            <span class="crumb-module">{{ activeNav.moduleKey }}</span>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+          </template>
+          <span class="crumb-current">{{ activeNav.pageTitle }}</span>
         </nav>
         <span class="spacer" />
         <div class="meta">
+          <span class="avatar" aria-hidden="true">{{ avatarText }}</span>
           <span class="identity">{{ state.me?.identity_code ?? '' }}</span>
           <span class="group">{{ groupName }}</span>
         </div>
+        <span class="meta-sep" aria-hidden="true" />
         <el-button link type="primary" @click="onSignOut">退出登录</el-button>
       </el-header>
       <el-main class="main">
+        <ModuleTabs />
         <RouterView />
       </el-main>
     </el-container>
@@ -121,66 +131,116 @@ onMounted(() => {
 <style scoped>
 .layout {
   height: 100%;
+  min-width: 1300px;
   background: var(--color-bg-page);
 }
 
 .aside {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   overflow: hidden;
   padding: 0;
   background: var(--color-bg-nav);
   color: var(--color-text-primary);
-  border-right: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border-default);
 }
 
 .brand {
   display: flex;
   align-items: center;
+  gap: 12px;
   flex-shrink: 0;
   height: 72px;
   box-sizing: border-box;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  font-size: var(--font-display-size);
-  font-weight: var(--font-display-weight);
-  line-height: var(--font-display-line-height);
+  padding: 0 22px;
   color: var(--color-text-primary);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.menu {
+.brand-mark {
+  flex-shrink: 0;
+}
+
+.nav {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
-  border-right: none;
-  --el-menu-bg-color: var(--color-bg-nav);
-  --el-menu-text-color: var(--color-text-secondary);
-  --el-menu-active-color: var(--color-text-link);
-  --el-menu-hover-bg-color: var(--color-bg-nav-hover);
-  --el-menu-hover-text-color: var(--color-text-link);
-  --el-menu-border-color: transparent;
-  --el-menu-item-height: 40px;
-  --el-menu-item-font-size: var(--font-body-size);
-  --el-menu-base-level-padding: 12px;
+  padding: 6px 13px;
+  scrollbar-width: thin;
 }
 
-.menu :deep(.el-menu-item) {
-  height: 40px;
-  line-height: 40px;
-  margin-bottom: 2px;
-  border-radius: var(--radius-button);
-  color: var(--color-text-secondary);
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  width: 100%;
+  height: 38px;
+  padding: 0 16px;
+  margin: 0 0 3px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-nav);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 38px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.menu :deep(.el-menu-item:hover) {
-  background: var(--color-bg-nav-hover);
-  color: var(--color-text-link);
-}
-
-.menu :deep(.el-menu-item.is-active) {
+.nav-item:hover,
+.nav-item.is-active {
   background: var(--color-bg-nav-active);
-  color: var(--color-text-link);
-  font-weight: var(--font-weight-medium);
+  color: var(--color-text-nav-active);
+  font-weight: 600;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: -2px;
+}
+
+.nav-item.is-disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.nav-item.is-disabled:hover {
+  background: transparent;
+  color: var(--color-text-disabled);
+  font-weight: 400;
+}
+
+.nav-icon {
+  flex-shrink: 0;
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.nav-chevron {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.nav-soon {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-disabled);
+}
+
+.nav-sep {
+  margin: 12px;
+  border: 0;
+  border-top: 1px solid var(--color-border-default);
 }
 
 .workspace {
@@ -190,13 +250,13 @@ onMounted(() => {
 .header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 18px;
   height: var(--layout-topbar-height);
-  padding: 0 var(--layout-page-gutter);
+  padding: 0 28px;
   background: var(--color-bg-container);
-  border-bottom: 1px solid var(--color-border-subtle);
-  font-size: var(--font-caption-size);
-  line-height: var(--font-caption-line-height);
+  border-bottom: 1px solid var(--color-border-default);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
   color: var(--color-text-secondary);
 }
 
@@ -210,17 +270,24 @@ onMounted(() => {
 .crumb-root {
   color: var(--color-text-primary);
   font-size: var(--font-body-size);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--font-body-line-height);
   white-space: nowrap;
 }
 
 .crumb-sep {
-  color: var(--color-text-disabled);
+  color: var(--color-text-breadcrumb-sep);
+}
+
+.crumb-module {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  white-space: nowrap;
 }
 
 .crumb-current {
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   font-size: var(--font-body-size);
   line-height: var(--font-body-line-height);
   white-space: nowrap;
@@ -233,8 +300,21 @@ onMounted(() => {
 .meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-bg-avatar);
+  color: var(--color-text-avatar);
+  font-size: var(--font-body-size);
+  font-weight: var(--font-weight-semibold);
 }
 
 .identity {
@@ -250,8 +330,16 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.meta-sep {
+  height: 22px;
+  border-right: 1px solid var(--color-border-default);
+}
+
 .main {
-  padding: var(--layout-page-gutter);
+  width: 100%;
+  max-width: 1920px;
+  margin: 0 auto;
+  padding: 23px 26px 40px;
   background: var(--color-bg-page);
   box-sizing: border-box;
 }
