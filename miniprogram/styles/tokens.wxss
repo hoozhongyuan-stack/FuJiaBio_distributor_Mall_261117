@@ -121,6 +121,14 @@ page {
   --color-status-exception-fg: #A52740;
   --color-status-exception-border: #C0324A;
 
+  /* ---- 提成状态：待结算中性 / 退货冲减信息蓝（正常冲减不借异常红） ---- */
+  --color-status-commission-pending-bg: #EDF1F7;
+  --color-status-commission-pending-fg: #4A5668;
+  --color-status-commission-pending-border: #DDE4EF;
+  --color-status-commission-reversal-bg: #EAF2FB;
+  --color-status-commission-reversal-fg: #175A9C;
+  --color-status-commission-reversal-border: #D1E3F7;
+
   /* ---- 售后状态：复用 info / success 既有档位，不新增色相 ---- */
   --color-status-after-sales-processing-bg: #EAF2FB;
   --color-status-after-sales-processing-fg: #175A9C;

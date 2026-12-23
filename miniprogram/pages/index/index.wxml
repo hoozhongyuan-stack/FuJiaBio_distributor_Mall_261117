@@ -134,7 +134,11 @@
         <view class="entry-icon">售</view>
         <view class="entry-name">我的售后</view>
       </view>
-      <view class="entry" wx:if="{{canAssist}}" bindtap="goSalesman">
+      <view class="entry" wx:if="{{isSalesman}}" bindtap="goSalesman">
+        <view class="entry-icon">业</view>
+        <view class="entry-name">业务员工作台</view>
+      </view>
+      <view class="entry" wx:elif="{{canAssist}}" bindtap="goSalesman">
         <view class="entry-icon">客</view>
         <view class="entry-name">代客下单</view>
       </view>

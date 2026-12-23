@@ -580,10 +580,10 @@ impl Fixture {
         .expect("种报价");
         let order_id: i64 = sqlx::query_scalar(
             "INSERT INTO orders
-               (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+               (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
                 payment_method, status, goods_amount_cent, payable_cent, paid_cent,
                 receiver, receiver_phone, receiver_address)
-             VALUES ($1, $2, $3, $4, 'self', $5, 'online', 'completed',
+             VALUES ($1, $2, $3, $4, 'self', (SELECT salesperson_id FROM customers WHERE id = $3), $5, 'online', 'completed',
                      48000, 48000, 48000, '丁老板', '13900004444', '上海市 M4 验收路 11 号')
              RETURNING id",
         )
@@ -853,10 +853,10 @@ async fn u188_m4_end_to_end_steps_6_to_7_and_six_identities_independent_queries(
     .expect("种报价");
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, discount_cent, payable_cent,
             paid_cent, receiver, receiver_phone, receiver_address)
-         VALUES ($1, $2, $3, $4, 'self', $5, 'cod', 'pending_print',
+         VALUES ($1, $2, $3, $4, 'self', (SELECT salesperson_id FROM customers WHERE id = $3), $5, 'cod', 'pending_print',
                  50000, 2000, 48000, 0, '客户甲收货人', '13900001111', '深圳市 M4 验收路 15 号')
          RETURNING id",
     )
@@ -1231,10 +1231,10 @@ async fn u188_m4_end_to_end_steps_6_to_7_and_six_identities_independent_queries(
     .expect("种比例单报价");
     let ratio_order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
-         VALUES ($1, $2, $3, $4, 'self', $5, 'online', 'completed',
+         VALUES ($1, $2, $3, $4, 'self', (SELECT salesperson_id FROM customers WHERE id = $3), $5, 'online', 'completed',
                  48000, 48000, 48000, '丁老板', '13900004444', '上海市 M4 验收路 12 号')
          RETURNING id",
     )

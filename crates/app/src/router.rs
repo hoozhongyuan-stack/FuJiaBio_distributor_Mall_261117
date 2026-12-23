@@ -21,7 +21,7 @@ use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
     customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
     monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
-    sales, settlement, stock_ops,
+    sales, salesman, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -508,6 +508,7 @@ pub fn build_router(state: AppState) -> Router {
             "/sales/follow-ups",
             get(sales::list_follow_ups).post(sales::create_follow_up),
         )
+        .route("/salesman/commission", get(salesman::commission))
         .route(
             "/admin/identities/{identity_id}/disable",
             post(admin::disable_identity),

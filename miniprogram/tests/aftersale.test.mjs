@@ -633,12 +633,13 @@ test('api：举证文件走原始二进制上传出口 POST /files', async () =>
 
 // ---------- 请求层会话口径 ----------
 
-const sessionState = { cleared: 0 }
+const sessionState = { cleared: 0, identityKind: '' }
 const sessionStub = {
   clearToken: () => {
     sessionState.cleared += 1
   },
   getActingCustomerId: () => null,
+  getIdentityKind: () => sessionState.identityKind,
   getToken: () => 'token-1',
   setActingCustomerId: () => {},
 }
@@ -668,6 +669,7 @@ function resetWx() {
   wxState.relaunches = []
   wxState.requests = []
   sessionState.cleared = 0
+  sessionState.identityKind = ''
 }
 
 test('请求层：403 AFTER_SALE_WINDOW_EXPIRED 只抛错，不清令牌不跳登录', async () => {
@@ -708,11 +710,21 @@ test('请求层：401 与 403 IDENTITY_DISABLED 才终止会话', async () => {
   assert.deepEqual(wxState.relaunches, [{ url: '/pages/index/index' }])
 
   resetWx()
+  sessionState.identityKind = 'courier'
   respondWith(403, { code: 'IDENTITY_DISABLED', message: '身份已停用', request_id: 'req-4' })
   await assert.rejects(() => requestModule.get('/customers/me/after-sales'))
   assert.equal(sessionState.cleared, 1)
   assert.equal(wxState.relaunches.length, 1)
   assert.equal(wxState.toasts[0].title, '配送身份已停用')
+
+  // 业务员身份停用：文案按 identity_kind 分流，不显示「配送」。
+  resetWx()
+  sessionState.identityKind = 'salesperson'
+  respondWith(403, { code: 'IDENTITY_DISABLED', message: '身份已停用', request_id: 'req-4b' })
+  await assert.rejects(() => requestModule.get('/salesman/commission?month=2026-12'))
+  assert.equal(sessionState.cleared, 1)
+  assert.equal(wxState.relaunches.length, 1)
+  assert.equal(wxState.toasts[0].title, '业务员身份已停用')
 })
 
 test('请求层：409 顶层 current_status / allowed_actions 与 422 details 可读', async () => {
