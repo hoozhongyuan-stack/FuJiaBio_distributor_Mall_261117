@@ -292,6 +292,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0019_notification_center_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_report_daily_and_export_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_archive_and_dashboard_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_contract_unblock_assert.sql
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
@@ -480,6 +481,13 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: cargo test -p b2b-app --test m5_06_acceptance -- --include-ignored --nocapture
 
+      # 契约阻塞四项（真库，fail-closed）：公告槽位 / 订单筛选 / 商品详情与加购 / 配送分页与收益口径单笔配送费。
+      - name: 契约阻塞四项：公告 / 订单筛选 / 商品详情与加购 / 配送分页与单笔配送费（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test contract_unblock_4 -- --include-ignored --nocapture
+
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
         env:
@@ -549,6 +557,13 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m3_14_miniprogram -- --include-ignored --nocapture
+
+      # 业务员端补齐切片（真库）：小程序业务员登录矩阵 + 我的提成（仅本人/退货冲减/月份边界/空数据）。
+      - name: 业务员登录与我的提成（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test salesman_login_commission -- --include-ignored --nocapture
 
       # 升级路径：0005 → 0006 → 0007 → 0008 → 0009，逐跳只新增一版，不重放历史迁移。
       # 每跳各自断言版本表闭集；0008 升级前先落一条旧节点通知，验证旧值兼容。
@@ -825,7 +840,7 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_upgrade_assert.sql
           # 4n) 0020 → 0021：只执行 0021（归档批次/冷表 3 表 + 只追加授权），并跑 0021 升级断言
           mkdir -p /tmp/migrations-0021
-          cp migrations/*.sql /tmp/migrations-0021/
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-1]_*.sql /tmp/migrations-0021/
           out=$(MIGRATIONS_DIR=/tmp/migrations-0021 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[21\]'
@@ -834,8 +849,19 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21' ] || { echo "::error::版本表应为 1..21，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_upgrade_assert.sql
+          # 4o) 0021 → 0022：只执行 0022（首页公告条 notices 表 + 授权），并跑 0022 升级断言
+          mkdir -p /tmp/migrations-0022
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-2]_*.sql /tmp/migrations-0022/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0022 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[22\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22' ] || { echo "::error::版本表应为 1..22，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0021 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0022 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

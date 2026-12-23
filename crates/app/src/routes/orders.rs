@@ -36,6 +36,9 @@ pub struct SubmitOrderBody {
 #[derive(Debug, Deserialize)]
 pub struct OrderListQuery {
     pub customer_status: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub keyword: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -111,6 +114,9 @@ pub async fn list(
 ) -> Result<Json<Value>, ApiError> {
     let request = OrderListRequest {
         customer_status: query.customer_status,
+        date_from: query.date_from,
+        date_to: query.date_to,
+        keyword: query.keyword,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };

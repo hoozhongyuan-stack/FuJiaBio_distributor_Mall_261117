@@ -370,6 +370,7 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         kind: DecorationSlotKind,
         input: &'a DecorationSlotInput,
+        created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
     fn update_slot<'a>(
@@ -591,6 +592,7 @@ pub enum DecorationSlotKind {
     Banner,
     NavItem,
     PopupAd,
+    Notice,
 }
 
 impl DecorationSlotKind {
@@ -600,6 +602,7 @@ impl DecorationSlotKind {
             Self::Banner => "banners",
             Self::NavItem => "nav_items",
             Self::PopupAd => "popup_ads",
+            Self::Notice => "notices",
         }
     }
     #[must_use]
@@ -608,6 +611,7 @@ impl DecorationSlotKind {
             Self::Banner => "banner",
             Self::NavItem => "nav_item",
             Self::PopupAd => "popup_ad",
+            Self::Notice => "notice",
         }
     }
     #[must_use]
@@ -616,6 +620,7 @@ impl DecorationSlotKind {
             Self::Banner => "Banner",
             Self::NavItem => "导航",
             Self::PopupAd => "弹窗广告",
+            Self::Notice => "公告",
         }
     }
 }
@@ -1330,10 +1335,13 @@ impl CouponFacade {
         tx: &mut dyn TransactionHandle,
         kind: DecorationSlotKind,
         input: &DecorationSlotInput,
+        created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> Result<DecorationSlotView, AppError> {
         validate_slot(input, now)?;
-        self.repo.create_slot(tx, kind, input, now).await
+        self.repo
+            .create_slot(tx, kind, input, created_by, now)
+            .await
     }
     pub async fn update_slot(
         &self,
@@ -1542,6 +1550,29 @@ pub fn validate_page_save(
     }
 }
 
+/// 纯文本清洗：移除 `<...>` 标签与控制字符（保留换行/制表），按字符截断。
+///
+/// 写入侧与输出侧共用（公告 title/link_ref 防御性再清洗）。
+#[must_use]
+pub fn sanitize_plain_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    out.chars().take(max_chars).collect()
+}
+
 fn validate_slot(input: &DecorationSlotInput, now: DateTime<Utc>) -> Result<(), AppError> {
     let mut errors = Vec::new();
     let title = input.title.trim();
@@ -1556,6 +1587,9 @@ fn validate_slot(input: &DecorationSlotInput, now: DateTime<Utc>) -> Result<(), 
     }
     if input.link_type != "none" && input.link_ref.trim().is_empty() {
         errors.push(FieldError::new("link_ref", "非 none 链接必须填写 link_ref"));
+    }
+    if input.link_ref.trim().chars().count() > 500 {
+        errors.push(FieldError::new("link_ref", "链接不超过 500 字"));
     }
     if input.link_type == "url"
         && !(input.link_ref.starts_with("http://") || input.link_ref.starts_with("https://"))

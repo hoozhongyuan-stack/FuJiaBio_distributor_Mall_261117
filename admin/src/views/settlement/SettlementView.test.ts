@@ -312,6 +312,40 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.text()).toContain('0017 之前按汇总回填')
   })
 
+  it('配送费明细按 courier_fee_cent 展示，未配置为 null 显示 —', async () => {
+    api.fetchDeliveryFeeItems.mockResolvedValue(
+      paged([
+        {
+          task_id: 1,
+          task_no: 'SH202612210001',
+          order_no: 'XS202612210001',
+          courier_id: 9,
+          courier_fee_cent: 2_000,
+          qty_received_base: 4,
+          settled: false,
+          signed_at: '2026-12-21T02:00:00Z',
+        },
+        {
+          task_id: 2,
+          task_no: 'SH202612210002',
+          order_no: 'XS202612210002',
+          courier_id: 9,
+          courier_fee_cent: null,
+          qty_received_base: 1,
+          settled: false,
+          signed_at: null,
+        },
+      ]),
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '配送费明细')
+
+    const text = wrapper.find('[data-test="delivery-fee-items-table"]').text()
+    expect(text).toContain('SH202612210001')
+    expect(text).toContain('20.00')
+    expect(text).toContain('—')
+  })
+
   it('提成明细页签渲染可结算明细', async () => {
     api.fetchCommissionItems.mockResolvedValue(
       paged([

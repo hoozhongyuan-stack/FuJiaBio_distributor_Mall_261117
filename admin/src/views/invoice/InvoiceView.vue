@@ -5,9 +5,10 @@
  * 登记开票与红冲都必须绑定本人上传的附件（后端 `INVOICE_ATTACHMENT_REQUIRED`），
  * 因此表单内直接上传并回填 `file_id`。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import PageHeader from '@/components/layout/PageHeader.vue'
 import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -71,6 +72,7 @@ const detailSkeletonColumns = [
 const INVOICE_TAB_KEYS = ['applications', 'invoices'] as const
 const activeTab = useQueryTab<'applications' | 'invoices'>(INVOICE_TAB_KEYS, 'applications')
 const filters = reactive({ status: '', orderNo: '' })
+const hasActiveFilters = computed(() => Boolean(filters.status || filters.orderNo.trim()))
 
 const applications = ref<InvoiceApplication[]>([])
 const appPage = ref(1)
@@ -404,39 +406,51 @@ onMounted(search)
 
 <template>
   <div class="m4-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">发票管理</h1>
-        <p class="page-desc">开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载</p>
+    <PageHeader
+      title="发票管理"
+      description="开票申请受理、退回、登记开票与发票红冲；附件走统一上传下载"
+    />
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="订单号">
+            <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
+          </el-form-item>
+          <el-form-item label="状态">
+            <el-input v-model="filters.status" clearable placeholder="如 submitted" style="width: 160px" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+          </el-form-item>
+        </el-form>
       </div>
-    </div>
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="订单号">
-          <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-input v-model="filters.status" clearable placeholder="如 submitted" style="width: 160px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      <div class="blockhead">
+        <span class="blockhead__title">{{ activeTab === 'applications' ? '开票申请' : '发票列表' }}</span>
+        <span class="blockhead__hint">
+          {{ activeTab === 'applications' ? '受理 / 退回 / 登记开票' : '净额 = 原票金额 − 已红冲' }}
+        </span>
+      </div>
 
-    <el-card shadow="never">
       <template v-if="activeTab === 'applications'">
           <TableSkeleton v-if="appLoading && applications.length === 0" :rows="8" :columns="applicationSkeletonColumns" />
           <el-alert v-else-if="appForbidden" type="error" :closable="false" show-icon :title="appForbidden" />
           <el-alert v-else-if="appError" type="error" :closable="false" show-icon :title="appError" />
           <el-empty v-else-if="applications.length === 0">
             <template #description>
-              <p>{{ applicationEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? applicationEmptyText() : '还没有开票申请' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整申请状态或订单号后再查询'
+                    : '客户提交开票申请后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="appLoading" @click="loadApplications">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="applications" v-loading="appLoading" row-key="application_no" data-test="applications-table">
@@ -492,7 +506,7 @@ onMounted(search)
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="appPage"
                 :page-size="PAGE_SIZE"
@@ -510,10 +524,17 @@ onMounted(search)
           <el-alert v-else-if="invError" type="error" :closable="false" show-icon :title="invError" />
           <el-empty v-else-if="invoices.length === 0">
             <template #description>
-              <p>{{ invoiceEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整申请状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? invoiceEmptyText() : '还没有发票' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整发票状态或订单号后再查询'
+                    : '登记开票后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="invLoading" @click="loadInvoices">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="invoices" v-loading="invLoading" row-key="invoice_no" data-test="invoices-table">
@@ -557,7 +578,7 @@ onMounted(search)
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="invPage"
                 :page-size="PAGE_SIZE"
@@ -686,14 +707,6 @@ onMounted(search)
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 
 .detail-title {

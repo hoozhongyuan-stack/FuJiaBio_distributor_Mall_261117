@@ -1,8 +1,8 @@
 /**
  * 配送列表前端筛选 / 排序纯逻辑（不触碰 wx，不发请求）。
  *
- * 契约 `GET /delivery-tasks` 返回数组，无分页与筛选/排序参数，
- * 抢单大厅与我的配送的仓库筛选、4 种排序、关键词搜索均可基于既有字段在前端完成。
+ * 契约 `GET /delivery-tasks` 为服务端分页 `{items, meta}`，无筛选/排序参数；
+ * 抢单大厅与我的配送在已加载分页数据上做仓库筛选、4 种排序与关键词搜索。
  */
 
 export type PoolSortKey = 'default' | 'distance' | 'fee' | 'slot'
@@ -26,7 +26,7 @@ export interface SearchableItem {
 export interface SortablePoolItem {
   distance_km: number | null
   eta_minutes: number | null
-  estimated_fee_cent: number | null
+  courier_fee_cent: number | null
   expected_slot: string | null
 }
 
@@ -67,8 +67,8 @@ export function sortPoolItems<T extends SortablePoolItem>(items: T[], sort: Pool
       return a.index - b.index
     }
     if (sort === 'fee') {
-      const left = a.item.estimated_fee_cent
-      const right = b.item.estimated_fee_cent
+      const left = a.item.courier_fee_cent
+      const right = b.item.courier_fee_cent
       if (left === null && right !== null) return 1
       if (left !== null && right === null) return -1
       if (left !== null && right !== null && left !== right) return right - left

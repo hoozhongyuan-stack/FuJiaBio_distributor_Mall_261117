@@ -17,7 +17,7 @@
         </view>
       </view>
     </view>
-    <view class="entry" wx:for="{{[1, 2]}}" wx:key="*this">
+    <view class="entry" wx:for="{{[1, 2, 3]}}" wx:key="*this">
       <view class="sk-line-wrap sk-entry-title"><view class="skeleton sk-sales-title-bar"></view></view>
       <view class="sk-line-wrap sk-entry-desc"><view class="skeleton sk-entry-desc-bar"></view></view>
     </view>
@@ -76,6 +76,11 @@
     <view class="entry" bindtap="goAssistCustomers">
       <view class="entry-title">代客下单</view>
       <view class="muted">选择客户后以其身份下单，价格、券、地址按客户口径计算</view>
+    </view>
+
+    <view class="entry" wx:if="{{isSalesman}}" bindtap="goCommission">
+      <view class="entry-title">我的提成</view>
+      <view class="muted">按已签收订单、扣除退货后按月结算</view>
     </view>
 
     <view class="entry" bindtap="goOrders">

@@ -84,8 +84,10 @@ pub struct CourierIdentityBinding {
 /// 配送任务视图（契约 `DeliveryTask`）。
 ///
 /// **字段白名单**：不含成本、提成、等级与内部备注（C17 的例外只放开收件资料，
-/// 不放开经营数据）。`estimated_delivery_fee_cent` 属费用字段，只在
-/// `cost.view` + `can_view_cost` 双条件满足时由用例层输出（R12 / U102）。
+/// 不放开经营数据）。`estimated_delivery_fee_cent` 属成本可见性字段，只在
+/// `cost.view` + `can_view_cost` 双条件满足时由用例层输出（R12 / U102）；
+/// 配送员端的收益字段 `courier_fee_cent` 来源独立（任务上的可空收益快照，未配置为 null），
+/// 不复用成本/预估配送费字段。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeliveryTaskRecord {
     pub task_id: i64,
@@ -108,8 +110,11 @@ pub struct DeliveryTaskRecord {
     pub receivable_cent: i64,
     /// 预估配送费（Σ 单位配送费 × 数量）；输出前按成本可见性裁剪。
     pub estimated_delivery_fee_cent: i64,
-    /// 签收后实际计提的配送费（按实收数量）；未签收为 0（M3-07）。
+    /// 签收后实际计提的配送费（按实收数量）；未签收为 0（M3-07）；成本可见性口径。
     pub delivery_fee_cent: i64,
+    /// 配送员收益字段（独立来源：出库建任务时按 `delivery_fee_rules` 业务规则快照）；
+    /// `None` = 未配置，不回落成本值；与 `estimated_delivery_fee_cent`/`delivery_fee_cent` 分离。
+    pub courier_fee_cent: Option<i64>,
     /// 签收时的回收抵扣合计；未签收为 0（M3-07）。
     pub recovery_cent: i64,
     /// 已代收金额（转单/取消前置：`> 0` 不得转单/作废）。
@@ -161,7 +166,8 @@ pub struct CourierFeeRecord {
     pub task_no: String,
     pub order_no: String,
     pub signed_at: Option<DateTime<Utc>>,
-    pub delivery_fee_cent: i64,
+    /// 配送员收益快照（可空：未配置业务规则为 `None`，不计入 total）。
+    pub courier_fee_cent: Option<i64>,
 }
 
 /// 任务单头（只读定位用）：先拿订单号，再按「订单 → 任务」加锁（AGENTS.md R3）。

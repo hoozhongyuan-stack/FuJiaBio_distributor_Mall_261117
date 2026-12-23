@@ -370,13 +370,14 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
     .expect("种报价");
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', (SELECT id FROM warehouses WHERE code = $4), 'online', 'completed',
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 (SELECT id FROM warehouses WHERE code = $4), 'online', 'completed',
                  9000, 9000, 9000, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
          RETURNING id",
     )
@@ -421,9 +422,9 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
     let task_id: i64 = sqlx::query_scalar(
         "INSERT INTO delivery_tasks
            (task_no, order_id, warehouse_id, status, courier_id, signed_at,
-            delivery_fee_cent, collected_cent)
+            delivery_fee_cent, courier_fee_cent, collected_cent)
          VALUES ($1, $2, (SELECT id FROM warehouses WHERE code = $3), 'completed', $4,
-                 COALESCE($5::timestamptz, now()), 3000, 52000)
+                 COALESCE($5::timestamptz, now()), 3000, 3000, 52000)
          RETURNING id",
     )
     .bind(format!("PS2026{}{suffix}", fx.tag))
@@ -1623,13 +1624,14 @@ async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
     .expect("种注入报价");
     sqlx::query(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', $4, 'online', 'completed', 0, 0, 0, '丁老板', '13900005555', '上海市 M4 结算路 6 号')",
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 $4, 'online', 'completed', 0, 0, 0, '丁老板', '13900005555', '上海市 M4 结算路 6 号')",
     )
     .bind(format!("=1+1{tag}"))
     .bind(quote_id)
@@ -1701,13 +1703,14 @@ async fn seed_minimal_order_line(
     .expect("种报价");
     let order_id: i64 = sqlx::query_scalar(
         "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
             payment_method, status, goods_amount_cent, payable_cent, paid_cent,
             receiver, receiver_phone, receiver_address)
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', $4, 'online', 'completed', $5, $5, $5, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
+                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
+                 $4, 'online', 'completed', $5, $5, $5, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
          RETURNING id",
     )
     .bind(&order_no)
@@ -2014,4 +2017,77 @@ async fn p2_refund_only_fixed_commission_reverses_by_amount_ratio() {
             .await
             .expect("读退回量");
     assert_eq!(returned_qty, 0);
+}
+
+/// 返工回归：M4 配送费结算改用独立收益快照 `courier_fee_cent`（与成本 `delivery_fee_cent` 分离）；
+/// 未配置规则（null）的任务不计入计提。
+#[tokio::test]
+async fn delivery_fee_settlement_uses_courier_fee_snapshot() {
+    let tag = format!("m406r{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let configured = seed_signed_order_at(&fx, "r1", Some("2026-12-15 10:00:00+08")).await;
+    let unconfigured = seed_signed_order_at(&fx, "r2", Some("2026-12-15 10:00:00+08")).await;
+    // 成本口径 delivery_fee_cent 固定 3000；收益快照分别设为 2000 与 NULL。
+    sqlx::query("UPDATE delivery_tasks SET courier_fee_cent = 2000 WHERE id = $1")
+        .bind(configured.task_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改收益快照");
+    sqlx::query("UPDATE delivery_tasks SET courier_fee_cent = NULL WHERE id = $1")
+        .bind(unconfigured.task_id)
+        .execute(&fx.pool)
+        .await
+        .expect("清空收益快照");
+
+    let (status, items) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/items?subject_id={}&period_start=2026-12-01&period_end=2026-12-31",
+            fx.courier_id
+        ),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "配送费明细失败：{items}");
+    assert_eq!(items["page"]["total"], 2);
+    let rows = items["items"].as_array().expect("items");
+    let row_configured = rows
+        .iter()
+        .find(|row| row["task_no"] == format!("PS2026{}r1", fx.tag).as_str())
+        .expect("已配置任务");
+    assert_eq!(row_configured["courier_fee_cent"], 2000);
+    assert!(
+        row_configured.get("delivery_fee_cent").is_none(),
+        "明细只暴露收益快照字段：{row_configured}"
+    );
+    let row_unconfigured = rows
+        .iter()
+        .find(|row| row["task_no"] == format!("PS2026{}r2", fx.tag).as_str())
+        .expect("未配置任务");
+    assert!(
+        row_unconfigured["courier_fee_cent"].is_null(),
+        "未配置收益快照应为 null：{row_unconfigured}"
+    );
+
+    let (status, settlement) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "snapshot",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成配送费结算失败：{settlement}"
+    );
+    assert_eq!(settlement["accrual_cent"], 2000, "只按收益快照 2000 计提");
+    assert_eq!(settlement["closing_unpaid_cent"], 2000);
 }

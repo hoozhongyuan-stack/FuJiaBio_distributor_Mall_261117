@@ -713,7 +713,7 @@ async fn u75_publish_grab_and_pool_isolation() {
 
     let (status, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &f.token).await;
     assert_eq!(status, StatusCode::OK, "大厅读取失败：{pool}");
-    let pool_tasks = pool.as_array().expect("大厅返回数组");
+    let pool_tasks = pool["items"].as_array().expect("大厅返回 items 数组");
     let names: Vec<&str> = pool_tasks
         .iter()
         .filter_map(|task| task["task_no"].as_str())
@@ -743,8 +743,9 @@ async fn u75_publish_grab_and_pool_isolation() {
     let (status, mine) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &f.token).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        mine.as_array()
-            .expect("数组")
+        mine["items"]
+            .as_array()
+            .expect("items 数组")
             .iter()
             .all(|task| task["task_no"] != task_a.as_str()),
         "抢单前 mine 不应有该任务"
@@ -765,15 +766,16 @@ async fn u75_publish_grab_and_pool_isolation() {
 
     let (_, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &f.token).await;
     assert!(
-        pool.as_array()
-            .expect("数组")
+        pool["items"]
+            .as_array()
+            .expect("items 数组")
             .iter()
             .all(|task| task["task_no"] != task_a.as_str()),
         "抢单后大厅不得再出现该任务"
     );
 
     let (_, mine_f) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &f.token).await;
-    let mine_f = mine_f.as_array().expect("数组");
+    let mine_f = mine_f["items"].as_array().expect("items 数组");
     assert!(
         mine_f.iter().any(|task| task["task_no"] == task_a.as_str()),
         "抢单后 mine 应出现该任务"
@@ -784,7 +786,7 @@ async fn u75_publish_grab_and_pool_isolation() {
     );
 
     let (_, mine_e) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &e.token).await;
-    let mine_e = mine_e.as_array().expect("数组");
+    let mine_e = mine_e["items"].as_array().expect("items 数组");
     assert!(
         mine_e.iter().any(|task| task["task_no"] == task_c.as_str()),
         "本人任务应出现在 mine"

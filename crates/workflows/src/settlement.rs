@@ -6,7 +6,7 @@
 //!   `allowed_actions`）；同期重复生成返回 409 `SETTLEMENT_PERIOD_OVERLAP`；
 //! - 退货退款冲减：未结算的行在生成时重算（计提扣未结算冲减），已结算的行追加负向
 //!   `refund_reversal` 明细，不覆盖已付记录（U156）；
-//! - 配送费按签收任务的 `delivery_fee_cent` 计提，退货不冲配送费（U157 / C18）；
+//! - 配送费按签收任务的独立收益快照 `courier_fee_cent` 计提（未配置 null 不计提，已取消 0），退货不冲配送费（U157 / C18）；
 //! - 对账只读：客户净付款走 `v_customer_settlement`，配送员代收走 `cash_collections`；
 //! - 导出是独立授权项 `export.execute`（T-07），未授权 403 且不生成文件；
 //! - 锁序（AGENTS.md R3）：结算对象行（`identities` / `couriers` `FOR UPDATE`）→ 取号 →

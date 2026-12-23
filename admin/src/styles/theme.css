@@ -255,7 +255,7 @@ body {
   flex-wrap: wrap;
 }
 
-/* ---- 轻页头（A 片共享组件）：56px 高、标题 18/26/600、说明单行压缩、操作区保留 ---- */
+/* ---- 轻页头（A/B 片共享组件）：56px 高、标题 20/28/600、说明 12/18 单行压缩、操作区保留 ---- */
 .page-head--light {
   align-items: center;
   min-height: 56px;
@@ -266,9 +266,12 @@ body {
   min-width: 0;
 }
 
+/* 标题字号直接吃排版阶梯 token：--font-display = 600 20px/28px（tokens.css），
+   A 片 18/26 属临时口径，B 片按审计 D-6 决策 C「轻页头」统一回阶梯 */
 .page-head--light .page-title {
-  font-size: 18px;
-  line-height: 26px;
+  font-size: var(--font-display-size);
+  line-height: var(--font-display-line-height);
+  font-weight: var(--font-display-weight);
 }
 
 .page-head--light .page-desc {
@@ -391,21 +394,59 @@ body {
   margin-bottom: 0;
 }
 
-/* ---- 列表卡骨架（宽表重页共用）：卡内块头 65px → 首行工具栏 18px → 表/空态 → 沉底分页 ----
-   卡主体不留内边距，表格与横向滚动容器贴卡片边缘；内边距由 .card-pad / .card-toolbar 各自提供 */
-.el-card.list-card > .el-card__body {
+/* ---- 轻列表卡（B 片）：筛选入卡首行 → 块头 → 表 → 分页；表格贴卡边，首末列 20px ---- */
+.list-card > .el-card__body {
   padding: 0;
 }
 
+.card-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--table-toolbar-height);
+  padding: 18px 20px;
+  box-sizing: border-box;
+}
+
+.card-toolbar .el-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  width: 100%;
+}
+
+/* C 片三页把 class 直接挂在 el-form 上：与 B 同一套语义，列间距由 gap 给 12，
+   inline 表单项默认的 32px margin-right 清零，避免「文档 12、实测 32」 */
+.el-form.card-toolbar {
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.card-toolbar .el-form-item,
+.el-form.card-toolbar .el-form-item {
+  margin-bottom: 0;
+}
+
+.el-form.card-toolbar .el-form-item {
+  margin-right: 0;
+}
+
+/* 卡内提示条（无权限/错误/口径）不贴卡边 */
+.list-card > .el-card__body > .el-alert {
+  margin: 0 20px 12px;
+}
+
+/* 块头：高 65、左右 20、标题 16/24/600、右侧口径 12/18 */
 .blockhead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   height: 65px;
   padding: 0 20px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .blockhead__title {
@@ -416,31 +457,42 @@ body {
 }
 
 .blockhead__hint {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
 }
 
-.card-toolbar {
+/* 表前批量操作条：48px，左右 20 */
+.bulk-bar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 12px;
-  padding: 18px;
+  min-height: var(--table-bulk-bar-height);
+  padding: 0 20px;
   box-sizing: border-box;
 }
 
-/* 筛选表单直接承载该 class：控件区 12px 列间距、行内表单项不留底部外边距 */
-.el-form.card-toolbar {
-  gap: 8px 0;
-  width: 100%;
+/* 卡底分页：56px、左右 20、上分隔线、控件 32 / 字号 12 */
+.list-pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: var(--table-pagination-height);
+  padding: 0 20px;
+  border-top: 1px solid var(--color-border-subtle);
+  box-sizing: border-box;
 }
 
-.el-form.card-toolbar .el-form-item {
-  margin-bottom: 0;
+/* el-pagination 自带 28px 最小高，叠加 15px 上下内边距会把 56px 撑到 87px；此处归零 */
+.list-pager .el-pagination {
+  min-height: 0;
 }
 
+/* 卡内留白区：骨架 / 空态 / 错误 / 提示条共用，左右 20、上下 12，多块之间 12px */
 .card-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 12px 20px;
 }
 

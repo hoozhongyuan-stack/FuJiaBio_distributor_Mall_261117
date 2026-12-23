@@ -86,10 +86,24 @@ impl OutboundRepository for PgOutbounds {
             }
 
             // 出库即生成配送任务：待分配，配送员由 M3-05 派单/发布抢单补齐。
+            // 配送员收益字段独立快照：仅当订单全部行都配置了 `delivery_fee_rules.amount_cent`
+            // 时按「规则 × 数量」写入；未配置/部分配置一律 NULL（不拿成本值顶替）。
             sqlx::query(
                 r#"
-                INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
-                VALUES ($1, $2, $3, 'pending_assign')
+                INSERT INTO delivery_tasks
+                  (task_no, order_id, warehouse_id, status, courier_fee_cent)
+                VALUES (
+                  $1, $2, $3, 'pending_assign',
+                  (SELECT CASE
+                            WHEN count(oi.id) > 0
+                             AND count(dfr.amount_cent) = count(oi.id)
+                            THEN sum(dfr.amount_cent * oi.qty)::bigint
+                            ELSE NULL
+                          END
+                     FROM order_items oi
+                     LEFT JOIN delivery_fee_rules dfr ON dfr.sku_unit_id = oi.sku_unit_id
+                    WHERE oi.order_id = $2)
+                )
                 "#,
             )
             .bind(input.task_no.as_str())

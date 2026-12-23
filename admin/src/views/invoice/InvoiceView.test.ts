@@ -287,4 +287,22 @@ describe('发票页（组件）', () => {
     expect(wrapper.text()).toContain('无发票管理权限')
     expect(api.fetchInvoiceApplications).toHaveBeenCalledTimes(1)
   })
+
+  // B 片（PC 轻列表页批）：页头 → 卡内筛选 → 块头 → 表 → 分页，两个页签同构
+  it('B 片布局：PageHeader + 筛选在列表卡首行 + 块头随页签切换', async () => {
+    api.fetchInvoiceApplications.mockResolvedValue(paged([application()]))
+    api.fetchAdminInvoices.mockResolvedValue(paged([invoice()]))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.page-head--light .page-title').text()).toBe('发票管理')
+    const card = wrapper.find('.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('开票申请')
+    expect(card.find('.el-card__header').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(true)
+
+    await switchTab(wrapper, '发票')
+    expect(wrapper.find('.list-card .blockhead__title').text()).toBe('发票列表')
+  })
 })

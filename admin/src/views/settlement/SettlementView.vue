@@ -727,7 +727,7 @@ onMounted(load)
             <template #default="{ row }">{{ rowNumber(row, 'courier_id') }}</template>
           </el-table-column>
           <el-table-column label="配送费" width="120" align="right">
-            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'delivery_fee_cent')) }}</span></template>
+            <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'courier_fee_cent')) }}</span></template>
           </el-table-column>
           <el-table-column label="实收量" width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_received_base') }}</span></template>

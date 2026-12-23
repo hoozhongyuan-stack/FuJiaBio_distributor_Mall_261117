@@ -1134,3 +1134,83 @@ async fn m3_02_outbound_shared_skus_lock_order() {
 
     cleanup(&fx.pool, &tag).await;
 }
+
+/// 契约阻塞返工：出库建配送任务时，`courier_fee_cent` 独立按 `delivery_fee_rules`
+/// 业务规则快照；未配置规则时为 NULL（不拿成本/预估配送费字段顶替）。
+#[tokio::test]
+async fn m3_02_outbound_snapshots_courier_fee_from_rule_or_null() {
+    let tag = format!("cf{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let _ = sqlx::query("DELETE FROM delivery_fee_rules WHERE sku_unit_id = $1")
+        .bind(fx.unit_id)
+        .execute(&fx.pool)
+        .await;
+
+    // 配置业务规则：150 分/箱；订单 2 箱 → 收益快照 300 分。
+    sqlx::query("INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 150)")
+        .bind(fx.unit_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种配送费规则");
+    let order_with_rule = fx
+        .seed_order(
+            &format!("{tag}r"),
+            "pending_outbound",
+            24,
+            120,
+            "7410.00",
+            false,
+        )
+        .await;
+    let (status, body) = fx
+        .outbound(&order_with_rule, &format!("m3-{tag}-rule"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "出库失败：{body}");
+    let task_with_rule: i64 = sqlx::query_scalar(
+        "SELECT t.courier_fee_cent FROM delivery_tasks t
+           JOIN orders o ON o.id = t.order_id WHERE o.order_no = $1",
+    )
+    .bind(&order_with_rule)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读任务收益");
+    assert_eq!(task_with_rule, 300, "规则 150 × 2 箱 = 300 分");
+
+    // 删除规则：未配置收益规则的任务必须为 NULL。
+    sqlx::query("DELETE FROM delivery_fee_rules WHERE sku_unit_id = $1")
+        .bind(fx.unit_id)
+        .execute(&fx.pool)
+        .await
+        .expect("删规则");
+    let order_without_rule = fx
+        .seed_order(
+            &format!("{tag}n"),
+            "pending_outbound",
+            12,
+            120,
+            "7410.00",
+            false,
+        )
+        .await;
+    let (status, body) = fx
+        .outbound(&order_without_rule, &format!("m3-{tag}-none"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "出库失败：{body}");
+    let task_without_rule: Option<i64> = sqlx::query_scalar(
+        "SELECT t.courier_fee_cent FROM delivery_tasks t
+           JOIN orders o ON o.id = t.order_id WHERE o.order_no = $1",
+    )
+    .bind(&order_without_rule)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读任务收益");
+    assert_eq!(task_without_rule, None, "未配置规则必须为 NULL");
+
+    let _ = sqlx::query("DELETE FROM delivery_fee_rules WHERE sku_unit_id = $1")
+        .bind(fx.unit_id)
+        .execute(&fx.pool)
+        .await;
+    cleanup(&fx.pool, &tag).await;
+}

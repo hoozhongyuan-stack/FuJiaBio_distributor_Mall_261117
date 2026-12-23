@@ -1335,8 +1335,8 @@ async fn courier_disable_blocks_assign_and_grab_but_requires_no_active_tasks() {
     );
     assert_eq!(body["code"], "IDENTITY_DISABLED");
     assert!(
-        body.as_array().is_none(),
-        "大厅成功返回数组；403 不得返回任务数组：{body}"
+        body.get("items").is_none(),
+        "大厅成功返回分页对象；403 不得返回任务列表：{body}"
     );
     assert!(
         !body.to_string().contains(&grab_task.task_no),

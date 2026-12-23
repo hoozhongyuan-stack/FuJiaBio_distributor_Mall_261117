@@ -9,6 +9,8 @@
  */
 
 const TOKEN_KEY = 'b2b_token'
+/** 最近一次 `/auth/me` 的 identity_kind，用于停用身份提示按身份分流文案。 */
+const IDENTITY_KIND_KEY = 'b2b_identity_kind'
 /** 开发期假令牌独立存放，不写入 `b2b_token`、不覆盖真实会话。 */
 const DEV_MOCK_TOKEN_KEY = 'dev_mock_token'
 const ACTING_KEY = 'b2b_acting_customer_id'
@@ -26,9 +28,11 @@ export interface ActingCustomerProfile {
 }
 
 let memoryToken: string | null = null
+let memoryIdentityKind: string | null = null
 let memoryDevMockToken: string | null = null
 let memoryActing: number | null = null
 let tokenLoaded = false
+let identityKindLoaded = false
 let devMockTokenLoaded = false
 let actingLoaded = false
 
@@ -47,6 +51,35 @@ export function setToken(token: string): void {
   memoryToken = token
   tokenLoaded = true
   wx.setStorageSync(TOKEN_KEY, token)
+}
+
+/** 读取最近一次已知的 identity_kind；未知返回空字符串。 */
+export function getIdentityKind(): string {
+  if (!identityKindLoaded) {
+    const stored = wx.getStorageSync(IDENTITY_KIND_KEY)
+    memoryIdentityKind = typeof stored === 'string' && stored !== '' ? stored : null
+    identityKindLoaded = true
+  }
+  return memoryIdentityKind ?? ''
+}
+
+/** 写入 identity_kind（登录/`/auth/me` 成功后调用，供停用身份文案分流）。 */
+export function setIdentityKind(kind: string): void {
+  identityKindLoaded = true
+  if (kind === '') {
+    memoryIdentityKind = null
+    wx.removeStorageSync(IDENTITY_KIND_KEY)
+    return
+  }
+  memoryIdentityKind = kind
+  wx.setStorageSync(IDENTITY_KIND_KEY, kind)
+}
+
+/** 清理 identity_kind 缓存。 */
+export function clearIdentityKind(): void {
+  memoryIdentityKind = null
+  identityKindLoaded = true
+  wx.removeStorageSync(IDENTITY_KIND_KEY)
 }
 
 /** 读取开发期 Mock 假令牌；没有时返回空字符串。 */
@@ -80,10 +113,11 @@ export function clearRealToken(): void {
   wx.removeStorageSync(TOKEN_KEY)
 }
 
-/** 退出登录或会话失效时清掉真实令牌与开发期假令牌（不动代客范围，由 `clearActingScope` 负责）。 */
+/** 退出登录或会话失效时清掉真实令牌、开发期假令牌与身份缓存（不动代客范围，由 `clearActingScope` 负责）。 */
 export function clearToken(): void {
   clearRealToken()
   clearDevMockToken()
+  clearIdentityKind()
 }
 
 /** 是否有登录态（真实令牌或开发期假令牌；是否有效由请求层/后端判定）。 */

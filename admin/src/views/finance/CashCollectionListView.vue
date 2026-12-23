@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { fetchCashCollections } from '@/api/finance'
 import { ApiError } from '@/api/http'
 import type { CashCollectionSummary } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import CollectConfirmDialog from '@/components/finance/CollectConfirmDialog.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatCent } from '@/utils/money'
@@ -34,6 +35,9 @@ const total = ref(0)
 const outstandingTotalCent = ref(0)
 const items = ref<CashCollectionSummary[]>([])
 const loading = ref(false)
+const hasActiveFilters = computed(
+  () => Boolean(filters.courierId || filters.status || filters.dateRange.length > 0),
+)
 const error = ref<ApiError | null>(null)
 const forbiddenText = ref('')
 const dialogVisible = ref(false)
@@ -121,57 +125,50 @@ onMounted(load)
 
 <template>
   <div class="cash-collections">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">代收交款</h1>
-        <p class="page-desc">按配送员与签收日期核对代收金额，登记交款不改订单状态</p>
-      </div>
-    </div>
-
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="配送员 id">
-          <el-input v-model="filters.courierId" clearable style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="交款状态">
-          <el-select v-model="filters.status" clearable placeholder="全部" style="width: 130px">
-            <el-option label="待代收" value="pending" />
-            <el-option label="部分上交" value="partial" />
-            <el-option label="已交清" value="cleared" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="签收日期">
-          <el-date-picker
-            v-model="filters.dateRange"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            start-placeholder="开始"
-            end-placeholder="结束"
-            style="width: 240px"
-          />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+    <PageHeader title="代收交款" description="按配送员与签收日期核对代收金额，登记交款不改订单状态" />
 
     <el-card shadow="never" class="summary-card">
       <div class="summary">
         <span>待上交合计</span>
         <strong class="summary-amount">{{ formatCent(outstandingTotalCent) }} 元</strong>
-        <span class="hint">共 {{ total }} 条 · 口径 = Σ 应收 − Σ 已确认</span>
+        <span class="hint">口径 = Σ 应收 − Σ 已确认</span>
       </div>
     </el-card>
 
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>代收交款</span>
-          <span class="hint">三轴独立：登记交款不改订单状态、不新增支付单</span>
-        </div>
-      </template>
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="配送员 id">
+            <el-input v-model="filters.courierId" clearable style="width: 100px" />
+          </el-form-item>
+          <el-form-item label="交款状态">
+            <el-select v-model="filters.status" clearable placeholder="全部" style="width: 130px">
+              <el-option label="待代收" value="pending" />
+              <el-option label="部分上交" value="partial" />
+              <el-option label="已交清" value="cleared" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="签收日期">
+            <el-date-picker
+              v-model="filters.dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              start-placeholder="开始"
+              end-placeholder="结束"
+              style="width: 240px"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <div class="blockhead">
+        <span class="blockhead__title">代收交款</span>
+        <span class="blockhead__hint">三轴独立：登记交款不改订单状态、不新增支付单</span>
+      </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
@@ -191,10 +188,17 @@ onMounted(load)
 
       <el-empty v-else-if="items.length === 0">
         <template #description>
-          <p>暂无待交款记录</p>
-          <p class="el-empty__desc">签收后的代收记录会显示在这里，可先清空筛选查看全部</p>
+          <p>{{ hasActiveFilters ? '暂无待交款记录' : '还没有待交款记录' }}</p>
+          <p class="el-empty__desc">
+            {{
+              hasActiveFilters
+                ? '签收后的代收记录会显示在这里，可先清空筛选查看全部'
+                : '签收并产生代收后会显示在这里'
+            }}
+          </p>
         </template>
-        <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+        <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
       </el-empty>
 
       <template v-else>
@@ -240,7 +244,7 @@ onMounted(load)
           </el-table-column>
         </el-table>
 
-        <div class="pager">
+        <div class="list-pager">
           <el-pagination
             :current-page="page"
             :page-size="PAGE_SIZE"
@@ -280,12 +284,6 @@ onMounted(load)
   line-height: var(--font-money-line-height);
 }
 
-.card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
 .hint {
   color: var(--color-text-tertiary);
   font-size: var(--font-caption-size);
@@ -297,13 +295,5 @@ onMounted(load)
   gap: 12px;
   align-items: center;
   font-size: var(--font-caption-size);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 </style>

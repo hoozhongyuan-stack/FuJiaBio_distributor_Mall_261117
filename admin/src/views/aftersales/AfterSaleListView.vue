@@ -12,6 +12,7 @@ import { computed, inject, onMounted, reactive, ref } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
+import PageHeader from '@/components/layout/PageHeader.vue'
 import AttachmentField from '@/components/m4/AttachmentField.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -111,6 +112,7 @@ const route = inject(routeLocationKey, null)
 const AFTERSALE_TAB_KEYS = ['after-sales', 'refunds'] as const
 const activeTab = useQueryTab<'after-sales' | 'refunds'>(AFTERSALE_TAB_KEYS, 'after-sales')
 const filters = reactive({ status: '', orderNo: '' })
+const hasActiveFilters = computed(() => Boolean(filters.status || filters.orderNo.trim()))
 const page = ref(1)
 const total = ref(0)
 const items = ref<AfterSale[]>([])
@@ -805,42 +807,50 @@ onMounted(async () => {
 
 <template>
   <div class="m4-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">售后与退款</h1>
-        <p class="page-desc">售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定</p>
-      </div>
-    </div>
+    <PageHeader
+      title="售后与退款"
+      description="售后单审核、登记实收、发起退款与退款单查询；动作由授权项与后端动作集双判定"
+    />
 
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline>
-        <el-form-item label="订单号">
-          <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-input v-model="filters.status" clearable placeholder="如 pending_review" style="width: 170px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="search">查询</el-button>
-          <el-button @click="resetFilters">清空筛选</el-button>
-          <el-button
-            v-if="canManage()"
-            type="success"
-            data-test="open-proxy-create"
-            @click="openProxyCreate"
-          >
-            代客发起
-          </el-button>
-          <el-button
-            v-if="refundAndCloseVisible(rowActionsHit)"
-            type="warning"
-            data-test="open-refund-and-close"
-            @click="openRefundAndClose()"
-          >
-            退款并关单
-          </el-button>
-        </el-form-item>
-      </el-form>
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <el-form :model="filters" inline>
+          <el-form-item label="订单号">
+            <el-input v-model="filters.orderNo" clearable placeholder="订单号" style="width: 180px" />
+          </el-form-item>
+          <el-form-item label="状态">
+            <el-input v-model="filters.status" clearable placeholder="如 pending_review" style="width: 170px" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="search">查询</el-button>
+            <el-button @click="resetFilters">清空筛选</el-button>
+            <el-button
+              v-if="canManage()"
+              type="success"
+              data-test="open-proxy-create"
+              @click="openProxyCreate"
+            >
+              代客发起
+            </el-button>
+            <el-button
+              v-if="refundAndCloseVisible(rowActionsHit)"
+              type="warning"
+              data-test="open-refund-and-close"
+              @click="openRefundAndClose()"
+            >
+              退款并关单
+            </el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <div class="blockhead">
+        <span class="blockhead__title">{{ activeTab === 'after-sales' ? '售后单' : '退款单' }}</span>
+        <span class="blockhead__hint">
+          {{ activeTab === 'after-sales' ? '通过 / 驳回 / 登记实收 / 发起退款' : '查单收敛 / 线下确认 / 重试' }}
+        </span>
+      </div>
+
       <el-alert
         v-if="refundAndCloseHint"
         type="warning"
@@ -849,19 +859,24 @@ onMounted(async () => {
         :title="refundAndCloseHint"
         data-test="refund-and-close-hint"
       />
-    </el-card>
 
-    <el-card shadow="never">
       <template v-if="activeTab === 'after-sales'">
           <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
           <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
           <el-alert v-else-if="errorText" type="error" :closable="false" show-icon :title="errorText" />
           <el-empty v-else-if="items.length === 0">
             <template #description>
-              <p>{{ afterSaleEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? afterSaleEmptyText() : '还没有售后单' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整售后状态或订单号后再查询'
+                    : '客户提交售后申请后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="items" v-loading="loading" row-key="after_sale_no" data-test="after-sales-table">
@@ -935,7 +950,7 @@ onMounted(async () => {
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="page"
                 :page-size="PAGE_SIZE"
@@ -953,10 +968,17 @@ onMounted(async () => {
           <el-alert v-else-if="refundError" type="error" :closable="false" show-icon :title="refundError" />
           <el-empty v-else-if="refunds.length === 0">
             <template #description>
-              <p>{{ refundEmptyText() }}</p>
-              <p class="el-empty__desc">试试调整售后状态或订单号后再查询</p>
+              <p>{{ hasActiveFilters ? refundEmptyText() : '还没有退款单' }}</p>
+              <p class="el-empty__desc">
+                {{
+                  hasActiveFilters
+                    ? '试试调整退款状态或订单号后再查询'
+                    : '售后审核通过并发起退款后会显示在这里'
+                }}
+              </p>
             </template>
-            <el-button type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasActiveFilters" type="primary" @click="resetFilters">清空筛选</el-button>
+            <el-button v-else type="primary" :loading="refundLoading" @click="loadRefunds">刷新</el-button>
           </el-empty>
           <template v-else>
             <el-table :data="refunds" v-loading="refundLoading" row-key="refund_no" data-test="refunds-table">
@@ -1017,7 +1039,7 @@ onMounted(async () => {
                 </template>
               </el-table-column>
             </el-table>
-            <div class="pager">
+            <div class="list-pager">
               <el-pagination
                 :current-page="refundPage"
                 :page-size="PAGE_SIZE"
@@ -1486,14 +1508,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: var(--layout-section-gap);
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: var(--table-pagination-height);
-  margin-top: 12px;
 }
 
 .detail-items {

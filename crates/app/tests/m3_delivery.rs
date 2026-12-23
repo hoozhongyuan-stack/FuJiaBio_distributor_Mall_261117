@@ -258,10 +258,11 @@ impl Fixture {
         sqlx::query(
             "INSERT INTO delivery_tasks
                (task_no, order_id, warehouse_id, status, courier_id, grab_published_at,
-                started_at)
+                started_at, courier_fee_cent)
              VALUES ($1, $2, $3, $4, $5,
                      CASE WHEN $4 = 'pending_grab' THEN now() ELSE NULL END,
-                     CASE WHEN $4 IN ('delivering', 'completed') THEN now() ELSE NULL END)",
+                     CASE WHEN $4 IN ('delivering', 'completed') THEN now() ELSE NULL END,
+                     3000)",
         )
         .bind(&task_no)
         .bind(order_id)
@@ -551,6 +552,11 @@ async fn fixture(tag: &str) -> Fixture {
     .fetch_one(&pool)
     .await
     .expect("种箱");
+    sqlx::query("INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 300)")
+        .bind(box_unit_id)
+        .execute(&pool)
+        .await
+        .expect("种配送费规则");
     // 初始库存：1000 瓶 / 3250 元（均价 3.25 元/瓶），期初流水同源。
     sqlx::query(
         "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
@@ -891,7 +897,7 @@ async fn delivery_full_lifecycle_with_transfer_sign_collection_and_receipts() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview}");
-    assert_eq!(preview["delivery_fee_cent"], 3000);
+    assert_eq!(preview["courier_fee_cent"], 3000);
     assert_eq!(preview["receivable_cent"], 48000);
 
     let (status, signed) = post(
@@ -910,7 +916,7 @@ async fn delivery_full_lifecycle_with_transfer_sign_collection_and_receipts() {
     .await;
     assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
     assert_eq!(signed["order_status"], "completed");
-    assert_eq!(signed["delivery_fee_cent"], 3000);
+    assert_eq!(signed["courier_fee_cent"], 3000);
     assert_eq!(signed["actual_collected_cent"], 48000);
 
     let (order_status, order_collected): (String, i64) =

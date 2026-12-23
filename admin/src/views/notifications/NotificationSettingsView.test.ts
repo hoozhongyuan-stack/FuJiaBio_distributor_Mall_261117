@@ -93,6 +93,20 @@ describe('NotificationSettingsView 通知设置（M5-03）', () => {
     expect(wrapper.text()).toContain('内置默认')
   })
 
+  // B 片（PC 轻列表页批）：页头统一 PageHeader；模板表格用卡内块头承载标题与条数（无分页器）
+  it('B 片布局：PageHeader + 模板卡片块头（标题 + 共 N 条），已加载模板时不出骨架', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.page-head--light .page-title').text()).toBe('通知设置')
+    const card = wrapper.find('.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toContain('通知模板')
+    expect(card.find('.blockhead__hint').text()).toContain('共 2 条')
+    expect(card.find('.el-card__header').exists()).toBe(false)
+    expect(card.find('.table-skeleton').exists()).toBe(false)
+  })
+
   it('编辑模板：带幂等键调用 PUT', async () => {
     mockedUpdateTemplate.mockResolvedValueOnce(
       template({ title: '新标题', body_template: '订单 {{order_no}} 新正文', custom: true }),

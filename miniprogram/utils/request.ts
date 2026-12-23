@@ -12,7 +12,7 @@
  *    只保留后端文案并在页面内提示，不清令牌、不跳登录页。
  */
 
-import { clearToken, getActingCustomerId, getToken, setActingCustomerId as persistActingCustomerId } from './session'
+import { clearToken, getActingCustomerId, getIdentityKind, getToken, setActingCustomerId as persistActingCustomerId } from './session'
 
 /** 请求方法；微信基础库的 `wx.request` 类型里没有 PATCH，发送时按字符串透传。 */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -316,15 +316,36 @@ export function isSessionTerminated(error: unknown): boolean {
   )
 }
 
+/** 身份停用文案：按 identity_kind 分流，业务员显示业务员。 */
+export function identityDisabledMessage(identityKind: string): string {
+  switch (identityKind) {
+    case 'salesperson':
+      return '业务员身份已停用'
+    case 'courier':
+      return '配送身份已停用'
+    case 'staff':
+      return '员工身份已停用'
+    case 'customer':
+      return '客户身份已停用'
+    default:
+      // 兼容旧会话/未知身份：沿用历史配送端文案，避免文案丢失。
+      return '配送身份已停用'
+  }
+}
+
 /**
- * 仅 401 或 `IDENTITY_DISABLED`：清令牌并回入口页；停用身份统一用明确文案
- * 「配送身份已停用」并退出任务页（M3-14 §2.2.3），不留在任何任务页面。
+ * 仅 401 或 `IDENTITY_DISABLED`：清令牌并回入口页；停用身份按 identity_kind 给出明确文案
+ * 并退出任务页（M3-14 §2.2.3），不留在任何任务页面。
  */
 function handleAuthFailure(error: ApiError, options: RequestOptions): void {
   if (options.skipAuthRedirect === true) return
   if (!isSessionTerminated(error)) return
+  const identityKind = getIdentityKind()
   clearToken()
-  const message = error.code === 'IDENTITY_DISABLED' ? '配送身份已停用' : error.message
+  const message =
+    error.code === 'IDENTITY_DISABLED'
+      ? identityDisabledMessage(identityKind)
+      : error.message
   wx.showToast({ title: message, icon: 'none', duration: 2500 })
   wx.reLaunch({ url: '/pages/index/index' })
 }

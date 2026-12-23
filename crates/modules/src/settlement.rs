@@ -34,6 +34,38 @@ pub struct CommissionItemView {
     pub signed_at: Option<DateTime<Utc>>,
 }
 
+/// 业务员本人提成计提行（小程序「我的提成」，按签收月归属、订单快照归属人）。
+#[derive(Debug, Clone)]
+pub struct SalespersonCommissionItemView {
+    pub order_item_id: i64,
+    pub order_no: String,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub qty: i64,
+    pub commission_kind: String,
+    pub commission_cent: i64,
+    pub settled: bool,
+    pub signed_at: DateTime<Utc>,
+}
+
+/// 业务员本人提成退货冲减行（按冲减生效月归属、订单快照归属人）。
+#[derive(Debug, Clone)]
+pub struct SalespersonCommissionReversalView {
+    pub after_sale_item_id: i64,
+    pub after_sale_no: String,
+    pub order_item_id: i64,
+    pub order_no: String,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub qty: i64,
+    pub reversal_cent: i64,
+    pub reversal_at: DateTime<Utc>,
+    /// 原计提是否已进入 confirmed/paid 结算单（冲减本身是否已捕获不在此字段表达）。
+    pub accrual_settled: bool,
+}
+
 /// 可结算配送费明细行（`GET /admin/delivery-fee/items`）。
 #[derive(Debug, Clone)]
 pub struct DeliveryFeeItemView {
@@ -41,7 +73,8 @@ pub struct DeliveryFeeItemView {
     pub task_no: String,
     pub order_no: String,
     pub courier_id: i64,
-    pub delivery_fee_cent: i64,
+    /// 配送员收益快照（可空：未配置规则为 None，不参与计提）。
+    pub courier_fee_cent: Option<i64>,
     pub qty_received_base: i64,
     pub settled: bool,
     pub signed_at: Option<DateTime<Utc>>,
@@ -231,6 +264,36 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::list_commission_items",
+            ))
+        })
+    }
+
+    /// 业务员本人按店铺时区自然月（签收时间区间）的提成计提明细（订单快照归属人）。
+    fn list_salesperson_commission_items<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+        _signed_from: DateTime<Utc>,
+        _signed_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::list_salesperson_commission_items",
+            ))
+        })
+    }
+
+    /// 业务员本人按店铺时区自然月（冲减生效时间区间）的退货冲减明细（订单快照归属人）。
+    fn list_salesperson_commission_reversals<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+        _reversal_from: DateTime<Utc>,
+        _reversal_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionReversalView>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::list_salesperson_commission_reversals",
             ))
         })
     }
@@ -640,6 +703,30 @@ impl SettlementFacade {
         self.repo.list_commission_items(tx, filter).await
     }
 
+    pub async fn list_salesperson_commission_items(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        salesperson_id: i64,
+        signed_from: DateTime<Utc>,
+        signed_to: DateTime<Utc>,
+    ) -> Result<Vec<SalespersonCommissionItemView>, AppError> {
+        self.repo
+            .list_salesperson_commission_items(tx, salesperson_id, signed_from, signed_to)
+            .await
+    }
+
+    pub async fn list_salesperson_commission_reversals(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        salesperson_id: i64,
+        reversal_from: DateTime<Utc>,
+        reversal_to: DateTime<Utc>,
+    ) -> Result<Vec<SalespersonCommissionReversalView>, AppError> {
+        self.repo
+            .list_salesperson_commission_reversals(tx, salesperson_id, reversal_from, reversal_to)
+            .await
+    }
+
     pub async fn list_delivery_fee_items(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -976,7 +1063,7 @@ pub fn delivery_fee_item_json(record: &DeliveryFeeItemView) -> Value {
         "task_no": record.task_no,
         "order_no": record.order_no,
         "courier_id": record.courier_id,
-        "delivery_fee_cent": record.delivery_fee_cent,
+        "courier_fee_cent": record.courier_fee_cent,
         "qty_received_base": record.qty_received_base,
         "settled": record.settled,
         "signed_at": record.signed_at,

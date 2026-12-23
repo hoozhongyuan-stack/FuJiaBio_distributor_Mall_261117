@@ -13,6 +13,7 @@ import {
   isDevMockEnabled,
 } from './devMock'
 import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
+import { setIdentityKind } from './session'
 
 // ---------- 会话 ----------
 
@@ -20,6 +21,11 @@ export interface LoginResult {
   token: string
   identity_id: number
   expires_in_seconds: number
+  identity_kind: string
+  group_name?: string
+  permissions?: string[]
+  data_scope?: DataScope
+  can_view_cost?: boolean
 }
 
 export interface DataScope {
@@ -42,19 +48,27 @@ export interface MeInfo {
 }
 
 /** 开发期手机号直登（生产环境后端会 403）；仅开发者工具 develop 环境走本地 Mock。 */
-export function miniLogin(phone: string): Promise<LoginResult> {
+export async function miniLogin(phone: string): Promise<LoginResult> {
   if (isDevMockEnabled()) {
     applyDevMockLogin()
-    return Promise.resolve(devMockLoginResult())
+    const result = devMockLoginResult()
+    setIdentityKind(result.identity_kind)
+    return result
   }
-  return post<LoginResult>('/auth/mini/login', { phone })
+  const result = await post<LoginResult>('/auth/mini/login', { phone })
+  setIdentityKind(result.identity_kind)
+  return result
 }
 
-export function fetchMe(): Promise<MeInfo> {
+export async function fetchMe(): Promise<MeInfo> {
   if (hasDevMockToken()) {
-    return Promise.resolve(devMockMeInfo())
+    const me = devMockMeInfo()
+    setIdentityKind(me.identity_kind)
+    return me
   }
-  return get<MeInfo>('/auth/me')
+  const me = await get<MeInfo>('/auth/me')
+  setIdentityKind(me.identity_kind)
+  return me
 }
 
 // ---------- 仓库 ----------
@@ -490,11 +504,8 @@ export interface DeliveryTask {
   distance_km: number | null
   eta_minutes: number | null
   receivable_cent: number
-  /**
-   * 预估配送费（契约存在；受 R12 成本可见性限制：仅 `cost.view` + `can_view_cost`
-   * 双条件满足时下发，配送员端列表/详情当前不下发，客户端按可选字段处理展示「—」）。
-   */
-  estimated_delivery_fee_cent?: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0；与成本口径分离）。 */
+  courier_fee_cent: number | null
   courier_id: number | null
   courier_name: string | null
   courier_phone: string | null
@@ -589,11 +600,9 @@ export interface SignPreview {
   billable_qty: {
     order_item_id: number
     qty: number
-    unit_delivery_fee_cent: number
-    delivery_fee_configured: boolean
-    delivery_fee_cent: number
   }[]
-  delivery_fee_cent: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0）。 */
+  courier_fee_cent: number | null
 }
 
 export interface SignRecoveryInput {
@@ -616,7 +625,8 @@ export interface SignResult {
   order_status: string
   recovery_cent: number
   actual_collected_cent: number
-  delivery_fee_cent: number
+  /** 配送员单笔收益快照（未配置为 null，已取消为 0）。 */
+  courier_fee_cent: number | null
   billable_qty: { order_item_id: number; qty: number }[]
   shortage_inbound_no: string | null
 }
@@ -639,7 +649,8 @@ export interface DeliveryFeeItem {
   task_no: string
   order_no: string
   signed_at: string | null
-  delivery_fee_cent: number
+  /** 配送员收益快照（未配置为 null，不计入 total_cent）。 */
+  courier_fee_cent: number | null
 }
 
 export interface DeliveryFees {
@@ -649,13 +660,26 @@ export interface DeliveryFees {
   items: DeliveryFeeItem[]
 }
 
+export interface DeliveryTaskPage {
+  items: DeliveryTask[]
+  meta: {
+    page: number
+    page_size: number
+    total: number
+  }
+}
+
 export function fetchDeliveryTasks(query: {
   scope: 'pool' | 'mine'
   status?: DeliveryTaskStatus
-}): Promise<DeliveryTask[]> {
+  page?: number
+  page_size?: number
+}): Promise<DeliveryTaskPage> {
   const data: Record<string, unknown> = { scope: query.scope }
   if (query.status !== undefined) data.status = query.status
-  return get<DeliveryTask[]>('/delivery-tasks', data)
+  if (query.page !== undefined) data.page = query.page
+  if (query.page_size !== undefined) data.page_size = query.page_size
+  return get<DeliveryTaskPage>('/delivery-tasks', data)
 }
 
 export function fetchCourierTask(taskNo: string): Promise<CourierTaskDetail> {
@@ -746,6 +770,49 @@ export function rejectTransfer(requestId: number, idempotencyKey: string): Promi
 
 export function fetchDeliveryFees(month: string): Promise<DeliveryFees> {
   return get<DeliveryFees>('/couriers/me/delivery-fees', { month })
+}
+
+// ---------- 业务员端：我的提成 ----------
+
+export interface SalesmanCommissionItem {
+  order_item_id: number
+  order_no: string
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+  commission_kind: string
+  signed_at: string
+  commission_cent: number
+  settled: boolean
+}
+
+export interface SalesmanCommissionReversal {
+  after_sale_item_id: number
+  after_sale_no: string
+  order_item_id: number
+  order_no: string
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+  reversal_at: string
+  reversal_cent: number
+  accrual_settled: boolean
+}
+
+export interface SalesmanCommission {
+  month: string
+  total_cent: number
+  accrual_cent: number
+  reversal_cent: number
+  items: SalesmanCommissionItem[]
+  reversals: SalesmanCommissionReversal[]
+}
+
+/** 我的提成（仅业务员本人；月份按店铺时区自然月）。 */
+export function fetchSalesmanCommission(month: string): Promise<SalesmanCommission> {
+  return get<SalesmanCommission>('/salesman/commission', { month })
 }
 
 // ---------- 售后（M4-10） ----------

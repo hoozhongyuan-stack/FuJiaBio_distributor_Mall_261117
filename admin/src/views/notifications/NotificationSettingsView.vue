@@ -15,6 +15,7 @@ import type {
   NotificationSettings,
   NotificationTemplate,
 } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 
 const skeletonColumns = [
@@ -153,12 +154,7 @@ onMounted(() => {
 
 <template>
   <div class="notification-settings-view">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">通知设置</h1>
-        <p class="page-desc">通知开关与本地订阅网关（不接真微信）</p>
-      </div>
-    </div>
+    <PageHeader title="通知设置" description="通知开关与本地订阅网关（不接真微信）" />
 
     <el-alert
       v-if="forbidden"
@@ -197,10 +193,13 @@ onMounted(() => {
       </el-form>
     </el-card>
 
-    <el-card shadow="never">
-      <template #header>通知模板（9 节点；{{ '{' + '{' }}字段{{ '}' + '}' }} 取事件 payload）</template>
-      <TableSkeleton v-if="loading" :rows="5" :columns="skeletonColumns" />
-      <el-table v-else-if="templates.length> 0" :data="templates" row-key="node">
+    <el-card shadow="never" class="list-card">
+      <div class="blockhead">
+        <span class="blockhead__title">通知模板（9 节点；{{ '{' + '{' }}字段{{ '}' + '}' }} 取事件 payload）</span>
+        <span class="blockhead__hint">共 {{ templates.length }} 条</span>
+      </div>
+      <TableSkeleton v-if="loading && templates.length === 0" :rows="5" :columns="skeletonColumns" />
+      <el-table v-else-if="templates.length> 0" v-loading="loading" :data="templates" row-key="node">
         <el-table-column prop="node" label="节点" min-width="160" show-overflow-tooltip />
         <el-table-column prop="title" label="标题" min-width="140" show-overflow-tooltip />
         <el-table-column prop="body_template" label="正文模板" min-width="240" show-overflow-tooltip />

@@ -19,7 +19,7 @@ use b2b_modules::{
     OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView,
     SignFacade, TradeFacade,
 };
-use chrono::{Days, Duration, Months, Utc};
+use chrono::{DateTime, Days, Duration, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -32,6 +32,12 @@ pub const CANCEL_ORDER_SCOPE: &str = "order.cancel";
 #[derive(Debug, Clone)]
 pub struct OrderListRequest {
     pub customer_status: Option<String>,
+    /// 业务日 `YYYY-MM-DD`（店铺时区 `SHOP_TZ_OFFSET_MINUTES`，含当日）。
+    pub date_from: Option<String>,
+    /// 业务日 `YYYY-MM-DD`（店铺时区，含当日）。
+    pub date_to: Option<String>,
+    /// 关键词：订单号 / 收货人 / 收货手机号（模糊匹配，最长 50 字）。
+    pub keyword: Option<String>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -127,13 +133,19 @@ impl OrderWorkflow {
         ViewerResolver::new(Arc::clone(&self.customer))
     }
 
-    /// 客户侧订单列表（5 态派生过滤）。
+    /// 客户侧订单列表（5 态派生过滤 + 下单日期区间 + 关键词）。
     pub async fn list(
         &self,
         session: Option<&SessionView>,
         acting_customer_id: Option<CustomerId>,
         request: &OrderListRequest,
     ) -> Result<Value, AppError> {
+        let (placed_from, placed_to_exclusive) = parse_customer_placed_range(
+            request.date_from.as_deref(),
+            request.date_to.as_deref(),
+            self.shop_tz,
+        )?;
+        let keyword = normalize_order_keyword(request.keyword.as_deref())?;
         let cod_overdue_before = cod_overdue_before(self.shop_tz, self.clock.now())?;
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -145,6 +157,9 @@ impl OrderWorkflow {
             let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
             let filter = OrderListFilter {
                 customer_status: request.customer_status.clone(),
+                placed_from,
+                placed_to_exclusive,
+                keyword,
                 cod_overdue_before,
                 page: request.page.max(1),
                 page_size: clamp_page_size(request.page_size),
@@ -754,6 +769,66 @@ fn cod_overdue_before(
         .ok_or_else(|| AppError::Internal("COD 超期业务日无法换算为 UTC".to_owned()))
 }
 
+/// 客户侧下单日期区间：业务日（店铺时区）→ UTC 半开区间 `[from_start, to_next_start)`。
+type PlacedRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+fn parse_customer_placed_range(
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+    shop_tz: ShopTimeZone,
+) -> Result<PlacedRange, AppError> {
+    let from_date = date_from
+        .map(|raw| parse_business_date(raw, "date_from"))
+        .transpose()?;
+    let to_date = date_to
+        .map(|raw| parse_business_date(raw, "date_to"))
+        .transpose()?;
+    if let (Some(from), Some(to)) = (from_date, to_date) {
+        if to < from {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "date_to",
+                "date_to 不能早于 date_from",
+            )]));
+        }
+    }
+    let placed_from = from_date
+        .map(|date| {
+            shop_tz
+                .business_day_start_utc(date)
+                .ok_or_else(|| AppError::Internal("下单日期下界换算失败".to_owned()))
+        })
+        .transpose()?;
+    let placed_to_exclusive = to_date
+        .map(|date| {
+            let next = date.checked_add_days(Days::new(1)).ok_or_else(|| {
+                AppError::Validation(vec![FieldError::new("date_to", "日期超出可表示范围")])
+            })?;
+            shop_tz
+                .business_day_start_utc(next)
+                .ok_or_else(|| AppError::Internal("下单日期上界换算失败".to_owned()))
+        })
+        .transpose()?;
+    Ok((placed_from, placed_to_exclusive))
+}
+
+fn parse_business_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
+    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+        .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+}
+
+fn normalize_order_keyword(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > 50 {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "keyword",
+            "关键词不超过 50 字",
+        )]));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 fn validate_cancel(request: &CancelOrderRequest) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if request.order_no.trim().is_empty() {
@@ -813,6 +888,61 @@ mod tests {
         fn now(&self) -> DateTime<Utc> {
             self.0
         }
+    }
+
+    #[test]
+    fn parse_customer_placed_range_uses_shop_timezone_half_open() {
+        let tz = ShopTimeZone::default_cn();
+        // 2026-12-18 业务日（UTC+8）→ [2026-12-17T16:00Z, 2026-12-18T16:00Z)
+        let (from, to) = parse_customer_placed_range(Some("2026-12-18"), Some("2026-12-18"), tz)
+            .expect("合法日期");
+        assert_eq!(from, Some(utc("2026-12-17T16:00:00Z")));
+        assert_eq!(to, Some(utc("2026-12-18T16:00:00Z")));
+
+        // 仅下界 / 仅上界。
+        let (from, to) = parse_customer_placed_range(Some("2026-12-18"), None, tz).unwrap();
+        assert_eq!(from, Some(utc("2026-12-17T16:00:00Z")));
+        assert_eq!(to, None);
+        let (from, to) = parse_customer_placed_range(None, Some("2026-12-18"), tz).unwrap();
+        assert_eq!(from, None);
+        assert_eq!(to, Some(utc("2026-12-18T16:00:00Z")));
+
+        // 两端都空。
+        assert_eq!(
+            parse_customer_placed_range(None, None, tz).unwrap(),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn parse_customer_placed_range_rejects_bad_dates_and_reversed_range() {
+        let tz = ShopTimeZone::default_cn();
+        let err = parse_customer_placed_range(Some("2026-13-01"), None, tz).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED");
+        let AppError::Validation(fields) = err else {
+            panic!("应为校验错误");
+        };
+        assert_eq!(fields[0].field, "date_from");
+
+        let err =
+            parse_customer_placed_range(Some("2026-12-20"), Some("2026-12-18"), tz).unwrap_err();
+        let AppError::Validation(fields) = err else {
+            panic!("应为校验错误");
+        };
+        assert_eq!(fields[0].field, "date_to");
+    }
+
+    #[test]
+    fn normalize_order_keyword_trims_and_limits() {
+        assert_eq!(normalize_order_keyword(None).unwrap(), None);
+        assert_eq!(normalize_order_keyword(Some("   ")).unwrap(), None);
+        assert_eq!(
+            normalize_order_keyword(Some("  张三  ")).unwrap(),
+            Some("张三".to_owned())
+        );
+        let long = "x".repeat(51);
+        let err = normalize_order_keyword(Some(&long)).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED");
     }
 
     #[test]

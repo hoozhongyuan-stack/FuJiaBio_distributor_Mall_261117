@@ -1161,8 +1161,8 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
     assert_eq!(signed["order_status"], "completed");
     assert_eq!(signed["actual_collected_cent"], 8000);
     assert_eq!(
-        signed["delivery_fee_cent"], 3000,
-        "配送费 = 15.00 元/箱 × 2 箱 = 30.00 元"
+        signed["courier_fee_cent"], 3000,
+        "配送员收益快照 = 15.00 元/箱 × 2 箱 = 30.00 元"
     );
 
     let (status, applied) = post(
@@ -1992,7 +1992,7 @@ async fn u210_u215_m5_end_to_end_and_independent_reconciliation() {
             AND (ds.status <> 'paid'
                  OR ds.accrual_cent <> 3000 OR ds.reversal_cent <> 0
                  OR ds.paid_cent <> 3000 OR ds.closing_unpaid_cent <> 0
-                 OR dt.delivery_fee_cent <> 3000
+                 OR dt.courier_fee_cent <> 3000
                  OR ds.accrual_cent <> (SELECT COALESCE(SUM(amount_cent), 0)::bigint
                                          FROM delivery_fee_settlement_items
                                         WHERE settlement_id = ds.id)

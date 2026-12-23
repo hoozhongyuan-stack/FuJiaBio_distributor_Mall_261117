@@ -6,7 +6,7 @@
  * 汇总今日签收与待办数量，并给出抢单大厅 / 我的配送 / 我的配送费入口。
  */
 
-import { fetchDeliveryFees, fetchDeliveryTasks, fetchMe } from '../../../../utils/api'
+import { DeliveryTask, fetchDeliveryFees, fetchDeliveryTasks, fetchMe } from '../../../../utils/api'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
@@ -48,6 +48,22 @@ function isTodayInShopTz(value: string | null, now: Date): boolean {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return false
   return shopBusinessDate(date) === shopBusinessDate(now)
+}
+
+/** 分页拉取全部本人任务后再按状态计数（口径与「我的配送」全部任务一致）。 */
+async function fetchAllMineTasks(): Promise<DeliveryTask[]> {
+  const pageSize = 100
+  const tasks: DeliveryTask[] = []
+  let page = 1
+  for (;;) {
+    const data = await fetchDeliveryTasks({ scope: 'mine', page, page_size: pageSize })
+    tasks.push(...data.items)
+    if (data.items.length === 0 || data.meta.page * data.meta.page_size >= data.meta.total) {
+      break
+    }
+    page = data.meta.page + 1
+  }
+  return tasks
 }
 
 function isOfflineError(error: unknown): boolean {
@@ -132,7 +148,7 @@ Page({
         return
       }
       const [tasks, fees] = await Promise.all([
-        fetchDeliveryTasks({ scope: 'mine' }),
+        fetchAllMineTasks(),
         fetchDeliveryFees(currentMonth()),
       ])
       if (showSkeleton && gate.isTimedOut()) return

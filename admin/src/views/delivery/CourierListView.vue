@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCourier, fetchCouriers, setCourierStatus } from '@/api/delivery'
 import { ApiError } from '@/api/http'
 import type { Courier } from '@/api/types'
+import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { describeConflict } from '@/utils/errors'
 import { courierStatusLabel } from '@/utils/status'
@@ -139,22 +140,22 @@ onMounted(load)
 
 <template>
   <div class="courier-list">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">配送员档案</h1>
-        <p class="page-desc">维护配送员档案与启停状态</p>
-      </div>
-      <div class="page-actions">
+    <PageHeader title="配送员档案" description="维护配送员档案与启停状态">
+      <template #actions>
+        <el-button type="primary" @click="openCreate">新建配送员</el-button>
+      </template>
+    </PageHeader>
+
+    <el-card shadow="never" class="list-card">
+      <div class="card-toolbar">
+        <span class="toolbar-label">档案状态</span>
         <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 120px" @change="load">
           <el-option label="在用" value="active" />
           <el-option label="已停用" value="disabled" />
         </el-select>
-        <el-button type="primary" @click="openCreate">新建配送员</el-button>
       </div>
-    </div>
 
-    <el-card shadow="never">
-      <TableSkeleton v-if="loading" :rows="8" :columns="skeletonColumns" />
+      <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message">
         <div class="error-body">
@@ -171,7 +172,7 @@ onMounted(load)
         <el-button type="primary" @click="openCreate">新建配送员</el-button>
       </el-empty>
 
-      <el-table v-else :data="items" row-key="courier_id">
+      <el-table v-else :data="items" v-loading="loading" row-key="courier_id">
         <el-table-column prop="courier_id" label="编号" width="80" />
         <el-table-column prop="name" label="姓名" width="120" />
         <el-table-column prop="phone" label="手机号" width="140" />
@@ -237,6 +238,12 @@ onMounted(load)
   gap: var(--layout-section-gap);
 }
 
+.toolbar-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-body-strong-weight);
+  line-height: var(--font-body-strong-line-height);
+}
 
 .error-body {
   display: flex;

@@ -14,7 +14,7 @@
 //! - U91 全额抵扣：回收 = 原应收、实收 0、不建代收行；
 //! - U92 回收超应收 422；U92b 在线/零元携带回收 422 `RECOVERY_NOT_ALLOWED`；
 //! - U93 实收超订单量 422（`details[].index`）；U93b 全部为 0 拒绝；U93c `items` 缺失 422；
-//! - U94 未配置单位配送费 = 0（不按箱折算），试算显式返回 `delivery_fee_configured=false`；
+//! - U94 未配置收益规则时配送员收益返回 null（不按箱折算，也不拿成本值顶替），后台成本口径仍为 0；
 //! - U99 非责任人签收 403；U99b 停用身份 403；U99c 客户身份 403；
 //! - U79b `order.signed` / `delivery.signed` 与 `delivery.task.signed` 审计各 1 条；
 //! - U111 10 个并发签收只落 1 条签收记录、1 行代收，配送费/outbox/审计只写一次；
@@ -139,17 +139,20 @@ impl Fixture {
         .expect("种订单行");
 
         let task_no = format!("PS2026{suffix}");
+        let courier_fee_cent = (unit_fee_cent > 0).then_some(unit_fee_cent * qty);
         sqlx::query(
             "INSERT INTO delivery_tasks
-               (task_no, order_id, warehouse_id, status, courier_id, started_at)
+               (task_no, order_id, warehouse_id, status, courier_id, started_at, courier_fee_cent)
              VALUES ($1, $2, $3, $4, $5,
-                     CASE WHEN $4 IN ('delivering', 'completed') THEN now() ELSE NULL END)",
+                     CASE WHEN $4 IN ('delivering', 'completed') THEN now() ELSE NULL END,
+                     $6)",
         )
         .bind(&task_no)
         .bind(order_id)
         .bind(self.warehouse_id)
         .bind(task_status)
         .bind(courier_id)
+        .bind(courier_fee_cent)
         .execute(&self.pool)
         .await
         .expect("种配送任务");
@@ -726,7 +729,11 @@ async fn u79_cod_sign_with_recovery_creates_cash_and_consumes_coupon() {
         preview(&fx.router, &seeded.task_no, &fx.courier.token, json!({})).await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview}");
     assert_eq!(preview["receivable_cent"], 48_000);
-    assert_eq!(preview["delivery_fee_cent"], 3_000, "3 元/箱 × 10 箱");
+    assert_eq!(
+        preview["courier_fee_cent"], 3_000,
+        "配送员收益取任务独立快照（3 元/箱 × 10 箱）"
+    );
+    assert!(preview.get("delivery_fee_cent").is_none());
     let candidates = preview["recovery_candidates"].as_array().unwrap();
     assert!(
         candidates
@@ -759,7 +766,8 @@ async fn u79_cod_sign_with_recovery_creates_cash_and_consumes_coupon() {
     assert_eq!(body["order_status"], "completed");
     assert_eq!(body["recovery_cent"], 20_000);
     assert_eq!(body["actual_collected_cent"], 28_000);
-    assert_eq!(body["delivery_fee_cent"], 3_000);
+    assert_eq!(body["courier_fee_cent"], 3_000);
+    assert!(body.get("delivery_fee_cent").is_none());
     assert!(body["shortage_inbound_no"].is_null(), "无少货不得建入库单");
 
     let (task_status, task_fee, task_collected, task_recovery, task_signed) =
@@ -819,7 +827,7 @@ async fn u80_online_sign_requires_zero_cash() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "在线订单签收失败：{body}");
-    assert_eq!(body["delivery_fee_cent"], 3_000);
+    assert_eq!(body["courier_fee_cent"], 3_000);
     assert_eq!(body["actual_collected_cent"], 0);
     assert_eq!(fx.cash_rows(&seeded.task_no).await, 0, "无代收不得建行");
     assert_eq!(fx.order_row(&seeded.order_no).await.0, "completed");
@@ -860,7 +868,15 @@ async fn u81_partial_sign_creates_shortage_inbound() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "部分签收失败：{body}");
-    assert_eq!(body["delivery_fee_cent"], 2_400, "3 元/箱 × 8 箱");
+    assert_eq!(
+        body["courier_fee_cent"], 3_000,
+        "配送员收益取任务快照（不按部分签收重算）"
+    );
+    assert_eq!(
+        fx.task_row(&seeded.task_no).await.1,
+        2_400,
+        "后台成本口径仍按实收 8 箱计提"
+    );
     let inbound_no = body["shortage_inbound_no"]
         .as_str()
         .expect("少货必须回入库单号");
@@ -1034,12 +1050,21 @@ async fn u94_unconfigured_unit_fee_is_zero() {
     let (status, preview) =
         preview(&fx.router, &seeded.task_no, &fx.courier.token, json!({})).await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview}");
-    assert_eq!(preview["delivery_fee_cent"], 0, "未配置单位配送费必须为 0");
-    assert_eq!(
-        preview["billable_qty"][0]["delivery_fee_configured"], false,
-        "未配置单位配送费必须显式标识（U94）"
+    assert!(
+        preview["courier_fee_cent"].is_null(),
+        "未配置收益规则必须返回 null（不得拿成本值顶替）"
     );
-    assert_eq!(preview["billable_qty"][0]["unit_delivery_fee_cent"], 0);
+    assert!(preview.get("delivery_fee_cent").is_none());
+    assert!(
+        preview["billable_qty"][0]
+            .get("delivery_fee_configured")
+            .is_none()
+    );
+    assert!(
+        preview["billable_qty"][0]
+            .get("unit_delivery_fee_cent")
+            .is_none()
+    );
 
     let (status, body) = post(
         &fx.router,
@@ -1055,8 +1080,12 @@ async fn u94_unconfigured_unit_fee_is_zero() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "签收失败：{body}");
-    assert_eq!(body["delivery_fee_cent"], 0);
-    assert_eq!(fx.task_row(&seeded.task_no).await.1, 0);
+    assert!(body["courier_fee_cent"].is_null());
+    assert_eq!(
+        fx.task_row(&seeded.task_no).await.1,
+        0,
+        "后台成本口径未配置仍为 0"
+    );
 }
 
 /// U99：非责任人签收 403，且不返回任务摘要。
@@ -1250,7 +1279,7 @@ async fn u122_repeated_sign_returns_first_result() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "重复签收必须 200：{second}");
-    assert_eq!(second["delivery_fee_cent"], first["delivery_fee_cent"]);
+    assert_eq!(second["courier_fee_cent"], first["courier_fee_cent"]);
     assert_eq!(
         second["actual_collected_cent"],
         first["actual_collected_cent"]
@@ -1314,17 +1343,26 @@ async fn u124_preview_and_sign_share_the_same_fee_for_partial_qty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview_body}");
-    assert_eq!(preview_body["delivery_fee_cent"], 2_400, "3 元/箱 × 8 箱");
+    assert_eq!(
+        preview_body["courier_fee_cent"], 3_000,
+        "配送员收益取任务独立快照（不随部分签收数量变化）"
+    );
     assert_eq!(preview_body["billable_qty"][0]["qty"], 8);
-    assert_eq!(
-        preview_body["billable_qty"][0]["unit_delivery_fee_cent"],
-        300
+    assert!(
+        preview_body["billable_qty"][0]
+            .get("unit_delivery_fee_cent")
+            .is_none()
     );
-    assert_eq!(
-        preview_body["billable_qty"][0]["delivery_fee_configured"],
-        true
+    assert!(
+        preview_body["billable_qty"][0]
+            .get("delivery_fee_configured")
+            .is_none()
     );
-    assert_eq!(preview_body["billable_qty"][0]["delivery_fee_cent"], 2_400);
+    assert!(
+        preview_body["billable_qty"][0]
+            .get("delivery_fee_cent")
+            .is_none()
+    );
 
     let (status, body) = post(
         &fx.router,
@@ -1340,8 +1378,12 @@ async fn u124_preview_and_sign_share_the_same_fee_for_partial_qty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "签收失败：{body}");
-    assert_eq!(body["delivery_fee_cent"], 2_400, "试算与签收必须同为 24 元");
-    assert_eq!(body["delivery_fee_cent"], preview_body["delivery_fee_cent"]);
+    assert_eq!(
+        body["courier_fee_cent"], 3_000,
+        "试算与签收收益必须同为任务快照 30 元"
+    );
+    assert_eq!(body["courier_fee_cent"], preview_body["courier_fee_cent"]);
+    assert!(body.get("delivery_fee_cent").is_none());
     assert_eq!(
         billable_qty_of(&body),
         billable_qty_of(&preview_body),
@@ -1352,7 +1394,11 @@ async fn u124_preview_and_sign_share_the_same_fee_for_partial_qty() {
         300,
         "订单行的单位配送费快照不得被改写"
     );
-    assert_eq!(fx.task_row(&seeded.task_no).await.1, 2_400);
+    assert_eq!(
+        fx.task_row(&seeded.task_no).await.1,
+        2_400,
+        "后台成本口径按实收 8 箱"
+    );
     assert_eq!(fx.shortage_count(&seeded.task_no).await, 1, "少货 2 箱");
 }
 
@@ -1380,7 +1426,7 @@ async fn u124b_preview_and_sign_share_the_same_fee_for_full_qty() {
     let (status, preview_body) =
         preview(&fx.router, &seeded.task_no, &fx.courier.token, json!({})).await;
     assert_eq!(status, StatusCode::OK, "试算失败：{preview_body}");
-    assert_eq!(preview_body["delivery_fee_cent"], 3_000, "10 箱全量");
+    assert_eq!(preview_body["courier_fee_cent"], 3_000, "10 箱全量收益快照");
 
     let (status, body) = post(
         &fx.router,
@@ -1396,12 +1442,12 @@ async fn u124b_preview_and_sign_share_the_same_fee_for_full_qty() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "签收失败：{body}");
-    assert_eq!(body["delivery_fee_cent"], 3_000);
+    assert_eq!(body["courier_fee_cent"], 3_000);
     assert_eq!(billable_qty_of(&body), billable_qty_of(&preview_body));
     assert_eq!(fx.shortage_count(&seeded.task_no).await, 0);
 }
 
-/// 把 `billable_qty` 规整成 `[{order_item_id, qty}]`（试算多两个展示字段）。
+/// 把 `billable_qty` 规整成 `[{order_item_id, qty}]`。
 fn billable_qty_of(body: &Value) -> Vec<(i64, i64)> {
     body["billable_qty"]
         .as_array()

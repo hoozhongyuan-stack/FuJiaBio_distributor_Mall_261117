@@ -321,7 +321,7 @@ impl DeliveryRejectWorkflow {
             )
             .await?;
             let response = json!({
-                "task": task_json(&updated, false),
+                "task": task_json(&updated, false, false),
                 "return_inbound_no": return_inbound_no,
             });
             self.platform

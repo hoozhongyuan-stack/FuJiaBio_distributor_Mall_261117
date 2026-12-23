@@ -14,6 +14,7 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{
     AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone, TransactionHandle,
 };
+use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::{
     AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
@@ -893,7 +894,7 @@ impl MarketingWorkflow {
             .await?;
         commit(tx).await?;
         Ok(json!({
-            "items": items.iter().map(slot_json).collect::<Vec<_>>(),
+            "items": items.iter().map(|slot| slot_json(kind, slot)).collect::<Vec<_>>(),
             "page": { "page": page, "page_size": page_size, "total": total },
         }))
     }
@@ -907,7 +908,9 @@ impl MarketingWorkflow {
         let mut tx = self.uow.begin().await?;
         let slot = self.coupons.find_slot(&mut *tx, kind, slot_id).await?;
         commit(tx).await?;
-        slot.as_ref().map(slot_json).ok_or(AppError::NotFound)
+        slot.as_ref()
+            .map(|slot| slot_json(kind, slot))
+            .ok_or(AppError::NotFound)
     }
 
     /// 新建 Banner / 导航 / 弹窗。
@@ -921,7 +924,16 @@ impl MarketingWorkflow {
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let slot = self.coupons.create_slot(&mut *tx, kind, input, now).await?;
+            let slot = self
+                .coupons
+                .create_slot(
+                    &mut *tx,
+                    kind,
+                    input,
+                    Some(session.session.user_id.get()),
+                    now,
+                )
+                .await?;
             let action = format!("{}.created", kind.audit_prefix());
             self.append_audit(
                 &mut *tx,
@@ -932,7 +944,7 @@ impl MarketingWorkflow {
                 slot_audit_data(&slot),
             )
             .await?;
-            Ok(slot_json(&slot))
+            Ok(slot_json(kind, &slot))
         }
         .await;
         match result {
@@ -973,7 +985,7 @@ impl MarketingWorkflow {
                 slot_audit_data(&slot),
             )
             .await?;
-            Ok(slot_json(&slot))
+            Ok(slot_json(kind, &slot))
         }
         .await;
         match result {
@@ -1014,7 +1026,7 @@ impl MarketingWorkflow {
                 slot_audit_data(&slot),
             )
             .await?;
-            Ok(slot_json(&slot))
+            Ok(slot_json(kind, &slot))
         }
         .await;
         match result {
@@ -1396,7 +1408,7 @@ impl MarketingWorkflow {
         }
     }
 
-    /// 小程序首页：Banner/导航/弹窗（启用且在时间窗内、公开图片）+ 已发布微页面摘要（M5-02）。
+    /// 小程序首页：Banner/导航/弹窗/公告条（启用且在时间窗内、公开图片）+ 已发布微页面摘要（M5-02）。
     pub async fn public_home_layout(&self) -> Result<Value, AppError> {
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
@@ -1412,12 +1424,17 @@ impl MarketingWorkflow {
             .coupons
             .list_public_slots(&mut *tx, DecorationSlotKind::PopupAd, now)
             .await?;
+        let notices = self
+            .coupons
+            .list_public_slots(&mut *tx, DecorationSlotKind::Notice, now)
+            .await?;
         let pages = self.coupons.list_published_pages(&mut *tx).await?;
         commit(tx).await?;
         Ok(json!({
-            "banners": banners.iter().map(slot_json).collect::<Vec<_>>(),
-            "nav_items": nav_items.iter().map(slot_json).collect::<Vec<_>>(),
-            "popup_ads": popup_ads.iter().map(slot_json).collect::<Vec<_>>(),
+            "banners": banners.iter().map(|slot| slot_json(DecorationSlotKind::Banner, slot)).collect::<Vec<_>>(),
+            "nav_items": nav_items.iter().map(|slot| slot_json(DecorationSlotKind::NavItem, slot)).collect::<Vec<_>>(),
+            "popup_ads": popup_ads.iter().map(|slot| slot_json(DecorationSlotKind::PopupAd, slot)).collect::<Vec<_>>(),
+            "notices": notices.iter().map(|slot| slot_json(DecorationSlotKind::Notice, slot)).collect::<Vec<_>>(),
             "pages": pages.iter().map(|page| json!({
                 "slug": page.slug,
                 "title": page.title,
@@ -1609,14 +1626,24 @@ fn page_json(page: &PageView) -> Value {
     })
 }
 
-/// Banner / 导航 / 弹窗响应（契约 `DecorationSlot`）。
-fn slot_json(slot: &DecorationSlotView) -> Value {
+/// Banner / 导航 / 弹窗 / 公告响应（契约 `DecorationSlot`）。
+///
+/// 公告槽位在输出侧再做一次纯文本清洗（防御历史/直写脏数据）。
+fn slot_json(kind: DecorationSlotKind, slot: &DecorationSlotView) -> Value {
+    let (title, link_ref) = if kind == DecorationSlotKind::Notice {
+        (
+            sanitize_plain_text(&slot.title, 100),
+            sanitize_plain_text(&slot.link_ref, 500),
+        )
+    } else {
+        (slot.title.clone(), slot.link_ref.clone())
+    };
     json!({
         "id": slot.slot_id,
-        "title": slot.title,
+        "title": title,
         "image_file_id": slot.image_file_id,
         "link_type": slot.link_type,
-        "link_ref": slot.link_ref,
+        "link_ref": link_ref,
         "sort_no": slot.sort_no,
         "status": slot.status,
         "start_at": slot.start_at.map(as_utc),

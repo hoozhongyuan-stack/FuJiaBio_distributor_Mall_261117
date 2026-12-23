@@ -63,6 +63,8 @@ DATABASE_URL='postgres://b2b_migrator:dev_migrator_only@127.0.0.1:5432/b2b_dev' 
 每个迁移文件自带 `BEGIN/COMMIT`，失败整体回滚。直接 `psql -f 0001_init.sql` 仍可用于排障，
 但不会登记版本，readiness 会按版本报未迁移。
 
+> **0022 升级口径（历史不补付 + 部分签收不重算）**：`0022` 只为 `delivery_tasks` 增加可空 `courier_fee_cent`，**不回填历史任务**；升级前已存在任务的 `courier_fee_cent` 保持 NULL（签收也不补写），不参与配送员收益展示/合计与 M4 配送费结算计提。升级前请按 `docs/契约阻塞四项-验收证据.md` §4.1 的 SQL 统计 `courier_fee_cent IS NULL` 且未结清的配送任务数，人工核对或按旧口径先结清，避免后续被当成漏算。部分签收按任务快照整单计提，不按实收数量重算。
+
 > 历史遗留：早期环境若 `schema_migrations` 的属主不是 `b2b_migrator`（例如被超级用户建过），
 > 执行器**不会**自动改属主（切换角色后无此权限），需 DBA 手工执行一次
 > `ALTER TABLE schema_migrations OWNER TO b2b_migrator;`，之后的默认权限才靠得住。

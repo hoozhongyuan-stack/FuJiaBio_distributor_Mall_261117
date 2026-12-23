@@ -36,7 +36,7 @@
       </view>
       <view class="row-line">
         <view class="muted">本次计费金额</view>
-        <view class="price num">{{result.delivery_fee_text}}</view>
+        <view class="price num">{{result.courier_fee_text}}</view>
       </view>
       <view class="row-line">
         <view class="muted">回收抵扣</view>
@@ -170,9 +170,9 @@
       </view>
       <view class="row-line">
         <view class="muted">本次计费金额</view>
-        <view class="price num">{{deliveryFeeText}}</view>
+        <view class="price num">{{courierFeeText}}</view>
       </view>
-      <view class="tag tag-warn" wx:if="{{!deliveryFeeConfigured}}">该销售单位未配置配送费（按 0 计提）</view>
+      <view class="tag tag-warn" wx:if="{{!courierFeeConfigured}}">该任务未配置配送收益</view>
       <view class="preview-error" wx:if="{{previewError}}">{{previewError}}</view>
     </view>
 
@@ -186,7 +186,7 @@
   <view class="bar" wx:if="{{!loadError && !result && !loading && items.length > 0}}">
     <view class="bar-total">
       <view class="muted">本次计费金额</view>
-      <view class="price total num">{{deliveryFeeText}}</view>
+      <view class="price total num">{{courierFeeText}}</view>
     </view>
     <view
       class="btn btn-primary {{submitting || uploadingProof || (proofPath && proofFileId === null) || !canSign ? 'btn-disabled' : ''}}"
