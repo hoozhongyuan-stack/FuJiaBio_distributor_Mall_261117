@@ -51,13 +51,39 @@ SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'notices', 'SELECT')
   AND has_table_privilege('b2b_app', 'notices', 'INSERT')
   AND has_table_privilege('b2b_app', 'notices', 'UPDATE')
-  AND has_table_privilege('b2b_app', 'notices', 'DELETE'),
-  '0022 b2b_app 可读写公告'
+  AND NOT has_table_privilege('b2b_app', 'notices', 'DELETE'),
+  '0022 b2b_app 可读写公告但无 DELETE（无删除端点）'
+);
+SELECT pg_temp.expect_true(
+  has_table_privilege('b2b_login', 'notices', 'SELECT')
+  AND has_table_privilege('b2b_login', 'notices', 'INSERT')
+  AND has_table_privilege('b2b_login', 'notices', 'UPDATE')
+  AND NOT has_table_privilege('b2b_login', 'notices', 'DELETE'),
+  '0022 b2b_login 继承公告读写且无 DELETE'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_ro', 'notices', 'SELECT')
-  AND NOT has_table_privilege('b2b_ro', 'notices', 'INSERT'),
+  AND NOT has_table_privilege('b2b_ro', 'notices', 'INSERT')
+  AND NOT has_table_privilege('b2b_ro', 'notices', 'UPDATE')
+  AND NOT has_table_privilege('b2b_ro', 'notices', 'DELETE'),
   '0022 b2b_ro 只读公告'
+);
+SELECT pg_temp.expect_true(
+  has_sequence_privilege('b2b_app', 'notices_id_seq', 'USAGE')
+  AND has_sequence_privilege('b2b_app', 'notices_id_seq', 'SELECT')
+  AND has_sequence_privilege('b2b_ro', 'notices_id_seq', 'SELECT'),
+  '0022 仅按需授予 notices_id_seq 序列权限'
+);
+SELECT pg_temp.expect_true(
+  EXISTS (SELECT 1 FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'delivery_tasks'
+             AND column_name = 'courier_fee_cent' AND is_nullable = 'YES'
+             AND data_type = 'bigint')
+  AND EXISTS (SELECT 1 FROM pg_constraint
+               WHERE conrelid = 'delivery_tasks'::regclass
+                 AND contype = 'c'
+                 AND pg_get_constraintdef(oid) LIKE '%courier_fee_cent%'),
+  '0022 delivery_tasks.courier_fee_cent 可空且有非负 CHECK'
 );
 
 -- 旧数据兼容：无公告时查询仍为空集（不报错）

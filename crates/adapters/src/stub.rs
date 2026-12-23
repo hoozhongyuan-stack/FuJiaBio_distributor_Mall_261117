@@ -2815,6 +2815,7 @@ impl b2b_modules::CouponRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _kind: b2b_modules::DecorationSlotKind,
         _input: &'a b2b_modules::DecorationSlotInput,
+        _created_by: Option<i64>,
         _now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<b2b_modules::DecorationSlotView, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("decoration::create_slot")) })

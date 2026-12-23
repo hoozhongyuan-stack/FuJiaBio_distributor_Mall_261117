@@ -53,7 +53,8 @@ pub struct ProductUnitView {
     pub sku_unit_id: i64,
     pub unit_name: String,
     pub factor_to_base: i64,
-    pub base_price_cent: i64,
+    /// 未获准看价时为 `None`（不返回基础价，与 price_cent 同口径）。
+    pub base_price_cent: Option<i64>,
     pub min_order_qty: i64,
     pub price_cent: Option<i64>,
     pub price_source: Option<&'static str>,
@@ -298,7 +299,9 @@ impl CatalogQueryWorkflow {
                                 sku_unit_id: unit.sku_unit_id.get(),
                                 unit_name: unit.unit_name.clone(),
                                 factor_to_base: unit.factor_to_base,
-                                base_price_cent: unit.base_price_cent,
+                                base_price_cent: viewer
+                                    .can_view_price()
+                                    .then_some(unit.base_price_cent),
                                 min_order_qty: unit.min_order_qty,
                                 price_cent: priced.map(|(cent, _, _)| *cent),
                                 price_source: priced.map(|(_, source, _)| *source),

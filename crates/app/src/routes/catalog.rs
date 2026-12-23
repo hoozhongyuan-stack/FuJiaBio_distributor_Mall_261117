@@ -117,7 +117,7 @@ pub struct UnitBody {
     pub sku_unit_id: i64,
     pub unit_name: String,
     pub factor_to_base: i64,
-    pub base_price_cent: i64,
+    pub base_price_cent: Option<i64>,
     pub min_order_qty: i64,
     pub price_cent: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1196,19 +1196,27 @@ for (const path of M5_05_PATHS) {
     '契约阻塞四项 GET /delivery-tasks 响应必须为 {items, meta} 服务端分页对象',
   )
   const deliveryTask = schemaProperties('DeliveryTask')
-  for (const field of ['courier_fee_cent', 'courier_fee_estimated']) {
-    check(deliveryTask.has(field), `契约阻塞四项 DeliveryTask 缺少字段 ${field}`)
-  }
+  check(
+    deliveryTask.has('courier_fee_cent'),
+    '契约阻塞四项 DeliveryTask 缺少字段 courier_fee_cent',
+  )
+  check(
+    !deliveryTask.has('courier_fee_estimated'),
+    '契约阻塞四项 DeliveryTask 不得再暴露派生字段 courier_fee_estimated',
+  )
   const courierDetail = schemaProperties('CourierTaskDetail')
-  for (const field of ['courier_fee_cent', 'courier_fee_estimated']) {
-    check(courierDetail.has(field), `契约阻塞四项 CourierTaskDetail 缺少字段 ${field}`)
-  }
+  check(
+    courierDetail.has('courier_fee_cent'),
+    '契约阻塞四项 CourierTaskDetail 缺少字段 courier_fee_cent',
+  )
   for (const marker of [
     '首页公告条',
     'notices',
     'courier_fee_cent',
-    '收益口径',
+    '独立来源',
     '永不返回',
+    '价格可见性结论',
+    '不校验库存',
   ]) {
     check(raw.includes(marker), `契约阻塞四项缺少口径标记 ${marker}`)
   }

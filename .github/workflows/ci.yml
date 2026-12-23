@@ -844,7 +844,7 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_upgrade_assert.sql
           # 4o) 0021 → 0022：只执行 0022（首页公告条 notices 表 + 授权），并跑 0022 升级断言
           mkdir -p /tmp/migrations-0022
-          cp migrations/*.sql /tmp/migrations-0022/
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-2]_*.sql /tmp/migrations-0022/
           out=$(MIGRATIONS_DIR=/tmp/migrations-0022 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[22\]'

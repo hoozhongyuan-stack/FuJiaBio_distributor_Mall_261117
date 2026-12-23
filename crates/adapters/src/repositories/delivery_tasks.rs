@@ -506,6 +506,9 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             .await
             .map_err(map_sqlx_error)?;
 
+            // 超大页码用饱和乘法避免溢出；PostgreSQL OFFSET 超出范围时自然返回空页，
+            // 计数查询不受 LIMIT/OFFSET 影响。
+            let offset = (filter.page.max(1) - 1).saturating_mul(filter.page_size);
             let rows = sqlx::query(&format!(
                 "{TASK_SELECT} WHERE {TASK_FILTER}
                  ORDER BY t.id DESC LIMIT $10 OFFSET $11"
@@ -520,7 +523,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_placed_after)
             .bind(filter.page_size)
-            .bind((filter.page.max(1) - 1) * filter.page_size)
+            .bind(offset)
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -594,7 +597,7 @@ SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse
        COALESCE((SELECT sum(oi.delivery_fee_cent * oi.qty)
                    FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint
          AS estimated_delivery_fee_cent,
-       t.delivery_fee_cent, t.recovery_cent,
+       t.delivery_fee_cent, t.courier_fee_cent, t.recovery_cent,
        t.collected_cent,
        t.courier_id, cr.name AS courier_name, cr.phone AS courier_phone,
        t.abnormal_reason, t.version, t.grab_published_at, t.started_at, t.signed_at
@@ -653,6 +656,7 @@ fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppErr
             .try_get("estimated_delivery_fee_cent")
             .map_err(map_sqlx_error)?,
         delivery_fee_cent: row.try_get("delivery_fee_cent").map_err(map_sqlx_error)?,
+        courier_fee_cent: row.try_get("courier_fee_cent").map_err(map_sqlx_error)?,
         recovery_cent: row.try_get("recovery_cent").map_err(map_sqlx_error)?,
         collected_cent: row.try_get("collected_cent").map_err(map_sqlx_error)?,
         courier_id: row.try_get("courier_id").map_err(map_sqlx_error)?,

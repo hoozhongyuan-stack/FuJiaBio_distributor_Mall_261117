@@ -1089,16 +1089,29 @@ fn push_customer_order_filters(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        let pattern = format!("%{keyword}%");
+        // 按字面量匹配：转义 LIKE 通配符（% / _ / 转义符本身），避免输入被当成通配模式。
+        let pattern = format!("%{}%", escape_like_pattern(keyword));
         builder
             .push(" AND (o.order_no ILIKE ")
             .push_bind(pattern.clone())
-            .push(" OR o.receiver ILIKE ")
+            .push(" ESCAPE '!' OR o.receiver ILIKE ")
             .push_bind(pattern.clone())
-            .push(" OR o.receiver_phone ILIKE ")
+            .push(" ESCAPE '!' OR o.receiver_phone ILIKE ")
             .push_bind(pattern)
-            .push(")");
+            .push(" ESCAPE '!')");
     }
+}
+
+/// 将用户输入中的 `!`、`%`、`_` 按 `ESCAPE '!'` 规则转义为字面量。
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '!' | '%' | '_') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOrderFilter) {
@@ -1477,6 +1490,12 @@ mod tests {
                 .code(),
             "VALIDATION_FAILED"
         );
+    }
+
+    #[test]
+    fn keyword_like_wildcards_are_escaped() {
+        assert_eq!(escape_like_pattern("100%_off!"), "100!%!_off!!");
+        assert_eq!(escape_like_pattern("张三"), "张三");
     }
 
     #[test]

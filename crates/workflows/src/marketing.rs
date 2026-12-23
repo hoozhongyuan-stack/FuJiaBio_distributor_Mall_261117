@@ -921,7 +921,16 @@ impl MarketingWorkflow {
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let slot = self.coupons.create_slot(&mut *tx, kind, input, now).await?;
+            let slot = self
+                .coupons
+                .create_slot(
+                    &mut *tx,
+                    kind,
+                    input,
+                    Some(session.session.user_id.get()),
+                    now,
+                )
+                .await?;
             let action = format!("{}.created", kind.audit_prefix());
             self.append_audit(
                 &mut *tx,

@@ -370,6 +370,7 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         kind: DecorationSlotKind,
         input: &'a DecorationSlotInput,
+        created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
     fn update_slot<'a>(
@@ -1334,10 +1335,13 @@ impl CouponFacade {
         tx: &mut dyn TransactionHandle,
         kind: DecorationSlotKind,
         input: &DecorationSlotInput,
+        created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> Result<DecorationSlotView, AppError> {
         validate_slot(input, now)?;
-        self.repo.create_slot(tx, kind, input, now).await
+        self.repo
+            .create_slot(tx, kind, input, created_by, now)
+            .await
     }
     pub async fn update_slot(
         &self,
@@ -1560,6 +1564,9 @@ fn validate_slot(input: &DecorationSlotInput, now: DateTime<Utc>) -> Result<(), 
     }
     if input.link_type != "none" && input.link_ref.trim().is_empty() {
         errors.push(FieldError::new("link_ref", "非 none 链接必须填写 link_ref"));
+    }
+    if input.link_ref.trim().chars().count() > 500 {
+        errors.push(FieldError::new("link_ref", "链接不超过 500 字"));
     }
     if input.link_type == "url"
         && !(input.link_ref.starts_with("http://") || input.link_ref.starts_with("https://"))

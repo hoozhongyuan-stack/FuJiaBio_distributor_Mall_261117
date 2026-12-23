@@ -488,11 +488,11 @@ async fn notice_slot_admin_crud_and_home_layout() {
     let decorator = staff_login(&router, &decorator_login).await;
     let viewer = staff_login(&router, &viewer_login).await;
 
-    // 清空公告表以验证「旧数据/无公告」返回空数组而不是报错（仅本表，其他套件不使用）。
-    sqlx::query("DELETE FROM notices")
+    // 不依赖 DELETE 权限：仅按本套件前缀下线历史公告，再验证「旧数据/无公告」返回空数组。
+    sqlx::query("UPDATE notices SET status = 'disabled' WHERE title LIKE 'CU4%'")
         .execute(&pool)
         .await
-        .expect("清空公告");
+        .expect("按前缀下线历史公告");
 
     let (status, layout) = get(&router, "/api/v1/home-layout", Some(&customer.token)).await;
     assert_eq!(status, StatusCode::OK, "首页布局失败：{layout}");
@@ -536,16 +536,36 @@ async fn notice_slot_admin_crud_and_home_layout() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["details"][0]["field"], "link_ref");
+    // link_ref 超 500 字必须 422（不得落库撞 CHECK 变成 500）。
+    let long_link = format!("https://example.com/{}", "a".repeat(490));
+    let (status, body) = post(
+        &router,
+        "/api/v1/admin/notices",
+        Some(&decorator),
+        Some(json!({
+            "title": "超长链接",
+            "link_type": "url",
+            "link_ref": long_link,
+            "status": "disabled",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["details"][0]["field"], "link_ref");
 
-    // 新建启用公告（未来时间窗）→ 首页可见。
+    // 新建启用公告（未来时间窗，title/link_ref 含 HTML 标签 → 写入时纯文本清洗）→ 首页可见。
     let title = format!("CU4 公告 {tag}");
+    let raw_title = format!("<b>{title}</b>");
+    let expected_link = format!("https://example.com/{tag}");
+    let raw_link = format!("https://example.com/<b>{tag}</b>");
     let (status, created) = post(
         &router,
         "/api/v1/admin/notices",
         Some(&decorator),
         Some(json!({
-            "title": title,
-            "link_type": "none",
+            "title": raw_title,
+            "link_type": "url",
+            "link_ref": raw_link,
             "sort_no": 1,
             "status": "enabled",
             "start_at": Utc::now() - chrono::Duration::hours(1),
@@ -554,7 +574,34 @@ async fn notice_slot_admin_crud_and_home_layout() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "新建公告失败：{created}");
+    assert_eq!(created["title"], title.as_str(), "公告标题应清洗为纯文本");
+    assert_eq!(
+        created["link_ref"],
+        expected_link.as_str(),
+        "公告链接应清洗为纯文本"
+    );
     let notice_id = created["id"].as_i64().expect("notice id");
+    // created_by 记录真实操作者（非 null）。
+    let creator: Option<i64> = sqlx::query_scalar("SELECT created_by FROM notices WHERE id = $1")
+        .bind(notice_id)
+        .fetch_one(&pool)
+        .await
+        .expect("读公告创建人");
+    let expected_creator: i64 = sqlx::query_scalar(
+        "SELECT u.id FROM users u
+           JOIN identities i ON i.user_id = u.id
+           JOIN staff_credentials sc ON sc.identity_id = i.id
+          WHERE sc.login_name = $1",
+    )
+    .bind(&decorator_login)
+    .fetch_one(&pool)
+    .await
+    .expect("读装修员工用户 id");
+    assert_eq!(
+        creator,
+        Some(expected_creator),
+        "created_by 必须记录真实操作者"
+    );
 
     // 新建停用公告 → 首页不可见。
     let (status, disabled) = post(
@@ -581,10 +628,10 @@ async fn notice_slot_admin_crud_and_home_layout() {
     assert_eq!(status, StatusCode::OK, "首页布局失败：{layout}");
     let notices = layout["notices"].as_array().expect("notices 数组");
     assert!(
-        notices
-            .iter()
-            .any(|item| item["id"] == notice_id && item["title"] == title.as_str()),
-        "启用且在时间窗内的公告应出现在 /home-layout：{layout}"
+        notices.iter().any(|item| item["id"] == notice_id
+            && item["title"] == title.as_str()
+            && item["link_ref"] == expected_link.as_str()),
+        "启用且在时间窗内的公告应出现在 /home-layout（纯文本）：{layout}"
     );
     assert!(
         notices.iter().all(|item| item["id"] != disabled_id),
@@ -1069,7 +1116,10 @@ async fn product_summary_sku_unit_detail_and_add_to_cart() {
         .iter()
         .find(|unit| unit["sku_unit_id"] == product.bottle_unit_id)
         .expect("瓶单位");
-    assert_eq!(bottle["base_price_cent"], 10000);
+    assert!(
+        bottle["base_price_cent"].is_null(),
+        "游客/未审核不得返回基础价：{bottle}"
+    );
     assert_eq!(bottle["min_order_qty"], 2);
     assert_eq!(bottle["can_add_to_cart"], true);
     assert_eq!(bottle["estimated_weight_gram"], 500);
@@ -1096,6 +1146,7 @@ async fn product_summary_sku_unit_detail_and_add_to_cart() {
         .iter()
         .find(|unit| unit["sku_unit_id"] == product.bottle_unit_id)
         .expect("瓶单位");
+    assert_eq!(bottle["base_price_cent"], 10000, "客户可见基础价：{bottle}");
     assert_eq!(bottle["price_cent"], 8500, "等级指定价：{bottle}");
     assert_eq!(bottle["price_source"], "level_fixed");
     assert_eq!(bottle["stock_available"], 8, "10 - 2 = 8：{bottle}");
@@ -1186,7 +1237,18 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     let staff_no_cost = staff_login(&router, &no_cost_login).await;
     let staff_cost = staff_login(&router, &cost_login).await;
 
-    // 3 个待抢单任务（大厅分页）：每单预估 300 分/箱 × 10 箱 = 3000 分。
+    // 业务规则：配送员收益 200 分/箱；订单行成本口径配送费快照另为 300 分/箱（两者独立）。
+    sqlx::query(
+        "INSERT INTO delivery_fee_rules (sku_unit_id, amount_cent) VALUES ($1, 200)
+         ON CONFLICT (sku_unit_id) DO UPDATE SET amount_cent = EXCLUDED.amount_cent",
+    )
+    .bind(product.box_unit_id)
+    .execute(&pool)
+    .await
+    .expect("种配送费规则");
+    let configured_income = 200 * 10;
+
+    // 3 个待抢单任务（大厅分页）：每单收益快照 2000 分（订单行成本口径预估 300×10=3000 分）。
     let mut pool_tasks = Vec::new();
     for index in 0..3 {
         let order_no = format!("CU4PD{index}{tag}");
@@ -1205,34 +1267,52 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
         .await;
         let task_no = format!("CU4PS{index}{tag}");
         sqlx::query(
-            "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, grab_published_at)
-             VALUES ($1, $2, $3, 'pending_grab', now())",
+            "INSERT INTO delivery_tasks
+               (task_no, order_id, warehouse_id, status, grab_published_at, courier_fee_cent)
+             VALUES ($1, $2, $3, 'pending_grab', now(), $4)",
         )
         .bind(&task_no)
         .bind(order_id)
         .bind(warehouse_id)
+        .bind(configured_income)
         .execute(&pool)
         .await
         .expect("种待抢单任务");
         pool_tasks.push(task_no);
     }
 
-    // 3 个 courier1 的任务：待配送 / 配送中（预估 3000）、已完成（实际计提 2400）。
+    // courier1 的 5 个任务：
+    // - 待配送（收益快照 2000 / 成本预估 3000）
+    // - 配送中（收益快照 2000）
+    // - 已完成（收益快照 2000 / 成本实际计提 2400）
+    // - 已取消（配置了 2000，但未履约收益必须为 0）
+    // - 待配送未配置收益（NULL，不得拿成本值顶替）
     let mut mine_pending = String::new();
     let mut mine_delivering = String::new();
     let mut mine_completed = String::new();
-    for (index, status) in ["pending_delivery", "delivering", "completed"]
-        .iter()
-        .enumerate()
-    {
+    let mut mine_cancelled = String::new();
+    let mut mine_unconfigured = String::new();
+    let specs: [(&str, Option<i64>, i64, &str); 5] = [
+        ("pending_delivery", Some(configured_income), 0, "pending"),
+        ("delivering", Some(configured_income), 0, "delivering"),
+        ("completed", Some(configured_income), 2400, "completed"),
+        ("cancelled", Some(configured_income), 0, "cancelled"),
+        ("pending_delivery", None, 0, "unconfigured"),
+    ];
+    for (index, (status, income, actual_fee, label)) in specs.iter().enumerate() {
         let order_no = format!("CU4PM{index}{tag}");
+        let order_status = if *status == "cancelled" {
+            "cancelled"
+        } else {
+            status
+        };
         let (order_id, _) = seed_order(
             &pool,
             &customer,
             warehouse_id,
             &product,
             &order_no,
-            status,
+            order_status,
             Utc::now(),
             "丁老板",
             "13900004444",
@@ -1240,11 +1320,11 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
         )
         .await;
         let task_no = format!("CU4PM{index}{tag}");
-        let actual_fee = if *status == "completed" { 2400 } else { 0 };
         sqlx::query(
             "INSERT INTO delivery_tasks
-               (task_no, order_id, warehouse_id, status, courier_id, signed_at, delivery_fee_cent)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+               (task_no, order_id, warehouse_id, status, courier_id, signed_at,
+                delivery_fee_cent, courier_fee_cent)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(&task_no)
         .bind(order_id)
@@ -1253,13 +1333,16 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
         .bind(courier1.courier_id)
         .bind((*status == "completed").then(Utc::now))
         .bind(actual_fee)
+        .bind(income)
         .execute(&pool)
         .await
         .expect("种本人任务");
-        match *status {
-            "pending_delivery" => mine_pending = task_no,
+        match *label {
+            "pending" => mine_pending = task_no,
             "delivering" => mine_delivering = task_no,
-            _ => mine_completed = task_no,
+            "completed" => mine_completed = task_no,
+            "cancelled" => mine_cancelled = task_no,
+            _ => mine_unconfigured = task_no,
         }
     }
 
@@ -1306,8 +1389,11 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     let mut seen: Vec<&str> = Vec::new();
     for item in items1.iter().chain(items2.iter()) {
         seen.push(item["task_no"].as_str().expect("task_no"));
-        assert_eq!(item["courier_fee_cent"], 3000, "收益口径预估：{item}");
-        assert_eq!(item["courier_fee_estimated"], true);
+        assert_eq!(
+            item["courier_fee_cent"], configured_income,
+            "配送员收益取任务独立快照，不得取成本预估 3000：{item}"
+        );
+        assert!(item.get("courier_fee_estimated").is_none());
         assert!(
             item.get("estimated_delivery_fee_cent").is_none(),
             "配送员端不得下发成本可见性字段 estimated_delivery_fee_cent：{item}"
@@ -1326,7 +1412,7 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     }
     assert_ne!(items1[0]["task_no"], items2[0]["task_no"], "分页不得重复");
 
-    // 我的配送分页：总数精确 3；page_size 上限 100。
+    // 我的配送分页：总数精确 5（计数不受 page_size 截断影响）。
     let (status, mine_page1) = get(
         &router,
         "/api/v1/delivery-tasks?scope=mine&page=1&page_size=2",
@@ -1334,7 +1420,7 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{mine_page1}");
-    assert_eq!(mine_page1["meta"]["total"], 3);
+    assert_eq!(mine_page1["meta"]["total"], 5);
     let mine_items1 = mine_page1["items"].as_array().expect("items");
     assert_eq!(mine_items1.len(), 2);
     let (status, mine_page2) = get(
@@ -1345,10 +1431,23 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     .await;
     assert_eq!(status, StatusCode::OK, "{mine_page2}");
     let mine_items2 = mine_page2["items"].as_array().expect("items");
-    assert_eq!(mine_items2.len(), 1);
-    let mut mine_nos: Vec<&str> = mine_items1
+    assert_eq!(mine_items2.len(), 2);
+    let (status, mine_page3) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=3&page_size=2",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mine_page3}");
+    let mine_items3 = mine_page3["items"].as_array().expect("items");
+    assert_eq!(mine_items3.len(), 1);
+    let all_mine: Vec<&Value> = mine_items1
         .iter()
         .chain(mine_items2.iter())
+        .chain(mine_items3.iter())
+        .collect();
+    let mut mine_nos: Vec<&str> = all_mine
+        .iter()
         .filter_map(|item| item["task_no"].as_str())
         .collect();
     mine_nos.sort_unstable();
@@ -1356,15 +1455,39 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
         mine_pending.as_str(),
         mine_delivering.as_str(),
         mine_completed.as_str(),
+        mine_cancelled.as_str(),
+        mine_unconfigured.as_str(),
     ];
     expected_nos.sort_unstable();
     assert_eq!(mine_nos, expected_nos, "分页覆盖全部本人任务且不重复");
-    let completed_row = mine_items1
-        .iter()
-        .find(|item| item["task_no"] == mine_completed.as_str())
-        .expect("已完成任务在首页（按 id 倒序）");
-    assert_eq!(completed_row["courier_fee_cent"], 2400, "已签收=实际计提");
-    assert_eq!(completed_row["courier_fee_estimated"], false);
+    let row_of = |task_no: &str| -> &Value {
+        all_mine
+            .iter()
+            .copied()
+            .find(|item| item["task_no"] == task_no)
+            .unwrap_or_else(|| panic!("分页结果缺少 {task_no}"))
+    };
+    // 收益独立来源：已完成收益快照 2000，而不是成本实际 2400/预估 3000。
+    assert_eq!(
+        row_of(&mine_completed)["courier_fee_cent"],
+        configured_income
+    );
+    assert_eq!(row_of(&mine_pending)["courier_fee_cent"], configured_income);
+    // 已取消 → 0。
+    assert_eq!(row_of(&mine_cancelled)["courier_fee_cent"], 0);
+    // 未配置规则 → null（不拿成本值顶替）。
+    assert!(
+        row_of(&mine_unconfigured)["courier_fee_cent"].is_null(),
+        "未配置收益规则必须返回 null：{}",
+        row_of(&mine_unconfigured)
+    );
+    for item in &all_mine {
+        assert!(item.get("courier_fee_estimated").is_none());
+        assert!(
+            item.get("estimated_delivery_fee_cent").is_none(),
+            "配送员端不得下发成本可见性字段：{item}"
+        );
+    }
 
     // 状态筛选 + 分页。
     let (status, completed_only) = get(
@@ -1380,7 +1503,7 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
         mine_completed.as_str()
     );
 
-    // page_size 上限 100。
+    // page_size 上限 100；page/page_size 的 0/负数按项目既有风格归一，超大 offset 安全返回空页。
     let (status, capped) = get(
         &router,
         "/api/v1/delivery-tasks?scope=mine&page=1&page_size=500",
@@ -1389,6 +1512,63 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     .await;
     assert_eq!(status, StatusCode::OK, "{capped}");
     assert_eq!(capped["meta"]["page_size"], 100);
+    let (status, zero_size) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=1&page_size=0",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{zero_size}");
+    assert_eq!(zero_size["meta"]["page_size"], 20);
+    assert_eq!(zero_size["meta"]["total"], 5);
+    let (status, negative_size) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=1&page_size=-5",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{negative_size}");
+    assert_eq!(negative_size["meta"]["page_size"], 20);
+    assert_eq!(negative_size["meta"]["total"], 5);
+    let (status, zero_page) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=0&page_size=1",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{zero_page}");
+    assert_eq!(zero_page["meta"]["page"], 1);
+    assert_eq!(zero_page["meta"]["total"], 5);
+    assert_eq!(zero_page["items"].as_array().expect("items").len(), 1);
+    let (status, negative_page) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=-3&page_size=1",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{negative_page}");
+    assert_eq!(negative_page["meta"]["page"], 1);
+    let (status, huge_page) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=mine&page=9223372036854775807&page_size=100",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{huge_page}");
+    assert_eq!(huge_page["meta"]["total"], 5, "超大 offset 不影响计数");
+    assert_eq!(huge_page["items"], json!([]), "超大 offset 返回空页");
+
+    // pool 非 pending_grab 状态 → 空页（不放开为全部任务），meta 仍齐全。
+    let (status, empty_pool) = get(
+        &router,
+        "/api/v1/delivery-tasks?scope=pool&status=delivering&page=1&page_size=10",
+        Some(&courier1.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty_pool}");
+    assert_eq!(empty_pool["items"], json!([]));
+    assert_eq!(empty_pool["meta"]["total"], 0);
+    assert_eq!(empty_pool["meta"]["page_size"], 10);
 
     // 详情：收益口径可见，成本字段不可见；非责任人 403、不存在 404、客户 403。
     let (status, detail) = get(
@@ -1398,8 +1578,8 @@ async fn delivery_tasks_pagination_and_courier_fee_visibility() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "任务详情失败：{detail}");
-    assert_eq!(detail["courier_fee_cent"], 2400);
-    assert_eq!(detail["courier_fee_estimated"], false);
+    assert_eq!(detail["courier_fee_cent"], configured_income);
+    assert!(detail.get("courier_fee_estimated").is_none());
     assert!(
         detail.get("estimated_delivery_fee_cent").is_none(),
         "详情不得下发成本可见性字段：{detail}"

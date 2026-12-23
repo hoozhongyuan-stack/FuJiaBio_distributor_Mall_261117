@@ -1918,26 +1918,29 @@ impl CouponRepository for PgCoupons {
         tx: &'a mut dyn TransactionHandle,
         kind: DecorationSlotKind,
         input: &'a DecorationSlotInput,
+        created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             validate_slot_file(tx, input).await?;
+            let (title, link_ref) = slot_write_text(kind, input)?;
             let table = kind.table();
             let slot_id: i64 = sqlx::query_scalar(&format!(
                 "INSERT INTO {table}
                    (title, image_file_id, link_type, link_ref, sort_no, status, start_at, end_at,
-                    created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id"
+                    created_by, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING id"
             ))
-            .bind(input.title.trim())
+            .bind(title)
             .bind(input.image_file_id)
             .bind(&input.link_type)
-            .bind(input.link_ref.trim())
+            .bind(link_ref)
             .bind(input.sort_no)
             .bind(&input.status)
             .bind(input.start_at)
             .bind(input.end_at)
+            .bind(created_by)
             .bind(now)
             .fetch_one(&mut **tx)
             .await
@@ -1981,6 +1984,7 @@ impl CouponRepository for PgCoupons {
                 });
             }
             validate_slot_file(tx, input).await?;
+            let (title, link_ref) = slot_write_text(kind, input)?;
             let updated = sqlx::query(&format!(
                 "UPDATE {table}
                     SET title = $2, image_file_id = $3, link_type = $4, link_ref = $5,
@@ -1988,10 +1992,10 @@ impl CouponRepository for PgCoupons {
                   WHERE id = $1 AND status = $10"
             ))
             .bind(slot_id)
-            .bind(input.title.trim())
+            .bind(title)
             .bind(input.image_file_id)
             .bind(&input.link_type)
-            .bind(input.link_ref.trim())
+            .bind(link_ref)
             .bind(input.sort_no)
             .bind(input.start_at)
             .bind(input.end_at)
@@ -2982,6 +2986,34 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
     err.as_database_error()
         .and_then(|db| db.code())
         .is_some_and(|code| code == "23505")
+}
+
+/// 公告槽位写入前做纯文本清洗（移除 HTML 标签与控制字符）；其他运营位保持既有口径。
+fn slot_write_text(
+    kind: DecorationSlotKind,
+    input: &DecorationSlotInput,
+) -> Result<(String, String), AppError> {
+    if kind != DecorationSlotKind::Notice {
+        return Ok((
+            input.title.trim().to_owned(),
+            input.link_ref.trim().to_owned(),
+        ));
+    }
+    let title = sanitize_plain_text(input.title.trim(), 100);
+    if title.trim().is_empty() {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "title",
+            "标题必填且不超过 100 字",
+        )]));
+    }
+    let link_ref = sanitize_plain_text(input.link_ref.trim(), 500);
+    if input.link_type != "none" && link_ref.trim().is_empty() {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "link_ref",
+            "非 none 链接必须填写 link_ref",
+        )]));
+    }
+    Ok((title, link_ref))
 }
 
 fn slot_view(row: &sqlx::postgres::PgRow) -> Result<DecorationSlotView, AppError> {

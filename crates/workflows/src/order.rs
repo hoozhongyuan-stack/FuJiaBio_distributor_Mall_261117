@@ -891,6 +891,61 @@ mod tests {
     }
 
     #[test]
+    fn parse_customer_placed_range_uses_shop_timezone_half_open() {
+        let tz = ShopTimeZone::default_cn();
+        // 2026-12-18 业务日（UTC+8）→ [2026-12-17T16:00Z, 2026-12-18T16:00Z)
+        let (from, to) = parse_customer_placed_range(Some("2026-12-18"), Some("2026-12-18"), tz)
+            .expect("合法日期");
+        assert_eq!(from, Some(utc("2026-12-17T16:00:00Z")));
+        assert_eq!(to, Some(utc("2026-12-18T16:00:00Z")));
+
+        // 仅下界 / 仅上界。
+        let (from, to) = parse_customer_placed_range(Some("2026-12-18"), None, tz).unwrap();
+        assert_eq!(from, Some(utc("2026-12-17T16:00:00Z")));
+        assert_eq!(to, None);
+        let (from, to) = parse_customer_placed_range(None, Some("2026-12-18"), tz).unwrap();
+        assert_eq!(from, None);
+        assert_eq!(to, Some(utc("2026-12-18T16:00:00Z")));
+
+        // 两端都空。
+        assert_eq!(
+            parse_customer_placed_range(None, None, tz).unwrap(),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn parse_customer_placed_range_rejects_bad_dates_and_reversed_range() {
+        let tz = ShopTimeZone::default_cn();
+        let err = parse_customer_placed_range(Some("2026-13-01"), None, tz).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED");
+        let AppError::Validation(fields) = err else {
+            panic!("应为校验错误");
+        };
+        assert_eq!(fields[0].field, "date_from");
+
+        let err =
+            parse_customer_placed_range(Some("2026-12-20"), Some("2026-12-18"), tz).unwrap_err();
+        let AppError::Validation(fields) = err else {
+            panic!("应为校验错误");
+        };
+        assert_eq!(fields[0].field, "date_to");
+    }
+
+    #[test]
+    fn normalize_order_keyword_trims_and_limits() {
+        assert_eq!(normalize_order_keyword(None).unwrap(), None);
+        assert_eq!(normalize_order_keyword(Some("   ")).unwrap(), None);
+        assert_eq!(
+            normalize_order_keyword(Some("  张三  ")).unwrap(),
+            Some("张三".to_owned())
+        );
+        let long = "x".repeat(51);
+        let err = normalize_order_keyword(Some(&long)).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED");
+    }
+
+    #[test]
     fn cod_overdue_cutoff_uses_shop_business_day() {
         let tz = ShopTimeZone::default_cn();
         // UTC 2026-12-18 16:30 = 上海 2026-12-19 00:30：阈值 = 上海 12-13 00:00 = UTC 12-12 16:00。

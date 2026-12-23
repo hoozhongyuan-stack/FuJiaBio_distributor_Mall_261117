@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0022 升级路径断言（0021 库只补应用 0022：notices 表 + 授权，不改历史表）
+-- 0022 升级路径断言（0021 库只补应用 0022：notices 表 + 授权 + delivery_tasks.courier_fee_cent，不改历史表）
 -- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0022_upgrade_assert.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -37,9 +37,20 @@ BEGIN
   IF NOT has_table_privilege('b2b_app', 'notices', 'SELECT')
      OR NOT has_table_privilege('b2b_app', 'notices', 'INSERT')
      OR NOT has_table_privilege('b2b_app', 'notices', 'UPDATE')
-     OR NOT has_table_privilege('b2b_app', 'notices', 'DELETE')
-     OR NOT has_table_privilege('b2b_ro', 'notices', 'SELECT') THEN
-    RAISE EXCEPTION '0022 升级断言失败：notices 角色授权不齐';
+     OR has_table_privilege('b2b_app', 'notices', 'DELETE')
+     OR NOT has_table_privilege('b2b_login', 'notices', 'SELECT')
+     OR NOT has_table_privilege('b2b_login', 'notices', 'INSERT')
+     OR NOT has_table_privilege('b2b_login', 'notices', 'UPDATE')
+     OR has_table_privilege('b2b_login', 'notices', 'DELETE')
+     OR NOT has_table_privilege('b2b_ro', 'notices', 'SELECT')
+     OR has_table_privilege('b2b_ro', 'notices', 'INSERT')
+     OR NOT has_sequence_privilege('b2b_app', 'notices_id_seq', 'USAGE') THEN
+    RAISE EXCEPTION '0022 升级断言失败：notices 角色授权不齐或过宽';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public' AND table_name = 'delivery_tasks'
+                    AND column_name = 'courier_fee_cent' AND is_nullable = 'YES') THEN
+    RAISE EXCEPTION '0022 升级断言失败：缺少可空 delivery_tasks.courier_fee_cent';
   END IF;
   -- 历史装修表保持原状（不新增/删除）
   IF (SELECT count(*) FROM information_schema.tables

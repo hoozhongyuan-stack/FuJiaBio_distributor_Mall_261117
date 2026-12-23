@@ -1379,9 +1379,10 @@ pub(crate) fn ensure_courier_identity(session: &SessionView) -> Result<(), AppEr
 /// 契约 `DeliveryTask`。
 ///
 /// 字段级可见性（R12）：
-/// - `include_fee=true`（后台且 `cost_visible()` 双条件满足）才下发 `estimated_delivery_fee_cent`；
-/// - `include_courier_fee=true`（配送员端列表/详情）才下发收益口径 `courier_fee_cent` /
-///   `courier_fee_estimated`；不包含成本、毛利、成本价；
+/// - `include_fee=true`（后台且 `cost_visible()` 双条件满足）才下发成本可见性字段
+///   `estimated_delivery_fee_cent`；
+/// - `include_courier_fee=true`（配送员端列表/详情）才下发独立收益字段 `courier_fee_cent`
+///   （可空；来源为任务上的业务规则快照，不复用成本/预估字段）；不包含成本、毛利、成本价；
 /// - 两者互斥使用，配送员端永远不会拿到 `estimated_delivery_fee_cent`。
 #[must_use]
 pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool, include_courier_fee: bool) -> Value {
@@ -1411,21 +1412,21 @@ pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool, include_courier_f
         value["estimated_delivery_fee_cent"] = json!(task.estimated_delivery_fee_cent);
     }
     if include_courier_fee {
-        let (fee_cent, estimated) = courier_fee_for(task);
-        value["courier_fee_cent"] = json!(fee_cent);
-        value["courier_fee_estimated"] = json!(estimated);
+        value["courier_fee_cent"] = json!(courier_fee_for(&task.status, task.courier_fee_cent));
     }
     value
 }
 
-/// 配送员单笔配送费（收益口径）：
-/// 已签收完成 = 实际计提 `delivery_fee_cent`；已取消 = 0；其余 = 预估
-/// `Σ(order_items.delivery_fee_cent × qty)`（不是成本/毛利/成本价）。
-fn courier_fee_for(task: &DeliveryTaskRecord) -> (i64, bool) {
-    match task.status.as_str() {
-        "completed" => (task.delivery_fee_cent, false),
-        "cancelled" => (0, false),
-        _ => (task.estimated_delivery_fee_cent, true),
+/// 配送员单笔配送费（收益口径，独立来源）：
+/// - 已取消 = 0（未履约不计收益）；
+/// - 其余状态取任务上的可空业务规则快照 `courier_fee_cent`；
+/// - 未配置规则时为 `None`（返回 null），不得回落成本/预估配送费字段。
+#[must_use]
+pub fn courier_fee_for(status: &str, configured_cent: Option<i64>) -> Option<i64> {
+    if status == "cancelled" {
+        Some(0)
+    } else {
+        configured_cent
     }
 }
 
@@ -1591,7 +1592,7 @@ async fn finish<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::grab_fast_fail;
+    use super::{courier_fee_for, grab_fast_fail};
 
     /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
     /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。
@@ -1611,5 +1612,18 @@ mod tests {
         assert!(grab_fast_fail("completed", Some(me), me));
         assert!(grab_fast_fail("cancelled", None, me));
         assert!(!grab_fast_fail("unknown_status", Some(other), me));
+    }
+
+    #[test]
+    fn courier_fee_uses_independent_snapshot_and_cancelled_zero() {
+        // 未配置规则：非取消状态返回 null（不拿成本/预估字段顶替）。
+        assert_eq!(courier_fee_for("pending_grab", None), None);
+        assert_eq!(courier_fee_for("delivering", None), None);
+        // 已配置规则：返回任务上的收益快照。
+        assert_eq!(courier_fee_for("pending_grab", Some(2_000)), Some(2_000));
+        assert_eq!(courier_fee_for("completed", Some(2_000)), Some(2_000));
+        // 已取消：未履约收益为 0。
+        assert_eq!(courier_fee_for("cancelled", Some(2_000)), Some(0));
+        assert_eq!(courier_fee_for("cancelled", None), Some(0));
     }
 }
