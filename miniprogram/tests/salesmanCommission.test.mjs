@@ -214,7 +214,7 @@ function makeCommission(overrides = {}) {
         qty: 1,
         reversal_at: '2026-12-18T03:00:00Z',
         reversal_cent: 800,
-        settled: false,
+        accrual_settled: false,
       },
     ],
     ...overrides,
@@ -253,7 +253,8 @@ test('commission：首屏 LIST 骨架 → 列表与汇总渲染（金额/冲减/
   assert.equal(item.qty_text, '2箱')
   assert.equal(item.commission_text, '¥20.00')
   assert.equal(item.status_text, '待结算')
-  assert.equal(item.status_tone, 'to-ship')
+  assert.equal(item.status_tone, 'commission-pending')
+  assert.equal(page.data.skeletonHasReversals, true, '有冲减时骨架应保留冲减态')
   const reversal = page.data.reversals[0]
   assert.equal(reversal.after_sale_no, 'AS20261218001')
   assert.equal(reversal.order_no, 'XS20261215001')
@@ -262,7 +263,7 @@ test('commission：首屏 LIST 骨架 → 列表与汇总渲染（金额/冲减/
   assert.ok(reversal.reversal_at_text.includes('2026-12-18'))
 })
 
-test('commission：E1 空态只给口径说明且不跳转；月份切换重新进入骨架', async (t) => {
+test('commission：E1 空态只给口径说明且不跳转；切月只替换列表区不整页骨架', async (t) => {
   setupTimers(t)
   resetWxState()
   const session = makeSession()
@@ -297,7 +298,8 @@ test('commission：E1 空态只给口径说明且不跳转；月份切换重新�
 
   page.onMonthChange({ detail: { value: '2026-11' } })
   assert.equal(page.data.month, '2026-11')
-  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.loaded, true, '切月不得置 loaded=false（保留汇总卡与月份 picker）')
+  assert.equal(page.data.listLoading, true, '切月只进入列表区骨架')
   assert.equal(page.data.items.length, 0)
   assert.equal(page.data.reversals.length, 0)
   assert.equal(page.data.skeletonState, 'loading')
@@ -305,9 +307,49 @@ test('commission：E1 空态只给口径说明且不跳转；月份切换重新�
   tickSkeletonExit(t)
   assert.equal(month, '2026-11')
   assert.equal(page.data.loaded, true)
+  assert.equal(page.data.listLoading, false)
   assert.equal(page.data.items.length, 1)
   assert.equal(page.data.reversals.length, 1)
   assert.equal(page.data.totalText, '¥12.00')
+})
+
+test('commission：切月失败/超时只在列表区显示 E6，汇总卡与月份 picker 不被覆盖', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const session = makeSession()
+  let mode = 'ok'
+  const { api } = makeApi({
+    fetchSalesmanCommission: async () => {
+      if (mode === 'fail') throw new Error('网络异常')
+      return makeCommission()
+    },
+  })
+  const page = loadPage('packages/salesman/pages/commission/index.ts', { api, session })
+  page.onLoad()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+
+  mode = 'fail'
+  page.onMonthChange({ detail: { value: '2026-11' } })
+  await flush()
+  assert.equal(page.data.loaded, true, '切月失败仍保留汇总卡与月份 picker')
+  assert.equal(page.data.listLoading, false)
+  assert.equal(page.data.listError, '网络异常')
+  assert.equal(page.data.listErrorKind, 'failed')
+  assert.equal(page.data.errorMessage, '', '列表区失败不应切到整页错误')
+
+  mode = 'ok'
+  page.retryList()
+  assert.equal(page.data.listError, '')
+  assert.equal(page.data.listLoading, true)
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.listLoading, false)
+  assert.equal(page.data.items.length, 1)
 })
 
 test('commission：无冲减月不渲染冲减行（reversals 为空）', async (t) => {
@@ -333,6 +375,7 @@ test('commission：无冲减月不渲染冲减行（reversals 为空）', async 
   assert.equal(page.data.reversals.length, 0)
   assert.equal(page.data.reversalCount, 0)
   assert.equal(page.data.reversalText, '¥0.00')
+  assert.equal(page.data.skeletonHasReversals, false)
   const wxml = readFileSync(
     path.join(ROOT, 'packages/salesman/pages/commission/index.wxml'),
     'utf8',
@@ -557,10 +600,31 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
 
   assert.ok(wxml.includes('skeleton-host--loading'))
   assert.ok(wxml.includes('skeleton-host--exiting'))
-  assert.ok(wxml.includes('skeleton-list__row'), '应使用 LIST 形态骨架')
-  assert.ok(wxml.includes('skeleton-list__thumb'))
+  assert.ok(!wxml.includes('skeleton-list__thumb'), '骨架不得再有缩略图')
+  assert.ok(!wxml.includes('skeleton-list__row'), '骨架改用 .cell 3/4 行结构')
+  assert.ok(wxml.includes('skeleton-cell'), '骨架必须落在白卡 .cell 上')
+  assert.ok(wxml.includes('sk-row-main'))
+  assert.ok(wxml.includes('sk-product'))
+  assert.ok(wxml.includes('sk-meta'))
+  assert.ok(wxml.includes('sk-tag'))
+  assert.ok(wxml.includes('skeletonHasReversals'), '有/无冲减两态骨架需可切换')
+  assert.equal((wxml.match(/class="cell commission-cell skeleton-cell"/g) || []).length, 4,
+    '骨架行：首屏 2 行计提 + 1 行冲减，切月列表 2 行计提 + 1 行冲减')
+  assert.equal((wxml.match(/wx:for="\{\{\[1, 2\]\}\}"/g) || []).length, 2,
+    '首屏与切月列表骨架均为 2 行计提')
+  assert.ok(
+    wxss.includes('.sk-row-main') &&
+      wxss.includes('height: var(--font-section-title-line-height)'),
+  )
+  assert.ok(wxss.includes('.skeleton-cell .product-line') && wxss.includes('height: 34rpx'))
+  assert.ok(wxss.includes('.meta-row') && wxss.includes('height: 40rpx'))
+  assert.ok(wxss.includes('.skeleton-cell .amount-line') && wxss.includes('height: 34rpx'))
+  assert.ok(wxss.includes('.skeleton-cell') && wxss.includes('background: var(--color-bg-card)'))
+  assert.ok(!wxss.includes('.tag-group'), '删除 .tag-group 死 CSS')
   assert.ok(tsSource.includes('skeletonGateFor'))
   assert.ok(tsSource.includes('getReduceMotion'))
+  assert.ok(tsSource.includes("'commission-pending'"))
+  assert.ok(!tsSource.includes("'to-ship'"))
   assert.ok(wxml.includes('mode="date"'))
   assert.ok(wxml.includes('fields="month"'))
   assert.ok(wxss.includes('min-height: var(--layout-tap-target-min)'), '月份切换触控区应 ≥88rpx')
@@ -569,9 +633,12 @@ test('commission 静态：LIST 骨架/88rpx 月份触控区/E1 口径/六语义�
   assert.ok(wxml.includes('网络已断开'))
   assert.ok(wxml.includes('wx:if="{{reversals.length > 0}}"'))
   assert.ok(wxml.includes('wx:for="{{reversals}}"'))
+  assert.ok(wxml.includes('listLoading'), '切月只替换列表区需有独立加载态')
+  assert.ok(wxml.includes('listError'), '切月失败走列表区 E6')
   assert.ok(wxml.includes('tag--status'))
-  assert.ok(wxml.includes('status-tone--'))
-  assert.ok(wxml.includes('status-tone--exception'))
+  assert.ok(wxml.includes('status-tone--commission-reversal'))
+  assert.ok(!wxml.includes('status-tone--exception'), '正常冲减不得借异常红语义')
+  assert.ok(!wxml.includes('to-ship'), '待结算不得借 to-ship 语义')
   assert.ok(!wxml.includes('<button'), '不得使用微信原生 button')
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(wxss), 'wxss 不得出现硬编码十六进制色')
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(wxml), 'wxml 不得出现硬编码十六进制色')

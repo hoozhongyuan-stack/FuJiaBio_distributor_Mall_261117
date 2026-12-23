@@ -111,7 +111,7 @@ impl SalesmanCommissionWorkflow {
                         "qty": item.qty,
                         "reversal_at": item.reversal_at,
                         "reversal_cent": item.reversal_cent,
-                        "settled": item.settled,
+                        "accrual_settled": item.accrual_settled,
                     }))
                     .collect::<Vec<_>>(),
             }))
@@ -147,7 +147,7 @@ fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
     }
     let year: i32 = month[..4].parse().map_err(|_| invalid())?;
     let mon: u32 = month[5..].parse().map_err(|_| invalid())?;
-    if !(1..=12).contains(&mon) {
+    if year < 1 || !(1..=12).contains(&mon) {
         return Err(invalid());
     }
     let start = NaiveDate::from_ymd_opt(year, mon, 1).ok_or_else(invalid)?;
@@ -173,6 +173,7 @@ mod tests {
             "2026-1",
             "2026-00",
             "2026-13",
+            "0000-01",
             "2026-01-01",
             "2026/01",
             "abcd-01",

@@ -94,39 +94,48 @@ impl MiniLoginWorkflow {
                 .find_identities_by_phone(&mut *tx, phone)
                 .await?;
             // 仅绑定 courier / salesperson 身份的手机号激活对应身份；其他情况沿用客户身份。
-            let (user_id, identity_id, identity_kind) = if !existing.is_empty()
-                && existing.iter().all(|row| row.kind == "courier")
-            {
-                let row = &existing[0];
-                if row.status != "active" {
-                    return Err(AppError::IdentityDisabled);
-                }
-                // 档案停用同样按停用身份拒绝登录（与 `current_courier` 的可用性口径一致）。
-                let archive_available = match self
-                    .delivery
-                    .find_courier_by_identity(&mut *tx, row.identity_id)
-                    .await?
+            // 业务员账号允许同时带 customer 身份（客户+业务员混合）：按 active salesperson
+            // 激活业务员会话；staff 混合、courier 混合仍走原 422 守卫。
+            let (user_id, identity_id, identity_kind) =
+                if !existing.is_empty() && existing.iter().all(|row| row.kind == "courier") {
+                    let row = &existing[0];
+                    if row.status != "active" {
+                        return Err(AppError::IdentityDisabled);
+                    }
+                    // 档案停用同样按停用身份拒绝登录（与 `current_courier` 的可用性口径一致）。
+                    let archive_available = match self
+                        .delivery
+                        .find_courier_by_identity(&mut *tx, row.identity_id)
+                        .await?
+                    {
+                        Some(courier) => courier.is_available(),
+                        None => true,
+                    };
+                    if !archive_available {
+                        return Err(AppError::IdentityDisabled);
+                    }
+                    (row.user_id, row.identity_id, IdentityKind::Courier)
+                } else if !existing.is_empty()
+                    && existing.iter().any(|row| row.kind == "salesperson")
+                    && existing
+                        .iter()
+                        .all(|row| row.kind == "salesperson" || row.kind == "customer")
                 {
-                    Some(courier) => courier.is_available(),
-                    None => true,
+                    let row = existing
+                        .iter()
+                        .find(|row| row.kind == "salesperson")
+                        .ok_or_else(|| AppError::Internal("业务员身份行缺失".to_owned()))?;
+                    if row.status != "active" {
+                        return Err(AppError::IdentityDisabled);
+                    }
+                    (row.user_id, row.identity_id, IdentityKind::Salesperson)
+                } else {
+                    let (user_id, identity_id, _) = self
+                        .identity
+                        .ensure_customer_identity(&mut *tx, phone)
+                        .await?;
+                    (user_id, identity_id, IdentityKind::Customer)
                 };
-                if !archive_available {
-                    return Err(AppError::IdentityDisabled);
-                }
-                (row.user_id, row.identity_id, IdentityKind::Courier)
-            } else if !existing.is_empty() && existing.iter().all(|row| row.kind == "salesperson") {
-                let row = &existing[0];
-                if row.status != "active" {
-                    return Err(AppError::IdentityDisabled);
-                }
-                (row.user_id, row.identity_id, IdentityKind::Salesperson)
-            } else {
-                let (user_id, identity_id, _) = self
-                    .identity
-                    .ensure_customer_identity(&mut *tx, phone)
-                    .await?;
-                (user_id, identity_id, IdentityKind::Customer)
-            };
             let loaded_group = self
                 .identity
                 .load_permission_group(&mut *tx, identity_id)

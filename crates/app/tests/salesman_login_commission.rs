@@ -590,7 +590,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     .await;
     bind_staff_credentials(&fx.pool, staff.identity_id, &tag, "staff", group_id).await;
 
-    // 混合绑定：salesperson + customer。
+    // 混合绑定：salesperson + customer（active 业务员按业务员登录）。
     let mixed = seed_identity(
         &fx.pool,
         &tag,
@@ -600,6 +600,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         "active",
     )
     .await;
+    bind_staff_credentials(&fx.pool, mixed.identity_id, &tag, "mixed", group_id).await;
     let mixed_customer_identity: i64 = sqlx::query_scalar(
         "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2) RETURNING id",
     )
@@ -609,6 +610,31 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     .await
     .expect("种混合客户身份");
     assert!(mixed_customer_identity > 0);
+
+    // staff + customer 混合：仍 422。
+    let staff_mixed = seed_identity(
+        &fx.pool,
+        &tag,
+        "staffmixed",
+        &format!("138{digits}8"),
+        "staff",
+        "active",
+    )
+    .await;
+    bind_staff_credentials(
+        &fx.pool,
+        staff_mixed.identity_id,
+        &tag,
+        "staffmixed",
+        group_id,
+    )
+    .await;
+    sqlx::query("INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2)")
+        .bind(staff_mixed.user_id)
+        .bind(format!("SL{tag}staffmixedc"))
+        .execute(&fx.pool)
+        .await
+        .expect("种 staff 混合客户身份");
 
     // 仅绑定 courier。
     let courier = seed_identity(
@@ -728,7 +754,7 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
         .expect("读 staff 会话数");
     assert_eq!(sessions, 0, "staff 不得落会话");
 
-    // 5) 混合绑定（salesperson + customer）：保持 422，不静默降级。
+    // 5) 混合绑定（customer + active salesperson）：允许按业务员登录，不再 422。
     let (status, body) = post_anon(
         &fx.router,
         "/api/v1/auth/mini/login",
@@ -737,8 +763,32 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
     .await;
     assert_eq!(
         status,
+        StatusCode::OK,
+        "customer + active salesperson 应按业务员登录：{body}"
+    );
+    assert_eq!(body["identity_kind"], "salesperson");
+    assert_eq!(body["identity_id"], mixed.identity_id);
+    assert_eq!(body["group_name"], format!("SL-{tag}-sales"));
+    assert!(
+        body["permissions"]
+            .as_array()
+            .expect("permissions")
+            .iter()
+            .any(|item| item.as_str() == Some("sales.edit")),
+        "应按业务员权限组返回：{body}"
+    );
+
+    // 5b) staff + customer 混合：仍 422，不静默降级。
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": staff_mixed.phone}),
+    )
+    .await;
+    assert_eq!(
+        status,
         StatusCode::UNPROCESSABLE_ENTITY,
-        "混合身份应 422：{body}"
+        "staff 混合身份应 422：{body}"
     );
     assert_eq!(body["code"], "VALIDATION_FAILED");
     assert!(
@@ -748,13 +798,13 @@ async fn mini_login_identity_matrix_and_salesperson_boundaries() {
             .contains("已关联其他身份"),
         "需明确说明已关联其他身份：{body}"
     );
-    let mixed_sessions: i64 =
+    let staff_mixed_sessions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
-            .bind(mixed.user_id)
+            .bind(staff_mixed.user_id)
             .fetch_one(&fx.pool)
             .await
-            .expect("读混合会话数");
-    assert_eq!(mixed_sessions, 0, "混合身份不得落会话");
+            .expect("读 staff 混合会话数");
+    assert_eq!(staff_mixed_sessions, 0, "staff 混合身份不得落会话");
 
     // 6) 停用业务员：403 IDENTITY_DISABLED，不签发会话。
     let (status, body) = post_anon(
@@ -999,6 +1049,35 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             Some(utc("2026-11-30T16:00:00Z")),
         )
         .await;
+    // 1 月退款成功、2 月才结案：冲减按退款成功时间优先，仍归 2027-01（不挪到 2027-02）。
+    fx.seed_after_sale(
+        &order_a5,
+        customer_a_id,
+        "a5r",
+        "closed",
+        30,
+        Some(utc("2027-02-05T04:00:00Z")),
+    )
+    .await;
+    let a5_after_sale_id: i64 =
+        sqlx::query_scalar("SELECT id FROM after_sales WHERE after_sale_no = $1")
+            .bind(format!("AS{}a5r", fx.tag))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读 a5 售后 id");
+    sqlx::query(
+        "INSERT INTO refunds
+           (refund_no, order_id, after_sale_id, amount_cent, channel, status, out_refund_no, finished_at)
+         VALUES ($1, $2, $3, 100, 'wechat', 'succeeded', $4, $5)",
+    )
+    .bind(format!("TK{tag}a5r"))
+    .bind(order_a5.order_id)
+    .bind(a5_after_sale_id)
+    .bind(format!("OR{tag}a5r"))
+    .bind(utc("2027-01-20T04:00:00Z"))
+    .execute(&fx.pool)
+    .await
+    .expect("种成功退款 finished_at");
     // A：未签收（delivering）不计提。
     let order_a6 = fx
         .seed_order(
@@ -1187,7 +1266,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     assert_eq!(body["total_cent"], 750, "禁止通过参数查他人提成");
     assert_eq!(body["items"].as_array().expect("items").len(), 4);
 
-    // 月份边界：11 月仅 a4；2027-01 计提 a3=300，冲减 a1=150 + a2 两笔 60+40=250，净 50。
+    // 月份边界：11 月仅 a4；2027-01 计提 a3=300，冲减 a1=150 + a2 两笔 60+40 + a5r=30 = 280，净 20。
     let (status, body) = get(
         &fx.router,
         "/api/v1/salesman/commission?month=2026-11",
@@ -1207,28 +1286,51 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["accrual_cent"], 300);
-    assert_eq!(body["reversal_cent"], 250, "多笔冲减应求和：{body}");
-    assert_eq!(body["total_cent"], 50);
+    assert_eq!(body["reversal_cent"], 280, "多笔冲减应求和：{body}");
+    assert_eq!(body["total_cent"], 20);
     assert_eq!(body["items"].as_array().expect("items").len(), 1);
     assert_eq!(body["items"][0]["order_no"], order_a3.order_no.as_str());
     let reversals = body["reversals"].as_array().expect("reversals");
-    assert_eq!(reversals.len(), 3, "a1 一笔 + a2 两笔：{body}");
+    assert_eq!(reversals.len(), 4, "a1 一笔 + a2 两笔 + a5r 一笔：{body}");
     let reversal_sum: i64 = reversals
         .iter()
         .map(|item| item["reversal_cent"].as_i64().expect("reversal_cent"))
         .sum();
-    assert_eq!(reversal_sum, 250);
+    assert_eq!(reversal_sum, 280);
     assert!(reversals.iter().any(|item| {
         item["after_sale_no"] == format!("AS{}a1", fx.tag)
             && item["reversal_cent"] == 150
-            && item["settled"] == false
+            && item["accrual_settled"] == false
     }));
     assert!(reversals.iter().any(|item| {
-        item["after_sale_no"] == format!("AS{}a2r1", fx.tag) && item["settled"] == true
+        item["after_sale_no"] == format!("AS{}a2r1", fx.tag) && item["accrual_settled"] == true
     }));
     assert!(reversals.iter().any(|item| {
         item["after_sale_no"] == format!("AS{}a2r2", fx.tag) && item["reversal_cent"] == 40
     }));
+    let a5r = reversals
+        .iter()
+        .find(|item| item["after_sale_no"] == format!("AS{}a5r", fx.tag))
+        .expect("1 月退款成功、2 月结案的冲减应归 1 月");
+    assert_eq!(a5r["reversal_cent"], 30);
+    assert!(
+        a5r["reversal_at"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("2027-01-20"),
+        "冲减时间应取退款成功 finished_at：{a5r}"
+    );
+
+    // 2 月无新增退款成功，2 月结案不得把 1 月退款冲减挪到 2 月。
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2027-02",
+        &token_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reversal_cent"], 0, "2 月结案不应产生冲减：{body}");
+    assert_eq!(body["reversals"], json!([]));
 
     let (status, body) = get(
         &fx.router,
@@ -1270,7 +1372,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     );
 
     // 月份非法 / 缺失：422 field=month（含 -123-01 这类伪四位年）。
-    for bad in ["2026-13", "-123-01", "2026-1", "2026-00"] {
+    for bad in ["2026-13", "-123-01", "2026-1", "2026-00", "0000-01"] {
         let (status, body) = get(
             &fx.router,
             &format!("/api/v1/salesman/commission?month={bad}"),

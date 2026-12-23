@@ -333,8 +333,9 @@ impl SettlementRepository for PgSettlements {
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionReversalView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 冲减按生效时间归属（售后关闭时间优先，其次退款成功时间/收货/审核/创建），
-            // 与结算单「冲减计入后续结算期」口径一致；归属人同样取订单快照 salesperson_id。
+            // 冲减按退款成功时间优先归属（无成功退款时再退回售后关闭/收货/审核/创建时间），
+            // 结案晚于退款不会把冲减挪到下月；与结算单「冲减计入后续结算期」口径一致；
+            // 归属人同样取订单快照 salesperson_id。
             let sql = format!(
                 r#"
                 SELECT asi.id AS after_sale_item_id,
@@ -347,10 +348,10 @@ impl SettlementRepository for PgSettlements {
                        asi.qty,
                        asi.commission_reversal_cent,
                        COALESCE(
-                         s.closed_at,
                          (SELECT MAX(r.finished_at)
                             FROM refunds r
                            WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.closed_at,
                          s.received_at,
                          s.reviewed_at,
                          s.created_at
@@ -360,7 +361,7 @@ impl SettlementRepository for PgSettlements {
                            JOIN commission_settlements cs ON cs.id = csi.settlement_id
                           WHERE csi.order_item_id = oi.id AND csi.kind = 'accrual'
                             AND cs.status IN {SETTLED_STATUSES}
-                       ) AS settled
+                       ) AS accrual_settled
                   FROM after_sale_items asi
                   JOIN after_sales s ON s.id = asi.after_sale_id
                   JOIN orders o ON o.id = s.order_id
@@ -369,19 +370,19 @@ impl SettlementRepository for PgSettlements {
                    AND asi.commission_reversal_cent > 0
                    AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
                    AND COALESCE(
-                         s.closed_at,
                          (SELECT MAX(r.finished_at)
                             FROM refunds r
                            WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.closed_at,
                          s.received_at,
                          s.reviewed_at,
                          s.created_at
                        ) >= $2
                    AND COALESCE(
-                         s.closed_at,
                          (SELECT MAX(r.finished_at)
                             FROM refunds r
                            WHERE r.after_sale_id = s.id AND r.status = 'succeeded'),
+                         s.closed_at,
                          s.received_at,
                          s.reviewed_at,
                          s.created_at
@@ -413,7 +414,7 @@ impl SettlementRepository for PgSettlements {
                             .try_get("commission_reversal_cent")
                             .map_err(map_sqlx_error)?,
                         reversal_at: row.try_get("reversal_at").map_err(map_sqlx_error)?,
-                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
+                        accrual_settled: row.try_get("accrual_settled").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()

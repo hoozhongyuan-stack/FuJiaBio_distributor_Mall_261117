@@ -26,6 +26,7 @@
   font-size: var(--font-price-size);
   line-height: var(--font-price-line-height);
   font-weight: var(--font-price-weight);
+  word-break: break-all;
 }
 
 .summary-grid {
@@ -40,15 +41,16 @@
   text-align: center;
 }
 
+/* 大额不截断：用说明字号并取消省略号，避免 ¥1,234,567.00 被裁切 */
 .summary-num {
   height: 44rpx;
   line-height: 44rpx;
-  font-size: var(--font-section-title-size);
+  font-size: var(--font-caption-size);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
-  overflow: hidden;
+  overflow: visible;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
 }
 
 .summary-label {
@@ -77,22 +79,45 @@
 
 .meta-row {
   margin-top: 12rpx;
-}
-
-.tag-group {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
+  height: 40rpx;
 }
 
 .amount-line {
   margin-top: 8rpx;
 }
 
-/* C9：列表金额用主文本色 */
+.commission-cell .order-no {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* C9：列表金额用主文本色；大额不截断（金额字号收敛到 section-title，右侧不收缩） */
 .commission-cell .price {
+  flex: none;
   color: var(--color-text-primary);
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
   font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* 提成状态语义：待结算中性 / 已冲减信息蓝，不借 to-ship / exception */
+.tag--status.status-tone--commission-pending {
+  background: var(--color-status-commission-pending-bg);
+  color: var(--color-status-commission-pending-fg);
+  border-color: var(--color-status-commission-pending-border);
+}
+
+.tag--status.status-tone--commission-reversal {
+  background: var(--color-status-commission-reversal-bg);
+  color: var(--color-status-commission-reversal-fg);
+  border-color: var(--color-status-commission-reversal-border);
 }
 
 .load-error-detail {
@@ -100,7 +125,7 @@
   word-break: break-all;
 }
 
-/* 骨架与真实首屏同构：汇总卡（月份行 + 主金额 + 3 指标 + 提示） + LIST 明细 */
+/* 骨架与真实首屏同构：汇总卡 + 真实 .cell 3/4 行结构（无缩略图） */
 .sk-line-wrap {
   display: flex;
   align-items: center;
@@ -171,4 +196,66 @@
 .sk-tip-bar {
   width: 92%;
   height: 24rpx;
+}
+
+.skeleton-title-row {
+  height: var(--font-section-title-line-height);
+  display: flex;
+  align-items: center;
+}
+
+.sk-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.skeleton-cell {
+  background: var(--color-bg-card);
+}
+
+.sk-row-main {
+  height: var(--font-section-title-line-height);
+}
+
+.sk-order {
+  width: 240rpx;
+  height: 28rpx;
+}
+
+.sk-amount {
+  width: 120rpx;
+  height: 40rpx;
+}
+
+.skeleton-line-row {
+  display: flex;
+  align-items: center;
+}
+
+.skeleton-cell .product-line {
+  height: 34rpx;
+}
+
+.sk-product {
+  width: 62%;
+  height: 24rpx;
+}
+
+.sk-meta {
+  width: 180rpx;
+  height: 24rpx;
+}
+
+.sk-meta--short {
+  width: 48%;
+}
+
+.sk-tag {
+  width: 96rpx;
+  height: 32rpx;
+  border-radius: var(--radius-tag);
+}
+
+.skeleton-cell .amount-line {
+  height: 34rpx;
 }

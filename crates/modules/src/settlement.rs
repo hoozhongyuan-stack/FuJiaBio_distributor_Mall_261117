@@ -62,7 +62,8 @@ pub struct SalespersonCommissionReversalView {
     pub qty: i64,
     pub reversal_cent: i64,
     pub reversal_at: DateTime<Utc>,
-    pub settled: bool,
+    /// 原计提是否已进入 confirmed/paid 结算单（冲减本身是否已捕获不在此字段表达）。
+    pub accrual_settled: bool,
 }
 
 /// 可结算配送费明细行（`GET /admin/delivery-fee/items`）。

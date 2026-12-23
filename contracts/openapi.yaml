@@ -72,10 +72,11 @@ paths:
         M1 验收需要可复现的客户会话，开发/测试环境用手机号建立账号 + 客户身份并签发令牌；
         若该手机号已绑定且仅绑定 `courier` 身份（M3-14 配送员端），则激活该 `courier` 身份
         签发会话（身份停用返回 403 `IDENTITY_DISABLED`）；
-        若该手机号已绑定且仅绑定 `salesperson` 身份（业务员端），则激活该 `salesperson` 身份
-        签发会话并返回对应权限组与 `data_scope`（身份停用返回 403 `IDENTITY_DISABLED`；
-        业务员未配置权限组返回 422 `VALIDATION_FAILED`，不签发空权限会话）；
-        仅绑定 `staff` 或混合绑定仍返回 422 `VALIDATION_FAILED`（不自动补建/降级身份）。
+        若该手机号绑定 `salesperson` 身份（业务员端；允许同时绑定 `customer`），且
+        `salesperson` 为 active，则激活该 `salesperson` 身份签发会话并返回对应权限组与
+        `data_scope`（salesperson 停用返回 403 `IDENTITY_DISABLED`；未配置权限组返回
+        422 `VALIDATION_FAILED`，不签发空权限会话）；含 `staff` 的混合绑定、含 `courier`
+        的非单一绑定仍返回 422 `VALIDATION_FAILED`（不自动补建/降级身份）。
         **生产环境由接口层直接 403**，等 V4 接入微信 `code2Session` 后改为 `code` 换 openid，
         响应形状不变（令牌 + 激活身份）。
       security: []
@@ -3792,9 +3793,9 @@ paths:
         员工/管理员查他人走既有 `/admin/commission/*` 授权与数据范围，本接口不扩权。
         口径：归属人取订单快照 `orders.salesperson_id`（客户转移后历史提成不变）；
         计提按已签收订单（`delivery_tasks.status='completed'`）签收时间归入店铺时区自然月
-        （`SHOP_TZ_OFFSET_MINUTES`）；退货冲减按售后生效时间（关闭时间优先，其次退款成功/
-        收货/审核/创建时间）归入其生效月，与结算单「冲减计入后续结算期」一致，历史签收月
-        不因后续退货变化。`total_cent = accrual_cent - reversal_cent`；金额单位均为分
+        （`SHOP_TZ_OFFSET_MINUTES`）；退货冲减按退款成功时间优先（`refunds.finished_at`，
+        无成功退款时再退回售后关闭/收货/审核/创建时间）归入其生效月，与结算单「冲减计入
+        后续结算期」一致，历史签收月不因后续退货变化。`total_cent = accrual_cent - reversal_cent`；金额单位均为分
         （`*_cent`），无数据返回 `items=[]`、`reversals=[]` 且合计 0。
         `months_limit` 不作为本接口硬限制（业务员仅可读本人历史月份提成）。
       parameters:
@@ -3861,7 +3862,7 @@ paths:
                         - qty
                         - reversal_at
                         - reversal_cent
-                        - settled
+                        - accrual_settled
                       properties:
                         after_sale_item_id: { type: integer, format: int64 }
                         after_sale_no: { type: string }
@@ -3873,7 +3874,9 @@ paths:
                         qty: { type: integer, format: int64 }
                         reversal_at: { type: string, format: date-time }
                         reversal_cent: { type: integer, format: int64 }
-                        settled: { type: boolean }
+                        accrual_settled:
+                          type: boolean
+                          description: 原计提是否已进入 confirmed/paid 结算单（非冲减捕获状态）
         '403':
           description: 非业务员身份（`FORBIDDEN`）或业务员身份已停用（`IDENTITY_DISABLED`）
           content:

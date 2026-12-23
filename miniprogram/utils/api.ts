@@ -788,7 +788,7 @@ export interface SalesmanCommissionReversal {
   qty: number
   reversal_at: string
   reversal_cent: number
-  settled: boolean
+  accrual_settled: boolean
 }
 
 export interface SalesmanCommission {

@@ -1,5 +1,5 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
-  <!-- 首屏骨架：汇总卡 + LIST 形态明细（行高 152rpx / 缩略块 144rpx / 主条 28rpx / 辅条 24rpx） -->
+  <!-- 首屏骨架：汇总卡 + 真实 .cell 3/4 行结构（无缩略图；单行 206rpx / 冲减行 248rpx） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
@@ -21,16 +21,34 @@
       <view class="sk-line-wrap sk-tip-line"><view class="skeleton sk-tip-bar"></view></view>
     </view>
 
-    <view class="skeleton-list">
-      <view class="skeleton-list__row" wx:for="{{[1, 2]}}" wx:key="*this">
-        <view class="skeleton skeleton-list__thumb"></view>
-        <view class="skeleton-list__main">
-          <view class="skeleton skeleton-list__line"></view>
-          <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
-        </view>
-        <view class="skeleton skeleton-list__amount"></view>
+    <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
+    <view class="cell commission-cell skeleton-cell" wx:for="{{[1, 2]}}" wx:key="*this">
+      <view class="row sk-row-main">
+        <view class="skeleton sk-order"></view>
+        <view class="skeleton sk-amount"></view>
+      </view>
+      <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
+      <view class="row meta-row">
+        <view class="skeleton sk-meta"></view>
+        <view class="skeleton sk-tag"></view>
       </view>
     </view>
+
+    <block wx:if="{{skeletonHasReversals}}">
+      <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="cell commission-cell skeleton-cell">
+        <view class="row sk-row-main">
+          <view class="skeleton sk-order"></view>
+          <view class="skeleton sk-amount"></view>
+        </view>
+        <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
+        <view class="row meta-row">
+          <view class="skeleton sk-meta"></view>
+          <view class="skeleton sk-tag"></view>
+        </view>
+        <view class="skeleton-line-row amount-line"><view class="skeleton sk-meta sk-meta--short"></view></view>
+      </view>
+    </block>
   </view>
 
   <!-- E6：加载失败 / 8s 超时 -->
@@ -103,45 +121,101 @@
           <view class="summary-label">退货冲减</view>
         </view>
       </view>
-      <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；退货冲减按退货生效月归属，历史签收月不因后续退货变化。</view>
+      <view class="muted rule-tip">按已签收订单、扣除退货后按月结算；冲减按生效月归属。</view>
     </view>
 
-    <!-- E1：本月没有计提也没有冲减，只说明计算口径，不给跳转动作 -->
-    <view class="empty" wx:if="{{items.length === 0 && reversals.length === 0}}">
-      <view class="empty__icon empty-glyph">提</view>
-      <view class="empty__title">本月还没有提成</view>
-      <view class="empty__desc">按已签收订单、扣除退货后按月结算；切换上方月份查看其他月份</view>
-    </view>
-
-    <block wx:if="{{items.length > 0}}">
-      <view class="card-title list-title">提成明细</view>
-      <view class="cell commission-cell" wx:for="{{items}}" wx:key="order_item_id">
-        <view class="row">
-          <view class="strong mono num">{{item.order_no}}</view>
-          <view class="price num">{{item.commission_text}}</view>
+    <!-- 切月只替换列表区：月份行与 picker 保持可点 -->
+    <block wx:if="{{listLoading}}">
+      <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="cell commission-cell skeleton-cell" wx:for="{{[1, 2]}}" wx:key="*this">
+        <view class="row sk-row-main">
+          <view class="skeleton sk-order"></view>
+          <view class="skeleton sk-amount"></view>
         </view>
-        <view class="muted product-line">{{item.product_line}} · {{item.qty_text}}</view>
+        <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
         <view class="row meta-row">
-          <view class="muted">签收 {{item.signed_at_text}}</view>
-          <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+          <view class="skeleton sk-meta"></view>
+          <view class="skeleton sk-tag"></view>
         </view>
+      </view>
+      <block wx:if="{{skeletonHasReversals}}">
+        <view class="card-title list-title skeleton-title-row"><view class="skeleton sk-title-bar"></view></view>
+        <view class="cell commission-cell skeleton-cell">
+          <view class="row sk-row-main">
+            <view class="skeleton sk-order"></view>
+            <view class="skeleton sk-amount"></view>
+          </view>
+          <view class="skeleton-line-row product-line"><view class="skeleton sk-product"></view></view>
+          <view class="row meta-row">
+            <view class="skeleton sk-meta"></view>
+            <view class="skeleton sk-tag"></view>
+          </view>
+          <view class="skeleton-line-row amount-line"><view class="skeleton sk-meta sk-meta--short"></view></view>
+        </view>
+      </block>
+    </block>
+
+    <!-- 列表区 E6：失败/超时只替换列表区，不盖住汇总卡与月份 picker -->
+    <view class="empty" wx:elif="{{timedOut || (listError && listErrorKind !== 'offline')}}">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">内容没加载出来</view>
+      <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+      <view class="empty__action" bindtap="retryList">重新加载</view>
+      <view class="muted load-error-detail" wx:if="{{listError}}">{{listError}}</view>
+      <view class="empty__link" wx:if="{{listRequestId}}" bindtap="copyRequestId">复制 request_id：{{listRequestId}}</view>
+    </view>
+
+    <!-- 列表区 E7：离线 -->
+    <block wx:elif="{{listErrorKind === 'offline'}}">
+      <view class="notice-bar">
+        <view class="notice-bar__text">网络已断开</view>
+      </view>
+      <view class="empty">
+        <view class="empty__icon empty-glyph">!</view>
+        <view class="empty__title">网络已断开</view>
+        <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+        <view class="empty__action" bindtap="retryList">重新加载</view>
       </view>
     </block>
 
-    <block wx:if="{{reversals.length > 0}}">
-      <view class="card-title list-title">退货冲减（{{reversalCount}} 笔）</view>
-      <view class="cell commission-cell" wx:for="{{reversals}}" wx:key="after_sale_item_id">
-        <view class="row">
-          <view class="strong mono num">{{item.order_no}}</view>
-          <view class="price num">{{item.reversal_text}}</view>
-        </view>
-        <view class="muted product-line">{{item.product_line}} · 退货 {{item.qty_text}}</view>
-        <view class="row meta-row">
-          <view class="muted">生效 {{item.reversal_at_text}}</view>
-          <view class="tag tag--status status-tone--exception">已冲减</view>
-        </view>
-        <view class="muted amount-line">售后单 <text class="mono num">{{item.after_sale_no}}</text></view>
+    <block wx:else>
+      <!-- E1：本月没有计提也没有冲减，只说明计算口径，不给跳转动作 -->
+      <view class="empty" wx:if="{{items.length === 0 && reversals.length === 0}}">
+        <view class="empty__icon empty-glyph">提</view>
+        <view class="empty__title">本月还没有提成</view>
+        <view class="empty__desc">按已签收订单、扣除退货后按月结算；切换上方月份查看其他月份</view>
       </view>
+
+      <block wx:if="{{items.length > 0}}">
+        <view class="card-title list-title">提成明细</view>
+        <view class="cell commission-cell" wx:for="{{items}}" wx:key="order_item_id">
+          <view class="row">
+            <view class="strong mono num order-no">{{item.order_no}}</view>
+            <view class="price num">{{item.commission_text}}</view>
+          </view>
+          <view class="muted product-line">{{item.product_line}} · {{item.qty_text}}</view>
+          <view class="row meta-row">
+            <view class="muted">签收 {{item.signed_at_text}}</view>
+            <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+          </view>
+        </view>
+      </block>
+
+      <block wx:if="{{reversals.length > 0}}">
+        <view class="card-title list-title">退货冲减（{{reversalCount}} 笔）</view>
+        <view class="cell commission-cell" wx:for="{{reversals}}" wx:key="after_sale_item_id">
+          <view class="row">
+            <view class="strong mono num order-no">{{item.order_no}}</view>
+            <view class="price num">{{item.reversal_text}}</view>
+          </view>
+          <view class="muted product-line">{{item.product_line}} · 退货 {{item.qty_text}}</view>
+          <view class="row meta-row">
+            <view class="muted">生效 {{item.reversal_at_text}}</view>
+            <view class="tag tag--status status-tone--commission-reversal">已冲减</view>
+          </view>
+          <view class="muted amount-line">售后单 <text class="mono num">{{item.after_sale_no}}</text></view>
+        </view>
+      </block>
     </block>
   </block>
 </view>

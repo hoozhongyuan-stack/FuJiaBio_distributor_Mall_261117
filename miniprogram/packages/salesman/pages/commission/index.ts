@@ -3,6 +3,7 @@
  *
  * 口径：按已签收订单、扣除退货冲减后按月结算；金额单位为分，页面展示转元。
  * 空数据 E1 只说明口径、不给跳转动作；月份切换通过顶部 picker（88rpx 触控区）。
+ * 切月只替换列表区：汇总卡与月份行保持可点，列表区独立骨架/E6，不整页盖住筛选条。
  */
 
 import {
@@ -42,6 +43,7 @@ interface CommissionData {
   month: string
   loading: boolean
   loaded: boolean
+  listLoading: boolean
   loadSeq: number
   count: number
   reversalCount: number
@@ -53,12 +55,18 @@ interface CommissionData {
   errorMessage: string
   requestId: string
   errorKind: string
+  listError: string
+  listRequestId: string
+  listErrorKind: string
   forbidden: boolean
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
+  skeletonHasReversals: boolean
   timedOut: boolean
 }
+
+type LoadMode = 'initial' | 'refresh' | 'month'
 
 function isOfflineError(error: unknown): boolean {
   return (
@@ -86,7 +94,7 @@ function toView(item: SalesmanCommissionItem): CommissionItemView {
     signed_at_text: formatDateTime(item.signed_at),
     commission_text: `¥${fenToYuan(item.commission_cent)}`,
     status_text: item.settled ? '已结算' : '待结算',
-    status_tone: item.settled ? 'completed' : 'to-ship',
+    status_tone: item.settled ? 'completed' : 'commission-pending',
   }
 }
 
@@ -107,6 +115,7 @@ Page({
     month: currentMonth(),
     loading: true,
     loaded: false,
+    listLoading: false,
     loadSeq: 0,
     count: 0,
     reversalCount: 0,
@@ -118,16 +127,20 @@ Page({
     errorMessage: '',
     requestId: '',
     errorKind: '',
+    listError: '',
+    listRequestId: '',
+    listErrorKind: '',
     forbidden: false,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
+    skeletonHasReversals: false,
     timedOut: false,
   } as CommissionData,
 
   onLoad() {
     this.setData({ reduceMotion: getReduceMotion() })
-    void this.load()
+    void this.load('initial')
   },
 
   onShow() {
@@ -135,12 +148,14 @@ Page({
   },
 
   onPullDownRefresh() {
-    void this.load().then(() => wx.stopPullDownRefresh())
+    const mode: LoadMode = this.data.loaded ? 'refresh' : 'initial'
+    void this.load(mode).then(() => wx.stopPullDownRefresh())
   },
 
   onMonthChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
     const month = event.detail.value
     if (month === '' || month === this.data.month) return
+    // 保留 loaded / 汇总卡 / 月份 picker 可点；只清空并替换列表区。
     this.setData({
       month,
       items: [],
@@ -150,23 +165,37 @@ Page({
       totalText: '¥0.00',
       accrualText: '¥0.00',
       reversalText: '¥0.00',
-      loaded: false,
+      listError: '',
+      listRequestId: '',
+      listErrorKind: '',
+      timedOut: false,
       errorMessage: '',
       requestId: '',
-      forbidden: false,
+      errorKind: '',
     })
-    void this.load()
+    void this.load('month')
   },
 
-  async load() {
+  async load(mode: LoadMode = 'initial') {
     const request = beginRequest(this.data.loadSeq)
-    const showSkeleton = !this.data.loaded
+    const monthMode = mode === 'month'
+    const showFullSkeleton = mode === 'initial' && !this.data.loaded
+    // skeletonGateFor 按页面实例复用首个 gate 的钩子：钩子内按当前 loaded 状态分流，
+    // 首屏（loaded=false）与切月（loaded=true，只替换列表区）共用同一 gate。
     const gate = skeletonGateFor(
       this as unknown as SkeletonHostPage,
       () => {
-        this.setData({ loading: false, timedOut: true })
+        if (this.data.loaded) {
+          this.setData({ loading: false, listLoading: false, timedOut: true })
+        } else {
+          this.setData({ loading: false, timedOut: true })
+        }
       },
       () => {
+        if (this.data.loaded) {
+          this.setData({ listLoading: false })
+          return
+        }
         // 仅成功退场才置 loaded：失败/超时后保持 E6，重试时重新进入骨架。
         if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.forbidden) {
           this.setData({ loading: false, loaded: true })
@@ -175,25 +204,46 @@ Page({
         }
       },
     )
-    if (showSkeleton) {
+    if (showFullSkeleton || monthMode) {
       gate.start()
     } else {
       gate.cancel()
       this.setData({ skeletonState: 'done' })
     }
-    this.setData({
-      loadSeq: request.seq,
-      loading: true,
-      timedOut: false,
-      skeletonSlow: false,
-      errorKind: '',
-      errorMessage: '',
-      requestId: '',
-      forbidden: false,
-    })
+    if (monthMode) {
+      this.setData({
+        loadSeq: request.seq,
+        loading: false,
+        listLoading: true,
+        timedOut: false,
+        skeletonSlow: false,
+        listError: '',
+        listRequestId: '',
+        listErrorKind: '',
+        errorKind: '',
+        errorMessage: '',
+        requestId: '',
+        forbidden: false,
+      })
+    } else {
+      this.setData({
+        loadSeq: request.seq,
+        loading: mode === 'initial',
+        listLoading: false,
+        timedOut: false,
+        skeletonSlow: false,
+        errorKind: '',
+        errorMessage: '',
+        requestId: '',
+        listError: '',
+        listRequestId: '',
+        listErrorKind: '',
+        forbidden: false,
+      })
+    }
     try {
       const commission = await fetchSalesmanCommission(this.data.month)
-      if (showSkeleton && gate.isTimedOut()) return
+      if ((showFullSkeleton || monthMode) && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
       const patch = {
@@ -204,34 +254,42 @@ Page({
         reversalText: `¥${fenToYuan(commission.reversal_cent)}`,
         items: commission.items.map(toView),
         reversals: commission.reversals.map(toReversalView),
+        skeletonHasReversals: commission.reversals.length > 0,
       }
-      if (showSkeleton) {
+      if (showFullSkeleton) {
+        this.setData(patch)
+        gate.finish()
+      } else if (monthMode) {
         this.setData(patch)
         gate.finish()
       } else {
-        this.setData({ ...patch, loading: false, loaded: true })
+        this.setData({ ...patch, loading: false, loaded: true, listLoading: false })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
-      if (showSkeleton && gate.isTimedOut()) return
+      if ((showFullSkeleton || monthMode) && gate.isTimedOut()) return
       const settled = settleFailure(request.seq, this.data.loadSeq)
       if (settled === null) return
       if (isApiError(error) && error.status === 403) {
-        if (showSkeleton) gate.cancel()
+        if (showFullSkeleton || monthMode) gate.cancel()
         this.setData({
           loading: false,
+          listLoading: false,
           loaded: false,
           forbidden: true,
-          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+          skeletonState: showFullSkeleton || monthMode ? 'done' : this.data.skeletonState,
           errorKind: '',
           errorMessage: '',
           requestId: '',
+          listError: '',
+          listRequestId: '',
+          listErrorKind: '',
         })
         return
       }
       const view = describeError(error)
       const errorKind = isOfflineError(error) ? 'offline' : 'failed'
-      if (showSkeleton) {
+      if (showFullSkeleton) {
         gate.cancel()
         this.setData({
           loading: false,
@@ -240,6 +298,17 @@ Page({
           errorKind,
           errorMessage: view.message,
           requestId: view.request_id,
+        })
+      } else if (monthMode) {
+        gate.cancel()
+        this.setData({
+          loading: false,
+          listLoading: false,
+          loaded: true,
+          skeletonState: 'done',
+          listError: view.message,
+          listRequestId: view.request_id,
+          listErrorKind: errorKind,
         })
       } else {
         // 有缓存内容时静默刷新失败：保留汇总与明细 + 顶部提示条。
@@ -255,12 +324,17 @@ Page({
   },
 
   copyRequestId() {
-    if (this.data.requestId === '') return
-    wx.setClipboardData({ data: this.data.requestId })
+    const requestId = this.data.requestId || this.data.listRequestId
+    if (requestId === '') return
+    wx.setClipboardData({ data: requestId })
   },
 
   retry() {
-    void this.load()
+    void this.load(this.data.loaded ? 'refresh' : 'initial')
+  },
+
+  retryList() {
+    void this.load('month')
   },
 
   goHome() {
