@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0023 升级路径断言（0022 库只补应用 0023：审核留痕列 + 等级索引 + 管理组权限回填）
+-- 0023 升级路径断言（0022 库只补应用 0023：审核留痕列 + 等级索引 + 双权限组补 customer.view）
 -- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0023_upgrade_assert.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -9,8 +9,14 @@
 
 DO $$
 DECLARE
-  v_count    bigint;
-  v_versions text;
+  v_count       bigint;
+  v_versions    text;
+  v_group_id    bigint;
+  v_member_id   bigint;
+  v_perms       text[];
+  v_audit_count bigint;
+  v_outbox_count bigint;
+  v_auth_version bigint;
 BEGIN
   SELECT count(*) INTO v_count FROM schema_migrations;
   IF v_count <> 23 THEN
@@ -40,18 +46,81 @@ BEGIN
                 AND reviewed_at IS DISTINCT FROM approved_at) THEN
     RAISE EXCEPTION '0023 升级断言失败：升级前已通过客户的 reviewed_at 与 approved_at 不一致';
   END IF;
-  -- 管理类权限组补齐客户模块授权项（若存在）
-  IF EXISTS (SELECT 1 FROM permission_groups
-              WHERE (permissions && ARRAY['admin.identity', 'admin.permission'])
-                AND NOT (permissions @> ARRAY['customer.view', 'customer.approve', 'customer.edit'])) THEN
-    RAISE EXCEPTION '0023 升级断言失败：管理类权限组缺少客户模块授权项';
+
+  -- 权限回填只作用于同时持有 admin.identity + admin.permission 的组，且只补 customer.view
+  SELECT id INTO v_group_id FROM permission_groups WHERE name = '0023升级超管组';
+  IF v_group_id IS NULL THEN
+    RAISE EXCEPTION '0023 升级断言失败：缺少升级夹具「0023升级超管组」';
   END IF;
-  IF EXISTS (SELECT 1 FROM permission_groups WHERE name = '0023升级超管组')
-     AND NOT EXISTS (SELECT 1 FROM permission_groups
-                      WHERE name = '0023升级超管组'
-                        AND permissions @> ARRAY['customer.view', 'customer.approve', 'customer.edit']) THEN
-    RAISE EXCEPTION '0023 升级断言失败：升级前超管组未补齐客户模块授权项';
+  SELECT permissions INTO v_perms FROM permission_groups WHERE id = v_group_id;
+  IF v_perms IS DISTINCT FROM ARRAY['admin.identity', 'admin.permission', 'customer.view'] THEN
+    RAISE EXCEPTION '0023 升级断言失败：双权限组应只补 customer.view，实际 %', v_perms;
   END IF;
+  IF v_perms && ARRAY['customer.approve', 'customer.edit'] THEN
+    RAISE EXCEPTION '0023 升级断言失败：不得给存量组批量授予 customer.approve / customer.edit';
+  END IF;
+
+  -- 仅持 admin.identity 的组不得被扩权（安全返工第 2 条）
+  SELECT permissions INTO v_perms FROM permission_groups WHERE name = '0023升级仅身份组';
+  IF v_perms IS DISTINCT FROM ARRAY['admin.identity'] THEN
+    RAISE EXCEPTION '0023 升级断言失败：仅 admin.identity 组被扩权，实际 %', v_perms;
+  END IF;
+
+  -- 普通业务组不得被扩权
+  SELECT permissions INTO v_perms FROM permission_groups WHERE name = '0023升级普通组';
+  IF v_perms IS DISTINCT FROM ARRAY['order.view'] THEN
+    RAISE EXCEPTION '0023 升级断言失败：普通业务组被扩权，实际 %', v_perms;
+  END IF;
+
+  -- 同一事务口径：目标组成员 auth_version bump、permission.change 审计、permission.changed 事件
+  SELECT sc.identity_id INTO v_member_id
+    FROM staff_credentials sc
+   WHERE sc.group_id = v_group_id
+   ORDER BY sc.identity_id
+   LIMIT 1;
+  IF v_member_id IS NULL THEN
+    RAISE EXCEPTION '0023 升级断言失败：目标组缺少成员夹具（无法验证 auth_version）';
+  END IF;
+  SELECT auth_version INTO v_auth_version
+    FROM principal_auth_version WHERE identity_id = v_member_id;
+  IF v_auth_version IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION '0023 升级断言失败：目标组成员 auth_version 应 bump 到 2，实际 %',
+      COALESCE(v_auth_version::text, '<无记录>');
+  END IF;
+
+  SELECT count(*) INTO v_audit_count
+    FROM audit_logs
+   WHERE action = 'permission.change'
+     AND object_type = 'permission_group'
+     AND object_id = v_group_id
+     AND actor_identity = 'system:migration:0023'
+     AND before_data->'permissions' = '["admin.identity","admin.permission"]'::jsonb
+     AND after_data->'permissions' = '["admin.identity","admin.permission","customer.view"]'::jsonb;
+  IF v_audit_count <> 1 THEN
+    RAISE EXCEPTION '0023 升级断言失败：权限回填缺少 permission.change 前后快照审计（% 条）',
+      v_audit_count;
+  END IF;
+
+  SELECT count(*) INTO v_outbox_count
+    FROM outbox_events
+   WHERE event_type = 'permission.changed'
+     AND aggregate_type = 'permission_group'
+     AND aggregate_id = v_group_id;
+  IF v_outbox_count <> 1 THEN
+    RAISE EXCEPTION '0023 升级断言失败：权限回填缺少 permission.changed 事件（% 条）',
+      v_outbox_count;
+  END IF;
+
+  -- 仅身份组与普通组不得产生权限变更审计/事件
+  IF EXISTS (
+    SELECT 1 FROM audit_logs a
+      JOIN permission_groups g ON g.id = a.object_id
+     WHERE a.action = 'permission.change'
+       AND g.name IN ('0023升级仅身份组', '0023升级普通组')
+  ) THEN
+    RAISE EXCEPTION '0023 升级断言失败：非目标组不应有 permission.change 审计';
+  END IF;
+
   -- 不新增「一客一价」表（customer_prices 保持 0001 原状）
   IF (SELECT count(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'customer_prices') <> 6 THEN

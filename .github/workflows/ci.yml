@@ -496,6 +496,14 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test customer_admin -- --include-ignored --nocapture
 
+      # 客户模块安全返工回归（真库）：跨范围 403 + access.denied(object_id)、自审阻断、
+      # salesperson/level 校验、审计补齐、停用/改等级报价订单回归。
+      - name: 客户模块安全返工回归（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test customer_security -- --include-ignored --nocapture
+
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
         env:
@@ -868,15 +876,22 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22' ] || { echo "::error::版本表应为 1..22，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_upgrade_assert.sql
-          # 4p) 0022 → 0023：先种「0023 升级前夹具」（已通过客户 + 超管权限组），
-          #     再只执行 0023（客户审核留痕列 + 等级索引 + 管理组权限回填），并跑 0023 升级断言
+          # 4p) 0022 → 0023：先种「0023 升级前夹具」（已通过客户 + 双权限组 / 仅 admin.identity 组 /
+          #     普通业务组 + 目标组成员），再只执行 0023（客户审核留痕列 + 等级索引 + 权限回填），
+          #     并跑 0023 升级断言（真实验证回填只作用于目标组、成员 auth_version 与审计/事件）
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO users (openid) VALUES ('o_0023_up_staff'), ('o_0023_up_cust');
           INSERT INTO identities (user_id, kind, code)
           SELECT id, 'staff', 'UP0023S' FROM users WHERE openid = 'o_0023_up_staff'
           UNION ALL SELECT id, 'customer', 'UP0023C' FROM users WHERE openid = 'o_0023_up_cust';
           INSERT INTO permission_groups (name, permissions)
-          VALUES ('0023升级超管组', ARRAY['admin.identity']);
+          VALUES ('0023升级超管组', ARRAY['admin.identity', 'admin.permission']),
+                 ('0023升级仅身份组', ARRAY['admin.identity']),
+                 ('0023升级普通组', ARRAY['order.view']);
+          INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+          SELECT i.id, 'up0023_staff', 'x', g.id
+            FROM identities i CROSS JOIN permission_groups g
+           WHERE i.code = 'UP0023S' AND g.name = '0023升级超管组';
           INSERT INTO customer_levels (name, discount_bps, sort_no, status)
           VALUES ('0023升级等级', 900, 1, 'active');
           INSERT INTO customers

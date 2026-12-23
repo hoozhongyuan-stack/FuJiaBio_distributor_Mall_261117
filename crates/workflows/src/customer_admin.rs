@@ -118,6 +118,16 @@ impl CustomerAdminWorkflow {
                     ReviewDecision::Approve { level_id, .. } => Some(level_id.get()),
                     ReviewDecision::Reject { .. } => None,
                 },
+                "salesperson_id": match decision {
+                    ReviewDecision::Approve { salesperson_id, .. } => {
+                        salesperson_id.map(IdentityId::get)
+                    }
+                    ReviewDecision::Reject { .. } => None,
+                },
+                "reject_reason": match decision {
+                    ReviewDecision::Reject { reason } => Some(reason.trim()),
+                    ReviewDecision::Approve { .. } => None,
+                },
                 "reviewed_by": outcome.reviewed_by.map(|id| id.get()),
                 "reviewed_at": outcome.reviewed_at.map(|at| at.to_rfc3339()),
             }));
@@ -179,16 +189,63 @@ impl CustomerAdminWorkflow {
     }
 
     /// 批量设置支付方式：以勾选结果替换所选客户的原设置（PRD §3.3）。
+    /// 审计记录操作人、客户列表与前后值。
     pub async fn replace_payment_methods(
         &self,
         customer_ids: &[CustomerId],
         payment: PaymentMethodSet,
+        actor: &AuditActor,
+        request_id: Option<&str>,
     ) -> Result<u64, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self
-            .customer
-            .replace_payment_methods(&mut *tx, customer_ids, payment)
-            .await;
+        let result = async {
+            let before = self.customer.find_by_ids(&mut *tx, customer_ids).await?;
+            let unique_ids: std::collections::HashSet<i64> =
+                customer_ids.iter().map(|id| id.get()).collect();
+            if before.len() != unique_ids.len() {
+                return Err(AppError::NotFound);
+            }
+            let affected = self
+                .customer
+                .replace_payment_methods(&mut *tx, customer_ids, payment)
+                .await?;
+
+            let mut entry = AuditEntry::ok(
+                "customer.payment_methods_changed",
+                "customers",
+                customer_ids.first().map(|id| id.get()),
+            );
+            entry.actor_user_id = actor.user_id;
+            entry.actor_identity = actor.identity.clone();
+            entry.before_data = Some(json!({
+                "customers": before
+                    .iter()
+                    .map(|profile| json!({
+                        "customer_id": profile.customer_id.get(),
+                        "payment_methods": profile.payment.methods(),
+                    }))
+                    .collect::<Vec<_>>(),
+            }));
+            entry.after_data = Some(json!({
+                "customer_ids": customer_ids.iter().map(|id| id.get()).collect::<Vec<_>>(),
+                "payment_methods": payment.methods(),
+                "affected": affected,
+            }));
+            entry.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(&mut *tx, &entry).await?;
+            Ok(affected)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 批量读取客户档案（范围校验用）。
+    pub async fn profiles_by_ids(
+        &self,
+        customer_ids: &[CustomerId],
+    ) -> Result<Vec<CustomerProfile>, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = self.customer.find_by_ids(&mut *tx, customer_ids).await;
         finish(tx, result).await
     }
 
@@ -402,9 +459,40 @@ impl CustomerAdminWorkflow {
         &self,
         level_id: Option<CustomerLevelId>,
         input: &CustomerLevelInput,
+        actor: &AuditActor,
+        request_id: Option<&str>,
     ) -> Result<CustomerLevel, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self.customer.upsert_level(&mut *tx, level_id, input).await;
+        let result = async {
+            let before = match level_id {
+                Some(id) => self
+                    .customer
+                    .levels(&mut *tx, false)
+                    .await?
+                    .into_iter()
+                    .find(|level| level.level_id == id),
+                None => None,
+            };
+            let level = self
+                .customer
+                .upsert_level(&mut *tx, level_id, input)
+                .await?;
+
+            let mut entry = AuditEntry::ok(
+                "customer.level_upserted",
+                "customer_levels",
+                Some(level.level_id.get()),
+            );
+            entry.actor_user_id = actor.user_id;
+            entry.actor_identity = actor.identity.clone();
+            entry.before_data = before.as_ref().map(level_snapshot);
+            entry.after_data = Some(level_snapshot(&level));
+            entry.request_id = request_id.map(str::to_owned);
+            self.platform.append_audit(&mut *tx, &entry).await?;
+
+            Ok(level)
+        }
+        .await;
         finish(tx, result).await
     }
 
@@ -518,6 +606,16 @@ fn profile_snapshot(profile: &CustomerProfile) -> serde_json::Value {
         "level_id": profile.level_id.map(CustomerLevelId::get),
         "payment_methods": profile.payment.methods(),
         "salesperson_id": profile.salesperson_id.map(IdentityId::get),
+    })
+}
+
+fn level_snapshot(level: &CustomerLevel) -> serde_json::Value {
+    json!({
+        "level_id": level.level_id.get(),
+        "name": level.name,
+        "discount_bps": level.discount_bps,
+        "sort_no": level.sort_no,
+        "active": level.active,
     })
 }
 

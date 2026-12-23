@@ -98,28 +98,13 @@ SELECT pg_temp.expect_true(
   '0023 禁用等级不破坏既有客户归属'
 );
 
--- 4) 权限回填：管理类权限组补齐客户模块授权项，且不重复、不影响普通业务组
+-- 4) 权限回填只发生在迁移执行时（真实迁移后断言在 0023_upgrade_assert.sql 的升级夹具上验证）。
+--    空库断言不再自行 UPDATE 权限组伪造「回填结果」，只确认普通业务组不会被默认扩权。
 INSERT INTO permission_groups (name, permissions)
-VALUES ('0023 超管组', ARRAY['admin.identity', 'admin.permission']),
-       ('0023 普通组', ARRAY['order.view']);
-UPDATE permission_groups
-   SET permissions = array_append(permissions, 'customer.view')
- WHERE name = '0023 超管组' AND NOT ('customer.view' = ANY (permissions));
-UPDATE permission_groups
-   SET permissions = array_append(permissions, 'customer.approve')
- WHERE name = '0023 超管组' AND NOT ('customer.approve' = ANY (permissions));
-UPDATE permission_groups
-   SET permissions = array_append(permissions, 'customer.edit')
- WHERE name = '0023 超管组' AND NOT ('customer.edit' = ANY (permissions));
-SELECT pg_temp.expect_true(
-  (SELECT permissions @> ARRAY['customer.view', 'customer.approve', 'customer.edit']
-     AND array_length(permissions, 1) = 5
-     FROM permission_groups WHERE name = '0023 超管组'),
-  '0023 超管组补齐客户权限且不重复'
-);
+VALUES ('0023 普通组', ARRAY['order.view']);
 SELECT pg_temp.expect_true(
   (SELECT permissions = ARRAY['order.view'] FROM permission_groups WHERE name = '0023 普通组'),
-  '0023 普通业务组不被追加客户权限'
+  '0023 普通业务组不被自动追加客户权限'
 );
 
 -- 5) 不新增「一客一价」表/字段（customer_prices 保持 0001 原状）

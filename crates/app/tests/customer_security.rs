@@ -1,0 +1,1222 @@
+//! 客户模块安全返工回归（真实数据库）。
+//!
+//! 运行方式（需设置 B2B_TEST_DATABASE_URL，未设置时 fail-closed）：
+//! ```bash
+//! B2B_TEST_DATABASE_URL='postgres://b2b_login:...@127.0.0.1:5432/b2b_ci' \
+//!   cargo test -p b2b-app --test customer_security -- --include-ignored --nocapture
+//! ```
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use b2b_adapters::pg::PgAdapter;
+use b2b_core::ShopTimeZone;
+use b2b_core::auth::hash_password;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "CUST-SEC-pass";
+
+fn database_url() -> String {
+    match std::env::var("B2B_TEST_DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => panic!("必须设置 B2B_TEST_DATABASE_URL；无库时测试不得静默通过"),
+    }
+}
+
+fn run_suffix() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().to_string())
+        .unwrap_or_else(|_| "0".to_owned())
+}
+
+async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = router.clone().oneshot(request).await.expect("路由可用");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn call(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let request = match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("构造请求"),
+        None => builder.body(Body::empty()).expect("构造请求"),
+    };
+    send(router, request).await
+}
+
+async fn get(router: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
+    call(router, Method::GET, uri, token, None).await
+}
+
+async fn post(
+    router: &Router,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    call(router, Method::POST, uri, token, body).await
+}
+
+async fn put(
+    router: &Router,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    call(router, Method::PUT, uri, token, body).await
+}
+
+async fn call_with_idem(
+    router: &Router,
+    uri: &str,
+    token: &str,
+    idempotency_key: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("idempotency-key", idempotency_key)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求");
+    send(router, request).await
+}
+
+struct StaffSeed {
+    identity_id: i64,
+    user_id: i64,
+}
+
+async fn seed_staff(
+    pool: &PgPool,
+    tag: &str,
+    suffix: &str,
+    permissions: &[&str],
+    customer_scope: &str,
+    kind: &str,
+) -> (StaffSeed, String) {
+    let group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, true, '{}', 'all', $2, $3, false, NULL) RETURNING id",
+    )
+    .bind(format!("CSEC-group-{tag}-{suffix}"))
+    .bind(customer_scope)
+    .bind(
+        permissions
+            .iter()
+            .map(|item| (*item).to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_one(pool)
+    .await
+    .expect("种权限组");
+    let login_name = format!("csec_{tag}_{suffix}");
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("csec_staff_{tag}_{suffix}"))
+        .fetch_one(pool)
+        .await
+        .expect("种员工用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(format!("CSEC{tag}{suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("种员工身份");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(identity_id)
+    .bind(&login_name)
+    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .expect("种员工凭据");
+    (
+        StaffSeed {
+            identity_id,
+            user_id,
+        },
+        login_name,
+    )
+}
+
+async fn staff_login(router: &Router, login_name: &str) -> String {
+    let (status, body) = post(
+        router,
+        "/api/v1/auth/staff/login",
+        None,
+        Some(json!({"login_name": login_name, "password": PASSWORD})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "后台登录失败：{body}");
+    body["token"].as_str().expect("token").to_owned()
+}
+
+async fn mini_login(router: &Router, phone: &str) -> String {
+    let (status, body) = post(
+        router,
+        "/api/v1/auth/mini/login",
+        None,
+        Some(json!({"phone": phone})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "小程序登录失败：{body}");
+    body["token"].as_str().expect("token").to_owned()
+}
+
+async fn apply_customer(router: &Router, token: &str, suffix: &str, phone: &str) -> i64 {
+    let (status, body) = post(
+        router,
+        "/api/v1/customers/applications",
+        Some(token),
+        Some(json!({
+            "company_name": format!("返工客户-{suffix}"),
+            "store_short_name": "返工店",
+            "group_name": "返工组",
+            "contact_name": "张三",
+            "phone": phone
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "提交申请失败：{body}");
+    body["customer_id"].as_i64().expect("customer_id")
+}
+
+async fn cleanup(pool: &PgPool, like: &str) {
+    let pattern = format!("%{like}%");
+    for sql in [
+        "DELETE FROM customer_ownership_changes WHERE customer_id IN
+           (SELECT id FROM customers WHERE phone LIKE $1)",
+        "DELETE FROM customer_addresses WHERE customer_id IN
+           (SELECT id FROM customers WHERE phone LIKE $1)",
+        "DELETE FROM customer_prices WHERE customer_id IN
+           (SELECT id FROM customers WHERE phone LIKE $1)",
+        "DELETE FROM audit_logs WHERE actor_identity LIKE $1",
+        "DELETE FROM customers WHERE phone LIKE $1",
+        "DELETE FROM sku_level_prices WHERE sku_unit_id IN
+           (SELECT su.id FROM sku_units su
+              JOIN skus s ON s.id = su.sku_id
+             WHERE s.code LIKE $1)",
+        "DELETE FROM stock_balances WHERE sku_id IN
+           (SELECT id FROM skus WHERE code LIKE $1)",
+        "DELETE FROM sku_units WHERE sku_id IN
+           (SELECT id FROM skus WHERE code LIKE $1)",
+        "DELETE FROM skus WHERE code LIKE $1",
+        "DELETE FROM products WHERE code LIKE $1",
+        "DELETE FROM categories WHERE name LIKE $1",
+        "DELETE FROM customer_levels WHERE name LIKE $1",
+        "DELETE FROM warehouses WHERE code LIKE $1",
+        "DELETE FROM sessions WHERE user_id IN
+           (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1)",
+        "DELETE FROM principal_auth_version WHERE identity_id IN
+           (SELECT id FROM identities WHERE code LIKE $1 OR user_id IN
+              (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1))",
+        "DELETE FROM staff_credentials WHERE login_name LIKE $1",
+        "DELETE FROM identities WHERE code LIKE $1 OR user_id IN
+           (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1)",
+        "DELETE FROM users WHERE openid LIKE $1 OR phone LIKE $1",
+        "DELETE FROM permission_groups WHERE name LIKE $1",
+    ] {
+        let _ = sqlx::query(sql).bind(&pattern).execute(pool).await;
+    }
+}
+
+async fn test_state(url: &str) -> (Router, PgPool) {
+    let pool = PgPool::connect(url).await.expect("连接测试库");
+    let adapter = Arc::new(PgAdapter::connect(url, 8).await.expect("连接适配器"));
+    let state = b2b_app::AppState::new(
+        Some(Arc::clone(&adapter)),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Development,
+    );
+    (b2b_app::build_router(state), pool)
+}
+
+#[tokio::test]
+#[ignore]
+async fn customer_scope_review_audit_and_input_limits() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let short = &suffix[suffix.len() - 8..];
+    let (router, pool) = test_state(&url).await;
+    cleanup(&pool, short).await;
+
+    let all_perms = [
+        "customer.view",
+        "customer.approve",
+        "customer.edit",
+        "price.view",
+        "price.edit",
+    ];
+    let (admin_seed, admin_login) =
+        seed_staff(&pool, "admin", short, &all_perms, "all", "staff").await;
+    let admin = staff_login(&router, &admin_login).await;
+    let (sales_a_seed, sales_a_login) =
+        seed_staff(&pool, "sa", short, &all_perms, "own", "salesperson").await;
+    let sales_a = staff_login(&router, &sales_a_login).await;
+    let (sales_b_seed, sales_b_login) =
+        seed_staff(&pool, "sb", short, &all_perms, "own", "salesperson").await;
+    let sales_b = staff_login(&router, &sales_b_login).await;
+    let (disabled_sales_seed, _disabled_sales_login) =
+        seed_staff(&pool, "sd", short, &all_perms, "own", "salesperson").await;
+    sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
+        .bind(disabled_sales_seed.identity_id)
+        .execute(&pool)
+        .await
+        .expect("停用业务员");
+
+    // 与审核人同 user_id 的业务员身份（自审阻断）。
+    let (self_review_staff, self_review_login) =
+        seed_staff(&pool, "self", short, &all_perms, "all", "staff").await;
+    let self_sales_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'salesperson', $2) RETURNING id",
+    )
+    .bind(self_review_staff.user_id)
+    .bind(format!("CSECSELF{}", &short[short.len() - 4..]))
+    .fetch_one(&pool)
+    .await
+    .expect("种同用户业务员身份");
+    let self_reviewer = staff_login(&router, &self_review_login).await;
+
+    // 等级（启用 / 停用）。
+    let level_name = format!("CSEC等级-{short}");
+    let (status, level_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({"name": level_name, "discount_bps": 900, "sort_no": 1, "active": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级失败：{level_body}");
+    let level_id = level_body["level_id"].as_i64().expect("level_id");
+
+    let (status, disabled_level_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "name": format!("CSEC停用等级-{short}"),
+            "discount_bps": 800,
+            "sort_no": 2,
+            "active": false
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "建停用等级失败：{disabled_level_body}"
+    );
+    let disabled_level_id = disabled_level_body["level_id"]
+        .as_i64()
+        .expect("disabled level_id");
+
+    // 等级 upsert 审计（discount_bps 前后值、启停），以及等级名/排序上限。
+    let audit_create_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'customer.level_upserted' AND object_id = $1 AND before_data IS NULL",
+    )
+    .bind(level_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查等级审计");
+    assert_eq!(
+        audit_create_before, 1,
+        "新建等级应写审计（before_data 为空）"
+    );
+    let (status, updated_level) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "level_id": level_id,
+            "name": level_name,
+            "discount_bps": 850,
+            "sort_no": 1,
+            "active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "更新等级失败：{updated_level}");
+    let level_audit_after: String = sqlx::query_scalar(
+        "SELECT (after_data->>'discount_bps') FROM audit_logs
+          WHERE action = 'customer.level_upserted' AND object_id = $1 AND before_data IS NOT NULL
+          ORDER BY id DESC LIMIT 1",
+    )
+    .bind(level_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查等级更新审计");
+    assert_eq!(level_audit_after, "850");
+    let level_discounts: (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT (before_data->>'discount_bps')::bigint, (after_data->>'discount_bps')::bigint
+           FROM audit_logs
+          WHERE action = 'customer.level_upserted' AND object_id = $1 AND before_data IS NOT NULL
+          ORDER BY id DESC LIMIT 1",
+    )
+    .bind(level_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查等级审计前后值");
+    assert_eq!(level_discounts, (Some(900), Some(850)));
+
+    let (status, too_long_level) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({"name": "级".repeat(41), "discount_bps": 900, "sort_no": 1})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "等级名超长应 422 而非 500：{too_long_level}"
+    );
+    let (status, bad_sort) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({"name": format!("CSEC排序-{short}"), "discount_bps": 900, "sort_no": 100000})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "sort_no 超范围应 422：{bad_sort}"
+    );
+
+    // 客户主档：由销售 A 归属 + 启用等级 L1。
+    let phone_main = format!("1{}{short}", 1);
+    let token_main = mini_login(&router, &phone_main).await;
+    let customer_main = apply_customer(&router, &token_main, short, &phone_main).await;
+    let (status, review_ok) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_main}/review"),
+        Some(&admin),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod", "online"],
+            "salesperson_id": sales_a_seed.identity_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "审核通过失败：{review_ok}");
+    let approve_sales: Option<String> = sqlx::query_scalar(
+        "SELECT after_data->>'salesperson_id' FROM audit_logs
+          WHERE action = 'customer.approve' AND object_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(customer_main)
+    .fetch_one(&pool)
+    .await
+    .expect("查审核审计");
+    assert_eq!(
+        approve_sales.as_deref(),
+        Some(sales_a_seed.identity_id.to_string().as_str()),
+        "customer.approve 审计必须写入本次 salesperson_id"
+    );
+
+    // 种商品/规格单位，供价格相关跨范围接口使用。
+    let category_id: i64 =
+        sqlx::query_scalar("INSERT INTO categories (name) VALUES ($1) RETURNING id")
+            .bind(format!("CSEC分类-{short}"))
+            .fetch_one(&pool)
+            .await
+            .expect("种分类");
+    let product_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products (code, name, category_id, status) VALUES ($1, $2, $3, 'on') RETURNING id",
+    )
+    .bind(format!("CSEC-P-{short}"))
+    .bind(format!("返工商品-{short}"))
+    .bind(category_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种商品");
+    let sku_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, base_unit) VALUES ($1, $2, '瓶') RETURNING id",
+    )
+    .bind(product_id)
+    .bind(format!("CSEC-SKU-{short}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种规格");
+    let sku_unit_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '瓶', 1, 500) RETURNING id",
+    )
+    .bind(sku_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种单位");
+
+    // ---------- 跨范围接口全部 403，并写 access.denied（带 object_id） ----------
+    let denied_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND object_type = 'customers' AND object_id = $1",
+    )
+    .bind(customer_main)
+    .fetch_one(&pool)
+    .await
+    .expect("查越权审计");
+    let cross_scope_calls: Vec<(Method, String, Option<Value>)> = vec![
+        (
+            Method::GET,
+            format!("/api/v1/admin/customers/{customer_main}"),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/v1/admin/customers/{customer_main}"),
+            Some(json!({
+                "company_name": "跨范围",
+                "store_short_name": "店",
+                "group_name": "组",
+                "contact_name": "李四",
+                "phone": phone_main
+            })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/admin/customers/{customer_main}/status"),
+            Some(json!({"status": "disabled"})),
+        ),
+        (
+            Method::PUT,
+            format!("/api/v1/admin/customers/{customer_main}/level"),
+            Some(json!({"level_id": level_id})),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/admin/customers/{customer_main}/transfer"),
+            Some(json!({"to_salesperson_id": sales_b_seed.identity_id, "reason": "越权"})),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/admin/customers/{customer_main}/review"),
+            Some(json!({"decision": "reject", "reject_reason": "越权"})),
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/admin/customers/{customer_main}/ownership-changes"),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/admin/customers/{customer_main}/payment-methods"),
+            None,
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/customers/payment-methods".to_owned(),
+            Some(json!({"customer_ids": [customer_main], "payment_methods": ["cod"]})),
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/admin/customers/{customer_main}/prices"),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/v1/admin/customers/{customer_main}/prices"),
+            Some(json!({"sku_unit_id": sku_unit_id, "amount_cent": 100})),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/admin/customers/{customer_main}/prices/{sku_unit_id}"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/admin/customers/{customer_main}/prices/bulk-preview"),
+            Some(json!({"mode": "discount", "value": 900})),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/admin/customers/{customer_main}/prices/bulk-apply"),
+            Some(json!({"mode": "discount", "value": 900})),
+        ),
+    ];
+    for (method, uri, body) in &cross_scope_calls {
+        let (status, response) =
+            call(&router, method.clone(), uri, Some(&sales_b), body.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "跨范围接口必须 403：{method} {uri} -> {response}"
+        );
+    }
+    let denied_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND object_type = 'customers' AND object_id = $1",
+    )
+    .bind(customer_main)
+    .fetch_one(&pool)
+    .await
+    .expect("查越权审计");
+    assert!(
+        denied_after - denied_before >= cross_scope_calls.len() as i64,
+        "每个跨范围拒绝都应写 access.denied 且带 object_id（before={denied_before}, after={denied_after}）"
+    );
+
+    // 本人范围：目标业务员越界也拒绝（原归属校验 + 新归属校验）。
+    let (status, _) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_main}/transfer"),
+        Some(&sales_a),
+        Some(json!({"to_salesperson_id": sales_b_seed.identity_id, "reason": "越界目标"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "own 范围不得把客户转给他人");
+
+    // 业务员校验（all 范围）：不存在 / 类型不符 / 停用 → 422；启用业务员正常。
+    for (label, target) in [
+        ("不存在", 9_999_999_999_i64),
+        ("类型不符", admin_seed.identity_id),
+        ("已停用", disabled_sales_seed.identity_id),
+    ] {
+        let (status, body) = post(
+            &router,
+            &format!("/api/v1/admin/customers/{customer_main}/transfer"),
+            Some(&admin),
+            Some(json!({"to_salesperson_id": target, "reason": label})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "to_salesperson_id {label} 应 422：{body}"
+        );
+        assert_eq!(
+            body["details"][0]["field"].as_str(),
+            Some("to_salesperson_id"),
+            "{label} 应返回字段错误：{body}"
+        );
+    }
+
+    // 批量支付方式：写审计（操作人、客户列表、前后值）。
+    let (status, batch_body) = put(
+        &router,
+        "/api/v1/admin/customers/payment-methods",
+        Some(&admin),
+        Some(json!({"customer_ids": [customer_main], "payment_methods": ["cod"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "批量改支付方式失败：{batch_body}");
+    let (actor_user_id, before_methods, after_methods, actor_identity): (
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT actor_user_id,
+                (before_data->'customers'->0->'payment_methods')::text,
+                (after_data->'payment_methods')::text,
+                actor_identity
+           FROM audit_logs
+          WHERE action = 'customer.payment_methods_changed' AND object_type = 'customers'
+          ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("查批量支付方式审计");
+    assert_eq!(actor_user_id, Some(admin_seed.user_id));
+    assert_eq!(before_methods.as_deref(), Some("[\"cod\", \"online\"]"));
+    assert_eq!(after_methods.as_deref(), Some("[\"cod\"]"));
+    assert!(
+        actor_identity
+            .as_deref()
+            .is_some_and(|identity| !identity.is_empty()),
+        "批量支付方式审计必须记录操作人身份"
+    );
+
+    // ---------- 审核：salesperson/level 校验、自审阻断、own/all 归属规则 ----------
+    // 未分配 pending：admin(all) 缺省保持未分配。
+    let phone_alloc = format!("1{}{short}", 2);
+    let token_alloc = mini_login(&router, &phone_alloc).await;
+    let pending_alloc = apply_customer(&router, &token_alloc, short, &phone_alloc).await;
+    for (label, salesperson, level) in [
+        ("不存在业务员", Some(9_999_999_999_i64), Some(level_id)),
+        (
+            "业务员类型不符",
+            Some(admin_seed.identity_id),
+            Some(level_id),
+        ),
+        (
+            "业务员已停用",
+            Some(disabled_sales_seed.identity_id),
+            Some(level_id),
+        ),
+        (
+            "等级不存在",
+            Some(sales_a_seed.identity_id),
+            Some(9_999_999_i64),
+        ),
+        (
+            "等级已停用",
+            Some(sales_a_seed.identity_id),
+            Some(disabled_level_id),
+        ),
+    ] {
+        let mut body = json!({
+            "decision": "approve",
+            "level_id": level,
+            "payment_methods": ["cod"]
+        });
+        if let Some(salesperson) = salesperson {
+            body["salesperson_id"] = json!(salesperson);
+        }
+        let (status, response) = post(
+            &router,
+            &format!("/api/v1/admin/customers/{pending_alloc}/review"),
+            Some(&admin),
+            Some(body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{label} 应 422：{response}"
+        );
+    }
+    let (status, approved_unassigned) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_alloc}/review"),
+        Some(&admin),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"]
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "all 范围缺省审核失败：{approved_unassigned}"
+    );
+    let owner_after_all: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(pending_alloc)
+            .fetch_one(&pool)
+            .await
+            .expect("查归属");
+    assert_eq!(owner_after_all, None, "all 范围缺省应保持未分配");
+
+    // own 范围：审核人缺省归属自己，且不得指派他人。
+    let phone_own = format!("1{}{short}", 3);
+    let token_own = mini_login(&router, &phone_own).await;
+    let pending_own = apply_customer(&router, &token_own, short, &phone_own).await;
+    let (status, _) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_own}/review"),
+        Some(&sales_a),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"],
+            "salesperson_id": sales_b_seed.identity_id
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "own 审核人不得把客户指派给他人"
+    );
+    let denied_assign: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND object_type = 'customers' AND object_id = $1",
+    )
+    .bind(pending_own)
+    .fetch_one(&pool)
+    .await
+    .expect("查指派越权审计");
+    assert!(denied_assign >= 1, "own 审核人越权指派应写 access.denied");
+    let (status, own_approved) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_own}/review"),
+        Some(&sales_a),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"]
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "own 审核人缺省审核失败：{own_approved}"
+    );
+    let owner_after_own: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(pending_own)
+            .fetch_one(&pool)
+            .await
+            .expect("查归属");
+    assert_eq!(
+        owner_after_own,
+        Some(sales_a_seed.identity_id),
+        "own 审核人缺省归属自己"
+    );
+
+    // 沟通阻断自审：审核人 user_id 与客户归属 user_id 相同时拒绝。
+    let phone_self = format!("1{}{short}", 4);
+    let token_self = mini_login(&router, &phone_self).await;
+    let pending_self = apply_customer(&router, &token_self, short, &phone_self).await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(self_sales_id)
+        .bind(pending_self)
+        .execute(&pool)
+        .await
+        .expect("预置同用户归属");
+    let (status, self_body) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_self}/review"),
+        Some(&self_reviewer),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"],
+            "salesperson_id": sales_a_seed.identity_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "自审必须 403：{self_body}");
+
+    // 驳回审计写 reject_reason；驳回后重提清空 reviewed_by/reviewed_at。
+    let phone_reject = format!("1{}{short}", 5);
+    let token_reject = mini_login(&router, &phone_reject).await;
+    let pending_reject = apply_customer(&router, &token_reject, short, &phone_reject).await;
+    let (status, long_reject) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_reject}/review"),
+        Some(&admin),
+        Some(json!({"decision": "reject", "reject_reason": "因".repeat(201)})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "驳回原因超长应 422：{long_reject}"
+    );
+    let reject_reason = format!("资料不完整-{short}");
+    let (status, rejected) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{pending_reject}/review"),
+        Some(&admin),
+        Some(json!({"decision": "reject", "reject_reason": reject_reason})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "驳回失败：{rejected}");
+    let audit_reason: Option<String> = sqlx::query_scalar(
+        "SELECT after_data->>'reject_reason' FROM audit_logs
+          WHERE action = 'customer.reject' AND object_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(pending_reject)
+    .fetch_one(&pool)
+    .await
+    .expect("查驳回审计");
+    assert_eq!(audit_reason.as_deref(), Some(reject_reason.as_str()));
+    let (status, resubmitted) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&token_reject),
+        Some(json!({
+            "company_name": format!("重提客户-{short}"),
+            "store_short_name": "重提店",
+            "group_name": "重提组",
+            "contact_name": "王五",
+            "phone": phone_reject
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "重提失败：{resubmitted}");
+    let (reviewed_by, reviewed_at, reject_reason_db): (
+        Option<i64>,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT reviewed_by, reviewed_at, reject_reason FROM customers WHERE id = $1",
+    )
+    .bind(pending_reject)
+    .fetch_one(&pool)
+    .await
+    .expect("查重提后审核字段");
+    assert_eq!(reviewed_by, None, "驳回后重提应清空 reviewed_by");
+    assert_eq!(reviewed_at, None, "驳回后重提应清空 reviewed_at");
+    assert_eq!(reject_reason_db, None, "驳回后重提应清空 reject_reason");
+
+    // 输入长度上限：资料超长 422。
+    let (status, long_profile) = put(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_main}"),
+        Some(&admin),
+        Some(json!({
+            "company_name": "公".repeat(101),
+            "store_short_name": "店",
+            "group_name": "组",
+            "contact_name": "张".repeat(41),
+            "phone": "1".repeat(21)
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "资料超长应 422：{long_profile}"
+    );
+
+    // 列表分页：超大 page 饱和计算不溢出。
+    let (status, paged) = get(
+        &router,
+        "/api/v1/admin/customers?page=9223372036854775807&page_size=100",
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "超大 page 不得 500：{paged}");
+
+    cleanup(&pool, short).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn disabled_customer_quote_order_and_level_change_regression() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let short = &suffix[suffix.len() - 8..];
+    let (router, pool) = test_state(&url).await;
+    cleanup(&pool, short).await;
+
+    let all_perms = [
+        "customer.view",
+        "customer.approve",
+        "customer.edit",
+        "price.view",
+        "price.edit",
+    ];
+    let (_admin_seed, admin_login) =
+        seed_staff(&pool, "qadmin", short, &all_perms, "all", "staff").await;
+    let admin = staff_login(&router, &admin_login).await;
+    let (sales_seed, sales_login) =
+        seed_staff(&pool, "qsa", short, &all_perms, "own", "salesperson").await;
+    let _sales = staff_login(&router, &sales_login).await;
+
+    let level1_name = format!("CSEC报价等级1-{short}");
+    let (status, level1_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({"name": level1_name, "discount_bps": 1000, "sort_no": 1, "active": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级1失败：{level1_body}");
+    let level1 = level1_body["level_id"].as_i64().expect("level1");
+    let (status, level2_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "name": format!("CSEC报价等级2-{short}"),
+            "discount_bps": 800,
+            "sort_no": 2,
+            "active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级2失败：{level2_body}");
+    let level2 = level2_body["level_id"].as_i64().expect("level2");
+
+    let warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, '返工仓', false) RETURNING id",
+    )
+    .bind(format!("CSEC-WH-{short}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种仓库");
+    let category_id: i64 =
+        sqlx::query_scalar("INSERT INTO categories (name) VALUES ($1) RETURNING id")
+            .bind(format!("CSEC分类Q-{short}"))
+            .fetch_one(&pool)
+            .await
+            .expect("种分类");
+    let product_id: i64 = sqlx::query_scalar(
+        "INSERT INTO products (code, name, category_id, status) VALUES ($1, $2, $3, 'on') RETURNING id",
+    )
+    .bind(format!("CSEC-PQ-{short}"))
+    .bind(format!("返工报价商品-{short}"))
+    .bind(category_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种商品");
+    let sku_id: i64 = sqlx::query_scalar(
+        "INSERT INTO skus (product_id, code, base_unit) VALUES ($1, $2, '瓶') RETURNING id",
+    )
+    .bind(product_id)
+    .bind(format!("CSEC-SKUQ-{short}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种规格");
+    let sku_unit_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '瓶', 1, 500) RETURNING id",
+    )
+    .bind(sku_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种单位");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, cost_value)
+         VALUES ($1, $2, 200, 200.0)",
+    )
+    .bind(warehouse_id)
+    .bind(sku_id)
+    .execute(&pool)
+    .await
+    .expect("种库存");
+    for (level, amount) in [(level1, 500_i64), (level2, 400_i64)] {
+        sqlx::query(
+            "INSERT INTO sku_level_prices (sku_unit_id, level_id, amount_cent) VALUES ($1, $2, $3)",
+        )
+        .bind(sku_unit_id)
+        .bind(level)
+        .bind(amount)
+        .execute(&pool)
+        .await
+        .expect("种等级价");
+    }
+
+    let phone = format!("1{}{short}", 6);
+    let token = mini_login(&router, &phone).await;
+    let customer_id = apply_customer(&router, &token, short, &phone).await;
+    let (status, approved) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_id}/review"),
+        Some(&admin),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level1,
+            "payment_methods": ["cod", "online"],
+            "salesperson_id": sales_seed.identity_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "审核通过失败：{approved}");
+    let (status, address) = post(
+        &router,
+        "/api/v1/customers/me/addresses",
+        Some(&token),
+        Some(json!({
+            "receiver": "张三",
+            "phone": phone,
+            "province": "上海市",
+            "city": "上海市",
+            "district": "浦东新区",
+            "detail": "返工路 1 号",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建地址失败：{address}");
+    let address_id = address["address_id"].as_i64().expect("address_id");
+
+    let quote_body = json!({
+        "warehouse_id": warehouse_id,
+        "address_id": address_id,
+        "items": [{"sku_unit_id": sku_unit_id, "qty": 6}],
+        "expected_slot": "am"
+    });
+
+    // 1) 正常报价 + 下单，记录历史订单金额。
+    let (status, q1) = post(
+        &router,
+        "/api/v1/quotes",
+        Some(&token),
+        Some(quote_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "首张报价失败：{q1}");
+    let q1_id = q1["quote_id"].as_i64().expect("quote_id");
+    let q1_version = q1["quote_version"]
+        .as_str()
+        .expect("quote_version")
+        .to_owned();
+    let (status, order1) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        &format!("csec-order1-{short}"),
+        json!({"quote_id": q1_id, "payment_method": "cod", "quote_version": q1_version}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "首单失败：{order1}");
+    let (order_no1, goods1, payable1): (String, i64, i64) = sqlx::query_as(
+        "SELECT order_no, goods_amount_cent, payable_cent FROM orders WHERE quote_id = $1",
+    )
+    .bind(q1_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查历史订单金额");
+
+    // 2) 再生成一张报价留作改等级后校验 QUOTE_CHANGED。
+    let (status, q2) = post(
+        &router,
+        "/api/v1/quotes",
+        Some(&token),
+        Some(quote_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "第二张报价失败：{q2}");
+    let q2_id = q2["quote_id"].as_i64().expect("q2 quote_id");
+    let q2_version = q2["quote_version"]
+        .as_str()
+        .expect("q2 quote_version")
+        .to_owned();
+
+    // 3) 停用后报价/下单 403。
+    let (status, disabled) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_id}/status"),
+        Some(&admin),
+        Some(json!({"status": "disabled"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "停用失败：{disabled}");
+    let (status, disabled_quote) = post(
+        &router,
+        "/api/v1/quotes",
+        Some(&token),
+        Some(quote_body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "停用后报价应 403：{disabled_quote}"
+    );
+    let (status, disabled_order) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        &format!("csec-disabled-{short}"),
+        json!({"quote_id": q2_id, "payment_method": "cod", "quote_version": q2_version}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "停用后下单应 403：{disabled_order}"
+    );
+
+    // 4) 启用后恢复报价/下单。
+    let (status, enabled) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_id}/status"),
+        Some(&admin),
+        Some(json!({"status": "approved"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "启用失败：{enabled}");
+    let (status, q3) = post(
+        &router,
+        "/api/v1/quotes",
+        Some(&token),
+        Some(quote_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "启用后报价应恢复：{q3}");
+    let q3_id = q3["quote_id"].as_i64().expect("q3 quote_id");
+    let q3_version = q3["quote_version"]
+        .as_str()
+        .expect("q3 quote_version")
+        .to_owned();
+    let (status, order2) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        &format!("csec-order2-{short}"),
+        json!({"quote_id": q3_id, "payment_method": "cod", "quote_version": q3_version}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "启用后下单应恢复：{order2}");
+
+    // 5) 改等级后旧报价 QUOTE_CHANGED，历史订单金额不变。
+    let (status, moved) = put(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_id}/level"),
+        Some(&admin),
+        Some(json!({"level_id": level2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "改等级失败：{moved}");
+    let (status, changed) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &token,
+        &format!("csec-changed-{short}"),
+        json!({"quote_id": q2_id, "payment_method": "cod", "quote_version": q2_version}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "改等级后旧报价应 409：{changed}"
+    );
+    assert_eq!(changed["code"].as_str(), Some("QUOTE_CHANGED"));
+    let changed_orders: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE quote_id = $1")
+        .bind(q2_id)
+        .fetch_one(&pool)
+        .await
+        .expect("查旧报价订单");
+    assert_eq!(changed_orders, 0, "QUOTE_CHANGED 不得生成订单");
+    let (order_no_check, goods_check, payable_check): (String, i64, i64) = sqlx::query_as(
+        "SELECT order_no, goods_amount_cent, payable_cent FROM orders WHERE quote_id = $1",
+    )
+    .bind(q1_id)
+    .fetch_one(&pool)
+    .await
+    .expect("复查历史订单金额");
+    assert_eq!(order_no_check, order_no1);
+    assert_eq!(goods_check, goods1, "改等级不得改动历史订单商品金额");
+    assert_eq!(payable_check, payable1, "改等级不得改动历史订单应付金额");
+
+    cleanup(&pool, short).await;
+}

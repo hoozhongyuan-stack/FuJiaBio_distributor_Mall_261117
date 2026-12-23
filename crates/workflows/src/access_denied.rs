@@ -35,8 +35,25 @@ impl AccessDeniedWorkflow {
         entry: AccessEntry,
         request_id: Option<&str>,
     ) {
+        self.record_with_object(actor, permission, entry, "permission", None, request_id)
+            .await;
+    }
+
+    /// 记录一次针对具体业务对象的越权拒绝（带 `object_type` / `object_id`）。
+    pub async fn record_with_object(
+        &self,
+        actor: &AuditActor,
+        permission: &str,
+        entry: AccessEntry,
+        object_type: &str,
+        object_id: Option<i64>,
+        request_id: Option<&str>,
+    ) {
         b2b_core::observability::record_access_denied();
-        if let Err(err) = self.write(actor, permission, entry, request_id).await {
+        if let Err(err) = self
+            .write(actor, permission, entry, object_type, object_id, request_id)
+            .await
+        {
             tracing::warn!(
                 error = %err,
                 permission,
@@ -50,11 +67,13 @@ impl AccessDeniedWorkflow {
         actor: &AuditActor,
         permission: &str,
         entry: AccessEntry,
+        object_type: &str,
+        object_id: Option<i64>,
         request_id: Option<&str>,
     ) -> Result<(), AppError> {
         let mut tx = self.uow.begin().await?;
 
-        let mut audit = AuditEntry::ok("access.denied", "permission", None);
+        let mut audit = AuditEntry::ok("access.denied", object_type, object_id);
         audit.result = AuditResult::Failed;
         audit.actor_user_id = actor.user_id;
         audit.actor_identity = actor.identity.clone();
