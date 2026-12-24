@@ -333,12 +333,15 @@ impl CustomerAdminWorkflow {
     }
 
     /// 编辑客户基础资料（公司/门店/分组/联系人/手机号）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn update_profile(
         &self,
         customer_id: CustomerId,
         input: &CustomerProfileUpdate,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -349,7 +352,7 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .update_profile(&mut *tx, customer_id, input)
+                .update_profile(&mut *tx, customer_id, input, scope_owner)
                 .await?;
 
             let mut entry =
@@ -380,12 +383,15 @@ impl CustomerAdminWorkflow {
     }
 
     /// 启用/停用客户（approved ↔ disabled），写审计 `customer.status_changed`。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn set_status(
         &self,
         customer_id: CustomerId,
         target: CustomerStatus,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -396,7 +402,7 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .set_status(&mut *tx, customer_id, target)
+                .set_status(&mut *tx, customer_id, target, scope_owner)
                 .await?;
 
             let mut entry = AuditEntry::ok(

@@ -752,6 +752,7 @@ impl CustomerRepository for PgCustomers {
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         input: &'a CustomerProfileUpdate,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -765,6 +766,7 @@ impl CustomerRepository for PgCustomers {
                        phone = $6,
                        version = version + 1
                  WHERE id = $1
+                   AND ($7::bigint IS NULL OR salesperson_id = $7)
                 "#,
             )
             .bind(customer_id.get())
@@ -773,6 +775,7 @@ impl CustomerRepository for PgCustomers {
             .bind(input.group_name.trim())
             .bind(input.contact_name.trim())
             .bind(input.phone.trim())
+            .bind(scope_owner.map(IdentityId::get))
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -791,6 +794,7 @@ impl CustomerRepository for PgCustomers {
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         target: CustomerStatus,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -809,12 +813,15 @@ impl CustomerRepository for PgCustomers {
                 UPDATE customers
                    SET status = $3,
                        version = version + 1
-                 WHERE id = $1 AND status = $2
+                 WHERE id = $1
+                   AND status = $2
+                   AND ($4::bigint IS NULL OR salesperson_id = $4)
                 "#,
             )
             .bind(customer_id.get())
             .bind(from.as_str())
             .bind(to.as_str())
+            .bind(scope_owner.map(IdentityId::get))
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -824,6 +831,9 @@ impl CustomerRepository for PgCustomers {
                 let current = load_profile(tx, customer_id)
                     .await?
                     .ok_or(AppError::NotFound)?;
+                if scope_owner.is_some() && current.salesperson_id != scope_owner {
+                    return Err(AppError::NotFound);
+                }
                 return Ok(Err(current.status));
             }
             let profile = load_profile(tx, customer_id)

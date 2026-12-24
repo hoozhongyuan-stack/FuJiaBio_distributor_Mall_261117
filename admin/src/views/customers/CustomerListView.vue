@@ -39,6 +39,7 @@ import {
   batchOutcomeSummary,
   commonPaymentMethods,
   customerStatusTagType,
+  describeCustomerActionError,
   fieldErrorsOf,
   formatDateTime,
   paymentMethodsText,
@@ -84,7 +85,7 @@ function onSelectionChange(rows: CustomerSummary[]): void {
 }
 
 function selectableCustomer(row: CustomerSummary): boolean {
-  return selectableForBulk(row.status)
+  return accountActionable(row.status)
 }
 
 /** 空态主操作按有无筛选切换：有筛选给「清空筛选」，无筛选给「刷新」。 */
@@ -257,11 +258,7 @@ async function openDetail(row: CustomerSummary): Promise<void> {
     void loadFollowUps(row.customer_id)
   } catch (caught) {
     if (caught instanceof ApiError) {
-      ElMessage.error(
-        caught.status === 403
-          ? '无权查看该客户详情（不在本人客户范围或缺少 customer.view）'
-          : `${caught.message}（${caught.code}）`,
-      )
+      ElMessage.error(describeCustomerActionError(caught))
       detailVisible.value = false
       return
     }
@@ -312,7 +309,7 @@ async function submitEdit(): Promise<void> {
       return
     }
     if (caught instanceof ApiError) {
-      ElMessage.error(`${caught.message}（${caught.code}）`)
+      ElMessage.error(describeCustomerActionError(caught))
       return
     }
     throw caught
@@ -367,7 +364,7 @@ async function submitLevel(): Promise<void> {
           return
         }
         if (caught instanceof ApiError) {
-          ElMessage.error(`${caught.message}（${caught.code}）`)
+          ElMessage.error(describeCustomerActionError(caught))
           return
         }
         levelError.value = caught instanceof Error ? caught.message : '请求失败，请稍后重试'
@@ -392,7 +389,7 @@ async function submitLevel(): Promise<void> {
           outcomes.push({
             label: target.company_name,
             ok: false,
-            message: field ?? `${caught.message}（${caught.code}）`,
+            message: field ?? describeCustomerActionError(caught),
           })
         } else {
           outcomes.push({
@@ -478,7 +475,7 @@ async function submitTransfer(): Promise<void> {
           outcomes.push({
             label: target.company_name,
             ok: false,
-            message: field ?? `${caught.message}（${caught.code}）`,
+            message: field ?? describeCustomerActionError(caught),
           })
         } else {
           outcomes.push({
@@ -555,7 +552,7 @@ async function submitPaymentMethods(): Promise<void> {
       return
     }
     if (caught instanceof ApiError) {
-      payMethodsError.value = `${caught.message}（${caught.code}）`
+      payMethodsError.value = describeCustomerActionError(caught)
       return
     }
     throw caught
@@ -589,7 +586,7 @@ async function toggleStatus(row: CustomerSummary): Promise<void> {
       return
     }
     if (caught instanceof ApiError) {
-      ElMessage.error(`${caught.message}（${caught.code}）`)
+      ElMessage.error(describeCustomerActionError(caught))
       return
     }
     throw caught

@@ -527,19 +527,25 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<CustomerLevel, AppError>>;
 
     /// 编辑客户基础资料（公司名/门店简称/分组名/联系人/手机号）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn update_profile<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         input: &'a CustomerProfileUpdate,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<CustomerProfile, AppError>>;
 
     /// 启用/停用客户：条件更新（approved ↔ disabled），0 行返回当前状态。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn set_status<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         target: CustomerStatus,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>>;
 
     /// 调整客户等级：条件更新（仅 approved / disabled 可调），0 行返回当前状态。
@@ -1010,11 +1016,14 @@ impl CustomerFacade {
     }
 
     /// 编辑客户基础资料：公司名、联系人、手机号必填；分组名/门店简称可空。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn update_profile(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
         input: &CustomerProfileUpdate,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut errors = Vec::new();
         if input.company_name.trim().is_empty() {
@@ -1061,15 +1070,20 @@ impl CustomerFacade {
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
         }
-        self.repo.update_profile(tx, customer_id, input).await
+        self.repo
+            .update_profile(tx, customer_id, input, scope_owner)
+            .await
     }
 
     /// 启用/停用客户：仅 approved ↔ disabled 可迁移，其余状态返回 409 平铺。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn set_status(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
         target: CustomerStatus,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         if !matches!(target, CustomerStatus::Approved | CustomerStatus::Disabled) {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
@@ -1085,7 +1099,11 @@ impl CustomerFacade {
         if current.status == target {
             return Err(state_conflict(current.status));
         }
-        match self.repo.set_status(tx, customer_id, target).await? {
+        match self
+            .repo
+            .set_status(tx, customer_id, target, scope_owner)
+            .await?
+        {
             Ok(profile) => Ok(profile),
             Err(status) => Err(state_conflict(status)),
         }

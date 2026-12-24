@@ -223,6 +223,29 @@ describe('CustomerListView 客户管理', () => {
     expect(wrapper.find('[data-test="customer-adjust-level"]').exists()).toBe(false)
   })
 
+  it('详情越权 404 显示范围提示，不显示「资源不存在」', async () => {
+    api.fetchAdminCustomerDetail.mockRejectedValueOnce(apiError(404, 'NOT_FOUND'))
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('客户不存在或已不在你的范围（可刷新列表确认）')
+    expect(wrapper.text()).not.toContain('资源不存在')
+  })
+
+  it('表格勾选允许已通过与已停用客户（批量调等级/支付方式可用）', async () => {
+    const wrapper = await mountView(CustomerListView)
+    const selectionColumn = wrapper
+      .findAllComponents({ name: 'ElTableColumn' })
+      .find((column) => column.props('type') === 'selection')
+    const selectable = selectionColumn?.props('selectable') as
+      | ((row: CustomerSummary) => boolean)
+      | undefined
+    expect(selectable).toBeTypeOf('function')
+    expect(selectable?.(customer({ status: 'approved' }))).toBe(true)
+    expect(selectable?.(customer({ status: 'disabled' }))).toBe(true)
+    expect(selectable?.(customer({ status: 'pending' }))).toBe(false)
+  })
+
   it('详情弹窗展示档案、地址与归属变更记录（#id 保留）', async () => {
     const wrapper = await mountView(CustomerListView)
     await wrapper.find('[data-test="customer-detail"]').trigger('click')

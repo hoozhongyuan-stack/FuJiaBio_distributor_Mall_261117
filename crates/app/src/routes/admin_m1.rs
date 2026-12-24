@@ -396,6 +396,7 @@ pub async fn update_customer(
             },
             &actor,
             Some(request_id.as_str()),
+            scope_owner(&view),
         )
         .await
         .map_err(ApiError)?;
@@ -436,6 +437,7 @@ pub async fn set_customer_status(
             target,
             &actor,
             Some(request_id.as_str()),
+            scope_owner(&view),
         )
         .await
         .map_err(ApiError)?;

@@ -63,6 +63,11 @@ function newRouter() {
         component: { template: '<div class="route-stub" />' },
         meta: { pageKey: 'forbidden', pageTitle: '无权访问' },
       },
+      {
+        path: '/inventory/stock',
+        component: { template: '<div class="route-stub" />' },
+        meta: { module: '仓库', pageKey: 'warehouse-stock', pageTitle: '库存查询' },
+      },
     ],
   })
 }
@@ -168,5 +173,21 @@ describe('AdminLayout 外壳（14 模块 / 单行页签 / 面包屑）', () => {
       '订单',
     ])
     expect(wrapper.findAll('.nav-sep')).toHaveLength(1)
+  })
+
+  it('二级页签栏按 permissionsAll 过滤：仅 cost.view 看不到库存查询，双权限才显示', async () => {
+    session.permissions = ['cost.view']
+    const onlyCost = await mountLayout('/inventory/stock')
+    expect(onlyCost.wrapper.find('.module-tabs').exists()).toBe(false)
+
+    session.permissions = ['price.view']
+    const onlyPrice = await mountLayout('/inventory/stock')
+    expect(onlyPrice.wrapper.find('.module-tabs').exists()).toBe(false)
+
+    session.permissions = ['cost.view', 'price.view']
+    const both = await mountLayout('/inventory/stock')
+    expect(
+      both.wrapper.findAll('.module-tabs .el-tabs__item').map((node) => node.text()),
+    ).toContain('库存查询')
   })
 })

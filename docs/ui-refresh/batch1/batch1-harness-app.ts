@@ -134,9 +134,60 @@ const followUps = [
   },
 ]
 
-function stockReport(costHidden = false, empty = false) {
+function stockReport(costHidden = false, empty = false, mapping = false) {
   const cost1 = costHidden ? null : 3000
   const cost2 = costHidden ? null : 6000
+  const knownMovements = [
+    {
+      movement_id: 501,
+      warehouse_id: 1,
+      kind: 'opening',
+      qty_delta: 10,
+      amount_cent: costHidden ? null : 3000,
+      ref_type: null,
+      ref_no: null,
+    },
+    {
+      movement_id: 502,
+      warehouse_id: 2,
+      kind: 'outbound',
+      qty_delta: -3,
+      amount_cent: costHidden ? null : 900,
+      ref_type: 'order',
+      ref_no: 'XS202612210001',
+    },
+    {
+      movement_id: 503,
+      warehouse_id: 1,
+      kind: 'transfer_in',
+      qty_delta: 5,
+      amount_cent: costHidden ? null : 1500,
+      ref_type: 'transfer_item',
+      ref_no: 'DB202612200001',
+    },
+  ]
+  const unknownMovements = mapping
+    ? [
+        {
+          movement_id: 504,
+          warehouse_id: 1,
+          kind: 'legacy_adjust',
+          qty_delta: 2,
+          amount_cent: costHidden ? null : 600,
+          ref_type: 'legacy_doc',
+          ref_no: 'OLD202612190001',
+        },
+        {
+          movement_id: 505,
+          warehouse_id: 2,
+          kind: 'outbound',
+          qty_delta: -1,
+          amount_cent: costHidden ? null : 300,
+          ref_type: 'manual_unknown',
+          ref_no: 'MANUAL202612190002',
+        },
+      ]
+    : []
   return {
     sku_code: 'SKU-001',
     on_hand_total: empty ? 0 : 30,
@@ -166,37 +217,7 @@ function stockReport(costHidden = false, empty = false) {
           cost_value_cent: cost2,
         },
       ],
-    movements: empty
-      ? []
-      : [
-          {
-            movement_id: 501,
-            warehouse_id: 1,
-            kind: 'opening',
-            qty_delta: 10,
-            amount_cent: costHidden ? null : 3000,
-            ref_type: null,
-            ref_no: null,
-          },
-          {
-            movement_id: 502,
-            warehouse_id: 2,
-            kind: 'outbound',
-            qty_delta: -3,
-            amount_cent: costHidden ? null : 900,
-            ref_type: 'order',
-            ref_no: 'XS202612210001',
-          },
-          {
-            movement_id: 503,
-            warehouse_id: 1,
-            kind: 'transfer_in',
-            qty_delta: 5,
-            amount_cent: costHidden ? null : 1500,
-            ref_type: 'transfer_item',
-            ref_no: 'DB202612200001',
-          },
-        ],
+    movements: empty ? [] : [...knownMovements, ...unknownMovements],
   }
 }
 
@@ -397,10 +418,16 @@ window.fetch = (async (input: RequestInfo | URL) => {
     return jsonResponse({ items: state === 'empty' ? [] : followUps })
   }
   if (apiPath === '/admin/inventory/stock') {
-    return jsonResponse(stockReport(state === 'cost-hidden', state === 'empty'))
+    return jsonResponse(
+      stockReport(state === 'cost-hidden', state === 'empty', state === 'mapping'),
+    )
   }
   if (apiPath === '/admin/dashboard') return jsonResponse(dashboardSummary)
   if (apiPath === '/admin/orders') {
+    if (state === 'orders-loading') return new Promise<Response>(() => {})
+    if (state === 'empty') {
+      return jsonResponse({ items: [], page: { page: 1, page_size: 5, total: 0 } })
+    }
     return jsonResponse({
       items: latestOrders,
       page: { page: 1, page_size: 5, total: latestOrders.length },
@@ -590,6 +617,7 @@ function collect(): void {
       rows: skeleton.querySelectorAll('.table-skeleton__row').length,
       headCellCount: skeleton.querySelectorAll('.table-skeleton__head .table-skeleton__cell').length,
       width: rect(skeleton).width,
+      height: rect(skeleton).height,
       insideCard: Boolean(skeleton.closest('.el-card.list-card')),
     }
   }
@@ -599,6 +627,7 @@ function collect(): void {
     const paragraphs = emptyEl.querySelectorAll('.el-empty__description p')
     return {
       minHeight: css(emptyEl).minHeight,
+      height: rect(emptyEl).height,
       title: paragraphs[0]?.innerText.trim() ?? null,
       desc: paragraphs[1]?.innerText.trim() ?? null,
       primaryAction:
@@ -636,6 +665,13 @@ function collect(): void {
       height: rect(summaryEl).height,
       cellCount: summaryEl.querySelectorAll('.summary-item').length,
     }
+  }
+
+  const movementTable = document.querySelector('[data-test="stock-movements-table"]') as HTMLElement | null
+  if (movementTable) {
+    out.stockMovements = Array.from(movementTable.querySelectorAll('tbody tr')).map((row) =>
+      (row as HTMLElement).innerText.replace(/\s+/g, ' ').trim(),
+    )
   }
 
   out.moduleTabs = Array.from(document.querySelectorAll('.module-tabs .el-tabs__item')).map((item) =>
@@ -695,7 +731,15 @@ async function runWhenReady(): Promise<void> {
     }
   } else if (page === 'dashboard') {
     await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-summary"]')))
-    await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-orders-table"] tbody tr')))
+    if (state === 'empty') {
+      await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-orders-empty"]')))
+    } else if (state === 'orders-loading') {
+      await waitFor(() =>
+        Boolean(document.querySelector('[data-test="dashboard-latest-orders"] .table-skeleton')),
+      )
+    } else {
+      await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-orders-table"] tbody tr')))
+    }
   } else if (page === 'customers') {
     await waitFor(() => Boolean(document.querySelector('[data-test="customers-table"] tbody tr')))
   } else if (page === 'settlement') {

@@ -237,6 +237,21 @@ describe('DashboardView 工作台（M5-05）', () => {
     expect(wrapper.find('[data-test="dashboard-period-error"]').text()).toContain('report.view')
   })
 
+  it('无 report.view 时隐藏昨日/本月按钮，仅有今日', async () => {
+    session.permissions = ['order.view']
+    const wrapper = await mountView()
+    const labels = wrapper
+      .findAll('[data-test="dashboard-period"] .el-radio-button')
+      .map((node) => node.text())
+    expect(labels).toEqual(['今日'])
+
+    session.permissions = ['order.view', 'report.view']
+    const full = await mountView()
+    expect(
+      full.findAll('[data-test="dashboard-period"] .el-radio-button').map((node) => node.text()),
+    ).toEqual(['今日', '昨日', '本月'])
+  })
+
   it('最新订单列表：有 order.view 时展示并跳转详情', async () => {
     session.permissions = ['order.view']
     api.fetchAdminOrders.mockResolvedValue({

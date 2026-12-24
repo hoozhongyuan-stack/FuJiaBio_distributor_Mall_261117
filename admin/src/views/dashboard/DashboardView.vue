@@ -43,6 +43,10 @@ const periodCostVisible = ref(false)
 let periodRequestSeq = 0
 
 const canViewOrders = hasPermission('order.view')
+const canViewReports = hasPermission('report.view')
+const visiblePeriodOptions = computed(() =>
+  DASHBOARD_PERIOD_OPTIONS.filter((option) => option.value === 'today' || canViewReports),
+)
 const latestOrders = ref<OrderSummary[]>([])
 const ordersLoading = ref(false)
 const ordersError = ref('')
@@ -274,7 +278,7 @@ onMounted(() => {
             <span>经营指标</span>
             <el-radio-group v-model="period" size="small" data-test="dashboard-period">
               <el-radio-button
-                v-for="option in DASHBOARD_PERIOD_OPTIONS"
+                v-for="option in visiblePeriodOptions"
                 :key="option.value"
                 :value="option.value"
                 :data-test="`dashboard-period-${option.value}`"

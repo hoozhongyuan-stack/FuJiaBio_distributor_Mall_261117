@@ -274,6 +274,7 @@
     "table": null,
     "empty": {
       "minHeight": "320px",
+      "height": 320,
       "title": "暂无拜访打卡记录",
       "desc": "业务员现场打卡后会显示在这里",
       "primaryAction": "刷新",
@@ -282,6 +283,7 @@
     "empties": [
       {
         "minHeight": "320px",
+        "height": 320,
         "title": "暂无拜访打卡记录",
         "desc": "业务员现场打卡后会显示在这里",
         "primaryAction": "刷新",
@@ -365,6 +367,7 @@
       "rows": 8,
       "headCellCount": 6,
       "width": 1114,
+      "height": 392,
       "insideCard": true
     },
     "moduleTabs": [
@@ -666,6 +669,7 @@
     "table": null,
     "empty": {
       "minHeight": "320px",
+      "height": 320,
       "title": "暂无跟进记录",
       "desc": "业务员提交文字跟进后会显示在这里",
       "primaryAction": "刷新",
@@ -674,6 +678,7 @@
     "empties": [
       {
         "minHeight": "320px",
+        "height": 320,
         "title": "暂无跟进记录",
         "desc": "业务员提交文字跟进后会显示在这里",
         "primaryAction": "刷新",
@@ -817,6 +822,11 @@
       "height": 82,
       "cellCount": 5
     },
+    "stockMovements": [
+      "501 总仓（#1） 期初导入 +10 30.00 —",
+      "502 分仓（#2） 销售出库 -3 9.00 销售订单 / XS202612210001",
+      "503 总仓（#1） 调拨入库 +5 15.00 调拨单明细 / DB202612200001"
+    ],
     "moduleTabs": [
       "库存查询",
       "库存作业",
@@ -957,6 +967,11 @@
       "height": 82,
       "cellCount": 5
     },
+    "stockMovements": [
+      "501 总仓（#1） 期初导入 +10 30.00 —",
+      "502 分仓（#2） 销售出库 -3 9.00 销售订单 / XS202612210001",
+      "503 总仓（#1） 调拨入库 +5 15.00 调拨单明细 / DB202612200001"
+    ],
     "moduleTabs": [
       "库存查询",
       "库存作业",
@@ -986,7 +1001,7 @@
   },
   "stock-mapping-1366x900": {
     "page": "stock",
-    "state": "content",
+    "state": "mapping",
     "tab": null,
     "viewport": {
       "width": 1366,
@@ -1041,7 +1056,7 @@
         "padding": "0px 20px",
         "borderTopWidth": "1px",
         "insideCard": true,
-        "text": "共 3 条流水",
+        "text": "共 5 条流水",
         "noteFontSize": "12px"
       }
     ],
@@ -1071,7 +1086,7 @@
         "columnCount": 6,
         "thHeight": 40,
         "rowHeight": 44,
-        "rowCount": 3,
+        "rowCount": 5,
         "stripedClass": false,
         "borderClass": false,
         "tableWidth": 1114,
@@ -1097,6 +1112,13 @@
       "height": 82,
       "cellCount": 5
     },
+    "stockMovements": [
+      "501 总仓（#1） 期初导入 +10 30.00 —",
+      "502 分仓（#2） 销售出库 -3 9.00 销售订单 / XS202612210001",
+      "503 总仓（#1） 调拨入库 +5 15.00 调拨单明细 / DB202612200001",
+      "504 总仓（#1） — +2 6.00 — / OLD202612190001",
+      "505 分仓（#2） 销售出库 -1 3.00 — / MANUAL202612190002"
+    ],
     "moduleTabs": [
       "库存查询",
       "库存作业",
@@ -1175,6 +1197,7 @@
     "table": null,
     "empty": {
       "minHeight": "320px",
+      "height": 320,
       "title": "该规格在所选范围内暂无库存余额",
       "desc": "当前仓库范围没有可用库存记录，可切换仓库或刷新重试",
       "primaryAction": "刷新",
@@ -1183,6 +1206,7 @@
     "empties": [
       {
         "minHeight": "320px",
+        "height": 320,
         "title": "该规格在所选范围内暂无库存余额",
         "desc": "当前仓库范围没有可用库存记录，可切换仓库或刷新重试",
         "primaryAction": "刷新",
@@ -1190,6 +1214,7 @@
       },
       {
         "minHeight": "320px",
+        "height": 320,
         "title": "该规格在所选范围内暂无库存流水",
         "desc": "当前仓库范围没有出入库记录，可切换仓库或刷新重试",
         "primaryAction": "刷新",
@@ -1279,6 +1304,7 @@
     "table": null,
     "empty": {
       "minHeight": "320px",
+      "height": 320,
       "title": "输入规格编码后查询库存余额与流水",
       "desc": "支持按规格编码精确匹配；库存流水返回最近 50 条",
       "primaryAction": null,
@@ -1287,6 +1313,7 @@
     "empties": [
       {
         "minHeight": "320px",
+        "height": 320,
         "title": "输入规格编码后查询库存余额与流水",
         "desc": "支持按规格编码精确匹配；库存流水返回最近 50 条",
         "primaryAction": null,
@@ -1373,6 +1400,7 @@
       "rows": 8,
       "headCellCount": 5,
       "width": 1114,
+      "height": 392,
       "insideCard": true
     },
     "moduleTabs": [
@@ -1515,6 +1543,11 @@
       "height": 82,
       "cellCount": 5
     },
+    "stockMovements": [
+      "501 总仓（#1） 期初导入 +10 — —",
+      "502 分仓（#2） 销售出库 -3 — 销售订单 / XS202612210001",
+      "503 总仓（#1） 调拨入库 +5 — 调拨单明细 / DB202612200001"
+    ],
     "moduleTabs": [
       "库存查询",
       "库存作业",
@@ -1728,6 +1761,161 @@
       "columnsTotal": 1668,
       "bodyWidth": 1668,
       "horizontalScroll": false
+    },
+    "moduleTabs": [
+      "经营概览"
+    ],
+    "activeModuleTab": "经营概览",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "dashboard-empty-1366x900": {
+    "page": "dashboard",
+    "state": "empty",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 17,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "工作台",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "最新订单",
+      "hint": "按下单时间倒序，最多 5 条",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": null,
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "empty": {
+      "minHeight": "320px",
+      "height": 320,
+      "title": "暂无最新订单",
+      "desc": "有新订单时会显示在这里，可刷新查看",
+      "primaryAction": "刷新",
+      "insideCard": true
+    },
+    "empties": [
+      {
+        "minHeight": "320px",
+        "height": 320,
+        "title": "暂无最新订单",
+        "desc": "有新订单时会显示在这里，可刷新查看",
+        "primaryAction": "刷新",
+        "insideCard": true
+      }
+    ],
+    "moduleTabs": [
+      "经营概览"
+    ],
+    "activeModuleTab": "经营概览",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "dashboard-loading-1366x900": {
+    "page": "dashboard",
+    "state": "orders-loading",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 16,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "工作台",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "最新订单",
+      "hint": "按下单时间倒序，最多 5 条",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": null,
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "skeleton": {
+      "rows": 6,
+      "headCellCount": 6,
+      "width": 1114,
+      "height": 304,
+      "insideCard": true
     },
     "moduleTabs": [
       "经营概览"

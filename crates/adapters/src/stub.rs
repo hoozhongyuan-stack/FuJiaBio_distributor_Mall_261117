@@ -2183,6 +2183,7 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
         _input: &'a CustomerProfileUpdate,
+        _scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::update_profile")) })
     }
@@ -2192,6 +2193,7 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
         _target: CustomerStatus,
+        _scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::set_status")) })
     }

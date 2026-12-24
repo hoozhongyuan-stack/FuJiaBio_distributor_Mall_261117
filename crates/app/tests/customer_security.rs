@@ -17,7 +17,7 @@ use b2b_adapters::repositories::PgCustomers;
 use b2b_core::auth::hash_password;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{CustomerId, CustomerLevelId, IdentityId, ShopTimeZone};
-use b2b_modules::{CustomerFacade, PaymentMethodSet};
+use b2b_modules::{CustomerFacade, CustomerProfileUpdate, CustomerStatus, PaymentMethodSet};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1477,7 +1477,7 @@ async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
     .await
     .expect("恢复不限月份");
 
-    // 3) 写事务内归属复核：scope_owner 不是当前归属时三类写都拒绝（TOCTOU 窗口关闭）。
+    // 3) 写事务内归属复核：scope_owner 不是当前归属时五类写都拒绝（TOCTOU 窗口关闭）。
     let adapter = PgAdapter::connect(&url, 4).await.expect("连接适配器");
     let facade = CustomerFacade::new(Arc::new(PgCustomers));
     let mut tx = adapter.unit_of_work().begin().await.expect("开启事务");
@@ -1513,6 +1513,33 @@ async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
         .await
         .expect_err("归属已不符时改支付方式必须拒绝");
     assert_eq!(err.http_status(), 404, "支付方式归属复核失败应 404：{err}");
+    let profile_update = CustomerProfileUpdate {
+        company_name: "归属复核".to_owned(),
+        store_short_name: String::new(),
+        group_name: String::new(),
+        contact_name: "李四".to_owned(),
+        phone: "13700000000".to_owned(),
+    };
+    let err = facade
+        .update_profile(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            &profile_update,
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时编辑资料必须拒绝");
+    assert_eq!(err.http_status(), 404, "编辑资料归属复核失败应 404：{err}");
+    let err = facade
+        .set_status(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerStatus::Disabled,
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时启停必须拒绝");
+    assert_eq!(err.http_status(), 404, "启停归属复核失败应 404：{err}");
     // 归属仍属本人时同一 SQL 条件可通过。
     facade
         .assign_level(
@@ -1523,6 +1550,24 @@ async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
         )
         .await
         .expect("归属匹配时调等级应成功");
+    facade
+        .update_profile(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            &profile_update,
+            Some(IdentityId::new(sales_a_seed.identity_id)),
+        )
+        .await
+        .expect("归属匹配时编辑资料应成功");
+    facade
+        .set_status(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerStatus::Disabled,
+            Some(IdentityId::new(sales_a_seed.identity_id)),
+        )
+        .await
+        .expect("归属匹配时启停应成功");
     tx.rollback().await.expect("回滚");
 
     // 4) 客户交接后：原业务员读不到旧客户记录。

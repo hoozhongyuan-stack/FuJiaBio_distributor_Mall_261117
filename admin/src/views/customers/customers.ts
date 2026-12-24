@@ -199,9 +199,22 @@ export function accountActionable(status: string | null | undefined): boolean {
   return status === 'approved' || status === 'disabled'
 }
 
-/** 批量操作勾选：仅已通过客户可勾选（停用客户批量变更归属必败，不得被勾进批量）。 */
+/** 批量变更归属仅支持已通过客户（停用客户在 openBatchTransfer 中过滤掉）。 */
 export function selectableForBulk(status: string | null | undefined): boolean {
   return status === 'approved'
+}
+
+/**
+ * 客户详情/写操作的错误文案：后端越权与不存在统一 404，
+ * 不能直接把「资源不存在」透给用户（看起来像被删）；403 才是缺少授权项。
+ */
+export function describeCustomerActionError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return '客户不存在或已不在你的范围（可刷新列表确认）'
+    if (error.status === 403) return '无权操作该客户（缺少所需授权项）'
+    return `${error.message}（${error.code}）`
+  }
+  return error instanceof Error ? error.message : '请求失败，请稍后重试'
 }
 
 /** 支付方式可选项（与后端闭集 cod/online 对齐）。 */

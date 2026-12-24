@@ -21,7 +21,11 @@ const activeNav = computed(() => resolveActiveNav(route))
 const visibleTabs = computed<AdminTab[]>(() => {
   const module = ADMIN_MODULES.find((item) => item.key === activeNav.value.moduleKey)
   if (!module) return []
-  const tabs = module.tabs.filter((tab) => navVisible(tab.permission))
+  const tabs = module.tabs.filter(
+    (tab) =>
+      navVisible(tab.permission) &&
+      (tab.permissionsAll ?? []).every((code) => hasPermission(code)),
+  )
   // 详情页 / 无权访问等非页签页面不显示模块页签行。
   return tabs.some((tab) => tab.key === activeNav.value.tabKey) ? tabs : []
 })
