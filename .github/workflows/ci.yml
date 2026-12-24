@@ -504,6 +504,14 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test customer_security -- --include-ignored --nocapture
 
+      # B2 PC 后台返工（真库）：批量上下架幂等/部分成功/上限、分类删除 409 双分支、
+      # 财务 amount 成本双条件、销售收款与客户对账净额一致、商品 PUT 价格权限、并发连接池。
+      - name: B2 PC 后台返工（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b2_pc_admin -- --include-ignored --nocapture
+
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
         env:

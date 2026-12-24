@@ -1647,13 +1647,7 @@ fn list_response(
 }
 
 fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {
-    let page = page.max(1);
-    let page_size = if page_size <= 0 {
-        20
-    } else {
-        page_size.min(100)
-    };
-    (page, page_size)
+    b2b_core::pagination::normalize_page(page, page_size)
 }
 
 async fn finish<T>(

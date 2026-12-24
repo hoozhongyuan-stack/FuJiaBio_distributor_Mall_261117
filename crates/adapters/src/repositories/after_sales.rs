@@ -189,11 +189,12 @@ impl AfterSaleRepository for PgAfterSales {
             if let Some(order_no) = &filter.order_no {
                 query.push(" AND o.order_no = ").push_bind(order_no.clone());
             }
+            let size = page_size(filter.page_size);
             query
                 .push(" ORDER BY a.created_at DESC, a.id DESC LIMIT ")
-                .push_bind(page_size(filter.page_size))
+                .push_bind(size)
                 .push(" OFFSET ")
-                .push_bind(offset(filter.page, filter.page_size));
+                .push_bind(offset(filter.page, size));
             let rows = query
                 .build()
                 .fetch_all(&mut **tx)
@@ -232,11 +233,12 @@ impl AfterSaleRepository for PgAfterSales {
             let mut query: QueryBuilder<Postgres> =
                 QueryBuilder::new(format!("{AFTER_SALE_SELECT} WHERE 1 = 1"));
             push_admin_filters(&mut query, filter);
+            let size = page_size(filter.page_size);
             query
                 .push(" ORDER BY a.created_at DESC, a.id DESC LIMIT ")
-                .push_bind(page_size(filter.page_size))
+                .push_bind(size)
                 .push(" OFFSET ")
-                .push_bind(offset(filter.page, filter.page_size));
+                .push_bind(offset(filter.page, size));
             let rows = query
                 .build()
                 .fetch_all(&mut **tx)
@@ -581,7 +583,7 @@ fn page_size(value: i64) -> i64 {
 }
 
 fn offset(page: i64, size: i64) -> i64 {
-    (page.max(1) - 1) * page_size(size)
+    b2b_core::pagination::page_offset(page, size)
 }
 
 fn map_record(row: &sqlx::postgres::PgRow) -> Result<AfterSaleRecord, AppError> {

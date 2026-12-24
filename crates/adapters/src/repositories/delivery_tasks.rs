@@ -508,7 +508,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
 
             // 超大页码用饱和乘法避免溢出；PostgreSQL OFFSET 超出范围时自然返回空页，
             // 计数查询不受 LIMIT/OFFSET 影响。
-            let offset = (filter.page.max(1) - 1).saturating_mul(filter.page_size);
+            let offset = b2b_core::pagination::page_offset(filter.page, filter.page_size);
             let rows = sqlx::query(&format!(
                 "{TASK_SELECT} WHERE {TASK_FILTER}
                  ORDER BY t.id DESC LIMIT $10 OFFSET $11"

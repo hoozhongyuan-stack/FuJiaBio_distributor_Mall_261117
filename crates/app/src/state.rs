@@ -10,9 +10,9 @@ use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
     PgAfterSales, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCashLedger,
     PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes, PgDeliveryTasks,
-    PgDocumentSequence, PgIdempotency, PgImports, PgInvoices, PgNotifications, PgOpeningStock,
-    PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs,
-    PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
+    PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices, PgNotifications,
+    PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing,
+    PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
     PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgStockOps, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
@@ -22,21 +22,22 @@ use b2b_modules::archive_center::ArchiveFacade;
 use b2b_modules::dashboard::DashboardFacade;
 use b2b_modules::{
     AfterSaleFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade, CustomerFacade,
-    DeliveryFacade, DocumentFacade, FinanceLiteFacade, IdentityFacade, ImportFacade,
-    InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade, PaymentFacade,
-    PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
+    DeliveryFacade, DocumentFacade, FinanceLiteFacade, FinanceReadFacade, IdentityFacade,
+    ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade,
+    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
     RecoveryProductFacade, RefundExecutionFacade, ReportFacade, ReturnInboundFacade,
     SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
-    AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, CancellationWorkflow, CartWorkflow,
-    CatalogAdminWorkflow, CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow,
-    ConfirmOutboundWorkflow, CustomerAdminWorkflow, CustomerPricingWorkflow, DashboardWorkflow,
-    DeliveryNoteWorkflow, DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
-    DisableIdentityWorkflow, ImportWorkflow, InventoryReportWorkflow, InvoiceWorkflow,
-    IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
-    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
-    PaymentWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
+    AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, AuditLogWorkflow,
+    CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow,
+    CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow,
+    CustomerPricingWorkflow, DashboardWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow,
+    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, FinanceReadWorkflow,
+    ImportWorkflow, InventoryReportWorkflow, InvoiceWorkflow, IssueDocumentNoWorkflow,
+    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
+    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow,
+    PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
     ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow,
     SessionAuthenticator, SettlementWorkflow, SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow,
     UpdatePermissionsWorkflow, VisitWorkflow,
@@ -112,6 +113,8 @@ pub struct AppState {
     pub stock_ops: Arc<StockOpsFacade>,
     /// 资金台账门面（M4-09 G3）：`cash_ledger_entries` 的唯一写入口。
     pub ledger: Arc<CashLedgerFacade>,
+    /// 财务只读视图门面（B2/S11/S12）：差异核对登记 / 销售收款 / 回收记录。
+    pub finance_read: Arc<FinanceReadFacade>,
     pub trade: Arc<TradeFacade>,
     pub customer: Arc<CustomerFacade>,
     pub catalog: Arc<CatalogFacade>,
@@ -179,6 +182,7 @@ impl AppState {
             purchases,
             stock_ops,
             ledger,
+            finance_read,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -235,6 +239,7 @@ impl AppState {
                 Arc::new(PurchaseFacade::new(Arc::new(PgPurchases))),
                 Arc::new(StockOpsFacade::new(Arc::new(PgStockOps))),
                 Arc::new(CashLedgerFacade::new(Arc::new(PgCashLedger))),
+                Arc::new(FinanceReadFacade::new(Arc::new(PgFinanceRead))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -279,7 +284,8 @@ impl AppState {
                     Arc::new(SettlementFacade::new(stub.clone())),
                     Arc::new(PurchaseFacade::new(stub.clone())),
                     Arc::new(StockOpsFacade::new(stub.clone())),
-                    Arc::new(CashLedgerFacade::new(stub)),
+                    Arc::new(CashLedgerFacade::new(stub.clone())),
+                    Arc::new(FinanceReadFacade::new(stub)),
                 )
             }
         };
@@ -309,6 +315,7 @@ impl AppState {
             purchases,
             stock_ops,
             ledger,
+            finance_read,
             trade,
             customer,
             catalog,
@@ -598,7 +605,40 @@ impl AppState {
     /// 组装商品资料维护用例。
     #[must_use]
     pub fn catalog_admin_workflow(&self) -> CatalogAdminWorkflow {
-        CatalogAdminWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.catalog))
+        CatalogAdminWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.catalog),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.invoices),
+        )
+    }
+
+    /// 组装权限组只读用例（B2/S4）。
+    #[must_use]
+    pub fn permission_group_workflow(&self) -> PermissionGroupWorkflow {
+        PermissionGroupWorkflow::new(Arc::clone(&self.uow), Arc::clone(&self.identity))
+    }
+
+    /// 组装操作日志只读用例（B2/S18）。
+    #[must_use]
+    pub fn audit_log_workflow(&self) -> AuditLogWorkflow {
+        AuditLogWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+        )
+    }
+
+    /// 组装财务只读列表用例（B2/S11/S12）。
+    #[must_use]
+    pub fn finance_read_workflow(&self) -> FinanceReadWorkflow {
+        FinanceReadWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.finance_read),
+        )
     }
 
     /// 组装库存核对报表用例。

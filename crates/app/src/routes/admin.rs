@@ -4,11 +4,12 @@
 //! 拒绝统一 403 `FORBIDDEN`（PRD §14.2：不能只靠前端隐藏按钮）。
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use b2b_core::{AppError, IdentityId};
-use b2b_modules::{AccessEntry, AccessTarget, CustomerScope, SalespersonScope};
-use b2b_workflows::AuditActor;
+use b2b_modules::{AccessEntry, AccessTarget, CustomerScope, IdentityKind, SalespersonScope};
+use b2b_workflows::{AuditActor, AuditLogListRequest};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
@@ -69,6 +70,102 @@ pub async fn disable_identity(
     }))
 }
 
+/// 操作日志列表查询（`GET /admin/audit-logs`）。
+#[derive(Debug, Deserialize)]
+pub struct AuditLogListQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub actor_user_id: Option<i64>,
+    pub action: Option<String>,
+    pub object_type: Option<String>,
+    pub object_id: Option<i64>,
+    pub result: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// `GET /api/v1/admin/permission-groups`（S4：只读组列表 + 授权项全集）
+pub async fn list_permission_groups(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &state,
+        &view,
+        "admin.permission",
+        &AccessTarget::administrative(),
+    )
+    .await?;
+    let body = state
+        .permission_group_workflow()
+        .list(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/admin/permission-groups/{group_id}`（S4：组详情 + 授权项全集）
+pub async fn permission_group_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(group_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &state,
+        &view,
+        "admin.permission",
+        &AccessTarget::administrative(),
+    )
+    .await?;
+    let body = state
+        .permission_group_workflow()
+        .detail(Some(&view), group_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/admin/audit-logs`（S18：仅 audit.view；默认 30 天窗口）
+pub async fn list_audit_logs(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AuditLogListQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_staff_audit_view(&state, &view).await?;
+    let request = AuditLogListRequest {
+        from: query.from,
+        to: query.to,
+        actor_user_id: query.actor_user_id,
+        action: query.action,
+        object_type: query.object_type,
+        object_id: query.object_id,
+        result: query.result,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(20),
+    };
+    let body = state
+        .audit_log_workflow()
+        .list(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/admin/audit-logs/{id}`（S18：详情含掩码后的 before/after）
+pub async fn audit_log_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_staff_audit_view(&state, &view).await?;
+    let body = state
+        .audit_log_workflow()
+        .detail(Some(&view), id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
 /// `PUT /api/v1/admin/permission-groups/{group_id}/permissions`
 pub async fn update_permissions(
     State(state): State<AppState>,
@@ -104,6 +201,27 @@ pub async fn update_permissions(
         permissions: outcome.permissions,
         affected_identities: outcome.affected_identities,
     }))
+}
+
+/// 操作日志读面（S18）：仅 Staff 身份 + 显式 `audit.view` 授权，拒绝同样落 `access.denied`。
+async fn require_staff_audit_view(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+) -> Result<(), ApiError> {
+    if view.session.identity_kind != IdentityKind::Staff {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(view),
+                "audit.view",
+                AccessEntry::Detail,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+    require_permission(state, view, "audit.view", &AccessTarget::administrative()).await
 }
 
 /// 授权判定：四类入口里后台管理固定在「详情」入口。

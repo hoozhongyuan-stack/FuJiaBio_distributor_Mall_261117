@@ -55,6 +55,10 @@ impl UnitOfWork for NoopUnitOfWork {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }
 
+    fn begin_batch(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
+    }
+
     fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
         Box::pin(async { Err(AppError::Internal("未配置数据库".to_owned())) })
     }
@@ -1939,6 +1943,18 @@ impl SessionRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("identity::identities_in_group")) })
     }
 
+    fn group_has_non_staff_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::group_has_non_staff_identity",
+            ))
+        })
+    }
+
     fn find_identities_by_phone<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -2344,6 +2360,8 @@ impl CustomerRepository for StubRepositories {
         })
     }
 }
+
+impl b2b_modules::FinanceReadRepository for StubRepositories {}
 
 impl CatalogRepository for StubRepositories {
     fn categories<'a>(

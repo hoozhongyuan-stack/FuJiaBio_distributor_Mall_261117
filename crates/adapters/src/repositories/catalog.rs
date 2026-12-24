@@ -10,8 +10,9 @@ use b2b_core::{
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use b2b_modules::{
-    CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput, ProductStatus,
-    ProductView, SkuUnitRef, SkuUnitView, SkuView, WarehouseView,
+    CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView, ProductFilter, ProductInput,
+    ProductStatus, ProductUpdateInput, ProductView, SkuUnitRef, SkuUnitView, SkuView,
+    WarehouseView,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -89,7 +90,10 @@ impl CatalogRepository for PgCatalog {
                     filter.page_size
                 })
                 .push(" OFFSET ")
-                .push_bind((filter.page.max(1) - 1) * filter.page_size.max(1));
+                .push_bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ));
 
             let ids: Vec<i64> = query
                 .build_query_scalar()
@@ -172,6 +176,135 @@ impl CatalogRepository for PgCatalog {
                 hidden: row.try_get("hidden").map_err(map_sqlx_error)?,
                 product_count: 0,
             })
+        })
+    }
+
+    fn update_category<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        category_id: CategoryId,
+        name: &'a str,
+        parent_id: Option<CategoryId>,
+        icon_key: Option<&'a str>,
+        sort_no: i32,
+        hidden: bool,
+    ) -> BoxFuture<'a, Result<CategoryNode, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if parent_id == Some(category_id) {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "parent_id",
+                    "分类不能作为自己的父级",
+                )]));
+            }
+            if let Some(parent) = parent_id {
+                let is_top: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM categories WHERE id = $1 AND parent_id IS NULL)",
+                )
+                .bind(parent.get())
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if !is_top {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "parent_id",
+                        "二级分类必须挂在一级分类下",
+                    )]));
+                }
+                let has_children: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM categories WHERE parent_id = $1)",
+                )
+                .bind(category_id.get())
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if has_children {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "parent_id",
+                        "已有子分类的一级分类不能再挂到其他分类下",
+                    )]));
+                }
+            }
+            let row = sqlx::query(
+                r#"
+                UPDATE categories
+                   SET name = $2, parent_id = $3, icon_key = $4, sort_no = $5, hidden = $6
+                 WHERE id = $1
+                RETURNING id, name, parent_id, icon_key, sort_no, hidden
+                "#,
+            )
+            .bind(category_id.get())
+            .bind(name)
+            .bind(parent_id.map(CategoryId::get))
+            .bind(icon_key)
+            .bind(sort_no)
+            .bind(hidden)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_category_conflict)?
+            .ok_or(AppError::NotFound)?;
+            let product_count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM products WHERE category_id = $1")
+                    .bind(category_id.get())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(CategoryNode {
+                category_id: CategoryId::new(row.try_get("id").map_err(map_sqlx_error)?),
+                name: row.try_get("name").map_err(map_sqlx_error)?,
+                parent_id: row
+                    .try_get::<Option<i64>, _>("parent_id")
+                    .map_err(map_sqlx_error)?
+                    .map(CategoryId::new),
+                icon_key: row.try_get("icon_key").map_err(map_sqlx_error)?,
+                sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+                hidden: row.try_get("hidden").map_err(map_sqlx_error)?,
+                product_count,
+            })
+        })
+    }
+
+    fn delete_category<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        category_id: CategoryId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM categories WHERE id = $1)")
+                    .bind(category_id.get())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if !exists {
+                return Err(AppError::NotFound);
+            }
+            let in_use: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS (
+                  SELECT 1 FROM categories WHERE parent_id = $1
+                  UNION ALL
+                  SELECT 1 FROM products WHERE category_id = $1
+                )
+                "#,
+            )
+            .bind(category_id.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if in_use {
+                return Err(AppError::StateConflict {
+                    current_status: "in_use".to_owned(),
+                    allowed_actions: Vec::new(),
+                });
+            }
+            sqlx::query("DELETE FROM categories WHERE id = $1")
+                .bind(category_id.get())
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(())
         })
     }
 
@@ -264,6 +397,251 @@ impl CatalogRepository for PgCatalog {
                         upsert_level_price(tx, SkuUnitId::new(sku_unit_id), level).await?;
                     }
                 }
+            }
+
+            load_product(tx, product_id)
+                .await?
+                .ok_or(AppError::NotFound)
+        })
+    }
+
+    fn update_product<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        product_id: ProductId,
+        input: &'a ProductUpdateInput,
+    ) -> BoxFuture<'a, Result<ProductView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let existing = load_product(tx, product_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let category_exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM categories WHERE id = $1)")
+                    .bind(input.category_id.get())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if !category_exists {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "category_id",
+                    "分类不存在",
+                )]));
+            }
+
+            let code = match input.code.as_deref().map(str::trim) {
+                Some(next) if !next.is_empty() && next != existing.code => {
+                    let auto_code = format!("P{:06}", product_id.get());
+                    if existing.code != auto_code {
+                        return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                            "code",
+                            "商品编号仅允许修改一次",
+                        )]));
+                    }
+                    next.to_owned()
+                }
+                _ => existing.code.clone(),
+            };
+            let status = input.status.unwrap_or(existing.status);
+            let detail_html = input
+                .detail_html
+                .as_deref()
+                .map_or_else(|| existing.detail_html.clone(), str::to_owned);
+            let image_keys = input
+                .image_keys
+                .clone()
+                .unwrap_or_else(|| existing.image_keys.clone());
+
+            sqlx::query(
+                r#"
+                UPDATE products
+                   SET code = $2, name = $3, category_id = $4, status = $5,
+                       detail_html = $6, image_keys = $7, updated_at = now()
+                 WHERE id = $1
+                "#,
+            )
+            .bind(product_id.get())
+            .bind(&code)
+            .bind(input.name.trim())
+            .bind(input.category_id.get())
+            .bind(status.as_str())
+            .bind(&detail_html)
+            .bind(&image_keys)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_product_conflict)?;
+
+            if let Some(skus) = &input.skus {
+                let mut retained_skus: Vec<i64> = Vec::with_capacity(skus.len());
+                for sku in skus {
+                    let sku_id = match sku.sku_id {
+                        Some(id) => {
+                            let belongs: bool = sqlx::query_scalar(
+                                "SELECT EXISTS (SELECT 1 FROM skus WHERE id = $1 AND product_id = $2)",
+                            )
+                            .bind(id.get())
+                            .bind(product_id.get())
+                            .fetch_one(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                            if !belongs {
+                                return Err(AppError::NotFound);
+                            }
+                            sqlx::query(
+                                r#"
+                                UPDATE skus
+                                   SET code = COALESCE($2, code),
+                                       spec_text = $3,
+                                       base_unit = $4,
+                                       weight_kg = ($5::bigint)::numeric / 1000,
+                                       status = 'on'
+                                 WHERE id = $1
+                                "#,
+                            )
+                            .bind(id.get())
+                            .bind(sku.code.as_deref().map(str::trim).filter(|c| !c.is_empty()))
+                            .bind(&sku.spec_text)
+                            .bind(&sku.base_unit)
+                            .bind(sku.weight_kg_milli)
+                            .execute(&mut **tx)
+                            .await
+                            .map_err(map_sku_conflict)?;
+                            id.get()
+                        }
+                        None => {
+                            let temp = format!("TMP{}", b2b_core::auth::generate_session_token()?);
+                            let row = sqlx::query(
+                                r#"
+                                INSERT INTO skus (product_id, code, spec_text, base_unit, weight_kg, status)
+                                VALUES ($1, $2, $3, $4, ($5::bigint)::numeric / 1000, 'on')
+                                RETURNING id
+                                "#,
+                            )
+                            .bind(product_id.get())
+                            .bind(
+                                sku.code
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|c| !c.is_empty())
+                                    .unwrap_or(&temp),
+                            )
+                            .bind(&sku.spec_text)
+                            .bind(&sku.base_unit)
+                            .bind(sku.weight_kg_milli)
+                            .fetch_one(&mut **tx)
+                            .await
+                            .map_err(map_sku_conflict)?;
+                            let new_id: i64 = row.try_get("id").map_err(map_sqlx_error)?;
+                            if sku
+                                .code
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|c| !c.is_empty())
+                                .is_none()
+                            {
+                                sqlx::query("UPDATE skus SET code = $2 WHERE id = $1")
+                                    .bind(new_id)
+                                    .bind(format!("S{new_id:06}"))
+                                    .execute(&mut **tx)
+                                    .await
+                                    .map_err(map_sqlx_error)?;
+                            }
+                            new_id
+                        }
+                    };
+                    retained_skus.push(sku_id);
+
+                    let mut retained_units: Vec<i64> = Vec::with_capacity(sku.units.len());
+                    for unit in &sku.units {
+                        let unit_id = match unit.sku_unit_id {
+                            Some(id) => {
+                                let belongs: bool = sqlx::query_scalar(
+                                    "SELECT EXISTS (SELECT 1 FROM sku_units WHERE id = $1 AND sku_id = $2)",
+                                )
+                                .bind(id.get())
+                                .bind(sku_id)
+                                .fetch_one(&mut **tx)
+                                .await
+                                .map_err(map_sqlx_error)?;
+                                if !belongs {
+                                    return Err(AppError::NotFound);
+                                }
+                                sqlx::query(
+                                    r#"
+                                    UPDATE sku_units
+                                       SET unit_name = $2, factor_to_base = $3, base_price_cent = $4,
+                                           min_order_qty = $5, sellable = $6, status = 'on'
+                                     WHERE id = $1
+                                    "#,
+                                )
+                                .bind(id.get())
+                                .bind(unit.unit_name.trim())
+                                .bind(unit.factor_to_base)
+                                .bind(unit.base_price_cent)
+                                .bind(unit.min_order_qty)
+                                .bind(unit.sellable)
+                                .execute(&mut **tx)
+                                .await
+                                .map_err(map_unit_conflict)?;
+                                id.get()
+                            }
+                            None => {
+                                let row = sqlx::query(
+                                    r#"
+                                    INSERT INTO sku_units
+                                      (sku_id, unit_name, factor_to_base, base_price_cent,
+                                       min_order_qty, sellable, status)
+                                    VALUES ($1, $2, $3, $4, $5, $6, 'on')
+                                    RETURNING id
+                                    "#,
+                                )
+                                .bind(sku_id)
+                                .bind(unit.unit_name.trim())
+                                .bind(unit.factor_to_base)
+                                .bind(unit.base_price_cent)
+                                .bind(unit.min_order_qty)
+                                .bind(unit.sellable)
+                                .fetch_one(&mut **tx)
+                                .await
+                                .map_err(map_unit_conflict)?;
+                                row.try_get("id").map_err(map_sqlx_error)?
+                            }
+                        };
+                        retained_units.push(unit_id);
+                        for level in &unit.level_prices {
+                            if level.amount_cent.is_some() {
+                                upsert_level_price(tx, SkuUnitId::new(unit_id), level).await?;
+                            } else {
+                                sqlx::query(
+                                    "DELETE FROM sku_level_prices WHERE sku_unit_id = $1 AND level_id = $2",
+                                )
+                                .bind(unit_id)
+                                .bind(level.level_id.get())
+                                .execute(&mut **tx)
+                                .await
+                                .map_err(map_sqlx_error)?;
+                            }
+                        }
+                    }
+                    sqlx::query(
+                        "UPDATE sku_units SET status = 'off'
+                          WHERE sku_id = $1 AND NOT (id = ANY($2))",
+                    )
+                    .bind(sku_id)
+                    .bind(&retained_units)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                }
+                sqlx::query(
+                    "UPDATE skus SET status = 'off'
+                      WHERE product_id = $1 AND NOT (id = ANY($2))",
+                )
+                .bind(product_id.get())
+                .bind(&retained_skus)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
             }
 
             load_product(tx, product_id)
@@ -560,6 +938,11 @@ fn push_product_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &Produ
     if filter.only_on_sale {
         builder.push(" AND p.status = 'on'");
     }
+    if let Some(status) = filter.status.as_deref() {
+        builder
+            .push(" AND p.status = ")
+            .push_bind(status.to_owned());
+    }
 }
 
 async fn load_product(
@@ -617,18 +1000,55 @@ async fn load_product(
     .await
     .map_err(map_sqlx_error)?;
 
+    let unit_ids: Vec<i64> = unit_rows
+        .iter()
+        .map(|row| row.try_get("id").map_err(map_sqlx_error))
+        .collect::<Result<_, _>>()?;
+    let level_rows = if unit_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query(
+            r#"
+            SELECT sku_unit_id, level_id, amount_cent, coupon_allowed
+              FROM sku_level_prices
+             WHERE sku_unit_id = ANY($1)
+             ORDER BY sku_unit_id, level_id
+            "#,
+        )
+        .bind(&unit_ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(map_sqlx_error)?
+    };
+    let mut levels_by_unit: std::collections::HashMap<i64, Vec<LevelPriceView>> =
+        std::collections::HashMap::new();
+    for row in &level_rows {
+        let unit_id: i64 = row.try_get("sku_unit_id").map_err(map_sqlx_error)?;
+        let level_id: i64 = row.try_get("level_id").map_err(map_sqlx_error)?;
+        levels_by_unit
+            .entry(unit_id)
+            .or_default()
+            .push(LevelPriceView {
+                level_id: CustomerLevelId::new(level_id),
+                amount_cent: row.try_get("amount_cent").map_err(map_sqlx_error)?,
+                coupon_allowed: row.try_get("coupon_allowed").map_err(map_sqlx_error)?,
+            });
+    }
+
     let mut units_by_sku: std::collections::HashMap<i64, Vec<SkuUnitView>> =
         std::collections::HashMap::new();
     for row in &unit_rows {
         let sku_id: i64 = row.try_get("sku_id").map_err(map_sqlx_error)?;
+        let unit_id: i64 = row.try_get("id").map_err(map_sqlx_error)?;
         units_by_sku.entry(sku_id).or_default().push(SkuUnitView {
-            sku_unit_id: SkuUnitId::new(row.try_get("id").map_err(map_sqlx_error)?),
+            sku_unit_id: SkuUnitId::new(unit_id),
             unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
             factor_to_base: row.try_get("factor_to_base").map_err(map_sqlx_error)?,
             base_price_cent: row.try_get("base_price_cent").map_err(map_sqlx_error)?,
             min_order_qty: row.try_get("min_order_qty").map_err(map_sqlx_error)?,
             sellable: row.try_get("sellable").map_err(map_sqlx_error)?,
             on_sale: row.try_get::<String, _>("status").map_err(map_sqlx_error)? == "on",
+            level_prices: levels_by_unit.remove(&unit_id).unwrap_or_default(),
         });
     }
 

@@ -1319,6 +1319,140 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3m. B2 后端无迁移段（商品/分类、权限组只读、财务只读、操作日志、批量端点） ----------
+{
+  const B2_PATHS = [
+    '/admin/categories/{category_id}',
+    '/admin/products/{product_id}',
+    '/admin/products/batch-status',
+    '/admin/permission-groups',
+    '/admin/permission-groups/{group_id}',
+    '/admin/finance/variance-register',
+    '/admin/finance/sales-receipts',
+    '/admin/finance/recovery-records',
+    '/admin/audit-logs',
+    '/admin/audit-logs/{id}',
+    '/admin/delivery-tasks/batch-assign',
+    '/paper-receipts/batch-confirm',
+  ]
+  for (const path of B2_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B2 端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'audit.view',
+    'read_only: true',
+    'catalog.product.batch_status',
+    'delivery.task.batch_assign',
+    'receipt.batch_confirm',
+  ]) {
+    check(raw.includes(marker), `B2 契约缺少口径标记 ${marker}`)
+  }
+  const b2Schemas = {
+    AdminCategory: ['id', 'name', 'parent_id', 'hidden', 'product_count'],
+    AdminProduct: ['product_id', 'code', 'status', 'image_keys', 'skus'],
+    AdminPermissionGroup: ['group_id', 'permissions', 'data_scope', 'member_count'],
+    AuditLog: ['id', 'action', 'before_data', 'after_data', 'result'],
+    VarianceRegisterRow: ['variance_id', 'kind', 'amount', 'outbound_no'],
+    SalesReceiptRow: ['entry_id', 'kind', 'method', 'amount_cent'],
+    RecoveryRecordRow: ['recovery_item_id', 'unit_price_cent', 'amount_cent'],
+  }
+  for (const [name, fields] of Object.entries(b2Schemas)) {
+    for (const field of fields) {
+      check(
+        schemaProperties(name).has(field),
+        `B2 契约 schema ${name} 缺少字段 ${field}`,
+      )
+    }
+  }
+
+  // 批量三端点结构化断言：total/succeeded/failed、上限 200 的 422、Idempotency-Key 必填。
+  const batchOps = [
+    ['/admin/products/batch-status', 'post'],
+    ['/admin/delivery-tasks/batch-assign', 'post'],
+    ['/paper-receipts/batch-confirm', 'post'],
+  ]
+  for (const [path, method] of batchOps) {
+    const op = doc?.paths?.[path]?.[method]
+    check(Boolean(op), `B2 批量端点缺失：${method.toUpperCase()} ${path}`)
+    if (!op) continue
+    const desc = String(op.description ?? '')
+    check(
+      /单次上限\s*200/.test(desc) && desc.includes('422'),
+      `B2 批量端点 ${path} 未声明「上限 200 的 422」`,
+    )
+    const idem = (op.parameters ?? []).find((param) => param.name === 'Idempotency-Key')
+    check(
+      idem?.required === true,
+      `B2 批量端点 ${path} 未把 Idempotency-Key 声明为必填`,
+    )
+    const okSchema = op.responses?.['200']?.content?.['application/json']?.schema
+    const required = okSchema?.required ?? []
+    for (const field of ['total', 'succeeded', 'failed']) {
+      check(
+        required.includes(field) && Boolean(okSchema?.properties?.[field]),
+        `B2 批量端点 ${path} 200 响应缺少字段 ${field}`,
+      )
+    }
+    check(
+      Boolean(op.responses?.['503']),
+      `B2 批量端点 ${path} 未声明 503（DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT + Retry-After）`,
+    )
+  }
+  // 单条派单/回单保留 5s 锁超时口径：同样声明 503 并在契约注释写明。
+  for (const [path, method] of [
+    ['/delivery-tasks/{task_no}/assign', 'post'],
+    ['/paper-receipts/{receipt_id}/receive', 'post'],
+  ]) {
+    const op = doc?.paths?.[path]?.[method]
+    check(Boolean(op), `B2 单条端点缺失：${method.toUpperCase()} ${path}`)
+    if (!op) continue
+    check(
+      Boolean(op.responses?.['503']),
+      `B2 单条端点 ${path} 未声明 503（DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT + Retry-After）`,
+    )
+    const desc = String(op.description ?? '')
+    check(
+      desc.includes('lock_timeout=5s') && desc.includes('Retry-After'),
+      `B2 单条端点 ${path} 契约注释未写明 5s 锁超时与 Retry-After 口径`,
+    )
+  }
+
+  // 分类删除 409 双分支口径与 audit-logs 未传 from 的 30 天默认窗口。
+  const categoryDelete = doc?.paths?.['/admin/categories/{category_id}']?.delete
+  check(
+    Boolean(categoryDelete?.responses?.['409']) &&
+      String(categoryDelete?.description ?? '').includes('current_status=in_use'),
+    'B2 分类删除契约未声明 409 current_status=in_use',
+  )
+  const auditList = doc?.paths?.['/admin/audit-logs']?.get
+  check(
+    String(auditList?.description ?? '').includes('未传 `from` 时默认近 30 天'),
+    'B2 audit-logs 契约未声明未传 from 的 30 天默认窗口',
+  )
+
+  // 分类创建响应改为 AdminCategory 且入参声明 hidden。
+  const categoryPost = doc?.paths?.['/admin/categories']?.post
+  const categoryPostSchema =
+    categoryPost?.responses?.['200']?.content?.['application/json']?.schema
+  check(
+    categoryPostSchema?.$ref === '#/components/schemas/AdminCategory',
+    'B2 POST /admin/categories 响应未对齐 AdminCategory',
+  )
+  check(
+    Boolean(
+      categoryPost?.requestBody?.content?.['application/json']?.schema?.properties?.hidden,
+    ),
+    'B2 POST /admin/categories 入参缺少 hidden 声明',
+  )
+
+  // AuditLog.before_data/after_data 顶层数组与契约类型对齐。
+  const auditBeforeType = doc?.components?.schemas?.AuditLog?.properties?.before_data?.type
+  check(
+    Array.isArray(auditBeforeType) && auditBeforeType.includes('array'),
+    'B2 AuditLog.before_data 类型未允许顶层数组',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

@@ -546,6 +546,14 @@ async fn m1_end_to_end() {
     assert_eq!(status, StatusCode::OK, "建分类失败：{body}");
     let category_id = body["category_id"].as_i64().expect("category_id");
 
+    let cover_file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
+         VALUES ('m1-cover-1', 'public', 'image/png', 1024, 'm1-sha-cover-1') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("种公开封面文件");
+
     let (status, _, body) = call(
         &router,
         Method::POST,
@@ -558,7 +566,7 @@ async fn m1_end_to_end() {
             "category_id": category_id,
             "status": "on",
             "detail_html": "<p>M1 果汁详情</p>",
-            "image_keys": ["m1-cover-1"],
+            "image_keys": [cover_file_id.to_string()],
             "skus": [{
                 "code": sku_code,
                 "spec_text": "500ml",

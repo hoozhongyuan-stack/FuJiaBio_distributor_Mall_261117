@@ -14,6 +14,7 @@ pub mod health;
 pub mod id;
 pub mod money;
 pub mod observability;
+pub mod pagination;
 pub mod ports;
 pub mod pricing;
 pub mod quote;

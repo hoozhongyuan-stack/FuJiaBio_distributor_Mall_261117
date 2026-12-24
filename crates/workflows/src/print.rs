@@ -614,12 +614,8 @@ impl PrintWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_print_permission(session)?;
-        let page = request.page.max(1);
-        let page_size = if request.page_size <= 0 {
-            20
-        } else {
-            request.page_size.min(100)
-        };
+        let (page, page_size) =
+            b2b_core::pagination::normalize_page(request.page, request.page_size);
         let data = &session.group.data;
         let placed_after = match data.months_limit {
             Some(months) => {

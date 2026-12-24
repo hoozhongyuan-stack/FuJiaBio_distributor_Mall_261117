@@ -10,12 +10,14 @@
 use b2b_core::ports::BoxFuture;
 use b2b_core::{AppError, IdentityId, OutboxEventId, TransactionHandle};
 use serde_json::Value;
-use sqlx::FromRow;
 use sqlx::postgres::PgPool;
+use sqlx::{FromRow, Row};
 
+use b2b_modules::platform::DEFAULT_LEASE_SECONDS;
 use b2b_modules::{
-    AuditEntry, AuditRepository, IdempotencyOutcome, IdempotencyRepository, NewOutboxEvent,
-    OutboxEvent, OutboxRepository, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome,
+    AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, IdempotencyOutcome,
+    IdempotencyRepository, NewOutboxEvent, OutboxEvent, OutboxRepository, RateLimitOutcome,
+    RateLimitRepository, TwoPhaseClaimOutcome,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -55,9 +57,109 @@ impl AuditRepository for PgAudit {
             Ok(())
         })
     }
+
+    fn list_audit_logs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AuditLogFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AuditLogRecord>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::timestamptz IS NULL OR created_at >= $1)
+                  AND ($2::timestamptz IS NULL OR created_at < $2)
+                  AND ($3::bigint IS NULL OR actor_user_id = $3)
+                  AND ($4::text IS NULL OR action = $4)
+                  AND ($5::text IS NULL OR object_type = $5)
+                  AND ($6::bigint IS NULL OR object_id = $6)
+                  AND ($7::text IS NULL OR result = $7)
+            "#;
+            let total: i64 =
+                sqlx::query_scalar(&format!("SELECT count(*) FROM audit_logs {WHERE_CLAUSE}"))
+                    .bind(filter.from)
+                    .bind(filter.to)
+                    .bind(filter.actor_user_id)
+                    .bind(filter.action.as_deref())
+                    .bind(filter.object_type.as_deref())
+                    .bind(filter.object_id)
+                    .bind(filter.result.as_deref())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+            let rows = sqlx::query(&format!(
+                "SELECT id, actor_user_id, actor_identity, action, object_type, object_id,
+                        before_data, after_data, result, request_id, created_at
+                   FROM audit_logs {WHERE_CLAUSE}
+                  ORDER BY created_at DESC, id DESC
+                  LIMIT $8 OFFSET $9"
+            ))
+            .bind(filter.from)
+            .bind(filter.to)
+            .bind(filter.actor_user_id)
+            .bind(filter.action.as_deref())
+            .bind(filter.object_type.as_deref())
+            .bind(filter.object_id)
+            .bind(filter.result.as_deref())
+            .bind(filter.page_size)
+            .bind(b2b_core::pagination::page_offset(
+                filter.page,
+                filter.page_size,
+            ))
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(audit_log_record)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_audit_log<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        id: i64,
+    ) -> BoxFuture<'a, Result<Option<AuditLogRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                "SELECT id, actor_user_id, actor_identity, action, object_type, object_id,
+                        before_data, after_data, result, request_id, created_at
+                   FROM audit_logs WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.map(|row| audit_log_record(&row)).transpose()
+        })
+    }
+}
+
+fn audit_log_record(row: &sqlx::postgres::PgRow) -> Result<AuditLogRecord, AppError> {
+    Ok(AuditLogRecord {
+        id: row.try_get("id").map_err(map_sqlx_error)?,
+        actor_user_id: row.try_get("actor_user_id").map_err(map_sqlx_error)?,
+        actor_identity: row.try_get("actor_identity").map_err(map_sqlx_error)?,
+        action: row.try_get("action").map_err(map_sqlx_error)?,
+        object_type: row.try_get("object_type").map_err(map_sqlx_error)?,
+        object_id: row.try_get("object_id").map_err(map_sqlx_error)?,
+        before_data: row.try_get("before_data").map_err(map_sqlx_error)?,
+        after_data: row.try_get("after_data").map_err(map_sqlx_error)?,
+        result: row.try_get("result").map_err(map_sqlx_error)?,
+        request_id: row.try_get("request_id").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+    })
 }
 
 /// 幂等键仓库。
+///
+/// 未回填响应的占位使用租约（复用现有 `expires_at` 列，无需新增迁移列）：
+/// 租约按作用域显式传入；所有变更都按占位行 `id + request_hash` fencing，
+/// 防止旧持有者覆盖/删除后来接管者的新占位。
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgIdempotency;
 
@@ -89,8 +191,8 @@ impl IdempotencyRepository for PgIdempotency {
             // 首次占位成功；并发的同键同 actor 请求会在唯一索引上等待先提交者。
             let inserted: Option<i64> = sqlx::query_scalar(
                 r#"
-                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash, expires_at)
+                VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
                 ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
                 RETURNING id
                 "#,
@@ -99,6 +201,7 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
+            .bind(DEFAULT_LEASE_SECONDS as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -146,6 +249,7 @@ impl IdempotencyRepository for PgIdempotency {
         scope: &'a str,
         key: &'a str,
         request_hash: &'a str,
+        lease_seconds: i64,
     ) -> BoxFuture<'a, Result<TwoPhaseClaimOutcome, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -163,8 +267,8 @@ impl IdempotencyRepository for PgIdempotency {
 
             let inserted: Option<i64> = sqlx::query_scalar(
                 r#"
-                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash, expires_at)
+                VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
                 ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
                 RETURNING id
                 "#,
@@ -173,11 +277,12 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
+            .bind(lease_seconds.max(1) as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            if inserted.is_some() {
-                return Ok(TwoPhaseClaimOutcome::Proceed);
+            if let Some(claim_id) = inserted {
+                return Ok(TwoPhaseClaimOutcome::Proceed { claim_id });
             }
             let existing: Option<(String, Option<i32>, Option<Value>)> = sqlx::query_as(
                 "SELECT request_hash, response_code, response_body
@@ -221,7 +326,9 @@ impl IdempotencyRepository for PgIdempotency {
             let affected = sqlx::query(
                 r#"
                 UPDATE idempotency_keys
-                   SET response_code = $4, response_body = $5
+                   SET response_code = $4,
+                       response_body = $5,
+                       expires_at = now() + interval '7 days'
                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
                    AND response_code IS NULL AND expires_at > now()
                 "#,
@@ -265,6 +372,146 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(scope)
             .bind(key)
             .bind(actor.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn renew<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET expires_at = now() + make_interval(secs => $4)
+                 WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND response_code IS NULL AND expires_at > now()
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(DEFAULT_LEASE_SECONDS as f64)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn save_response_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+        response_code: i32,
+        response_body: &'a Value,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET response_code = $5,
+                       response_body = $6,
+                       expires_at = now() + interval '7 days'
+                 WHERE id = $7
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(response_code)
+            .bind(response_body)
+            .bind(claim_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn release_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                DELETE FROM idempotency_keys
+                 WHERE id = $5
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(claim_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn renew_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+        lease_seconds: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 只要行仍归本次占位（id + request_hash + 未回填）就允许顺延：
+            // 即使刚好过期但尚未被接管，也能自助续租；被接管后 id 已变，affected=0。
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET expires_at = now() + make_interval(secs => $6)
+                 WHERE id = $5
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(claim_id)
+            .bind(lease_seconds.max(1) as f64)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?

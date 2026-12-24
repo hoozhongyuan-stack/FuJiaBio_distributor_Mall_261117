@@ -225,11 +225,12 @@ impl RefundExecutionRepository for PgRefunds {
             let mut query: QueryBuilder<Postgres> =
                 QueryBuilder::new(format!("{REFUND_SELECT} WHERE 1 = 1"));
             push_filters(&mut query, filter);
+            let size = page_size(filter.page_size);
             query
                 .push(" ORDER BY r.created_at DESC, r.id DESC LIMIT ")
-                .push_bind(page_size(filter.page_size))
+                .push_bind(size)
                 .push(" OFFSET ")
-                .push_bind(offset(filter.page, filter.page_size));
+                .push_bind(offset(filter.page, size));
             let rows = query
                 .build()
                 .fetch_all(&mut **tx)
@@ -418,7 +419,7 @@ fn page_size(value: i64) -> i64 {
 }
 
 fn offset(page: i64, size: i64) -> i64 {
-    (page.max(1) - 1) * page_size(size)
+    b2b_core::pagination::page_offset(page, size)
 }
 
 fn map_record(row: &sqlx::postgres::PgRow) -> Result<RefundRecord, AppError> {

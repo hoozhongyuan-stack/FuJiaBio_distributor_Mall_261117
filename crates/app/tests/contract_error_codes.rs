@@ -44,6 +44,8 @@ fn emitted_codes() -> Vec<&'static str> {
             retry_after_seconds: 60,
         }
         .code(),
+        AppError::DbLockTimeout.code(),
+        AppError::DbStatementTimeout.code(),
         AppError::Forbidden.code(),
         AppError::IdentityDisabled.code(),
         AppError::CustomerDisabled.code(),

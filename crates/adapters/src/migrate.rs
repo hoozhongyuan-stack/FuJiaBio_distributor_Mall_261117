@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPool;
 use sqlx::{Postgres, Transaction};
 
-use crate::pg::{PgAdapter, map_sqlx_error};
+use crate::pg::map_sqlx_error;
 
 /// 期望的 schema 版本（readiness 用它判断是否迁移到位）。新增迁移时同步 +1。
 pub const EXPECTED_SCHEMA_VERSION: i64 = 23;
@@ -86,16 +86,6 @@ impl MigrationError {
     }
 }
 
-impl PgAdapter {
-    /// 迁移入口。连接池不对外暴露，迁移逻辑留在适配器层。
-    #[must_use]
-    pub fn migrator(&self) -> Migrator {
-        Migrator {
-            pool: self.pool.clone(),
-        }
-    }
-}
-
 /// 迁移执行器。
 #[derive(Debug, Clone)]
 pub struct Migrator {
@@ -103,6 +93,17 @@ pub struct Migrator {
 }
 
 impl Migrator {
+    /// 迁移器独立连接池：**不复用业务连接池**，不注入批量短事务的 lock/statement 超时，
+    /// 避免等锁迁移与长 SQL 被业务池的会话级保护打断。
+    pub async fn connect(database_url: &str) -> Result<Self, sqlx::Error> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(30))
+            .connect(database_url)
+            .await?;
+        Ok(Self { pool })
+    }
+
     /// 按序号从小到大执行目录下的迁移。
     pub async fn apply_dir(&self, dir: &Path) -> Result<MigrationReport, MigrationError> {
         self.ensure_bookkeeping().await?;
@@ -366,5 +367,26 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn migrator_connection_has_no_batch_session_timeouts() {
+        let Ok(url) = std::env::var("B2B_TEST_DATABASE_URL") else {
+            return;
+        };
+        if url.trim().is_empty() {
+            return;
+        }
+        let migrator = Migrator::connect(&url).await.expect("连接迁移池");
+        let lock: String = sqlx::query_scalar("SHOW lock_timeout")
+            .fetch_one(&migrator.pool)
+            .await
+            .expect("读 lock_timeout");
+        let statement: String = sqlx::query_scalar("SHOW statement_timeout")
+            .fetch_one(&migrator.pool)
+            .await
+            .expect("读 statement_timeout");
+        assert_eq!(lock, "0", "迁移器独立连接不得继承业务池等锁超时");
+        assert_eq!(statement, "0", "迁移器独立连接不得继承业务池语句超时");
     }
 }

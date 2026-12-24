@@ -633,7 +633,7 @@ async fn cleanup(pool: &PgPool, tag: &str) {
 #[tokio::test]
 async fn u74_assign_moves_task_and_order() {
     let tag = format!("u74{}", run_suffix());
-    let Some(fx) = fixture(&tag, 1).await else {
+    let Some(fx) = fixture(&tag, 2).await else {
         return;
     };
     let courier = &fx.couriers[0];
@@ -670,7 +670,7 @@ async fn u74_assign_moves_task_and_order() {
     assert_eq!(status, StatusCode::OK, "同键重放应 200");
     assert_eq!(fx.audit_count(&task_no, "delivery.task.assigned").await, 1);
 
-    // 换键重复派单：任务已不是待分配，409 且顶层带状态与动作。
+    // 换键重复派单但配送员一致：自然幂等短路返回成功，不重复写审计。
     let (status, body) = post(
         &fx.router,
         &format!("/api/v1/delivery-tasks/{task_no}/assign"),
@@ -679,7 +679,30 @@ async fn u74_assign_moves_task_and_order() {
         json!({"courier_id": courier.courier_id}),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "重复派单应 409：{body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "同配送员重复派单应自然幂等成功：{body}"
+    );
+    assert_eq!(body["status"], "pending_delivery");
+    assert_eq!(body["courier_id"], courier.courier_id);
+    assert_eq!(fx.audit_count(&task_no, "delivery.task.assigned").await, 1);
+
+    // 换配送员重复派单：任务已不是待分配，409 且顶层带状态与动作。
+    let other = &fx.couriers[1];
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/assign"),
+        &fx.staff,
+        &format!("m3-{tag}-assign-3"),
+        json!({"courier_id": other.courier_id}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "换配送员重复派单应 409：{body}"
+    );
     assert_eq!(body["current_status"], "pending_delivery");
     assert!(body["allowed_actions"].is_array());
 }

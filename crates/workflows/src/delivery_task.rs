@@ -16,21 +16,28 @@
 //! 幂等（R7）：`task.publish` / `task.unpublish` / `task.assign` / `task.grab` /
 //! `task.start` 按操作者隔离；同键同参重放首次响应，同键不同参 409。
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
-    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, NewOutboxEvent,
-    PlatformFacade, SessionView, SignFacade, TradeFacade, task_allowed_actions_for, weight_as_f64,
+    AuditEntry, AuditResult, BATCH_LEASE_SECONDS, BATCH_RENEW_INTERVAL_SECONDS, CourierRecord,
+    DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord, DocumentFacade, FinanceLiteFacade,
+    IdempotencyOutcome, IdentityKind, NewOutboxEvent, PlatformFacade, SessionView, SignFacade,
+    TradeFacade, TwoPhaseClaimOutcome, task_allowed_actions_for, weight_as_f64,
 };
 use chrono::{Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
+use crate::batch::{
+    batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
+    release_batch_placeholder, renew_batch_placeholder_or_fail,
+};
 use crate::order::ensure_staff_scope;
 
 /// 发布抢单幂等作用域（与契约一致）。
@@ -43,6 +50,19 @@ pub const ASSIGN_TASK_SCOPE: &str = "task.assign";
 pub const GRAB_TASK_SCOPE: &str = "task.grab";
 /// 开始配送幂等作用域（与契约一致）。
 pub const START_TASK_SCOPE: &str = "task.start";
+/// 批量派单幂等作用域（S15）。
+pub const BATCH_ASSIGN_TASK_SCOPE: &str = "delivery.task.batch_assign";
+/// 批量派单单次上限。
+pub const MAX_BATCH_ASSIGN_TASKS: usize = 200;
+
+/// 批量派单请求（`POST /admin/delivery-tasks/batch-assign`）。
+#[derive(Debug, Clone)]
+pub struct BatchAssignRequest {
+    pub task_nos: Vec<String>,
+    pub courier_id: i64,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
 
 /// 只带任务号的动作请求（发布/开始）。
 #[derive(Debug, Clone)]
@@ -346,7 +366,9 @@ impl DeliveryTaskWorkflow {
         }
         let now = self.clock.now();
 
-        let mut tx = self.uow.begin().await?;
+        // 单条派单与批量内逐条共用批量短事务保护（lock_timeout=5s / statement_timeout=30s），
+        // 撞锁或语句超时统一返回 503 DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT（带 Retry-After）。
+        let mut tx = self.uow.begin_batch().await?;
         let result = async {
             let hash = quote_version_hash(&json!({
                 "task_no": request.task_no,
@@ -383,6 +405,23 @@ impl DeliveryTaskWorkflow {
                 .lock_task(&mut *tx, &request.task_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
+            // 自然幂等短路：任务已由同一配送员派单成功，直接视为成功返回，
+            // 不重复写审计/事件，也不让重试落入 409 failed[]（与回单已收货短路对齐）。
+            if task.status == "pending_delivery" && task.courier_id == Some(request.courier_id) {
+                let response = task_json(&task, false, false);
+                self.save_response(
+                    &mut *tx,
+                    session,
+                    ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &response,
+                )
+                .await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response,
+                });
+            }
             if task.status != "pending_assign" {
                 return Err(task_conflict(&task.status));
             }
@@ -479,6 +518,221 @@ impl DeliveryTaskWorkflow {
         }
         .await;
         finish(tx, result).await
+    }
+
+    /// 批量派单（S15）：两阶段短事务占位/回填、逐条独立事务、部分成功，整体 200。
+    ///
+    /// 外层占位用短事务提交后立即归还连接；每条使用独立短事务与内层幂等键，
+    /// 5xx/池超时整批快速失败并释放占位；整批写 `delivery.task.batch_assign` 审计。
+    pub async fn batch_assign(
+        &self,
+        session: Option<&SessionView>,
+        request: &BatchAssignRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        validate_batch_assign(request)?;
+        let actor = session.session.identity_id;
+        let hash = quote_version_hash(&json!({
+            "task_nos": request.task_nos,
+            "courier_id": request.courier_id,
+        }));
+        let mut claim_tx = self.uow.begin_batch().await?;
+        let claim_id = match self
+            .platform
+            .claim_idempotency_two_phase(
+                &mut *claim_tx,
+                actor,
+                BATCH_ASSIGN_TASK_SCOPE,
+                &request.idempotency_key,
+                &hash,
+                BATCH_LEASE_SECONDS,
+            )
+            .await
+        {
+            Ok(TwoPhaseClaimOutcome::Replay { response_body, .. }) => {
+                claim_tx.commit().await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response: response_body,
+                });
+            }
+            Ok(TwoPhaseClaimOutcome::Conflict) => {
+                claim_tx.rollback().await?;
+                return Err(AppError::IdempotencyKeyReused);
+            }
+            Ok(TwoPhaseClaimOutcome::InFlight) => {
+                claim_tx.rollback().await?;
+                return Err(AppError::StateConflict {
+                    current_status: "processing".to_owned(),
+                    allowed_actions: vec!["retry".to_owned()],
+                });
+            }
+            Ok(TwoPhaseClaimOutcome::Proceed { claim_id }) => {
+                claim_tx.commit().await?;
+                claim_id
+            }
+            Err(err) => {
+                if let Err(rollback_err) = claim_tx.rollback().await {
+                    warn!(error = %rollback_err, "批量派单占位失败后回滚也失败");
+                }
+                return Err(err);
+            }
+        };
+
+        let mut succeeded = Vec::with_capacity(request.task_nos.len());
+        let mut failed = Vec::new();
+        let mut failed_items = Vec::new();
+        let mut last_renew = Instant::now();
+        for (index, task_no) in request.task_nos.iter().enumerate() {
+            let single = AssignTaskRequest {
+                task_no: task_no.clone(),
+                courier_id: request.courier_id,
+                // 内层键带外层请求哈希：同请求体重试可复放已提交条目，跨请求体不撞旧键。
+                idempotency_key: format!("{}:{hash}:{index}", request.idempotency_key),
+                request_id: request.request_id.clone(),
+            };
+            match self.assign(Some(session), &single).await {
+                Ok(result) => {
+                    succeeded.push(json!({
+                        "task_no": task_no,
+                        "status": result.response.get("status").cloned().unwrap_or(Value::Null),
+                        "courier_id": request.courier_id,
+                    }));
+                }
+                Err(err) => {
+                    if is_server_failure(&err) {
+                        release_batch_placeholder(
+                            self.uow.as_ref(),
+                            self.platform.as_ref(),
+                            actor,
+                            BATCH_ASSIGN_TASK_SCOPE,
+                            &request.idempotency_key,
+                            &hash,
+                            claim_id,
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                    let code = err.code();
+                    failed_items.push(json!({"task_no": task_no, "code": code}));
+                    failed.push(json!({
+                        "task_no": task_no,
+                        "code": code,
+                        "reason": batch_failure_reason(&err),
+                    }));
+                }
+            }
+            if index + 1 < request.task_nos.len()
+                && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
+            {
+                renew_batch_placeholder_or_fail(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                    BATCH_LEASE_SECONDS,
+                )
+                .await?;
+                last_renew = Instant::now();
+            }
+        }
+        let response = json!({
+            "total": request.task_nos.len(),
+            "succeeded": succeeded,
+            "failed": failed,
+        });
+
+        let mut finalize_tx = match self.uow.begin_batch().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                )
+                .await;
+                return Err(err);
+            }
+        };
+        let finalize = async {
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
+                    &mut *finalize_tx,
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                    200,
+                    &response,
+                )
+                .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
+            let audit = batch_audit_entry(
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.batch_assign",
+                "delivery_task",
+                &request.idempotency_key,
+                request.task_nos.len(),
+                succeeded.len(),
+                failed.len(),
+                failed_items,
+            );
+            self.platform
+                .append_audit(&mut *finalize_tx, &audit)
+                .await?;
+            Ok::<(), AppError>(())
+        }
+        .await;
+        match finalize {
+            Ok(()) => match finalize_tx.commit().await {
+                Ok(()) => Ok(TaskActionResult {
+                    replayed: false,
+                    response,
+                }),
+                Err(err) => {
+                    release_batch_placeholder(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        actor,
+                        BATCH_ASSIGN_TASK_SCOPE,
+                        &request.idempotency_key,
+                        &hash,
+                        claim_id,
+                    )
+                    .await;
+                    Err(err)
+                }
+            },
+            Err(err) => {
+                if let Err(rollback_err) = finalize_tx.rollback().await {
+                    warn!(error = %rollback_err, "批量派单回填失败后回滚也失败");
+                }
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                )
+                .await;
+                Err(err)
+            }
+        }
     }
 
     /// 抢单（D4）：首个成功者生效；同一责任人重复抢返回 200 首次结果（U120）。
@@ -1560,6 +1814,45 @@ fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
     Ok((start, end))
 }
 
+fn validate_batch_assign(request: &BatchAssignRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.task_nos.is_empty() {
+        errors.push(FieldError::new("task_nos", "请选择要派单的配送任务"));
+    }
+    if request.task_nos.len() > MAX_BATCH_ASSIGN_TASKS {
+        errors.push(FieldError::new(
+            "task_nos",
+            format!("一次最多派单 {MAX_BATCH_ASSIGN_TASKS} 条"),
+        ));
+    }
+    if request
+        .task_nos
+        .iter()
+        .any(|task_no| task_no.trim().is_empty())
+    {
+        errors.push(FieldError::new("task_nos", "任务号不能为空"));
+    }
+    let mut seen = HashSet::with_capacity(request.task_nos.len());
+    if request
+        .task_nos
+        .iter()
+        .any(|task_no| !seen.insert(task_no.trim()))
+    {
+        errors.push(FieldError::new("task_nos", "同一批任务号不能重复"));
+    }
+    if request.courier_id <= 0 {
+        errors.push(FieldError::new("courier_id", "配送员 id 必须为正数"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new("Idempotency-Key", "批量派单必须携带幂等键"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
 fn validate_task_status(status: &str) -> Result<(), AppError> {
     const STATUSES: [&str; 6] = [
         "pending_assign",
@@ -1599,7 +1892,55 @@ async fn finish<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{courier_fee_for, grab_fast_fail, normalize_task_page};
+    use super::{
+        AssignTaskRequest, BatchAssignRequest, MAX_BATCH_ASSIGN_TASKS, courier_fee_for,
+        grab_fast_fail, normalize_task_page, validate_batch_assign,
+    };
+
+    #[test]
+    fn batch_assign_validates_limit_and_required_fields() {
+        let ok = BatchAssignRequest {
+            task_nos: vec!["PS202612240001".to_owned()],
+            courier_id: 3,
+            idempotency_key: "key-1".to_owned(),
+            request_id: None,
+        };
+        assert!(validate_batch_assign(&ok).is_ok());
+
+        let mut too_many = ok.clone();
+        too_many.task_nos = (0..=MAX_BATCH_ASSIGN_TASKS)
+            .map(|index| format!("PS{index:012}"))
+            .collect();
+        let err = validate_batch_assign(&too_many).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "task_nos")
+        );
+
+        let missing_key = BatchAssignRequest {
+            task_nos: vec!["PS202612240001".to_owned()],
+            courier_id: 3,
+            idempotency_key: String::new(),
+            request_id: None,
+        };
+        let err = validate_batch_assign(&missing_key).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "Idempotency-Key")
+        );
+
+        // 单条派单请求结构保持不变（批量内复用同一契约字段）。
+        let _ = AssignTaskRequest {
+            task_no: "PS202612240001".to_owned(),
+            courier_id: 3,
+            idempotency_key: "k".to_owned(),
+            request_id: None,
+        };
+    }
 
     /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
     /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。

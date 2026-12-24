@@ -1715,13 +1715,7 @@ fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
 }
 
 fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {
-    let page = if page > 0 { page } else { 1 };
-    let page_size = if page_size > 0 {
-        page_size.min(100)
-    } else {
-        20
-    };
-    (page, page_size)
+    b2b_core::pagination::normalize_page(page, page_size)
 }
 
 fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Value {

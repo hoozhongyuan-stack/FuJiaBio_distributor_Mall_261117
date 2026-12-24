@@ -20,6 +20,7 @@ pub mod dashboard;
 pub mod delivery;
 pub mod documents;
 pub mod finance_lite;
+pub mod finance_read;
 pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
@@ -50,9 +51,10 @@ pub use cash_ledger::{
     ledger_coverage_json,
 };
 pub use catalog::{
-    CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, ProductFilter, ProductInput,
-    ProductStatus, ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitView,
-    SkuView, WarehouseView,
+    CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView,
+    MAX_DETAIL_HTML_CHARS, ProductFilter, ProductInput, ProductStatus, ProductUpdateInput,
+    ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitUpdateInput, SkuUnitView,
+    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html, sanitize_detail_html_readonly,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
@@ -83,6 +85,11 @@ pub use finance_lite::{
     PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
     PaperReceiptSummaryRecord,
 };
+pub use finance_read::{
+    FinanceReadFacade, FinanceReadRepository, RecoveryRecordFilter, RecoveryRecordRow,
+    SalesReceiptFilter, SalesReceiptList, SalesReceiptRow, SalesReceiptSummary,
+    VarianceRegisterFilter, VarianceRegisterRow,
+};
 pub use fulfillment::{
     AcceptedReturnItem, CreatedOutboundItem, CreatedSaleOutbound, NewCancellationInbound,
     NewCancellationInboundItem, NewRejectedInbound, NewRejectedInboundItem, NewSaleOutbound,
@@ -94,9 +101,9 @@ pub use fulfillment::{
 pub use identity::{
     AccessDenied, AccessEntry, AccessGrant, AccessTarget, CustomerOwnerTarget, CustomerScope,
     DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
-    PERMISSION_CODES, PermissionGroupView, PhoneIdentityRecord, SalespersonScope,
-    SalespersonTarget, SessionChannel, SessionRepository, SessionSnapshot, SessionView, StaffLogin,
-    WarehouseTarget,
+    PERMISSION_CODES, PermissionGroupSummary, PermissionGroupView, PhoneIdentityRecord,
+    SalespersonScope, SalespersonTarget, SessionChannel, SessionRepository, SessionSnapshot,
+    SessionView, StaffLogin, WarehouseTarget,
 };
 pub use inventory::{
     ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,
@@ -133,10 +140,12 @@ pub use payment::{
     PaymentRepository,
 };
 pub use platform::{
-    AuditEntry, AuditRepository, AuditResult, DocumentSequenceRepository, IdempotencyOutcome,
-    IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind, ImportRepository,
-    ImportRowView, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade, RateLimitOutcome,
-    RateLimitRepository, TwoPhaseClaimOutcome,
+    AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, AuditResult, BATCH_LEASE_SECONDS,
+    BATCH_RENEW_INTERVAL_SECONDS, DEFAULT_LEASE_SECONDS, DocumentSequenceRepository,
+    IdempotencyOutcome, IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind,
+    ImportRepository, ImportRowView, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade,
+    REFUND_LEASE_SECONDS, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome, is_cost_key,
+    is_sensitive_key, mask_audit_secrets, normalize_mask_key, redact_audit_payload,
 };
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,

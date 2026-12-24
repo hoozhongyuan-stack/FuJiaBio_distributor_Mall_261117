@@ -279,6 +279,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     // M5-05：归档执行（批次创建/列表/详情）与冷表查询（独立授权项）。
     "archive.manage",
     "archive.view",
+    // B2/S18：操作日志只读（仅超管；迁移不回填，由超管在权限组页手动授予）。
+    "audit.view",
 ];
 
 /// 权限组（角色）。
@@ -292,6 +294,18 @@ pub struct PermissionGroupView {
     pub permissions: Vec<String>,
     pub data: DataScope,
     pub can_view_cost: bool,
+}
+
+/// 后台权限组列表/详情行（含成员数，S4 只读展示用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionGroupSummary {
+    pub group_id: i64,
+    pub name: String,
+    pub permissions: Vec<String>,
+    pub data: DataScope,
+    pub can_view_cost: bool,
+    pub member_count: i64,
+    pub created_at: DateTime<Utc>,
 }
 
 impl PermissionGroupView {
@@ -776,6 +790,27 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         group_id: i64,
     ) -> BoxFuture<'a, Result<Option<PermissionGroupView>, AppError>>;
 
+    /// 后台权限组列表（含成员数，S4）。
+    fn list_permission_groups<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<PermissionGroupSummary>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::list_permission_groups")) })
+    }
+
+    /// 后台权限组详情（含成员数，S4）。
+    fn permission_group_summary<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PermissionGroupSummary>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::permission_group_summary",
+            ))
+        })
+    }
+
     /// 覆写权限组的授权项，返回受影响行数。
     fn replace_group_permissions<'a>(
         &'a self,
@@ -790,6 +825,13 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>>;
+
+    /// 权限组是否含非 Staff 身份（`audit.view` 禁止授予非 Staff 组）。
+    fn group_has_non_staff_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 按手机号读取该账号已有的全部身份行（只读；不存在返回空数组）。
     ///
@@ -979,6 +1021,34 @@ impl IdentityFacade {
         group_id: i64,
     ) -> Result<Vec<IdentityId>, AppError> {
         self.sessions.identities_in_group(tx, group_id).await
+    }
+
+    /// 权限组是否含非 Staff 身份。
+    pub async fn group_has_non_staff_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<bool, AppError> {
+        self.sessions
+            .group_has_non_staff_identity(tx, group_id)
+            .await
+    }
+
+    /// 后台权限组列表（含成员数，S4）。
+    pub async fn list_permission_groups(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Vec<PermissionGroupSummary>, AppError> {
+        self.sessions.list_permission_groups(tx).await
+    }
+
+    /// 后台权限组详情（含成员数，S4）。
+    pub async fn permission_group_summary(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<Option<PermissionGroupSummary>, AppError> {
+        self.sessions.permission_group_summary(tx, group_id).await
     }
 
     /// 按手机号读取账号已有身份行（小程序登录选激活身份用，M3-14）。

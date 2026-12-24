@@ -3550,6 +3550,15 @@ fn export_page(page: i64, page_size: i64) -> Result<(i64, i64), AppError> {
         )]));
     }
     let page = page.max(1);
+    if page > b2b_core::pagination::MAX_PAGE {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "page",
+            format!(
+                "导出页码上限 {}，请收窄筛选条件",
+                b2b_core::pagination::MAX_PAGE
+            ),
+        )]));
+    }
     let page_size = if page_size <= 0 {
         MAX_EXPORT_PAGE_SIZE
     } else {
