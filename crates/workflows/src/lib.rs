@@ -229,8 +229,9 @@ pub use submit_order::{
     SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,
 };
 pub use update_permissions::{
-    DelegationError, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome, UpdatePermissionsWorkflow,
-    ensure_delegatable,
+    AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS, DelegationError,
+    SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome,
+    UpdatePermissionsWorkflow, ensure_delegatable,
 };
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};
 pub use visit_followup::{NewVisit, VisitWorkflow};

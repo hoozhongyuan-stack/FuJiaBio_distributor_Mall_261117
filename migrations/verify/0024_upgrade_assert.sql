@@ -38,11 +38,21 @@ BEGIN
   IF NOT has_table_privilege('b2b_app', 'salespeople', 'SELECT')
      OR NOT has_table_privilege('b2b_app', 'salespeople', 'INSERT')
      OR NOT has_table_privilege('b2b_app', 'salespeople', 'UPDATE')
-     OR NOT has_table_privilege('b2b_app', 'salespeople', 'DELETE')
+     OR has_table_privilege('b2b_app', 'salespeople', 'DELETE')
+     OR NOT has_table_privilege('b2b_login', 'salespeople', 'SELECT')
+     OR NOT has_table_privilege('b2b_login', 'salespeople', 'INSERT')
+     OR NOT has_table_privilege('b2b_login', 'salespeople', 'UPDATE')
+     OR has_table_privilege('b2b_login', 'salespeople', 'DELETE')
      OR NOT has_table_privilege('b2b_ro', 'salespeople', 'SELECT')
      OR has_table_privilege('b2b_ro', 'salespeople', 'INSERT')
      OR NOT has_sequence_privilege('b2b_app', 'salespeople_id_seq', 'USAGE') THEN
-    RAISE EXCEPTION '0024 升级断言失败：salespeople 角色授权不齐';
+    RAISE EXCEPTION '0024 升级断言失败：salespeople 角色授权不齐或过宽';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes
+                  WHERE schemaname = 'public' AND tablename = 'salespeople'
+                    AND indexname = 'ix_salespeople_status'
+                    AND indexdef LIKE '%(status, id)%') THEN
+    RAISE EXCEPTION '0024 升级断言失败：ix_salespeople_status 不是 (status, id) 复合索引';
   END IF;
 
   -- 升级前夹具权限组不得被自动追加 salesman.manage（迁移不回填）

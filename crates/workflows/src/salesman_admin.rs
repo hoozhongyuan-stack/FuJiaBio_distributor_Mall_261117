@@ -306,14 +306,23 @@ impl SalesmanAdminWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             ensure_row_in_scope(session, &current)?;
-            // 连续设置同一状态：不改库、不写审计（单条档案写接口惯例）。
-            if current.status == status {
+            let target_identity_status = if status == "disabled" {
+                IdentityStatus::Disabled
+            } else {
+                IdentityStatus::Active
+            };
+            // 同状态短路必须同时核对档案状态与绑定身份状态：若身份被独立停用/启用
+            // （如 /admin/identities/{id}/disable），仍要对齐身份状态并写审计，不能假成功。
+            if current.status == status
+                && current.identity_status == target_identity_status.as_str()
+            {
                 return Ok(salesperson_json(&current));
             }
-            if !self
-                .salespeople
-                .set_status(&mut *tx, salesperson_id, &current.status, status)
-                .await?
+            if current.status != status
+                && !self
+                    .salespeople
+                    .set_status(&mut *tx, salesperson_id, &current.status, status)
+                    .await?
             {
                 let latest = self.salespeople.find(&mut *tx, salesperson_id).await?;
                 return Err(AppError::StateConflict {
@@ -324,11 +333,6 @@ impl SalesmanAdminWorkflow {
 
             // 同步绑定身份状态：停用后既有客户指派校验（identities.status）拒绝新指派；
             // 旧会话经 bump auth_version 失效。既有客户归属保持不变。
-            let target_identity_status = if status == "disabled" {
-                IdentityStatus::Disabled
-            } else {
-                IdentityStatus::Active
-            };
             let identity_changed = self
                 .identity
                 .set_identity_status(&mut *tx, current.identity_id, target_identity_status)

@@ -64,17 +64,25 @@ SELECT pg_temp.expect_true(
 SELECT pg_temp.expect_true(
   EXISTS (SELECT 1 FROM pg_indexes
            WHERE schemaname = 'public' AND tablename = 'salespeople'
-             AND indexname = 'ix_salespeople_status'),
-  '0024 ix_salespeople_status 索引存在'
+             AND indexname = 'ix_salespeople_status'
+             AND indexdef LIKE '%(status, id)%'),
+  '0024 ix_salespeople_status (status, id) 复合索引存在'
 );
 
--- 2) 角色授权
+-- 2) 角色授权（无删除端点：对齐 0022，显式收回默认 DELETE）
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'salespeople', 'SELECT')
   AND has_table_privilege('b2b_app', 'salespeople', 'INSERT')
   AND has_table_privilege('b2b_app', 'salespeople', 'UPDATE')
-  AND has_table_privilege('b2b_app', 'salespeople', 'DELETE'),
-  '0024 b2b_app 可读写业务员档案'
+  AND NOT has_table_privilege('b2b_app', 'salespeople', 'DELETE'),
+  '0024 b2b_app 可读写业务员档案但无 DELETE'
+);
+SELECT pg_temp.expect_true(
+  has_table_privilege('b2b_login', 'salespeople', 'SELECT')
+  AND has_table_privilege('b2b_login', 'salespeople', 'INSERT')
+  AND has_table_privilege('b2b_login', 'salespeople', 'UPDATE')
+  AND NOT has_table_privilege('b2b_login', 'salespeople', 'DELETE'),
+  '0024 b2b_login 继承读写且无 DELETE'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_ro', 'salespeople', 'SELECT')

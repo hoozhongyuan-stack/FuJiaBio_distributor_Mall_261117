@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::{actor_of, require_permission, salesperson_target};
+use crate::routes::admin::{
+    actor_of, require_permission, require_permission_with_entry, salesperson_target,
+};
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -61,7 +63,14 @@ pub async fn list_salesmen(
     AuthedSession(view): AuthedSession,
     Query(query): Query<AdminSalesmenQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "salesman.manage", &salesperson_target(&view)).await?;
+    require_permission_with_entry(
+        &state,
+        &view,
+        "salesman.manage",
+        &salesperson_target(&view),
+        AccessEntry::List,
+    )
+    .await?;
     let request = SalesmanListRequest {
         status: query.status,
         page: query.page.unwrap_or(1),
@@ -73,7 +82,7 @@ pub async fn list_salesmen(
         .await
     {
         Ok(body) => Ok(Json(body)),
-        Err(err) => Err(map_workflow_error(err, &state, &view, None).await),
+        Err(err) => Err(map_workflow_error(err, &state, &view, None, AccessEntry::List).await),
     }
 }
 
@@ -98,7 +107,7 @@ pub async fn create_salesman(
         .await
     {
         Ok(created) => Ok((StatusCode::CREATED, Json(created))),
-        Err(err) => Err(map_workflow_error(err, &state, &view, None).await),
+        Err(err) => Err(map_workflow_error(err, &state, &view, None, AccessEntry::Detail).await),
     }
 }
 
@@ -115,7 +124,12 @@ pub async fn salesman_detail(
         .await
     {
         Ok(body) => Ok(Json(body)),
-        Err(err) => Err(map_workflow_error(err, &state, &view, Some(salesman_id)).await),
+        Err(err) => {
+            Err(
+                map_workflow_error(err, &state, &view, Some(salesman_id), AccessEntry::Detail)
+                    .await,
+            )
+        }
     }
 }
 
@@ -140,7 +154,12 @@ pub async fn update_salesman(
         .await
     {
         Ok(updated) => Ok(Json(updated)),
-        Err(err) => Err(map_workflow_error(err, &state, &view, Some(salesman_id)).await),
+        Err(err) => {
+            Err(
+                map_workflow_error(err, &state, &view, Some(salesman_id), AccessEntry::Detail)
+                    .await,
+            )
+        }
     }
 }
 
@@ -164,7 +183,12 @@ pub async fn set_salesman_status(
         .await
     {
         Ok(updated) => Ok(Json(updated)),
-        Err(err) => Err(map_workflow_error(err, &state, &view, Some(salesman_id)).await),
+        Err(err) => {
+            Err(
+                map_workflow_error(err, &state, &view, Some(salesman_id), AccessEntry::Detail)
+                    .await,
+            )
+        }
     }
 }
 
@@ -174,6 +198,7 @@ async fn map_workflow_error(
     state: &AppState,
     view: &SessionView,
     object_id: Option<i64>,
+    entry: AccessEntry,
 ) -> ApiError {
     if matches!(err, AppError::Forbidden) {
         let request_id = request_id::current();
@@ -182,7 +207,7 @@ async fn map_workflow_error(
             .record_with_object(
                 &actor_of(view),
                 "salesman.manage",
-                AccessEntry::Detail,
+                entry,
                 "salesperson",
                 object_id,
                 request_id.as_deref(),

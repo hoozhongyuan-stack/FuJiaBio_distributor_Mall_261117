@@ -1470,9 +1470,15 @@ for (const path of M5_05_PATHS) {
     'salesman.status_changed',
     'salesperson_scope',
     '迁移不回填',
+    'BOOTSTRAP_GRANTABLE_PERMISSIONS',
+    '仅含 Staff 身份',
   ]) {
     check(raw.includes(marker), `B3 业务员档案契约缺少口径标记 ${marker}`)
   }
+  check(
+    !raw.includes('由管理组手动授予'),
+    'B3 业务员档案契约不得再写「由管理组手动授予」（应说明引导账号受控授予路径）',
+  )
   for (const field of [
     'salesperson_id',
     'identity_id',

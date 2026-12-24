@@ -249,11 +249,13 @@ paths:
       tags: [admin]
       summary: 变更权限组授权项（同事务 bump 组内身份授权版本并落审计）
       description: |
-        禁止修改本组、禁止授出操作者没有的授权项。`audit.view` 纳入 `SENSITIVE_PERMISSIONS`：
-        迁移不回填；仅同时持有 `admin.identity` + `admin.permission` 的引导账号可向**非本组**
-        目标组首次授予（同事务 bump `auth_version` + 写 `permission.change` 审计 + 投递
-        `permission.changed` outbox），普通持有者不得转授；目标组含非 Staff 身份时 403 并写
-        `permission.change.denied`。
+        禁止修改本组、禁止授出操作者没有的授权项。引导授予码集合
+        `BOOTSTRAP_GRANTABLE_PERMISSIONS`（`audit.view`、`salesman.manage`）纳入
+        `SENSITIVE_PERMISSIONS`：迁移不回填；仅同时持有 `admin.identity` + `admin.permission`
+        的引导账号可向**非本组**目标组受控授予（即使引导账号自身未持有该码；同事务 bump
+        `auth_version` + 写 `permission.change` 审计 + 投递 `permission.changed` outbox），
+        普通持有者不得转授；目标组含非 Staff 身份（如 `salesperson`/`courier` 成员）时
+        403 并写 `permission.change.denied`（防止业务员被配上后 `scope=all` 管全员）。
       parameters:
         - name: group_id
           in: path
@@ -10313,10 +10315,13 @@ paths:
       tags: [admin, customer]
       summary: 业务员档案列表（B3/S3：分页 + 数据范围收窄）
       description: |
-        授权项 `salesman.manage`（读写统一；迁移不回填，由管理组手动授予）。
+        授权项 `salesman.manage`（读写统一；迁移不回填，由同时持有 `admin.identity` +
+        `admin.permission` 的引导账号经权限组 PUT 向**仅含 Staff 身份**的目标组受控授予，
+        普通持有者不得转授）。
         复用员工/身份体系（`identities.kind=salesperson`），不建独立账号体系。
         列表分页 `page/page_size`；数据范围按会话 `salesperson_scope` 收窄：
         `all` 返回全店，`self`/`assigned` 仅返回本人身份档案（未命中即空页，fail-closed）。
+        无权限拒绝写 `access.denied`（入口类型 `list`）。
       parameters:
         - name: status
           in: query
@@ -10425,6 +10430,8 @@ paths:
       description: |
         授权项 `salesman.manage`；修改姓名/手机号/区域/备注，写审计 `salesman.updated`（含前后快照）；
         按 id 自然幂等，不做请求级幂等键；数据范围 `self`/`assigned` 仅可改本人档案。
+        档案 `phone` 是展示用联系方式，不承担账号唯一复用语义；账号以 `users.phone` 为准
+        （改档案手机号不改变账号手机号，按新号建档会新建账号/身份）。
       parameters:
         - name: salesman_id
           in: path
@@ -12596,7 +12603,9 @@ components:
         salesperson_id: { type: integer, format: int64 }
         identity_id: { type: integer, format: int64 }
         name: { type: string }
-        phone: { type: string }
+        phone:
+          type: string
+          description: 档案展示用联系方式，不承担账号唯一复用语义；账号以 `users.phone` 为准
         region_text: { type: string }
         remark: { type: string }
         status: { type: string, enum: [active, disabled] }

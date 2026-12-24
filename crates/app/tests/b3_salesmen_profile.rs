@@ -206,7 +206,7 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
         tag,
         &suffix,
         "admin",
-        &["salesman.manage", "customer.edit"],
+        &["salesman.manage", "customer.edit", "admin.identity"],
         "all",
         "all",
     )
@@ -241,19 +241,35 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限新建应 403：{body}");
-    let denied_count: i64 = sqlx::query_scalar(
+    let denied_list: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_user_id = $1
-            AND after_data->>'permission' = 'salesman.manage'",
+            AND after_data->>'permission' = 'salesman.manage'
+            AND after_data->>'entry' = 'list'",
     )
     .bind(no_perm_user_id)
     .fetch_one(&pool)
     .await
-    .expect("查越权审计");
+    .expect("查列表越权审计");
+    assert_eq!(
+        denied_list, 1,
+        "GET /admin/salesmen 越权应写 entry=list 的 access.denied"
+    );
+    let denied_write: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'access.denied'
+            AND actor_user_id = $1
+            AND after_data->>'permission' = 'salesman.manage'
+            AND after_data->>'entry' = 'detail'",
+    )
+    .bind(no_perm_user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查写越权审计");
     assert!(
-        denied_count >= 2,
-        "无权限拒绝应写 access.denied（实际 {denied_count} 条）"
+        denied_write >= 1,
+        "无权限写操作应写 access.denied（entry=detail）"
     );
 
     // 2) 创建（按手机号复用/新建 salesperson 身份）。
@@ -699,6 +715,82 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
     .expect("查指派后归属变更");
     assert_eq!(ownership_after_assign, 1, "正常改派应写一条归属变更");
 
+    // 11) 交叉停用半同步：身份被独立停用后，档案 PUT active 必须对齐身份并写审计，不能假成功。
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        &format!("/api/v1/admin/identities/{identity_id}/disable"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "独立停用身份失败：{body}");
+    let (status, detail) = get(
+        &router,
+        &format!("/api/v1/admin/salesmen/{salesperson_id}"),
+        &admin_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "详情失败：{detail}");
+    assert_eq!(detail["status"], "active", "档案状态应仍为 active");
+    assert_eq!(
+        detail["identity_status"], "disabled",
+        "绑定身份已被独立停用：{detail}"
+    );
+    let auth_before_align: i64 = sqlx::query_scalar(
+        "SELECT auth_version FROM principal_auth_version WHERE identity_id = $1",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查对齐前 auth_version");
+    let (status, aligned) = put(
+        &router,
+        &format!("/api/v1/admin/salesmen/{salesperson_id}/status"),
+        &admin_token,
+        json!({"status": "active"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "对齐身份状态失败：{aligned}");
+    assert_eq!(aligned["status"], "active");
+    assert_eq!(
+        aligned["identity_status"], "active",
+        "同状态短路必须同时核对 identity_status 并对齐：{aligned}"
+    );
+    let aligned_identity_status: String =
+        sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+            .bind(identity_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查对齐后身份状态");
+    assert_eq!(aligned_identity_status, "active");
+    let auth_after_align: i64 = sqlx::query_scalar(
+        "SELECT auth_version FROM principal_auth_version WHERE identity_id = $1",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查对齐后 auth_version");
+    assert!(
+        auth_after_align > auth_before_align,
+        "对齐身份状态应 bump auth_version（{auth_before_align} → {auth_after_align}）"
+    );
+    let align_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'salesman.status_changed'
+            AND object_type = 'salesperson'
+            AND object_id = $1
+            AND before_data->>'status' = 'active'
+            AND before_data->>'identity_status' = 'disabled'
+            AND after_data->>'status' = 'active'
+            AND after_data->>'identity_status' = 'active'",
+    )
+    .bind(salesperson_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查对齐审计");
+    assert_eq!(align_audit, 1, "身份状态对齐必须写一条状态变更审计");
+
     cleanup(&pool, tag).await;
 }
 
@@ -790,6 +882,270 @@ async fn salesman_profile_validation_and_error_mapping() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    cleanup(&pool, tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn salesman_profile_phone_is_display_only_for_account_reuse() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, tag).await;
+
+    let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
+    let state = b2b_app::AppState::new(
+        Some(adapter),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Development,
+    );
+    let router = b2b_app::build_router(state);
+
+    let (_user_id, _identity_id, login) = add_staff(
+        &pool,
+        tag,
+        &suffix,
+        "phone",
+        &["salesman.manage"],
+        "all",
+        "all",
+    )
+    .await;
+    let token = staff_login(&router, &login).await;
+
+    let phone_old = format!("139{tag}6");
+    let phone_new = format!("139{tag}7");
+    let (status, created) = post(
+        &router,
+        "/api/v1/admin/salesmen",
+        &token,
+        json!({"name": format!("手机号A{tag}"), "phone": phone_old}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "创建 A 失败：{created}");
+    let a_id = created["salesperson_id"].as_i64().expect("A id");
+    let a_identity = created["identity_id"].as_i64().expect("A identity");
+
+    // 修改档案手机号：只改 salespeople.phone，不改变账号 users.phone。
+    let (status, updated) = put(
+        &router,
+        &format!("/api/v1/admin/salesmen/{a_id}"),
+        &token,
+        json!({"name": format!("手机号A{tag}"), "phone": phone_new}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "改档案手机号失败：{updated}");
+    assert_eq!(updated["phone"], phone_new);
+    let (account_phone, display_phone): (String, String) = sqlx::query_as(
+        "SELECT u.phone, s.phone
+           FROM salespeople s
+           JOIN identities i ON i.id = s.identity_id
+           JOIN users u ON u.id = i.user_id
+          WHERE s.id = $1",
+    )
+    .bind(a_id)
+    .fetch_one(&pool)
+    .await
+    .expect("直查账号/档案手机号");
+    assert_eq!(account_phone, phone_old, "改档案手机号不得改账号手机号");
+    assert_eq!(display_phone, phone_new);
+
+    // 按新号建档：账号以 users.phone 为准 → 新号无账号，新建身份与档案（不 409）。
+    let (status, second) = post(
+        &router,
+        "/api/v1/admin/salesmen",
+        &token,
+        json!({"name": format!("手机号B{tag}"), "phone": phone_new}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "按档案新号建档应新建而非 409：{second}"
+    );
+    let b_identity = second["identity_id"].as_i64().expect("B identity");
+    assert_ne!(b_identity, a_identity, "新号应新建账号/身份");
+    let same_display_phone: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM salespeople WHERE phone = $1")
+            .bind(&phone_new)
+            .fetch_one(&pool)
+            .await
+            .expect("查同展示手机号档案数");
+    assert_eq!(same_display_phone, 2, "档案手机号可重复（仅展示）");
+
+    // 按旧号建档：users.phone 命中 A 的账号 → 复用同一 salesperson 身份 → 重复建档 409。
+    let (status, body) = post(
+        &router,
+        "/api/v1/admin/salesmen",
+        &token,
+        json!({"name": format!("手机号C{tag}"), "phone": phone_old}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "旧号命中已有账号应 409：{body}"
+    );
+    let a_archives: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM salespeople WHERE identity_id = $1")
+            .bind(a_identity)
+            .fetch_one(&pool)
+            .await
+            .expect("查 A 档案数");
+    assert_eq!(a_archives, 1);
+
+    cleanup(&pool, tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn salesman_manage_bootstrap_grant_e2e() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, tag).await;
+
+    let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
+    let state = b2b_app::AppState::new(
+        Some(adapter),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Development,
+    );
+    let router = b2b_app::build_router(state);
+
+    // 引导账号：同时持有 admin.identity + admin.permission，自身不持有 salesman.manage。
+    let (_bootstrap_user, _bootstrap_identity, bootstrap_login) = add_staff(
+        &pool,
+        tag,
+        &suffix,
+        "boot",
+        &["admin.identity", "admin.permission"],
+        "all",
+        "all",
+    )
+    .await;
+    let bootstrap_token = staff_login(&router, &bootstrap_login).await;
+
+    // 目标组：初始没有任何授权项（不预种 salesman.manage）。
+    let (_target_user, _target_identity, target_login) =
+        add_staff(&pool, tag, &suffix, "target", &[], "all", "all").await;
+    let target_group_id: i64 =
+        sqlx::query_scalar("SELECT group_id FROM staff_credentials WHERE login_name = $1")
+            .bind(&target_login)
+            .fetch_one(&pool)
+            .await
+            .expect("取目标组 id");
+    let target_perms_before: Vec<String> =
+        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
+            .bind(target_group_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查目标组初始授权");
+    assert!(
+        !target_perms_before
+            .iter()
+            .any(|code| code == "salesman.manage"),
+        "目标组初始不得预种 salesman.manage"
+    );
+
+    // 授予前：目标组账号 GET /admin/salesmen 403，且写 entry=list 的 access.denied。
+    let target_token = staff_login(&router, &target_login).await;
+    let (status, body) = get(&router, "/api/v1/admin/salesmen", &target_token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "授予前应 403：{body}");
+
+    // 走真实授予接口：引导账号 PUT 权限组授权项 → 200。
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/permission-groups/{target_group_id}/permissions"),
+        Some(&bootstrap_token),
+        Some(json!({"permissions": ["salesman.manage"]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "引导账号经真实接口授予 salesman.manage 失败：{body}"
+    );
+    assert!(
+        body["permissions"]
+            .as_array()
+            .is_some_and(|perms| perms.iter().any(|code| code == "salesman.manage")),
+        "授予响应应包含 salesman.manage：{body}"
+    );
+    // 授权变更 bump auth_version：旧会话失效，重新登录后用同一组账号访问列表 → 200。
+    let (status, _) = get(&router, "/api/v1/admin/salesmen", &target_token).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "授权变更后旧会话应失效（401）"
+    );
+    let target_token = staff_login(&router, &target_login).await;
+    let (status, body) = get(&router, "/api/v1/admin/salesmen", &target_token).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "授予 salesman.manage 后 GET /admin/salesmen 应 200：{body}"
+    );
+    assert!(body["items"].is_array(), "列表应返回 items 数组：{body}");
+
+    // 含非 Staff 身份（salesperson）的目标组禁止授予 salesman.manage。
+    let (_ns_user, ns_identity, ns_login) =
+        add_staff(&pool, tag, &suffix, "ns", &[], "all", "all").await;
+    let ns_group_id: i64 =
+        sqlx::query_scalar("SELECT group_id FROM staff_credentials WHERE login_name = $1")
+            .bind(&ns_login)
+            .fetch_one(&pool)
+            .await
+            .expect("取非 Staff 组 id");
+    sqlx::query("UPDATE identities SET kind = 'salesperson' WHERE id = $1")
+        .bind(ns_identity)
+        .execute(&pool)
+        .await
+        .expect("改非 Staff 身份");
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/permission-groups/{ns_group_id}/permissions"),
+        Some(&bootstrap_token),
+        Some(json!({"permissions": ["salesman.manage"]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "含非 Staff 身份的组不得授予 salesman.manage：{body}"
+    );
+    let ns_perms: Vec<String> =
+        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
+            .bind(ns_group_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查非 Staff 组授权");
+    assert!(
+        !ns_perms.iter().any(|code| code == "salesman.manage"),
+        "被拒绝的非 Staff 组不得落库 salesman.manage"
+    );
+    let denied_audit: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'permission.change.denied'
+            AND object_type = 'permission_group'
+            AND object_id = $1
+            AND result = 'failed'",
+    )
+    .bind(ns_group_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查拒绝审计");
+    assert_eq!(
+        denied_audit, 1,
+        "非 Staff 组拒绝应写 permission.change.denied"
+    );
 
     cleanup(&pool, tag).await;
 }
