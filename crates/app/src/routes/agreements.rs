@@ -148,7 +148,7 @@ pub async fn offline_agreement_version(
 
 /// `GET /api/v1/agreements/{code}`（小程序匿名读取：仅当前生效版本，无鉴权）
 ///
-/// 响应头：`Cache-Control: no-cache`、`ETag: "<sha256(清洗后正文)>"`；
+/// 响应头：`Cache-Control: no-cache`、`ETag`（公开表示的版本元数据 + 清洗后正文的 SHA-256）；
 /// 请求带匹配的 `If-None-Match` 时返回 304（空 body，仍带上述头）。
 pub async fn public_agreement(
     State(state): State<AppState>,
@@ -161,7 +161,7 @@ pub async fn public_agreement(
         .public_get(&code)
         .await
         .map_err(ApiError)?;
-    let etag = format!("\"{}\"", result.content_sha256);
+    let etag = format!("\"{}\"", result.etag_hash);
     let mut response_headers = HeaderMap::new();
     response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     let etag_value = HeaderValue::from_str(&etag)

@@ -10589,8 +10589,10 @@ paths:
         content_html/published_at`），**不泄露草稿与历史版本**；无生效版本或协议不存在返回 404。
         `code` 先过闭集 `register`/`privacy`（大小写变体、注入串、含 `%00` 等非闭集直接 404，
         不落到 SQL）；「从未发布」与「不存在」返回同一 404 错误信封（除 `request_id` 外逐字节相同）。
-        响应头带 `Cache-Control: no-cache` 与 `ETag`（`"<content_sha256>"`，清洗后正文的
-        SHA-256 十六进制小写）；请求带匹配的 `If-None-Match` 返回 304（空 body，仍带上述头）。
+        响应头带 `Cache-Control: no-cache` 与 `ETag`：对「公开表示的版本元数据 + 正文」做
+        SHA-256（`version_no` + `published_at` + 清洗后正文，十六进制小写 64 位；`published_at`
+        为空时用固定占位，不出现 `None` 字符串歧义）；请求带匹配的 `If-None-Match` 返回 304
+        （空 body，仍带上述头）。
         正文写侧经既有 `sanitize_detail_html` 白名单清洗，读侧再用既有只读兜底清洗。
       security: []
       parameters:

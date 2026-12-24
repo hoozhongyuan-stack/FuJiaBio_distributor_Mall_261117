@@ -42,11 +42,11 @@ pub struct CreateAgreementVersionRequest {
     pub request_id: Option<String>,
 }
 
-/// 小程序匿名读取结果（body + 清洗后正文的 SHA-256，用于 ETag）。
+/// 小程序匿名读取结果（body + ETag 哈希：公开表示的版本元数据 + 清洗后正文）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicAgreementResult {
     pub body: Value,
-    pub content_sha256: String,
+    pub etag_hash: String,
 }
 
 /// 协议类型是否属于闭集（`register` / `privacy`，精确匹配）。
@@ -407,7 +407,8 @@ impl AgreementAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             // 读侧只读安全兜底：不改写安全原文，仅剥离脏行里的脚本/事件属性。
             let content_html = sanitize_detail_html_readonly(&record.content_html);
-            let content_sha256 = sha256_hex(&content_html);
+            let etag_hash =
+                public_etag_hash(record.version_no, Some(&record.published_at), &content_html);
             let body = json!({
                 "code": record.code,
                 "name": record.name,
@@ -416,10 +417,7 @@ impl AgreementAdminWorkflow {
                 "content_html": content_html,
                 "published_at": record.published_at,
             });
-            Ok(PublicAgreementResult {
-                body,
-                content_sha256,
-            })
+            Ok(PublicAgreementResult { body, etag_hash })
         }
         .await;
         finish(tx, result).await
@@ -486,6 +484,25 @@ fn validate_version_input(
 fn sha256_hex(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// 公开读 ETag 哈希：公开表示的版本元数据（`version_no` + `published_at`）+ 清洗后正文。
+/// `published_at` 为空时使用固定占位 `"-"`（不会出现 `None` 字符串歧义）。
+fn public_etag_hash(
+    version_no: i32,
+    published_at: Option<&chrono::DateTime<chrono::Utc>>,
+    content_html: &str,
+) -> String {
+    let published = published_at
+        .map(|timestamp| timestamp.to_rfc3339())
+        .unwrap_or_else(|| "-".to_owned());
+    let mut hasher = Sha256::new();
+    hasher.update(version_no.to_string().as_bytes());
+    hasher.update(b"\n");
+    hasher.update(published.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(content_html.as_bytes());
     format!("{:x}", hasher.finalize())
 }
 
@@ -655,6 +672,31 @@ mod tests {
         let boundary = "&".repeat(10_000);
         let (_, clean) = validate_version_input("标题", &boundary).expect("恰好 50000 字应允许");
         assert_eq!(clean.chars().count(), AGREEMENT_CONTENT_MAX_CHARS);
+    }
+
+    #[test]
+    fn public_etag_hash_covers_version_metadata_and_content_without_none_ambiguity() {
+        let base = public_etag_hash(1, None, "<p>same</p>");
+        assert_eq!(base, public_etag_hash(1, None, "<p>same</p>"));
+        assert_ne!(base, public_etag_hash(2, None, "<p>same</p>"));
+        let published = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .expect("时间")
+            .with_timezone(&chrono::Utc);
+        assert_ne!(
+            base,
+            public_etag_hash(1, Some(&published), "<p>same</p>"),
+            "published_at 变化应改变 ETag"
+        );
+        assert_ne!(
+            base,
+            public_etag_hash(1, None, "<p>other</p>"),
+            "正文变化应改变 ETag"
+        );
+        assert!(
+            !base.contains("None"),
+            "空 published_at 不得引入 None 字符串歧义：{base}"
+        );
+        assert_eq!(base.len(), 64);
     }
 
     #[test]

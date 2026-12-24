@@ -1799,6 +1799,7 @@ for (const path of M5_05_PATHS) {
     '清洗后正文',
     'Cache-Control',
     'ETag',
+    '公开表示的版本元数据 + 正文',
     'If-None-Match',
     'draft`/`published`/`archived`',
   ]) {

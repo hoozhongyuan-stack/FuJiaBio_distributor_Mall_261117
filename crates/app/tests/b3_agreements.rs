@@ -1069,6 +1069,72 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     .await;
     assert_eq!(status, StatusCode::OK, "旧 v2 ETag 不应命中 304");
 
+    // 正文完全相同、只改标题与版本号重发：新 ETag 必须与旧的不同，旧 ETag 返回 200 而非 304。
+    let (status, draft_v5) = post(
+        &router,
+        "/api/v1/admin/agreements/register/versions",
+        &admin_token,
+        json!({"title": "注册协议 v5（同正文）", "content_html": "<p>v4</p>"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "新建 v5 失败：{draft_v5}");
+    assert_eq!(draft_v5["version_no"], 5);
+    let (status, published_v5) = post(
+        &router,
+        "/api/v1/admin/agreements/register/versions/5/publish",
+        &admin_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "发布 v5 失败：{published_v5}");
+    let (status, headers_v5, bytes_v5) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "v5 发布后公开读应 200");
+    let public_v5: Value = serde_json::from_slice(&bytes_v5).unwrap_or(Value::Null);
+    assert_eq!(public_v5["version_no"], 5);
+    assert_eq!(public_v5["title"], "注册协议 v5（同正文）");
+    assert_eq!(public_v5["content_html"], "<p>v4</p>");
+    let etag_v5 = headers_v5
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("v5 ETag")
+        .to_owned();
+    assert_ne!(
+        etag_v5, etag_v4,
+        "正文完全相同但标题/版本号变化时 ETag 必须不同"
+    );
+    let (status, _, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v4.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "旧 ETag（v4）在 v5 发布后应返回 200 而不是 304"
+    );
+    let (status, _, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v5.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED, "新 ETag（v5）应命中 304");
+
     // 后台读版本详情也过 sanitize_detail_html_readonly：
     // 用 owner 连接模拟库内被 SQL 写脏，后台回显不得含可执行内容。
     let dirty_html = "<p>safe</p><script>alert('dirty-script')</script>\
@@ -1373,15 +1439,15 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         audit_rows(&pool, admin_user_id, "agreement.version_created")
             .await
             .len(),
-        4,
-        "新建草稿审计应有 4 条（v1/v2/v3/v4）"
+        5,
+        "新建草稿审计应有 5 条（v1/v2/v3/v4/v5）"
     );
     assert_eq!(
         audit_rows(&pool, admin_user_id, "agreement.published")
             .await
             .len(),
-        3,
-        "发布审计应有 3 条（v1/v2/v4 并发成功一次）"
+        4,
+        "发布审计应有 4 条（v1/v2/v4 并发成功一次/v5）"
     );
     assert_eq!(
         audit_rows(&pool, admin_user_id, "agreement.offlined")
