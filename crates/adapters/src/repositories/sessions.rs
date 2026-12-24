@@ -10,13 +10,45 @@
 use b2b_core::ports::BoxFuture;
 use b2b_core::{AppError, FieldError, IdentityId, SessionId, TransactionHandle, UserId};
 use chrono::{DateTime, Utc};
-use sqlx::FromRow;
+use sqlx::{FromRow, Row};
 
 use b2b_modules::{
-    CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupView,
-    PhoneIdentityRecord, SalespersonScope, SessionRepository, SessionSnapshot, SessionView,
-    StaffLogin,
+    CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupSummary,
+    PermissionGroupView, PhoneIdentityRecord, SalespersonScope, SessionRepository, SessionSnapshot,
+    SessionView, StaffLogin,
 };
+
+/// 权限组摘要投影（S4 只读组列表/详情，含成员数）。
+const GROUP_SUMMARY_SELECT: &str = r#"
+SELECT pg.id, pg.name, pg.permissions, pg.warehouse_ids, pg.all_warehouses,
+       pg.salesperson_scope, pg.customer_scope, pg.months_limit, pg.can_view_cost,
+       pg.created_at,
+       (SELECT count(*) FROM staff_credentials sc WHERE sc.group_id = pg.id)::bigint AS member_count
+  FROM permission_groups pg
+"#;
+
+fn group_summary_record(row: &sqlx::postgres::PgRow) -> Result<PermissionGroupSummary, AppError> {
+    let salesperson_scope: String = row.try_get("salesperson_scope").map_err(map_sqlx_error)?;
+    let customer_scope: String = row.try_get("customer_scope").map_err(map_sqlx_error)?;
+    Ok(PermissionGroupSummary {
+        group_id: row.try_get("id").map_err(map_sqlx_error)?,
+        name: row.try_get("name").map_err(map_sqlx_error)?,
+        permissions: row.try_get("permissions").map_err(map_sqlx_error)?,
+        data: DataScope {
+            warehouse_ids: row.try_get("warehouse_ids").map_err(map_sqlx_error)?,
+            all_warehouses: row.try_get("all_warehouses").map_err(map_sqlx_error)?,
+            salesperson_scope: SalespersonScope::from_literal(&salesperson_scope).ok_or_else(
+                || bad_literal("permission_groups.salesperson_scope", &salesperson_scope),
+            )?,
+            customer_scope: CustomerScope::from_literal(&customer_scope)
+                .ok_or_else(|| bad_literal("permission_groups.customer_scope", &customer_scope))?,
+            months_limit: row.try_get("months_limit").map_err(map_sqlx_error)?,
+        },
+        can_view_cost: row.try_get("can_view_cost").map_err(map_sqlx_error)?,
+        member_count: row.try_get("member_count").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+    })
+}
 
 /// 权限组行（9 列），供 `load_permission_group` / `group_by_id` 共用。
 type PermissionGroupRow = (
@@ -533,6 +565,38 @@ impl SessionRepository for PgSessions {
                 },
                 can_view_cost,
             }))
+        })
+    }
+
+    fn list_permission_groups<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<PermissionGroupSummary>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!("{GROUP_SUMMARY_SELECT} ORDER BY pg.id"))
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(group_summary_record)
+                .collect::<Result<Vec<_>, AppError>>()
+        })
+    }
+
+    fn permission_group_summary<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<PermissionGroupSummary>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!("{GROUP_SUMMARY_SELECT} WHERE pg.id = $1"))
+                .bind(group_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            row.map(|row| group_summary_record(&row)).transpose()
         })
     }
 

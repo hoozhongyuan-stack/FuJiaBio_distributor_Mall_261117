@@ -27,6 +27,20 @@ use crate::collection::{
 
 /// 回单登记幂等作用域（与契约一致）。
 pub const RECEIVE_RECEIPT_SCOPE: &str = "receipt.receive";
+/// 批量核对回单幂等作用域（S15）。
+pub const BATCH_CONFIRM_RECEIPT_SCOPE: &str = "receipt.batch_confirm";
+/// 批量核对回单单次上限。
+pub const MAX_BATCH_CONFIRM_RECEIPTS: usize = 200;
+
+/// 批量核对回单请求（`POST /admin/paper-receipts/batch-confirm`）。
+#[derive(Debug, Clone)]
+pub struct BatchConfirmReceiptsRequest {
+    pub receipt_ids: Vec<i64>,
+    pub archived_location: Option<String>,
+    pub remark: Option<String>,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
 
 /// 登记回单交回请求（`POST /paper-receipts/{receipt_id}/receive`）。
 #[derive(Debug, Clone)]
@@ -219,6 +233,93 @@ impl ReceiptWorkflow {
         finish(tx, result).await.map(|(_, response)| response)
     }
 
+    /// 批量核对回单（S15）：逐条独立事务、部分成功，整体 200；要求幂等键，上限 200 条。
+    pub async fn batch_confirm(
+        &self,
+        session: Option<&SessionView>,
+        request: &BatchConfirmReceiptsRequest,
+    ) -> Result<(bool, Value), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        validate_batch_confirm(request)?;
+        ensure_finance_permission(session, "receipt.confirm")?;
+        let actor = session.session.identity_id;
+        let hash = quote_version_hash(&json!({
+            "receipt_ids": request.receipt_ids,
+            "archived_location": request.archived_location,
+            "remark": request.remark,
+        }));
+        let mut tx = self.uow.begin().await?;
+        match self
+            .platform
+            .claim_idempotency(
+                &mut *tx,
+                actor,
+                BATCH_CONFIRM_RECEIPT_SCOPE,
+                &request.idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                tx.commit().await?;
+                return Ok((true, response_body));
+            }
+            IdempotencyOutcome::Conflict => {
+                tx.rollback().await?;
+                return Err(AppError::IdempotencyKeyReused);
+            }
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        let mut succeeded = Vec::with_capacity(request.receipt_ids.len());
+        let mut failed = Vec::new();
+        for (index, receipt_id) in request.receipt_ids.iter().enumerate() {
+            let single = ReceiveReceiptRequest {
+                receipt_id: *receipt_id,
+                archived_location: request.archived_location.clone(),
+                remark: request.remark.clone(),
+                idempotency_key: format!("{}:{index}", request.idempotency_key),
+                request_id: request.request_id.clone(),
+            };
+            match self.receive(Some(session), &single).await {
+                Ok(summary) => succeeded.push(json!({
+                    "receipt_id": receipt_id,
+                    "note_no": summary.get("note_no").cloned().unwrap_or(Value::Null),
+                    "status": summary.get("status").cloned().unwrap_or(Value::Null),
+                })),
+                Err(err) => failed.push(json!({
+                    "receipt_id": receipt_id,
+                    "code": err.code(),
+                    "reason": err.to_string(),
+                })),
+            }
+        }
+        let response = json!({
+            "total": request.receipt_ids.len(),
+            "succeeded": succeeded,
+            "failed": failed,
+        });
+        if let Err(err) = self
+            .platform
+            .save_idempotent_response(
+                &mut *tx,
+                actor,
+                BATCH_CONFIRM_RECEIPT_SCOPE,
+                &request.idempotency_key,
+                200,
+                &response,
+            )
+            .await
+        {
+            if let Err(rollback_err) = tx.rollback().await {
+                tracing::warn!(error = %rollback_err, "批量核对回单回填幂等响应失败后回滚也失败");
+            }
+            return Err(err);
+        }
+        tx.commit().await?;
+        Ok((false, response))
+    }
+
     /// 后台聚合列表（`GET /admin/paper-receipts`）。
     pub async fn list(
         &self,
@@ -383,6 +484,33 @@ fn missing_json(page: &MissingReceiptPage) -> Value {
     })
 }
 
+fn validate_batch_confirm(request: &BatchConfirmReceiptsRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.receipt_ids.is_empty() {
+        errors.push(FieldError::new("receipt_ids", "请选择要核对的回单"));
+    }
+    if request.receipt_ids.len() > MAX_BATCH_CONFIRM_RECEIPTS {
+        errors.push(FieldError::new(
+            "receipt_ids",
+            format!("一次最多核对 {MAX_BATCH_CONFIRM_RECEIPTS} 条回单"),
+        ));
+    }
+    if request.receipt_ids.iter().any(|id| *id <= 0) {
+        errors.push(FieldError::new("receipt_ids", "回单 id 必须为正数"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new(
+            "Idempotency-Key",
+            "批量核对回单必须携带幂等键",
+        ));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
 fn validate_receive(request: &ReceiveReceiptRequest) -> Result<(), AppError> {
     let mut errors = Vec::new();
     if request.receipt_id <= 0 {
@@ -408,6 +536,58 @@ fn validate_receipt_status(status: Option<&str>) -> Result<(), AppError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod tests {
+    use super::{BatchConfirmReceiptsRequest, MAX_BATCH_CONFIRM_RECEIPTS, validate_batch_confirm};
+
+    #[test]
+    fn batch_confirm_requires_ids_limit_and_idempotency_key() {
+        let ok = BatchConfirmReceiptsRequest {
+            receipt_ids: vec![1, 2],
+            archived_location: Some("A-1".to_owned()),
+            remark: None,
+            idempotency_key: "batch-1".to_owned(),
+            request_id: None,
+        };
+        assert!(validate_batch_confirm(&ok).is_ok());
+
+        let mut too_many = ok.clone();
+        too_many.receipt_ids = (1..=(MAX_BATCH_CONFIRM_RECEIPTS as i64 + 1)).collect();
+        let err = validate_batch_confirm(&too_many).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "receipt_ids")
+        );
+
+        let empty = BatchConfirmReceiptsRequest {
+            receipt_ids: Vec::new(),
+            archived_location: None,
+            remark: None,
+            idempotency_key: "batch-1".to_owned(),
+            request_id: None,
+        };
+        assert!(validate_batch_confirm(&empty).is_err());
+
+        let missing_key = BatchConfirmReceiptsRequest {
+            receipt_ids: vec![1],
+            archived_location: None,
+            remark: None,
+            idempotency_key: " ".to_owned(),
+            request_id: None,
+        };
+        let err = validate_batch_confirm(&missing_key).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "Idempotency-Key")
+        );
+    }
 }
 
 async fn finish<T>(

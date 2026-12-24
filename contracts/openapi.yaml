@@ -3495,6 +3495,31 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
 
   /admin/categories:
+    get:
+      tags: [admin, catalog]
+      summary: 分类列表（两级树，含隐藏/排序/商品数；S2）
+      description: |
+        后台分类列表要求 `catalog.edit`；返回全部两级分类（含 `hidden=true`），
+        以 `parent_id` 关联，前端自行组装树。创建/编辑/删除同样要求 `catalog.edit`，
+        写操作在原业务事务内写 `audit_logs`（带 before/after）。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminCategory'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [admin, catalog]
       summary: 新建分类（仅两级）
@@ -3530,6 +3555,53 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
 
   /admin/products:
+    get:
+      tags: [admin, catalog]
+      summary: 商品列表（筛选 + 分页；S2）
+      description: |
+        后台商品列表要求 `catalog.edit`；支持关键字（商品名/编码）、分类（一级命中其二级）、
+        状态（draft/on/off）、仅上架筛选，分页参数 `page/page_size`（page_size 上限 100）。
+      parameters:
+        - name: category_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, on, off] }
+        - name: only_on_sale
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminProduct'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [admin, catalog]
       summary: 新建商品（规格、销售单位、换算倍数、估重、等级价一次提交）
@@ -9878,6 +9950,708 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /admin/categories/{category_id}:
+    put:
+      tags: [admin, catalog]
+      summary: 编辑分类（改名/排序/图标/显隐/父级；S2）
+      parameters:
+        - name: category_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parent_id:
+                  type: [integer, 'null']
+                  format: int64
+                icon_key: { type: [string, 'null'] }
+                sort_no: { type: integer }
+                hidden: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCategory'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [admin, catalog]
+      summary: 删除分类（仅无子分类且无商品引用时允许；S2）
+      description: |
+        被商品引用或仍有子分类时返回 409 `STATE_CONFLICT`（`current_status=in_use`，
+        `allowed_actions=[]`）；写审计 `catalog.category.deleted`。
+      parameters:
+        - name: category_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  category_id: { type: integer, format: int64 }
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StateConflict' }
+
+  /admin/products/{product_id}:
+    get:
+      tags: [admin, catalog]
+      summary: 商品详情（含 SKU/单位/等级价/图片键；S2）
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [admin, catalog]
+      summary: 编辑商品（规格/单位/等级价/主图/详情；编号仅允许改一次；S2）
+      description: |
+        商品编号 `code` 留空按 id 生成 `P000001`（C22）；仅当当前编号仍是自动生成号时
+        允许改一次，第二次改编号返回 422。未提供的可选字段保持原值；移除的规格/单位以
+        `status='off'` 软停用（历史订单引用不破坏）。
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, category_id]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                category_id: { type: integer, format: int64 }
+                status: { type: string, enum: [draft, on, off] }
+                detail_html: { type: string }
+                image_keys:
+                  type: array
+                  items: { type: string }
+                skus:
+                  type: array
+                  description: 省略则不改规格/单位；提供则按 sku_id / sku_unit_id 原地更新
+                  items:
+                    type: object
+                    required: [base_unit, units]
+                    properties:
+                      sku_id: { type: integer, format: int64 }
+                      code: { type: string }
+                      spec_text: { type: string }
+                      base_unit: { type: string }
+                      weight_kg: { type: [number, 'null'] }
+                      units:
+                        type: array
+                        items:
+                          type: object
+                          required: [unit_name, factor_to_base, base_price_cent]
+                          properties:
+                            sku_unit_id: { type: integer, format: int64 }
+                            unit_name: { type: string }
+                            factor_to_base: { type: integer, minimum: 1 }
+                            base_price_cent: { type: integer, format: int64, minimum: 1 }
+                            min_order_qty: { type: integer, minimum: 1, default: 1 }
+                            sellable: { type: boolean, default: true }
+                            level_prices:
+                              type: array
+                              items:
+                                type: object
+                                required: [level_id]
+                                properties:
+                                  level_id: { type: integer, format: int64 }
+                                  amount_cent:
+                                    type: [integer, 'null']
+                                    format: int64
+                                    description: null = 清空并恢复按等级折扣自动计算
+                                  coupon_allowed: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProduct'
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/products/batch-status:
+    post:
+      tags: [admin, catalog]
+      summary: 批量上下架（逐条结果、部分成功、整体 200；S2）
+      description: |
+        单次上限 200 条（超限 422）；每条独立事务，非法状态或不存在仅进入 `failed[]`，
+        其余条目生效；要求 `Idempotency-Key`（幂等作用域 `catalog.product.batch_status`，
+        同键同参重放首次响应，同键不同参 409）。每条成功写 `catalog.product.status_changed` 审计。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-CSRF-Token
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [product_id, status]
+                    properties:
+                      product_id: { type: integer, format: int64 }
+                      status: { type: string }
+      responses:
+        '200':
+          description: 逐条结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, succeeded, failed]
+                properties:
+                  total: { type: integer }
+                  succeeded:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id: { type: integer, format: int64 }
+                        status: { type: string, enum: [draft, on, off] }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id: { type: integer, format: int64 }
+                        code: { type: string }
+                        reason: { type: string }
+        '403':
+          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/permission-groups:
+    get:
+      tags: [admin]
+      summary: 权限组列表（S4：只读配置授权项，前端不硬编码授权项）
+      description: 授权项全集由 `PERMISSION_CODES` 下发；仅开放配置授权项，不提供成员增删。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, permission_codes]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminPermissionGroup'
+                  permission_codes:
+                    type: array
+                    items: { type: string }
+        '403':
+          description: 缺少 `admin.permission`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/permission-groups/{group_id}:
+    get:
+      tags: [admin]
+      summary: 权限组详情（S4：含授权项全集与成员数）
+      parameters:
+        - name: group_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AdminPermissionGroup'
+                  - type: object
+                    properties:
+                      permission_codes:
+                        type: array
+                        items: { type: string }
+        '403':
+          description: 缺少 `admin.permission`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/finance/variance-register:
+    get:
+      tags: [finance, admin]
+      summary: 差异核对登记（S11：只读，无 POST/PUT）
+      description: |
+        只读聚合调拨差异核销与对应报损单；响应显式带 `read_only: true` 与
+        「差异线下处理，本页不产生凭证」说明。授权项 `finance.reconcile`；
+        成本金额按 `cost.view` + `can_view_cost` 双条件输出，缺一为 null。
+        期间按店铺时区业务日换算 UTC 半开区间，分页 `page/page_size`。
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: warehouse_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [loss, return] }
+        - name: transfer_no
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK（只读）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [read_only, note, items, meta]
+                properties:
+                  read_only: { type: boolean, enum: [true] }
+                  note: { type: string }
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VarianceRegisterRow'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `finance.reconcile`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/finance/sales-receipts:
+    get:
+      tags: [finance, admin]
+      summary: 销售收款（S12：逐笔收款流水只读）
+      description: |
+        按资金台账逐笔列示在线收款（payment）/COD 已交（remitted）/退款抵扣（refund_offset），
+        汇总口径与客户净付款对账同源：`receipt_total_cent` 对应 `paid_cent`，
+        `refund_total_cent` 对应 `refunded_cent`，`net_total_cent` 对应 `net_paid_cent`，
+        保证对账页抽屉内流水合计与汇总数差异为 0。`settlement_id` 为对账页抽屉的客户定位参数
+        （等价 `customer_id`）。授权项 `finance.reconcile`。
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: customer_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: settlement_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: order_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: method
+          in: query
+          schema: { type: string, enum: [online, cod, refund] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK（只读）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, summary, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SalesReceiptRow'
+                  summary:
+                    type: object
+                    required: [receipt_total_cent, refund_total_cent, net_total_cent]
+                    properties:
+                      receipt_total_cent: { type: integer, format: int64 }
+                      refund_total_cent: { type: integer, format: int64 }
+                      net_total_cent: { type: integer, format: int64 }
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `finance.reconcile`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/finance/recovery-records:
+    get:
+      tags: [finance, admin]
+      summary: 回收记录（S12：逐笔回收抵扣只读）
+      description: |
+        按签收时回收抵扣明细逐笔列示，单价为签收时快照；授权项 `finance.reconcile`，
+        四维范围（仓库/客户归属/近 N 月）与既有财务列表一致。
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: customer_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: order_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: recovery_product_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK（只读）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecoveryRecordRow'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `finance.reconcile`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/audit-logs:
+    get:
+      tags: [admin]
+      summary: 操作日志列表（S18：仅 audit.view，默认 30 天窗口）
+      description: |
+        仅持有 `audit.view` 的非客户身份可读（迁移不回填，由超管手动授予）；
+        未传 `from` 时默认近 30 天窗口；返回的 `before_data/after_data` 中密钥类字段
+        （token/password/secret/cipher/credential/private_key/api_key）统一掩码为 `***`。
+        日志只追加，不提供改/删入口。
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: actor_user_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: object_type
+          in: query
+          schema: { type: string }
+        - name: object_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: result
+          in: query
+          schema: { type: string, enum: [ok, failed] }
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: page_size
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLog'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `audit.view`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/audit-logs/{id}:
+    get:
+      tags: [admin]
+      summary: 操作日志详情（S18：含掩码后的 before/after）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLog'
+        '403':
+          description: 缺少 `audit.view`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/delivery-tasks/batch-assign:
+    post:
+      tags: [delivery, admin]
+      summary: 批量派单（S15：逐条结果、部分成功、整体 200）
+      description: |
+        入参 `task_nos[] + courier_id`；单次上限 200 条（超限 422）；要求 `Idempotency-Key`
+        （幂等作用域 `delivery.task.batch_assign`，同键同参重放首次响应，同键不同参 409）。
+        每条任务独立事务，单条状态冲突/配送员不可用
+        进入 `failed[]`，不整批回滚；成功条目逐条写 `delivery.task.assigned` 审计并投递事件。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-CSRF-Token
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task_nos, courier_id]
+              properties:
+                task_nos:
+                  type: array
+                  items: { type: string }
+                courier_id: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 逐条结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, succeeded, failed]
+                properties:
+                  total: { type: integer }
+                  succeeded:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        task_no: { type: string }
+                        status: { type: string }
+                        courier_id: { type: integer, format: int64 }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        task_no: { type: string }
+                        code: { type: string }
+                        reason: { type: string }
+        '403':
+          description: 缺少 `delivery.manage`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /paper-receipts/batch-confirm:
+    post:
+      tags: [finance, admin]
+      summary: 批量核对回单（S15：逐条结果、部分成功、重复核对幂等）
+      description: |
+        入参 `receipt_ids[]`（可选 `archived_location`/`remark`）；单次上限 200 条（超限 422）；
+        要求 `Idempotency-Key`（幂等作用域 `receipt.batch_confirm`）；每条独立事务，已登记回单重复核对按幂等成功返回；
+        成功条目逐条写 `receipt.received` 审计。授权项 `receipt.confirm`。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-CSRF-Token
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receipt_ids]
+              properties:
+                receipt_ids:
+                  type: array
+                  items: { type: integer, format: int64 }
+                archived_location: { type: string }
+                remark: { type: string }
+      responses:
+        '200':
+          description: 逐条结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, succeeded, failed]
+                properties:
+                  total: { type: integer }
+                  succeeded:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        receipt_id: { type: integer, format: int64 }
+                        note_no: { type: string }
+                        status: { type: string }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        receipt_id: { type: integer, format: int64 }
+                        code: { type: string }
+                        reason: { type: string }
+        '403':
+          description: 缺少 `receipt.confirm`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
 components:
   securitySchemes:
     pcSession:
@@ -12861,3 +13635,166 @@ components:
         return_cent: { type: integer, format: int64 }
         payment_cent: { type: integer, format: int64 }
         supplier_refund_cent: { type: integer, format: int64 }
+
+    AdminCategory:
+      type: object
+      description: 后台分类行（S2；`icon_url` 与 `icon_key` 同值，兼容旧字段名）
+      properties:
+        id: { type: integer, format: int64 }
+        category_id: { type: integer, format: int64 }
+        name: { type: string }
+        parent_id: { type: [integer, 'null'], format: int64 }
+        icon_key: { type: [string, 'null'] }
+        icon_url: { type: [string, 'null'] }
+        sort_no: { type: integer }
+        hidden: { type: boolean }
+        product_count: { type: integer, format: int64 }
+
+    AdminProduct:
+      type: object
+      description: 后台商品列表/详情行（S2；含 SKU、销售单位、等级价、主图与详情）
+      properties:
+        product_id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+        category_id: { type: integer, format: int64 }
+        category_name: { type: string }
+        status: { type: string, enum: [draft, on, off] }
+        detail_html: { type: string }
+        image_keys:
+          type: array
+          items: { type: string }
+        skus:
+          type: array
+          items:
+            type: object
+            properties:
+              sku_id: { type: integer, format: int64 }
+              code: { type: string }
+              spec_text: { type: string }
+              base_unit: { type: string }
+              weight_kg_milli: { type: [integer, 'null'], format: int64 }
+              on_sale: { type: boolean }
+              units:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    sku_unit_id: { type: integer, format: int64 }
+                    unit_name: { type: string }
+                    factor_to_base: { type: integer, format: int64 }
+                    base_price_cent: { type: integer, format: int64 }
+                    min_order_qty: { type: integer, format: int64 }
+                    sellable: { type: boolean }
+                    on_sale: { type: boolean }
+                    level_prices:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          level_id: { type: integer, format: int64 }
+                          amount_cent: { type: [integer, 'null'], format: int64 }
+                          coupon_allowed: { type: boolean }
+
+    AdminPermissionGroup:
+      type: object
+      description: 权限组只读行（S4；授权项全集另由响应顶层 permission_codes 下发）
+      properties:
+        group_id: { type: integer, format: int64 }
+        name: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        data_scope:
+          type: object
+          properties:
+            warehouse_ids:
+              type: array
+              items: { type: integer, format: int64 }
+            all_warehouses: { type: boolean }
+            salesperson_scope: { type: string, enum: [self, assigned, all] }
+            customer_scope: { type: string, enum: [own, all] }
+            months_limit: { type: [integer, 'null'] }
+        can_view_cost: { type: boolean }
+        member_count: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+
+    AuditLog:
+      type: object
+      description: 操作日志行（S18；before_data/after_data 中密钥类字段已掩码为 ***）
+      properties:
+        id: { type: integer, format: int64 }
+        actor_user_id: { type: [integer, 'null'], format: int64 }
+        actor_identity: { type: [string, 'null'] }
+        action: { type: string }
+        object_type: { type: string }
+        object_id: { type: [integer, 'null'], format: int64 }
+        before_data: { type: [object, 'null'] }
+        after_data: { type: [object, 'null'] }
+        result: { type: string, enum: [ok, failed] }
+        request_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    VarianceRegisterRow:
+      type: object
+      description: 差异核对登记行（S11；amount 为成本金额，成本双条件不满足时为 null）
+      properties:
+        variance_id: { type: integer, format: int64 }
+        transfer_id: { type: integer, format: int64 }
+        transfer_no: { type: string }
+        transfer_item_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [loss, return] }
+        qty: { type: integer, format: int64 }
+        amount: { type: [string, 'null'] }
+        reason: { type: string }
+        reverse_transfer_id: { type: [integer, 'null'], format: int64 }
+        reverse_transfer_no: { type: [string, 'null'] }
+        outbound_id: { type: [integer, 'null'], format: int64 }
+        outbound_no: { type: [string, 'null'] }
+        from_warehouse_id: { type: integer, format: int64 }
+        to_warehouse_id: { type: integer, format: int64 }
+        sku_id: { type: integer, format: int64 }
+        sku_code: { type: string }
+        product_name: { type: string }
+        created_by: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+
+    SalesReceiptRow:
+      type: object
+      description: 销售收款流水行（S12；amount_cent 为台账原生带符号金额）
+      properties:
+        entry_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [payment, remitted, refund_offset] }
+        method: { type: string, enum: [online, cod, refund] }
+        direction: { type: string, enum: [in, out] }
+        amount_cent: { type: integer, format: int64 }
+        occurred_at: { type: string, format: date-time }
+        order_id: { type: [integer, 'null'], format: int64 }
+        order_no: { type: [string, 'null'] }
+        customer_id: { type: [integer, 'null'], format: int64 }
+        customer_name: { type: [string, 'null'] }
+        task_no: { type: [string, 'null'] }
+        source_type: { type: string }
+        source_no: { type: [string, 'null'] }
+        note: { type: string }
+
+    RecoveryRecordRow:
+      type: object
+      description: 回收记录行（S12；单价为签收时快照）
+      properties:
+        recovery_item_id: { type: integer, format: int64 }
+        sign_id: { type: integer, format: int64 }
+        order_id: { type: integer, format: int64 }
+        order_no: { type: string }
+        order_status: { type: string }
+        task_no: { type: [string, 'null'] }
+        customer_id: { type: integer, format: int64 }
+        customer_name: { type: string }
+        recovery_product_id: { type: integer, format: int64 }
+        product_name: { type: string }
+        unit_name: { type: string }
+        unit_price_cent: { type: integer, format: int64 }
+        qty: { type: integer, format: int64 }
+        amount_cent: { type: integer, format: int64 }
+        signed_at: { type: [string, 'null'], format: date-time }
+        warehouse_id: { type: integer, format: int64 }

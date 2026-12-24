@@ -10,12 +10,13 @@
 use b2b_core::ports::BoxFuture;
 use b2b_core::{AppError, IdentityId, OutboxEventId, TransactionHandle};
 use serde_json::Value;
-use sqlx::FromRow;
 use sqlx::postgres::PgPool;
+use sqlx::{FromRow, Row};
 
 use b2b_modules::{
-    AuditEntry, AuditRepository, IdempotencyOutcome, IdempotencyRepository, NewOutboxEvent,
-    OutboxEvent, OutboxRepository, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome,
+    AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, IdempotencyOutcome,
+    IdempotencyRepository, NewOutboxEvent, OutboxEvent, OutboxRepository, RateLimitOutcome,
+    RateLimitRepository, TwoPhaseClaimOutcome,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -55,6 +56,98 @@ impl AuditRepository for PgAudit {
             Ok(())
         })
     }
+
+    fn list_audit_logs<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        filter: &'a AuditLogFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AuditLogRecord>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            const WHERE_CLAUSE: &str = r#"
+                WHERE ($1::timestamptz IS NULL OR created_at >= $1)
+                  AND ($2::timestamptz IS NULL OR created_at < $2)
+                  AND ($3::bigint IS NULL OR actor_user_id = $3)
+                  AND ($4::text IS NULL OR action = $4)
+                  AND ($5::text IS NULL OR object_type = $5)
+                  AND ($6::bigint IS NULL OR object_id = $6)
+                  AND ($7::text IS NULL OR result = $7)
+            "#;
+            let total: i64 =
+                sqlx::query_scalar(&format!("SELECT count(*) FROM audit_logs {WHERE_CLAUSE}"))
+                    .bind(filter.from)
+                    .bind(filter.to)
+                    .bind(filter.actor_user_id)
+                    .bind(filter.action.as_deref())
+                    .bind(filter.object_type.as_deref())
+                    .bind(filter.object_id)
+                    .bind(filter.result.as_deref())
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+            let rows = sqlx::query(&format!(
+                "SELECT id, actor_user_id, actor_identity, action, object_type, object_id,
+                        before_data, after_data, result, request_id, created_at
+                   FROM audit_logs {WHERE_CLAUSE}
+                  ORDER BY created_at DESC, id DESC
+                  LIMIT $8 OFFSET $9"
+            ))
+            .bind(filter.from)
+            .bind(filter.to)
+            .bind(filter.actor_user_id)
+            .bind(filter.action.as_deref())
+            .bind(filter.object_type.as_deref())
+            .bind(filter.object_id)
+            .bind(filter.result.as_deref())
+            .bind(filter.page_size)
+            .bind((filter.page - 1).max(0) * filter.page_size)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(audit_log_record)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_audit_log<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        id: i64,
+    ) -> BoxFuture<'a, Result<Option<AuditLogRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                "SELECT id, actor_user_id, actor_identity, action, object_type, object_id,
+                        before_data, after_data, result, request_id, created_at
+                   FROM audit_logs WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.map(|row| audit_log_record(&row)).transpose()
+        })
+    }
+}
+
+fn audit_log_record(row: &sqlx::postgres::PgRow) -> Result<AuditLogRecord, AppError> {
+    Ok(AuditLogRecord {
+        id: row.try_get("id").map_err(map_sqlx_error)?,
+        actor_user_id: row.try_get("actor_user_id").map_err(map_sqlx_error)?,
+        actor_identity: row.try_get("actor_identity").map_err(map_sqlx_error)?,
+        action: row.try_get("action").map_err(map_sqlx_error)?,
+        object_type: row.try_get("object_type").map_err(map_sqlx_error)?,
+        object_id: row.try_get("object_id").map_err(map_sqlx_error)?,
+        before_data: row.try_get("before_data").map_err(map_sqlx_error)?,
+        after_data: row.try_get("after_data").map_err(map_sqlx_error)?,
+        result: row.try_get("result").map_err(map_sqlx_error)?,
+        request_id: row.try_get("request_id").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+    })
 }
 
 /// 幂等键仓库。

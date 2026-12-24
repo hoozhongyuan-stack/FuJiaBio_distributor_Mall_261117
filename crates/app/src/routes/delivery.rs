@@ -10,9 +10,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, FieldError};
 use b2b_workflows::{
-    AdminTaskListRequest, AssignTaskRequest, CreateTransferRequest, RecoveryItemInput,
-    RejectAction, RejectTaskRequest, SignItemInput, SignPreviewRequest, SignRequest,
-    TaskActionRequest, TaskListRequest, TransferDecisionRequest, UnpublishTaskRequest,
+    AdminTaskListRequest, AssignTaskRequest, BatchAssignRequest, CreateTransferRequest,
+    RecoveryItemInput, RejectAction, RejectTaskRequest, SignItemInput, SignPreviewRequest,
+    SignRequest, TaskActionRequest, TaskListRequest, TransferDecisionRequest, UnpublishTaskRequest,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -179,6 +179,35 @@ pub async fn assign(
     let result = state
         .delivery_task_workflow()
         .assign(Some(&view), &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(result.response))
+}
+
+/// 批量派单请求体（`POST /admin/delivery-tasks/batch-assign`）。
+#[derive(Debug, Deserialize)]
+pub struct BatchAssignBody {
+    pub task_nos: Vec<String>,
+    pub courier_id: i64,
+}
+
+/// `POST /api/v1/admin/delivery-tasks/batch-assign`（S15：逐条结果、部分成功）
+pub async fn batch_assign(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    headers: HeaderMap,
+    Json(body): Json<BatchAssignBody>,
+) -> Result<Json<Value>, ApiError> {
+    let idempotency_key = require_idempotency_key(&headers, "批量派单必须携带 Idempotency-Key")?;
+    let request = BatchAssignRequest {
+        task_nos: body.task_nos,
+        courier_id: body.courier_id,
+        idempotency_key,
+        request_id: request_id::current(),
+    };
+    let result = state
+        .delivery_task_workflow()
+        .batch_assign(Some(&view), &request)
         .await
         .map_err(ApiError)?;
     Ok(Json(result.response))

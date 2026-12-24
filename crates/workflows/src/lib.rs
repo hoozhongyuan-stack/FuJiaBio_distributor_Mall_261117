@@ -8,6 +8,7 @@ pub mod actor;
 pub mod after_sale;
 pub mod archive;
 mod archive_center;
+pub mod audit_log;
 pub mod cancellation;
 pub mod cart;
 pub mod catalog_admin;
@@ -24,6 +25,7 @@ pub mod delivery_reject;
 pub mod delivery_task;
 pub mod delivery_transfer;
 pub mod disable_identity;
+pub mod finance_read;
 pub mod funds;
 pub mod inventory_report;
 pub mod invoice;
@@ -37,6 +39,7 @@ pub mod opening_import;
 pub mod order;
 pub mod outbox;
 pub mod payment;
+pub mod permission_group;
 pub mod price_quote;
 pub mod print;
 pub mod purchase;
@@ -72,13 +75,19 @@ pub use archive_center::{
     ARCHIVE_ORDERS_RETENTION_MONTHS, ARCHIVE_STALE_SECONDS_DEFAULT, ARCHIVE_STOCK_RETENTION_MONTHS,
     ArchiveCenterWorkflow, ArchiveWorkerPolicy, run_archive_jobs_once,
 };
+pub use audit_log::{
+    AUDIT_DEFAULT_WINDOW_DAYS, AuditLogListRequest, AuditLogWorkflow, audit_log_json, mask_secrets,
+};
 pub use cancellation::{
     CANCELLATION_INBOUND_PREFIX, CANCELLATION_PREFIX, CREATE_CANCELLATION_SCOPE,
     CancellationItemInput, CancellationResult, CancellationWorkflow, CreateCancellationRequest,
     WITHDRAW_CANCELLATION_SCOPE, WithdrawCancellationRequest, cancellation_json, is_post_outbound,
 };
 pub use cart::CartWorkflow;
-pub use catalog_admin::CatalogAdminWorkflow;
+pub use catalog_admin::{
+    BATCH_PRODUCT_STATUS_SCOPE, CatalogAdminWorkflow, MAX_BATCH_STATUS_ITEMS, category_json,
+    product_json,
+};
 pub use catalog_view::{
     CartLineView, CartView, CatalogQueryWorkflow, CategoryView, ProductDetailView, ProductSkuView,
     ProductSummaryView, ProductUnitView,
@@ -103,9 +112,10 @@ pub use delivery_reject::{
     RejectTaskRequest, RejectTaskResult,
 };
 pub use delivery_task::{
-    ASSIGN_TASK_SCOPE, AdminTaskListRequest, AssignTaskRequest, DeliveryTaskWorkflow,
-    GRAB_TASK_SCOPE, PUBLISH_TASK_SCOPE, START_TASK_SCOPE, TaskActionRequest, TaskActionResult,
-    TaskListRequest, UNPUBLISH_TASK_SCOPE, UnpublishTaskRequest, task_json,
+    ASSIGN_TASK_SCOPE, AdminTaskListRequest, AssignTaskRequest, BATCH_ASSIGN_TASK_SCOPE,
+    BatchAssignRequest, DeliveryTaskWorkflow, GRAB_TASK_SCOPE, MAX_BATCH_ASSIGN_TASKS,
+    PUBLISH_TASK_SCOPE, START_TASK_SCOPE, TaskActionRequest, TaskActionResult, TaskListRequest,
+    UNPUBLISH_TASK_SCOPE, UnpublishTaskRequest, task_json,
 };
 pub use delivery_transfer::{
     CreateTransferRequest, DeliveryTransferWorkflow, TRANSFER_ACCEPT_SCOPE, TRANSFER_CREATE_SCOPE,
@@ -113,6 +123,9 @@ pub use delivery_transfer::{
 };
 pub use disable_identity::{
     DisableIdentityOutcome, DisableIdentityWorkflow, DisableRejection, ensure_disable_allowed,
+};
+pub use finance_read::{
+    FinanceReadWorkflow, RecoveryRecordRequest, SalesReceiptRequest, VarianceRegisterRequest,
 };
 pub use inventory_report::{InventoryReportWorkflow, StockReport};
 pub use invoice::{
@@ -143,6 +156,7 @@ pub use outbox::{EventHandler, OutboxDispatcher, OutboxWorker};
 pub use payment::{
     CREATE_PAYMENT_SCOPE, PaymentNotifyWorkflow, PaymentPrepayResult, PaymentWorkflow,
 };
+pub use permission_group::{PermissionGroupWorkflow, group_json};
 pub use price_quote::PriceQuoteWorkflow;
 pub use print::{
     BATCH_JOB_SCOPE, BatchPrintRequest, CONFIRM_JOB_SCOPE, CREATE_JOB_SCOPE,
@@ -164,7 +178,8 @@ pub use purchase::{
 };
 pub use quote::{CreateQuoteRequest, QuoteWorkflow};
 pub use receipt::{
-    ListPaperReceiptsRequest, RECEIVE_RECEIPT_SCOPE, ReceiptWorkflow, ReceiveReceiptRequest,
+    BATCH_CONFIRM_RECEIPT_SCOPE, BatchConfirmReceiptsRequest, ListPaperReceiptsRequest,
+    MAX_BATCH_CONFIRM_RECEIPTS, RECEIVE_RECEIPT_SCOPE, ReceiptWorkflow, ReceiveReceiptRequest,
     page_json, summary_json,
 };
 pub use refund::{

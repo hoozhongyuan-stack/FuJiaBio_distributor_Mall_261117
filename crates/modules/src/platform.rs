@@ -15,7 +15,7 @@ use std::sync::Arc;
 use b2b_core::{
     AppError, BoxFuture, DocumentNo, IdentityId, OutboxEventId, TransactionHandle, UserId,
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 
 /// 取号仓库端口（写入主权在 platform）。
@@ -87,6 +87,36 @@ impl AuditEntry {
     }
 }
 
+/// 审计日志查询筛选（S18；默认 30 天窗口由用例层注入）。
+#[derive(Debug, Clone, Default)]
+pub struct AuditLogFilter {
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    pub actor_user_id: Option<i64>,
+    pub action: Option<String>,
+    pub object_type: Option<String>,
+    pub object_id: Option<i64>,
+    pub result: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+/// 审计日志一条（S18；`before_data/after_data` 由用例层按密钥字段掩码后再输出）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditLogRecord {
+    pub id: i64,
+    pub actor_user_id: Option<i64>,
+    pub actor_identity: Option<String>,
+    pub action: String,
+    pub object_type: String,
+    pub object_id: Option<i64>,
+    pub before_data: Option<Value>,
+    pub after_data: Option<Value>,
+    pub result: String,
+    pub request_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
 /// 审计仓库端口。
 pub trait AuditRepository: Send + Sync + std::fmt::Debug {
     /// 追加一条审计（库层已对运行账号收回 UPDATE/DELETE）。
@@ -95,6 +125,24 @@ pub trait AuditRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         entry: &'a AuditEntry,
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 操作日志列表（S18，只读，默认 30 天窗口由调用方注入筛选）。
+    fn list_audit_logs<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a AuditLogFilter,
+    ) -> BoxFuture<'a, Result<(Vec<AuditLogRecord>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::list_audit_logs")) })
+    }
+
+    /// 操作日志详情（S18，只读）。
+    fn find_audit_log<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _id: i64,
+    ) -> BoxFuture<'a, Result<Option<AuditLogRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("platform::find_audit_log")) })
+    }
 }
 
 /// 幂等键占位结果。
@@ -399,6 +447,24 @@ impl PlatformFacade {
         entry: &AuditEntry,
     ) -> Result<(), AppError> {
         self.audit.append(tx, entry).await
+    }
+
+    /// 操作日志列表（S18，只读）。
+    pub async fn list_audit_logs(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        filter: &AuditLogFilter,
+    ) -> Result<(Vec<AuditLogRecord>, i64), AppError> {
+        self.audit.list_audit_logs(tx, filter).await
+    }
+
+    /// 操作日志详情（S18，只读）。
+    pub async fn find_audit_log(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        id: i64,
+    ) -> Result<Option<AuditLogRecord>, AppError> {
+        self.audit.find_audit_log(tx, id).await
     }
 
     /// 写入 outbox 事件（与业务写入同事务；事务内不发外部 IO）。

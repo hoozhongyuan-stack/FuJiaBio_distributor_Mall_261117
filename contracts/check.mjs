@@ -1319,6 +1319,53 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3m. B2 后端无迁移段（商品/分类、权限组只读、财务只读、操作日志、批量端点） ----------
+{
+  const B2_PATHS = [
+    '/admin/categories/{category_id}',
+    '/admin/products/{product_id}',
+    '/admin/products/batch-status',
+    '/admin/permission-groups',
+    '/admin/permission-groups/{group_id}',
+    '/admin/finance/variance-register',
+    '/admin/finance/sales-receipts',
+    '/admin/finance/recovery-records',
+    '/admin/audit-logs',
+    '/admin/audit-logs/{id}',
+    '/admin/delivery-tasks/batch-assign',
+    '/paper-receipts/batch-confirm',
+  ]
+  for (const path of B2_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B2 端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'audit.view',
+    'read_only: true',
+    'catalog.product.batch_status',
+    'delivery.task.batch_assign',
+    'receipt.batch_confirm',
+  ]) {
+    check(raw.includes(marker), `B2 契约缺少口径标记 ${marker}`)
+  }
+  const b2Schemas = {
+    AdminCategory: ['id', 'name', 'parent_id', 'hidden', 'product_count'],
+    AdminProduct: ['product_id', 'code', 'status', 'image_keys', 'skus'],
+    AdminPermissionGroup: ['group_id', 'permissions', 'data_scope', 'member_count'],
+    AuditLog: ['id', 'action', 'before_data', 'after_data', 'result'],
+    VarianceRegisterRow: ['variance_id', 'kind', 'amount', 'outbound_no'],
+    SalesReceiptRow: ['entry_id', 'kind', 'method', 'amount_cent'],
+    RecoveryRecordRow: ['recovery_item_id', 'unit_price_cent', 'amount_cent'],
+  }
+  for (const [name, fields] of Object.entries(b2Schemas)) {
+    for (const field of fields) {
+      check(
+        schemaProperties(name).has(field),
+        `B2 契约 schema ${name} 缺少字段 ${field}`,
+      )
+    }
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

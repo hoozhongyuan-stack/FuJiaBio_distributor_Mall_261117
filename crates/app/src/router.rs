@@ -161,6 +161,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/paper-receipts", get(finance::list_paper_receipts))
         .route("/paper-receipts", get(finance::list_paper_receipts_legacy))
         .route(
+            "/paper-receipts/batch-confirm",
+            post(finance::batch_confirm_paper_receipts),
+        )
+        .route(
             "/paper-receipts/{note_no}",
             get(finance::paper_receipt_detail),
         )
@@ -168,7 +172,24 @@ pub fn build_router(state: AppState) -> Router {
             "/paper-receipts/{receipt_id}/receive",
             post(finance::receive_paper_receipt),
         )
+        // 财务只读视图（B2/S11/S12）：差异核对登记 / 销售收款 / 回收记录
+        .route(
+            "/admin/finance/variance-register",
+            get(finance::variance_register),
+        )
+        .route(
+            "/admin/finance/sales-receipts",
+            get(finance::sales_receipts),
+        )
+        .route(
+            "/admin/finance/recovery-records",
+            get(finance::recovery_records),
+        )
         // 履约：配送任务（M3-05，幂等键必填）
+        .route(
+            "/admin/delivery-tasks/batch-assign",
+            post(delivery::batch_assign),
+        )
         .route("/delivery-tasks/{task_no}/publish", post(delivery::publish))
         .route(
             "/delivery-tasks/{task_no}/unpublish",
@@ -487,9 +508,27 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/customers/{customer_id}/prices/bulk-apply",
             post(admin_m1::bulk_apply),
         )
-        // 后台目录与库存
-        .route("/admin/categories", post(admin_m1::create_category))
-        .route("/admin/products", post(admin_m1::create_product))
+        // 后台目录与库存（B2/S2：分类 CRUD、商品读写与批量上下架）
+        .route(
+            "/admin/categories",
+            get(admin_m1::list_categories).post(admin_m1::create_category),
+        )
+        .route(
+            "/admin/categories/{category_id}",
+            put(admin_m1::update_category).delete(admin_m1::delete_category),
+        )
+        .route(
+            "/admin/products",
+            get(admin_m1::list_products).post(admin_m1::create_product),
+        )
+        .route(
+            "/admin/products/batch-status",
+            post(admin_m1::batch_product_status),
+        )
+        .route(
+            "/admin/products/{product_id}",
+            get(admin_m1::product_detail).put(admin_m1::update_product),
+        )
         .route(
             "/admin/products/{product_id}/status",
             put(admin_m1::set_product_status),
@@ -526,9 +565,20 @@ pub fn build_router(state: AppState) -> Router {
             post(admin::disable_identity),
         )
         .route(
+            "/admin/permission-groups",
+            get(admin::list_permission_groups),
+        )
+        .route(
+            "/admin/permission-groups/{group_id}",
+            get(admin::permission_group_detail),
+        )
+        .route(
             "/admin/permission-groups/{group_id}/permissions",
             put(admin::update_permissions),
         )
+        // 操作日志（B2/S18：仅 audit.view）
+        .route("/admin/audit-logs", get(admin::list_audit_logs))
+        .route("/admin/audit-logs/{id}", get(admin::audit_log_detail))
         .route(
             "/platform/document-numbers",
             post(platform::issue_document_no),

@@ -221,6 +221,7 @@ pub async fn products(
         category_id: query.category_id.map(b2b_core::CategoryId::new),
         keyword: query.keyword,
         only_on_sale: !(is_staff && query.include_off_sale.unwrap_or(false)),
+        status: None,
         page,
         page_size,
     };

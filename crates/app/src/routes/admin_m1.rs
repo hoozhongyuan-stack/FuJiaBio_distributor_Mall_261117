@@ -15,9 +15,10 @@ use b2b_core::{
 use b2b_modules::{
     AccessTarget, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
     CustomerProfileUpdate, CustomerScope, CustomerStatus, ImportKind, PaymentMethodSet,
-    ProductInput, ProductStatus, ReviewDecision, SkuInput, SkuUnitInput,
+    ProductFilter, ProductInput, ProductStatus, ProductUpdateInput, ReviewDecision, SkuInput,
+    SkuUnitInput, SkuUnitUpdateInput, SkuUpdateInput,
 };
-use b2b_workflows::AuditActor;
+use b2b_workflows::{AuditActor, category_json, product_json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,7 +126,7 @@ pub struct BulkPriceBody {
     pub include_existing: bool,
 }
 
-/// 分类创建请求。
+/// 分类创建/编辑请求。
 #[derive(Debug, Deserialize)]
 pub struct CategoryBody {
     pub name: String,
@@ -133,6 +134,71 @@ pub struct CategoryBody {
     pub icon_key: Option<String>,
     #[serde(default)]
     pub sort_no: i32,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// 商品列表查询（后台）。
+#[derive(Debug, Deserialize)]
+pub struct AdminProductListQuery {
+    pub category_id: Option<i64>,
+    pub keyword: Option<String>,
+    pub status: Option<String>,
+    pub only_on_sale: Option<bool>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 商品编辑请求（未提供的可选字段保持原值）。
+#[derive(Debug, Deserialize)]
+pub struct ProductUpdateBody {
+    pub code: Option<String>,
+    pub name: String,
+    pub category_id: i64,
+    pub status: Option<String>,
+    pub detail_html: Option<String>,
+    pub image_keys: Option<Vec<String>>,
+    pub skus: Option<Vec<SkuUpdateBody>>,
+}
+
+/// 规格编辑请求。
+#[derive(Debug, Deserialize)]
+pub struct SkuUpdateBody {
+    pub sku_id: Option<i64>,
+    pub code: Option<String>,
+    #[serde(default)]
+    pub spec_text: String,
+    pub base_unit: String,
+    pub weight_kg: Option<f64>,
+    pub units: Vec<UnitUpdateBody>,
+}
+
+/// 单位编辑请求。
+#[derive(Debug, Deserialize)]
+pub struct UnitUpdateBody {
+    pub sku_unit_id: Option<i64>,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub base_price_cent: i64,
+    #[serde(default = "default_qty")]
+    pub min_order_qty: i64,
+    #[serde(default = "default_true")]
+    pub sellable: bool,
+    #[serde(default)]
+    pub level_prices: Vec<LevelPriceBody>,
+}
+
+/// 批量上下架请求。
+#[derive(Debug, Deserialize)]
+pub struct BatchProductStatusBody {
+    pub items: Vec<BatchProductStatusItem>,
+}
+
+/// 批量上下架单条。
+#[derive(Debug, Deserialize)]
+pub struct BatchProductStatusItem {
+    pub product_id: i64,
+    pub status: String,
 }
 
 /// 商品创建请求。
@@ -849,6 +915,22 @@ pub async fn bulk_apply(
     Ok(Json(body))
 }
 
+/// `GET /api/v1/admin/categories`（两级分类，含隐藏/排序/商品数）
+pub async fn list_categories(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let categories = state
+        .catalog_admin_workflow()
+        .categories()
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({
+        "items": categories.iter().map(category_json).collect::<Vec<_>>(),
+    })))
+}
+
 /// `POST /api/v1/admin/categories`
 pub async fn create_category(
     State(state): State<AppState>,
@@ -856,23 +938,219 @@ pub async fn create_category(
     Json(body): Json<CategoryBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let request_id = request_id::current_or_unknown();
     let category = state
         .catalog_admin_workflow()
         .create_category(
+            &view,
             &body.name,
             body.parent_id.map(CategoryId::new),
             body.icon_key.as_deref(),
             body.sort_no,
+            body.hidden,
+            Some(request_id.as_str()),
         )
         .await
         .map_err(ApiError)?;
+    Ok(Json(category_json(&category)))
+}
+
+/// `PUT /api/v1/admin/categories/{category_id}`
+pub async fn update_category(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(category_id): Path<i64>,
+    Json(body): Json<CategoryBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let request_id = request_id::current_or_unknown();
+    let category = state
+        .catalog_admin_workflow()
+        .update_category(
+            &view,
+            CategoryId::new(category_id),
+            &body.name,
+            body.parent_id.map(CategoryId::new),
+            body.icon_key.as_deref(),
+            body.sort_no,
+            body.hidden,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(category_json(&category)))
+}
+
+/// `DELETE /api/v1/admin/categories/{category_id}`
+pub async fn delete_category(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(category_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let request_id = request_id::current_or_unknown();
+    state
+        .catalog_admin_workflow()
+        .delete_category(
+            &view,
+            CategoryId::new(category_id),
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(json!({"deleted": true, "category_id": category_id})))
+}
+
+/// `GET /api/v1/admin/products`（筛选 + 分页）
+pub async fn list_products(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminProductListQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    if let Some(status) = query.status.as_deref() {
+        if ProductStatus::from_literal(status).is_none() {
+            return Err(ApiError(AppError::Validation(vec![
+                b2b_core::FieldError::new("status", "只支持 draft / on / off"),
+            ])));
+        }
+    }
+    let page = query.page.unwrap_or(1).clamp(1, 10_000);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
+    let filter = ProductFilter {
+        category_id: query.category_id.map(CategoryId::new),
+        keyword: query.keyword,
+        only_on_sale: query.only_on_sale.unwrap_or(false),
+        status: query.status,
+        page,
+        page_size,
+    };
+    let (items, total) = state
+        .catalog_admin_workflow()
+        .products(&filter)
+        .await
+        .map_err(ApiError)?;
     Ok(Json(json!({
-        "category_id": category.category_id.get(),
-        "name": category.name,
-        "parent_id": category.parent_id.map(CategoryId::get),
-        "icon_url": category.icon_key,
-        "sort_no": category.sort_no,
+        "items": items.iter().map(product_json).collect::<Vec<_>>(),
+        "meta": { "page": page, "page_size": page_size, "total": total },
     })))
+}
+
+/// `GET /api/v1/admin/products/{product_id}`
+pub async fn product_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(product_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let product = state
+        .catalog_admin_workflow()
+        .product(ProductId::new(product_id))
+        .await
+        .map_err(ApiError)?
+        .ok_or(ApiError(AppError::NotFound))?;
+    Ok(Json(product_json(&product)))
+}
+
+/// `PUT /api/v1/admin/products/{product_id}`
+pub async fn update_product(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(product_id): Path<i64>,
+    Json(body): Json<ProductUpdateBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let status = match body.status.as_deref() {
+        Some(raw) => Some(ProductStatus::from_literal(raw).ok_or_else(|| {
+            ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                "status",
+                "只支持 draft / on / off",
+            )]))
+        })?),
+        None => None,
+    };
+    let skus = body.skus.map(|skus| {
+        skus.into_iter()
+            .map(|sku| SkuUpdateInput {
+                sku_id: sku.sku_id.map(b2b_core::SkuId::new),
+                code: sku.code,
+                spec_text: sku.spec_text,
+                base_unit: sku.base_unit,
+                weight_kg_milli: sku.weight_kg.map(|kg| (kg * 1000.0).round() as i64),
+                units: sku
+                    .units
+                    .into_iter()
+                    .map(|unit| SkuUnitUpdateInput {
+                        sku_unit_id: unit.sku_unit_id.map(SkuUnitId::new),
+                        unit_name: unit.unit_name,
+                        factor_to_base: unit.factor_to_base,
+                        base_price_cent: unit.base_price_cent,
+                        min_order_qty: unit.min_order_qty,
+                        sellable: unit.sellable,
+                        level_prices: unit
+                            .level_prices
+                            .into_iter()
+                            .map(|price| b2b_modules::LevelPriceInput {
+                                level_id: CustomerLevelId::new(price.level_id),
+                                amount_cent: price.amount_cent,
+                                coupon_allowed: price.coupon_allowed,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    });
+    let input = ProductUpdateInput {
+        code: body.code,
+        name: body.name,
+        category_id: CategoryId::new(body.category_id),
+        status,
+        detail_html: body.detail_html,
+        image_keys: body.image_keys,
+        skus,
+    };
+    let request_id = request_id::current_or_unknown();
+    let product = state
+        .catalog_admin_workflow()
+        .update_product(
+            &view,
+            ProductId::new(product_id),
+            &input,
+            Some(request_id.as_str()),
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(product_json(&product)))
+}
+
+/// `POST /api/v1/admin/products/batch-status`（逐条结果、部分成功）
+pub async fn batch_product_status(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BatchProductStatusBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
+    let idempotency_key =
+        crate::routes::platform::parse_idempotency_key(&headers)?.ok_or_else(|| {
+            ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
+                "Idempotency-Key",
+                "批量上下架必须携带 Idempotency-Key",
+            )]))
+        })?;
+    let items: Vec<(i64, String)> = body
+        .items
+        .into_iter()
+        .map(|item| (item.product_id, item.status))
+        .collect();
+    let request_id = request_id::current_or_unknown();
+    let (_, response) = state
+        .catalog_admin_workflow()
+        .batch_status(&view, &items, &idempotency_key, Some(request_id.as_str()))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(response))
 }
 
 /// `POST /api/v1/admin/products`
@@ -919,17 +1197,22 @@ pub async fn create_product(
         });
     }
 
+    let request_id = request_id::current_or_unknown();
     let product = state
         .catalog_admin_workflow()
-        .create_product(&ProductInput {
-            code: body.code,
-            name: body.name,
-            category_id: CategoryId::new(body.category_id),
-            status,
-            detail_html: body.detail_html,
-            image_keys: body.image_keys,
-            skus,
-        })
+        .create_product(
+            &view,
+            &ProductInput {
+                code: body.code,
+                name: body.name,
+                category_id: CategoryId::new(body.category_id),
+                status,
+                detail_html: body.detail_html,
+                image_keys: body.image_keys,
+                skus,
+            },
+            Some(request_id.as_str()),
+        )
         .await
         .map_err(ApiError)?;
 
@@ -948,15 +1231,15 @@ pub async fn set_product_status(
     Json(body): Json<ProductStatusBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "catalog.edit", &AccessTarget::scoped_rows()).await?;
-    let status = ProductStatus::from_literal(&body.status).ok_or_else(|| {
-        ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
-            "status",
-            "只支持 draft / on / off",
-        )]))
-    })?;
+    let request_id = request_id::current_or_unknown();
     let product = state
         .catalog_admin_workflow()
-        .set_product_status(ProductId::new(product_id), status)
+        .set_product_status(
+            &view,
+            ProductId::new(product_id),
+            &body.status,
+            Some(request_id.as_str()),
+        )
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({

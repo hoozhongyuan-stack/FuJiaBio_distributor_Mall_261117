@@ -43,6 +43,19 @@ pub const ASSIGN_TASK_SCOPE: &str = "task.assign";
 pub const GRAB_TASK_SCOPE: &str = "task.grab";
 /// 开始配送幂等作用域（与契约一致）。
 pub const START_TASK_SCOPE: &str = "task.start";
+/// 批量派单幂等作用域（S15）。
+pub const BATCH_ASSIGN_TASK_SCOPE: &str = "delivery.task.batch_assign";
+/// 批量派单单次上限。
+pub const MAX_BATCH_ASSIGN_TASKS: usize = 200;
+
+/// 批量派单请求（`POST /admin/delivery-tasks/batch-assign`）。
+#[derive(Debug, Clone)]
+pub struct BatchAssignRequest {
+    pub task_nos: Vec<String>,
+    pub courier_id: i64,
+    pub idempotency_key: String,
+    pub request_id: Option<String>,
+}
 
 /// 只带任务号的动作请求（发布/开始）。
 #[derive(Debug, Clone)]
@@ -479,6 +492,102 @@ impl DeliveryTaskWorkflow {
         }
         .await;
         finish(tx, result).await
+    }
+
+    /// 批量派单（S15）：逐条独立事务、部分成功，整体 200；要求幂等键，上限 200 条。
+    ///
+    /// 整批幂等占位在独立事务中持有到批量结束：同键同参重放首次响应，同键不同参 409，
+    /// 并发同键请求在唯一索引上排队；单条失败只记录到 `failed[]`，不回滚其它条。
+    pub async fn batch_assign(
+        &self,
+        session: Option<&SessionView>,
+        request: &BatchAssignRequest,
+    ) -> Result<TaskActionResult, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_manage(session)?;
+        validate_batch_assign(request)?;
+        let actor = session.session.identity_id;
+        let mut tx = self.uow.begin().await?;
+        let hash = quote_version_hash(&json!({
+            "task_nos": request.task_nos,
+            "courier_id": request.courier_id,
+        }));
+        match self
+            .platform
+            .claim_idempotency(
+                &mut *tx,
+                actor,
+                BATCH_ASSIGN_TASK_SCOPE,
+                &request.idempotency_key,
+                &hash,
+            )
+            .await?
+        {
+            IdempotencyOutcome::Replay { response_body, .. } => {
+                tx.commit().await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response: response_body,
+                });
+            }
+            IdempotencyOutcome::Conflict => {
+                tx.rollback().await?;
+                return Err(AppError::IdempotencyKeyReused);
+            }
+            IdempotencyOutcome::Proceed => {}
+        }
+
+        let mut succeeded = Vec::with_capacity(request.task_nos.len());
+        let mut failed = Vec::new();
+        for (index, task_no) in request.task_nos.iter().enumerate() {
+            let single = AssignTaskRequest {
+                task_no: task_no.clone(),
+                courier_id: request.courier_id,
+                idempotency_key: format!("{}:{index}", request.idempotency_key),
+                request_id: request.request_id.clone(),
+            };
+            match self.assign(Some(session), &single).await {
+                Ok(result) => {
+                    succeeded.push(json!({
+                        "task_no": task_no,
+                        "status": result.response.get("status").cloned().unwrap_or(Value::Null),
+                        "courier_id": request.courier_id,
+                    }));
+                }
+                Err(err) => failed.push(json!({
+                    "task_no": task_no,
+                    "code": err.code(),
+                    "reason": err.to_string(),
+                })),
+            }
+        }
+        let response = json!({
+            "total": request.task_nos.len(),
+            "succeeded": succeeded,
+            "failed": failed,
+        });
+        if let Err(err) = self
+            .platform
+            .save_idempotent_response(
+                &mut *tx,
+                actor,
+                BATCH_ASSIGN_TASK_SCOPE,
+                &request.idempotency_key,
+                200,
+                &response,
+            )
+            .await
+        {
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "批量派单回填幂等响应失败后回滚也失败");
+            }
+            return Err(err);
+        }
+        tx.commit().await?;
+        Ok(TaskActionResult {
+            replayed: false,
+            response,
+        })
     }
 
     /// 抢单（D4）：首个成功者生效；同一责任人重复抢返回 200 首次结果（U120）。
@@ -1560,6 +1669,37 @@ fn parse_month_range(month: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
     Ok((start, end))
 }
 
+fn validate_batch_assign(request: &BatchAssignRequest) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if request.task_nos.is_empty() {
+        errors.push(FieldError::new("task_nos", "请选择要派单的配送任务"));
+    }
+    if request.task_nos.len() > MAX_BATCH_ASSIGN_TASKS {
+        errors.push(FieldError::new(
+            "task_nos",
+            format!("一次最多派单 {MAX_BATCH_ASSIGN_TASKS} 条"),
+        ));
+    }
+    if request
+        .task_nos
+        .iter()
+        .any(|task_no| task_no.trim().is_empty())
+    {
+        errors.push(FieldError::new("task_nos", "任务号不能为空"));
+    }
+    if request.courier_id <= 0 {
+        errors.push(FieldError::new("courier_id", "配送员 id 必须为正数"));
+    }
+    if request.idempotency_key.trim().is_empty() {
+        errors.push(FieldError::new("Idempotency-Key", "批量派单必须携带幂等键"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
 fn validate_task_status(status: &str) -> Result<(), AppError> {
     const STATUSES: [&str; 6] = [
         "pending_assign",
@@ -1599,7 +1739,55 @@ async fn finish<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{courier_fee_for, grab_fast_fail, normalize_task_page};
+    use super::{
+        AssignTaskRequest, BatchAssignRequest, MAX_BATCH_ASSIGN_TASKS, courier_fee_for,
+        grab_fast_fail, normalize_task_page, validate_batch_assign,
+    };
+
+    #[test]
+    fn batch_assign_validates_limit_and_required_fields() {
+        let ok = BatchAssignRequest {
+            task_nos: vec!["PS202612240001".to_owned()],
+            courier_id: 3,
+            idempotency_key: "key-1".to_owned(),
+            request_id: None,
+        };
+        assert!(validate_batch_assign(&ok).is_ok());
+
+        let mut too_many = ok.clone();
+        too_many.task_nos = (0..=MAX_BATCH_ASSIGN_TASKS)
+            .map(|index| format!("PS{index:012}"))
+            .collect();
+        let err = validate_batch_assign(&too_many).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "task_nos")
+        );
+
+        let missing_key = BatchAssignRequest {
+            task_nos: vec!["PS202612240001".to_owned()],
+            courier_id: 3,
+            idempotency_key: String::new(),
+            request_id: None,
+        };
+        let err = validate_batch_assign(&missing_key).unwrap_err();
+        assert!(
+            err.field_errors()
+                .unwrap()
+                .iter()
+                .any(|f| f.field == "Idempotency-Key")
+        );
+
+        // 单条派单请求结构保持不变（批量内复用同一契约字段）。
+        let _ = AssignTaskRequest {
+            task_no: "PS202612240001".to_owned(),
+            courier_id: 3,
+            idempotency_key: "k".to_owned(),
+            request_id: None,
+        };
+    }
 
     /// 状态矩阵：pending_assign 必须回到慢路径（可被并发发布/派给本人），
     /// pending_delivery 仅他人快速失败，本人重复抢单走 U120 慢路径。

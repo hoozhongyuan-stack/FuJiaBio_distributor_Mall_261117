@@ -59,6 +59,15 @@ impl ProductStatus {
     }
 }
 
+/// 销售单位的等级价（后台商品详情/编辑返回）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelPriceView {
+    pub level_id: CustomerLevelId,
+    /// `None` = 按等级折扣自动计算。
+    pub amount_cent: Option<i64>,
+    pub coupon_allowed: bool,
+}
+
 /// 一个销售单位。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkuUnitView {
@@ -71,6 +80,8 @@ pub struct SkuUnitView {
     /// false = 仅采购用，不得出现在客户侧价格与下单页（C30）。
     pub sellable: bool,
     pub on_sale: bool,
+    /// 等级价列表（后台详情用；客户侧不输出该字段）。
+    pub level_prices: Vec<LevelPriceView>,
 }
 
 impl SkuUnitView {
@@ -138,8 +149,45 @@ pub struct ProductFilter {
     pub category_id: Option<CategoryId>,
     pub keyword: Option<String>,
     pub only_on_sale: bool,
+    /// 后台列表按商品状态筛选（`draft` / `on` / `off`）。
+    pub status: Option<String>,
     pub page: i64,
     pub page_size: i64,
+}
+
+/// 商品编辑时的销售单位入参（带既有 id 则原地更新，否则新增）。
+#[derive(Debug, Clone)]
+pub struct SkuUnitUpdateInput {
+    pub sku_unit_id: Option<SkuUnitId>,
+    pub unit_name: String,
+    pub factor_to_base: i64,
+    pub base_price_cent: i64,
+    pub min_order_qty: i64,
+    pub sellable: bool,
+    pub level_prices: Vec<LevelPriceInput>,
+}
+
+/// 商品编辑时的规格入参（带既有 id 则原地更新，否则新增）。
+#[derive(Debug, Clone)]
+pub struct SkuUpdateInput {
+    pub sku_id: Option<SkuId>,
+    pub code: Option<String>,
+    pub spec_text: String,
+    pub base_unit: String,
+    pub weight_kg_milli: Option<i64>,
+    pub units: Vec<SkuUnitUpdateInput>,
+}
+
+/// 后台商品编辑入参；未提供的可选字段保持原值。
+#[derive(Debug, Clone)]
+pub struct ProductUpdateInput {
+    pub code: Option<String>,
+    pub name: String,
+    pub category_id: CategoryId,
+    pub status: Option<ProductStatus>,
+    pub detail_html: Option<String>,
+    pub image_keys: Option<Vec<String>>,
+    pub skus: Option<Vec<SkuUpdateInput>>,
 }
 
 /// 销售单位入参。
@@ -242,11 +290,45 @@ pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
         sort_no: i32,
     ) -> BoxFuture<'a, Result<CategoryNode, AppError>>;
 
+    /// 编辑分类（改名/排序/图标/显隐/父级）。
+    #[allow(clippy::too_many_arguments)]
+    fn update_category<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _category_id: CategoryId,
+        _name: &'a str,
+        _parent_id: Option<CategoryId>,
+        _icon_key: Option<&'a str>,
+        _sort_no: i32,
+        _hidden: bool,
+    ) -> BoxFuture<'a, Result<CategoryNode, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::update_category")) })
+    }
+
+    /// 删除分类（仅无子分类且无商品引用时允许）。
+    fn delete_category<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _category_id: CategoryId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::delete_category")) })
+    }
+
     fn create_product<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         input: &'a ProductInput,
     ) -> BoxFuture<'a, Result<ProductView, AppError>>;
+
+    /// 编辑商品（含规格/单位/等级价/主图/详情；编号仅允许改一次）。
+    fn update_product<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _product_id: ProductId,
+        _input: &'a ProductUpdateInput,
+    ) -> BoxFuture<'a, Result<ProductView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::update_product")) })
+    }
 
     fn set_product_status<'a>(
         &'a self,
@@ -395,6 +477,44 @@ impl CatalogFacade {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_category(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        category_id: CategoryId,
+        name: &str,
+        parent_id: Option<CategoryId>,
+        icon_key: Option<&str>,
+        sort_no: i32,
+        hidden: bool,
+    ) -> Result<CategoryNode, AppError> {
+        if name.trim().is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "name",
+                "分类名称不能为空",
+            )]));
+        }
+        self.repo
+            .update_category(
+                tx,
+                category_id,
+                name.trim(),
+                parent_id,
+                icon_key,
+                sort_no,
+                hidden,
+            )
+            .await
+    }
+
+    pub async fn delete_category(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        category_id: CategoryId,
+    ) -> Result<(), AppError> {
+        self.repo.delete_category(tx, category_id).await
+    }
+
     pub async fn create_product(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -402,6 +522,16 @@ impl CatalogFacade {
     ) -> Result<ProductView, AppError> {
         validate_product(input)?;
         self.repo.create_product(tx, input).await
+    }
+
+    pub async fn update_product(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        product_id: ProductId,
+        input: &ProductUpdateInput,
+    ) -> Result<ProductView, AppError> {
+        validate_product_update(input)?;
+        self.repo.update_product(tx, product_id, input).await
     }
 
     pub async fn set_product_status(
@@ -534,6 +664,94 @@ fn validate_product(input: &ProductInput) -> Result<(), AppError> {
     }
 }
 
+fn validate_product_update(input: &ProductUpdateInput) -> Result<(), AppError> {
+    let mut errors = Vec::new();
+    if input.name.trim().is_empty() {
+        errors.push(b2b_core::FieldError::new("name", "商品名称不能为空"));
+    }
+    if input.skus.as_ref().is_some_and(Vec::is_empty) {
+        errors.push(b2b_core::FieldError::new(
+            "skus",
+            "编辑商品至少保留一个规格",
+        ));
+    }
+    for sku in input.skus.iter().flatten() {
+        if sku.base_unit.trim().is_empty() {
+            errors.push(b2b_core::FieldError::new(
+                "base_unit",
+                "库存基础单位不能为空",
+            ));
+        }
+        if sku.units.is_empty() {
+            errors.push(b2b_core::FieldError::new(
+                "units",
+                "每个规格至少需要一个销售单位",
+            ));
+        }
+        if sku.weight_kg_milli.is_some_and(|weight| weight <= 0) {
+            errors.push(b2b_core::FieldError::new(
+                "weight_kg",
+                "重量必须大于零；未配置请传 null",
+            ));
+        }
+        let mut names = std::collections::HashSet::new();
+        let mut factors = std::collections::HashSet::new();
+        for unit in &sku.units {
+            if unit.unit_name.trim().is_empty() {
+                errors.push(b2b_core::FieldError::new(
+                    "unit_name",
+                    "销售单位名称不能为空",
+                ));
+            }
+            if unit.factor_to_base <= 0 {
+                errors.push(b2b_core::FieldError::new(
+                    "factor_to_base",
+                    "换算倍数必须大于零",
+                ));
+            }
+            if unit.base_price_cent <= 0 {
+                errors.push(b2b_core::FieldError::new(
+                    "base_price_cent",
+                    "基础价必须大于零",
+                ));
+            }
+            if unit.min_order_qty <= 0 {
+                errors.push(b2b_core::FieldError::new(
+                    "min_order_qty",
+                    "起订量必须大于零",
+                ));
+            }
+            if !names.insert(unit.unit_name.trim().to_owned()) {
+                errors.push(b2b_core::FieldError::new(
+                    "unit_name",
+                    "同一规格的销售单位不可重复",
+                ));
+            }
+            if !factors.insert(unit.factor_to_base) {
+                errors.push(b2b_core::FieldError::new(
+                    "factor_to_base",
+                    "同一规格的换算倍数不可重复",
+                ));
+            }
+            if unit
+                .level_prices
+                .iter()
+                .any(|price| price.amount_cent.is_some_and(|cent| cent <= 0))
+            {
+                errors.push(b2b_core::FieldError::new(
+                    "amount_cent",
+                    "等级价金额必须大于零；清空请传 null",
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Validation(errors))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,6 +787,7 @@ mod tests {
             min_order_qty: 1,
             sellable,
             on_sale: true,
+            level_prices: Vec::new(),
         }
     }
 

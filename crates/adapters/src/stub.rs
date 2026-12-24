@@ -2344,6 +2344,8 @@ impl CustomerRepository for StubRepositories {
     }
 }
 
+impl b2b_modules::FinanceReadRepository for StubRepositories {}
+
 impl CatalogRepository for StubRepositories {
     fn categories<'a>(
         &'a self,
