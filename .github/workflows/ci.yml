@@ -295,6 +295,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_contract_unblock_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0023_customer_admin_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0024_salespeople_profile_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0025_admin_settings_and_secrets_assert.sql
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
@@ -519,7 +520,17 @@ jobs:
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test b3_salesmen_profile -- --include-ignored --nocapture
+
+      # B3/S6、S7 后台设置与加密凭据（真库，0025）：设置三段写入/读回/审计、支付段当前密码二次确认、
+      # 改关单时长不影响进行中订单、凭据库内密文/接口掩码/内部解密、权限 403 与引导授予。
+      - name: B3 设置与加密凭据（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_settings_credentials -- --include-ignored --nocapture
 
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
@@ -954,8 +965,31 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24' ] || { echo "::error::版本表应为 1..24，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0024_upgrade_assert.sql
+          # 4r) 0024 → 0025：先种「0025 升级前夹具」（既有设置值 + 普通权限组），
+          #     再只执行 0025（设置扩列 + app_secrets + 授权），并跑 0025 升级断言
+          #     （验证既有设置值保留、新列默认值、不回填 settings.manage）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          UPDATE shop_settings
+             SET shop_name = '0025升级店', service_phone = '021-00000025',
+                 min_order_cent = 12345, pay_timeout_minutes = 45,
+                 after_sale_days = 10, cod_reminder_days = 9,
+                 cod_enabled = false, online_pay_enabled = true
+           WHERE id = 1;
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0025升级普通组', ARRAY['order.view']);
+          SQL
+          mkdir -p /tmp/migrations-0025
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-5]_*.sql /tmp/migrations-0025/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0025 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[25\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25' ] || { echo "::error::版本表应为 1..25，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0025_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0024 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0025 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

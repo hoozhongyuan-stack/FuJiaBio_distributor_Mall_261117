@@ -10310,6 +10310,264 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /admin/settings/shop:
+    get:
+      tags: [admin, settings]
+      summary: 读取店铺/交易/支付设置分组（B3/S6）
+      description: |
+        授权项 `settings.manage`（读写统一；迁移不回填，由同时持有 `admin.identity` +
+        `admin.permission` 的引导账号经权限组 PUT 向**仅含 Staff 身份**的目标组受控授予，
+        普通持有者不得转授；纳入 `BOOTSTRAP_GRANTABLE_PERMISSIONS`）。
+        `group` 闭集 `shop` / `trade` / `payment`，一次读一段；支付段额外返回
+        `wechatpay_api_v3_key_configured` 与掩码 `wechatpay_api_v3_key_masked`，**永不返回明文**。
+        关单时长复用 `pay_timeout_minutes`，修改只对新单生效（既有订单 `orders.pay_deadline_at`
+        为下单快照，不回溯修改）。无权限拒绝写 `access.denied`（入口类型 `list`）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: group
+          in: query
+          required: true
+          schema: { type: string, enum: [shop, trade, payment] }
+      responses:
+        '200':
+          description: 当前分组设置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group, values, updated_at]
+                properties:
+                  group: { type: string, enum: [shop, trade, payment] }
+                  values:
+                    oneOf:
+                      - $ref: '#/components/schemas/ShopSettingsShop'
+                      - $ref: '#/components/schemas/ShopSettingsTrade'
+                      - $ref: '#/components/schemas/ShopSettingsPayment'
+                  updated_at: { type: string, format: date-time }
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    put:
+      tags: [admin, settings]
+      summary: 更新店铺/交易/支付设置分组（B3/S6）
+      description: |
+        授权项 `settings.manage`；`Idempotency-Key` 必填（幂等作用域 `settings.shop.update`），
+        写操作必须显式二次确认 `confirm=true`；支付设置段额外要求 `current_password`
+        （校验当前登录用户 `staff_credentials.password_hash`，错误 422 字段级，口令不落审计/日志）。
+        写审计 `settings.updated`（`before_data/after_data` 只含该分组快照与确认方式
+        `confirmation`；支付段 `notify_url` 只留 host、路径与查询掩掉，`wechat_mch_id` 掩码，
+        不落完整回调地址与完整商户号）；支付密钥写入/清除另写 `secret.updated`（只记字段名与
+        掩码，不记明文）；密码二次确认失败写 `settings.confirm.denied`（只记操作者/目标/原因，
+        绝不记口令）。支付段 `values` 为非密钥字段可选补丁；`clear` 仅支付段支持
+        `wechatpay_api_v3_key`，且 `clear` 非空、没有新密钥时不改非密钥列；
+        `values.wechatpay_api_v3_key` 只写不回显。
+        非法值（负起送额、0 分钟、自动确认天数越界、非法 logo_key/notify_url/app_id/mch_id、
+        U+0000 等）422 字段级；同键异参 409。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group, values, confirm]
+              properties:
+                group: { type: string, enum: [shop, trade, payment] }
+                values:
+                  oneOf:
+                    - $ref: '#/components/schemas/ShopSettingsShop'
+                    - $ref: '#/components/schemas/ShopSettingsTrade'
+                    - $ref: '#/components/schemas/ShopSettingsPaymentInput'
+                confirm:
+                  type: boolean
+                  description: 二次确认显式标记；必须为 true，否则 422
+                current_password:
+                  type: string
+                  description: 支付设置段必填；校验当前登录密码，不落审计/日志
+                clear:
+                  type: array
+                  items: { type: string, enum: [wechatpay_api_v3_key] }
+      responses:
+        '200':
+          description: 更新后的分组设置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group, values, updated_at]
+                properties:
+                  group: { type: string, enum: [shop, trade, payment] }
+                  values:
+                    oneOf:
+                      - $ref: '#/components/schemas/ShopSettingsShop'
+                      - $ref: '#/components/schemas/ShopSettingsTrade'
+                      - $ref: '#/components/schemas/ShopSettingsPayment'
+                  updated_at: { type: string, format: date-time }
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/settings/miniprogram:
+    get:
+      tags: [admin, settings]
+      summary: 读取小程序设置与 AppSecret 掩码（B3/S7）
+      description: |
+        授权项 `settings.manage`；返回 `app_id`（明文非密钥）与 `app_secret` 掩码
+        （`****abcd` 或 `null`）+ `updated_at`；**任何后台接口不返回明文凭据**。
+        无权限拒绝写 `access.denied`（入口类型 `list`）。
+      security:
+        - pcSession: []
+      responses:
+        '200':
+          description: 小程序设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MiniprogramSettings'
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [admin, settings]
+      summary: 写入/替换/清除小程序设置与凭据（B3/S7）
+      description: |
+        授权项 `settings.manage`；`Idempotency-Key` 必填（作用域 `settings.miniprogram.update`），
+        `confirm=true` 显式二次确认。`app_id` 写入审计 `settings.updated`；`app_secret` 写入/替换/清除
+        写审计 `secret.updated`（只记字段名、操作与掩码，不记明文）。`clear` 仅支持 `app_secret`；
+        `app_secret` 只写不回显，响应只回掩码/已配置。至少提交一项变更，否则 422。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                app_id: { type: string, maxLength: 64 }
+                app_secret: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
+                clear:
+                  type: array
+                  items: { type: string, enum: [app_secret] }
+                confirm: { type: boolean, description: 必须为 true }
+      responses:
+        '200':
+          description: 更新后的小程序设置（只回掩码/已配置）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MiniprogramSettings'
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/settings/map:
+    get:
+      tags: [admin, settings]
+      summary: 读取高德地图凭据掩码（B3/S7）
+      description: |
+        授权项 `settings.manage`；只返回 `amap_key` / `amap_security_code` 的掩码与已配置状态，
+        **永不返回明文**；明文解密只在服务端内部调用路径可用。无权限拒绝写 `access.denied`
+        （入口类型 `list`）。
+      security:
+        - pcSession: []
+      responses:
+        '200':
+          description: 地图凭据掩码
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapSettings'
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [admin, settings]
+      summary: 写入/替换/清除高德地图凭据（B3/S7）
+      description: |
+        授权项 `settings.manage`；`Idempotency-Key` 必填（作用域 `settings.map.update`），
+        `confirm=true` 显式二次确认。写入/替换/清除分别写审计 `secret.updated`
+        （只记字段名、操作与掩码，不记明文）；`clear` 支持 `amap_key` / `amap_security_code`；
+        同一凭据不能同时写入与清除；至少提交一项变更，否则 422。响应只回掩码/已配置。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                amap_key: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
+                amap_security_code: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
+                clear:
+                  type: array
+                  items: { type: string, enum: [amap_key, amap_security_code] }
+                confirm: { type: boolean, description: 必须为 true }
+      responses:
+        '200':
+          description: 更新后的地图凭据掩码
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapSettings'
+        '403':
+          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /admin/salesmen:
     get:
       tags: [admin, customer]
@@ -14119,3 +14377,80 @@ components:
         amount_cent: { type: integer, format: int64 }
         signed_at: { type: [string, 'null'], format: date-time }
         warehouse_id: { type: integer, format: int64 }
+
+    ShopSettingsShop:
+      type: object
+      description: 店铺信息设置分组（B3/S6；非密钥项）
+      required: [shop_name, service_phone, service_note, logo_key, address, business_hours, notice]
+      properties:
+        shop_name: { type: string, maxLength: 100 }
+        service_phone: { type: string, maxLength: 30 }
+        service_note: { type: string, maxLength: 500 }
+        logo_key: { type: string, maxLength: 255 }
+        address: { type: string, maxLength: 200 }
+        business_hours: { type: string, maxLength: 100 }
+        notice: { type: string, maxLength: 1000 }
+
+    ShopSettingsTrade:
+      type: object
+      description: 交易设置分组（B3/S6；pay_timeout_minutes 复用为关单时长，只对新单生效）
+      required: [min_order_cent, pay_timeout_minutes, after_sale_days, auto_confirm_days, cod_reminder_days]
+      properties:
+        min_order_cent: { type: integer, format: int64, minimum: 0 }
+        pay_timeout_minutes: { type: integer, minimum: 1, maximum: 1440 }
+        after_sale_days: { type: integer, minimum: 0, maximum: 365 }
+        auto_confirm_days: { type: integer, minimum: 0, maximum: 365 }
+        cod_reminder_days: { type: integer, minimum: 1, maximum: 365 }
+
+    ShopSettingsPayment:
+      type: object
+      description: 支付设置分组响应（B3/S6、S7；密钥只回掩码/已配置，永不回明文）
+      required: [cod_enabled, online_pay_enabled, wechat_mch_id, notify_url,
+                 wechatpay_api_v3_key_configured, wechatpay_api_v3_key_masked]
+      properties:
+        cod_enabled: { type: boolean }
+        online_pay_enabled: { type: boolean }
+        wechat_mch_id: { type: string, maxLength: 64 }
+        notify_url: { type: string, maxLength: 500 }
+        wechatpay_api_v3_key_configured: { type: boolean }
+        wechatpay_api_v3_key_masked: { type: [string, 'null'], example: '****abcd' }
+        wechatpay_api_v3_key_updated_at: { type: [string, 'null'], format: date-time }
+
+    ShopSettingsPaymentInput:
+      type: object
+      description: |
+        支付设置分组写入（B3/S6、S7；`wechatpay_api_v3_key` 只写不回显）。
+        非密钥字段均为可选补丁；`clear` 非空且没有新密钥时不动非密钥列。
+      properties:
+        cod_enabled: { type: boolean }
+        online_pay_enabled: { type: boolean }
+        wechat_mch_id: { type: string, maxLength: 64 }
+        notify_url: { type: string, maxLength: 500 }
+        wechatpay_api_v3_key:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: 可选；非空表示写入/替换支付密钥，清除走 clear；上限与用例层校验一致
+
+    MiniprogramSettings:
+      type: object
+      description: 小程序设置（B3/S7；app_id 明文非密钥，app_secret 只回掩码/已配置）
+      required: [app_id, app_secret_configured, app_secret_masked]
+      properties:
+        app_id: { type: string, maxLength: 64 }
+        app_secret_configured: { type: boolean }
+        app_secret_masked: { type: [string, 'null'], example: '****abcd' }
+        app_secret_updated_at: { type: [string, 'null'], format: date-time }
+
+    MapSettings:
+      type: object
+      description: 高德地图凭据（B3/S7；只回掩码/已配置，永不回明文）
+      required: [amap_key_configured, amap_key_masked,
+                 amap_security_code_configured, amap_security_code_masked]
+      properties:
+        amap_key_configured: { type: boolean }
+        amap_key_masked: { type: [string, 'null'], example: '****abcd' }
+        amap_key_updated_at: { type: [string, 'null'], format: date-time }
+        amap_security_code_configured: { type: boolean }
+        amap_security_code_masked: { type: [string, 'null'], example: '****abcd' }
+        amap_security_code_updated_at: { type: [string, 'null'], format: date-time }

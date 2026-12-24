@@ -131,6 +131,8 @@ pub struct Config {
     pub trust_gateway_request_id: bool,
     /// 支付渠道配置（M2-08）。
     pub payment: PaymentConfig,
+    /// 凭据主密钥环（B3/S7）：只从环境变量注入，不入库、不入仓、`Debug` 不出密钥。
+    pub secrets: b2b_core::SecretCipher,
 }
 
 impl Config {
@@ -215,8 +217,108 @@ impl Config {
             log_format,
             trust_gateway_request_id,
             payment: resolve_payment_config(environment, |key| std::env::var(key).ok())?,
+            secrets: resolve_secrets_cipher(|key| std::env::var(key).ok())?,
         })
     }
+}
+
+/// 凭据主密钥环境变量名（部署侧注入；不入库、不入仓）。
+pub const SECRETS_MASTER_KEY_ENV: &str = "APP_SECRETS_MASTER_KEY";
+/// 当前 active 主密钥版本（默认 1）。
+pub const SECRETS_MASTER_KEY_VERSION_ENV: &str = "APP_SECRETS_MASTER_KEY_VERSION";
+/// 轮换时保留的旧密钥：逗号分隔 `version:base64`（只用于解密既有密文）。
+pub const SECRETS_OLD_KEYS_ENV: &str = "APP_SECRETS_OLD_KEYS";
+
+/// 解析凭据主密钥环：缺失主密钥即启动失败（fail-closed），错误信息不含密钥内容。
+fn resolve_secrets_cipher(
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<b2b_core::SecretCipher, ConfigError> {
+    let active_version = match read(SECRETS_MASTER_KEY_VERSION_ENV) {
+        Some(raw) if !raw.trim().is_empty() => {
+            let parsed = raw.trim().parse::<i16>().map_err(|_| {
+                ConfigError::Invalid(SECRETS_MASTER_KEY_VERSION_ENV, "必须是正整数".to_owned())
+            })?;
+            if parsed < b2b_core::secrets::SECRET_KEY_VERSION_MIN {
+                return Err(ConfigError::Invalid(
+                    SECRETS_MASTER_KEY_VERSION_ENV,
+                    "必须是正整数".to_owned(),
+                ));
+            }
+            parsed
+        }
+        _ => 1,
+    };
+
+    let raw_master = read(SECRETS_MASTER_KEY_ENV)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .ok_or(ConfigError::MissingSecretsKey)?;
+    let active_key = decode_secret_key(SECRETS_MASTER_KEY_ENV, &raw_master)?;
+
+    let mut keys = vec![(active_version, active_key)];
+    if let Some(raw_old) = read(SECRETS_OLD_KEYS_ENV)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        for item in raw_old.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let Some((version_raw, key_raw)) = item.split_once(':') else {
+                return Err(ConfigError::Invalid(
+                    SECRETS_OLD_KEYS_ENV,
+                    "旧密钥格式必须为 version:base64（逗号分隔）".to_owned(),
+                ));
+            };
+            let version = version_raw.trim().parse::<i16>().map_err(|_| {
+                ConfigError::Invalid(SECRETS_OLD_KEYS_ENV, "旧密钥版本必须是正整数".to_owned())
+            })?;
+            if version < b2b_core::secrets::SECRET_KEY_VERSION_MIN {
+                return Err(ConfigError::Invalid(
+                    SECRETS_OLD_KEYS_ENV,
+                    "旧密钥版本必须是正整数".to_owned(),
+                ));
+            }
+            if version == active_version {
+                return Err(ConfigError::Invalid(
+                    SECRETS_OLD_KEYS_ENV,
+                    "旧密钥版本不得与当前版本相同".to_owned(),
+                ));
+            }
+            let key = decode_secret_key(SECRETS_OLD_KEYS_ENV, key_raw.trim())?;
+            keys.push((version, key));
+        }
+    }
+
+    b2b_core::SecretCipher::new(active_version, keys).map_err(|_| {
+        ConfigError::Invalid(
+            SECRETS_MASTER_KEY_ENV,
+            "主密钥环非法（版本重复或缺少当前版本）".to_owned(),
+        )
+    })
+}
+
+fn decode_secret_key(
+    env_name: &'static str,
+    encoded: &str,
+) -> Result<[u8; b2b_core::secrets::SECRET_KEY_BYTES], ConfigError> {
+    use base64::Engine as _;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| {
+            ConfigError::Invalid(
+                env_name,
+                "必须是 32 字节密钥的标准 base64（可用 openssl rand -base64 32 生成）".to_owned(),
+            )
+        })?;
+    bytes.try_into().map_err(|_| {
+        ConfigError::Invalid(
+            env_name,
+            "解码后必须恰好 32 字节（AES-256 主密钥）".to_owned(),
+        )
+    })
 }
 
 /// metrics 监听默认只绑定回环，避免匿名聚合查询暴露到公网/局域网。
@@ -365,6 +467,10 @@ pub enum ConfigError {
     Invalid(&'static str, String),
     #[error("生产环境必须显式设置环境变量 {0}（不使用默认值，避免连错库）")]
     Missing(&'static str),
+    #[error(
+        "必须设置 {SECRETS_MASTER_KEY_ENV}（32 字节 base64 主密钥，可用 `openssl rand -base64 32` 生成）；缺失时拒绝启动（fail-closed）"
+    )]
+    MissingSecretsKey,
 }
 
 /// 连接串的来源规则：生产必须显式注入，开发允许本地默认值。
@@ -405,6 +511,7 @@ impl std::fmt::Debug for Config {
             .field("shop_tz", &self.shop_tz)
             .field("log_format", &self.log_format)
             .field("payment", &self.payment)
+            .field("secrets", &"<redacted>")
             .finish()
     }
 }
@@ -437,6 +544,7 @@ mod tests {
             log_format: LogFormat::Pretty,
             trust_gateway_request_id: false,
             payment: local_payment(),
+            secrets: b2b_core::SecretCipher::from_single_key(1, [7; 32]).expect("测试主密钥"),
         };
 
         assert_eq!(config.bind.port(), 8080);
@@ -457,6 +565,7 @@ mod tests {
             log_format: LogFormat::Json,
             trust_gateway_request_id: false,
             payment: local_payment(),
+            secrets: b2b_core::SecretCipher::from_single_key(1, [7; 32]).expect("测试主密钥"),
         }
     }
 
@@ -634,6 +743,88 @@ mod tests {
         let config = resolve_payment_config(Environment::Development, read_map(env))
             .expect("联调允许本地 mock");
         assert_eq!(config.api_base, "http://127.0.0.1:9099");
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn secrets_master_key_is_required_and_fail_closed() {
+        let error = resolve_secrets_cipher(|_| None).unwrap_err();
+        assert!(matches!(error, ConfigError::MissingSecretsKey));
+        assert!(
+            error.to_string().contains("APP_SECRETS_MASTER_KEY"),
+            "缺失主密钥的错误必须可读并指明环境变量：{error}"
+        );
+        let blank =
+            resolve_secrets_cipher(|key| (key == SECRETS_MASTER_KEY_ENV).then(|| "   ".to_owned()))
+                .unwrap_err();
+        assert!(matches!(blank, ConfigError::MissingSecretsKey));
+    }
+
+    #[test]
+    fn secrets_master_key_rejects_wrong_length_and_bad_base64() {
+        let short =
+            resolve_secrets_cipher(|key| (key == SECRETS_MASTER_KEY_ENV).then(|| b64(&[1u8; 16])))
+                .unwrap_err();
+        assert!(matches!(
+            short,
+            ConfigError::Invalid(SECRETS_MASTER_KEY_ENV, _)
+        ));
+        let bad = resolve_secrets_cipher(|key| {
+            (key == SECRETS_MASTER_KEY_ENV).then(|| "not-base64!!".to_owned())
+        })
+        .unwrap_err();
+        assert!(matches!(
+            bad,
+            ConfigError::Invalid(SECRETS_MASTER_KEY_ENV, _)
+        ));
+        assert!(
+            !format!("{bad:?}").contains("not-base64!!"),
+            "配置错误不得回显密钥内容"
+        );
+    }
+
+    #[test]
+    fn secrets_keyring_supports_rotation_and_redacts_keys() {
+        let old_key = [9u8; 32];
+        let new_key = [5u8; 32];
+        let old_cipher = b2b_core::SecretCipher::from_single_key(1, old_key).expect("旧密钥");
+        let old_row = old_cipher
+            .encrypt("amap_key", "old-secret-1234")
+            .expect("旧密文");
+
+        let map = std::collections::HashMap::from([
+            (SECRETS_MASTER_KEY_ENV, b64(&new_key)),
+            (SECRETS_MASTER_KEY_VERSION_ENV, "2".to_owned()),
+            (SECRETS_OLD_KEYS_ENV, format!("1:{}", b64(&old_key))),
+        ]);
+        let cipher = resolve_secrets_cipher(|key| map.get(key).cloned()).expect("轮换密钥环");
+        assert_eq!(cipher.active_version(), 2);
+        assert_eq!(cipher.key_versions(), vec![1, 2]);
+        assert_eq!(
+            cipher
+                .decrypt("amap_key", &old_row.cipher_text, &old_row.nonce, 1)
+                .expect("旧密钥仍可解密"),
+            "old-secret-1234"
+        );
+        let rendered = format!("{cipher:?}");
+        assert!(!rendered.contains(&b64(&old_key)));
+        assert!(!rendered.contains(&b64(&new_key)));
+
+        let duplicate = resolve_secrets_cipher(|key| match key {
+            SECRETS_MASTER_KEY_ENV => Some(b64(&new_key)),
+            SECRETS_MASTER_KEY_VERSION_ENV => Some("2".to_owned()),
+            SECRETS_OLD_KEYS_ENV => Some(format!("2:{}", b64(&old_key))),
+            _ => None,
+        })
+        .unwrap_err();
+        assert!(matches!(
+            duplicate,
+            ConfigError::Invalid(SECRETS_OLD_KEYS_ENV, _)
+        ));
     }
 
     #[test]

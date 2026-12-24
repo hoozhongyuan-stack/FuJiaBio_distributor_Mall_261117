@@ -34,6 +34,7 @@ pub mod purchase;
 pub mod refund;
 pub mod report;
 pub mod salespeople;
+pub mod settings;
 pub mod settlement;
 pub mod stock_ops;
 pub mod trade;
@@ -182,6 +183,10 @@ pub use report::{
 pub use salespeople::{
     SalespeopleFacade, SalespersonAdminView, SalespersonFilter, SalespersonIdentityBinding,
     SalespersonRepository,
+};
+pub use settings::{
+    PaymentSettingsUpdate, SecretRecord, SettingsFacade, SettingsRepository, ShopInfoUpdate,
+    ShopSettingsRecord, TradeSettingsUpdate,
 };
 pub use settlement::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,

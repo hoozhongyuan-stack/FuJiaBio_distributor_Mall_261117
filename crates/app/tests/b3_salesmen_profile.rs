@@ -3,9 +3,13 @@
 //! 运行方式（CI sqlx job 注入并以 `--include-ignored` 运行）：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_ci' \
+//! B2B_TEST_MIGRATOR_DATABASE_URL='postgres://b2b_migrator:local_migrator@127.0.0.1:5432/b2b_ci' \
 //!   cargo test -p b2b-app --test b3_salesmen_profile -- --include-ignored --nocapture
 //! ```
 //! fail-closed：未设置 `B2B_TEST_DATABASE_URL` 时显式 panic（不得静默跳过）。
+//! 清理必须用迁移器/owner 连接（`B2B_TEST_MIGRATOR_DATABASE_URL`，或回退
+//! `B2B_TEST_OWNER_DATABASE_URL`）：`b2b_login` 继承的 `b2b_app` 已被收回 `salespeople` 的
+//! DELETE（0024），用它删会静默失败并留下夹具。
 //!
 //! 覆盖：
 //! 1) 全链路：创建 → 列表（分页/状态筛选/数据范围收窄）→ 详情 → 修改 → 停用（同步身份停用 +
@@ -29,6 +33,9 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "B3-salesmen-pass";
 
+/// 同二进制内测试共享数据库与按 tag 清理夹具；串行执行避免 tag 尾号碰撞导致互删。
+static SALESMAN_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn database_url() -> String {
     match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
@@ -36,11 +43,40 @@ fn database_url() -> String {
     }
 }
 
+/// 清理连接：迁移器/owner（b2b_login 无 `salespeople` DELETE，且无 `audit_logs` DELETE）。
+fn cleanup_database_url() -> String {
+    for key in [
+        "B2B_TEST_MIGRATOR_DATABASE_URL",
+        "B2B_TEST_OWNER_DATABASE_URL",
+    ] {
+        if let Ok(url) = std::env::var(key) {
+            if !url.trim().is_empty() {
+                return url;
+            }
+        }
+    }
+    panic!(
+        "必须设置 B2B_TEST_MIGRATOR_DATABASE_URL（迁移器/owner 连接）用于清理：\
+         b2b_login 无 salespeople DELETE 权限，清理会静默失败"
+    );
+}
+
+/// 生成 12 位数字唯一 tag：纳秒 + 进程号 + 进程内原子序号混合，
+/// 即使多个 test 二进制并行也不会因「末 8 位纳秒」周期（0.1s）碰撞而互删夹具。
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().to_string())
-        .unwrap_or_else(|_| "0".to_owned())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let seq = u128::from(SEQ.fetch_add(1, Ordering::Relaxed));
+    let pid = u128::from(std::process::id());
+    let mixed = nanos
+        .wrapping_add(pid.wrapping_mul(1_000_003))
+        .wrapping_add(seq.wrapping_mul(97_409));
+    format!("{:012}", mixed % 1_000_000_000_000)
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -159,9 +195,15 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     body["token"].as_str().expect("token").to_owned()
 }
 
-async fn cleanup(pool: &PgPool, suffix: &str) {
+async fn cleanup(suffix: &str) {
+    let url = cleanup_database_url();
+    let pool = PgPool::connect(&url)
+        .await
+        .expect("连接迁移器/owner 清理库");
     let like = format!("%{suffix}%");
     for sql in [
+        "DELETE FROM audit_logs WHERE actor_user_id IN
+           (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1)",
         "DELETE FROM customer_ownership_changes WHERE customer_id IN
            (SELECT id FROM customers WHERE phone LIKE $1)",
         "DELETE FROM customers WHERE phone LIKE $1",
@@ -179,18 +221,24 @@ async fn cleanup(pool: &PgPool, suffix: &str) {
         "DELETE FROM users WHERE openid LIKE $1 OR phone LIKE $1",
         "DELETE FROM permission_groups WHERE name LIKE $1",
     ] {
-        let _ = sqlx::query(sql).bind(&like).execute(pool).await;
+        sqlx::query(sql)
+            .bind(&like)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("清理夹具失败（{sql}）：{err}"));
     }
+    pool.close().await;
 }
 
 #[tokio::test]
 #[ignore]
 async fn salesman_profile_full_chain_rbac_and_scope() {
     let url = database_url();
+    let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
     let state = b2b_app::AppState::new(
@@ -791,17 +839,18 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
     .expect("查对齐审计");
     assert_eq!(align_audit, 1, "身份状态对齐必须写一条状态变更审计");
 
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 }
 
 #[tokio::test]
 #[ignore]
 async fn salesman_profile_validation_and_error_mapping() {
     let url = database_url();
+    let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
     let state = b2b_app::AppState::new(
@@ -883,17 +932,18 @@ async fn salesman_profile_validation_and_error_mapping() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 }
 
 #[tokio::test]
 #[ignore]
 async fn salesman_profile_phone_is_display_only_for_account_reuse() {
     let url = database_url();
+    let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
     let state = b2b_app::AppState::new(
@@ -997,17 +1047,18 @@ async fn salesman_profile_phone_is_display_only_for_account_reuse() {
             .expect("查 A 档案数");
     assert_eq!(a_archives, 1);
 
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 }
 
 #[tokio::test]
 #[ignore]
 async fn salesman_manage_bootstrap_grant_e2e() {
     let url = database_url();
+    let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接适配器"));
     let state = b2b_app::AppState::new(
@@ -1147,5 +1198,5 @@ async fn salesman_manage_bootstrap_grant_e2e() {
         "非 Staff 组拒绝应写 permission.change.denied"
     );
 
-    cleanup(&pool, tag).await;
+    cleanup(tag).await;
 }

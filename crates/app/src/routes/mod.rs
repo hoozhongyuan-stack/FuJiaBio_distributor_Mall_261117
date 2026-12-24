@@ -32,5 +32,6 @@ pub mod reports;
 pub mod sales;
 pub mod salesman;
 pub mod salesmen;
+pub mod settings;
 pub mod settlement;
 pub mod stock_ops;

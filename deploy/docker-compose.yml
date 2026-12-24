@@ -83,6 +83,10 @@ services:
       RUST_LOG: info
       # 附件（回单照片、售后凭证）落本地卷，容器重建不丢
       FILE_STORAGE_DIR: /var/lib/b2b/attachments
+      # 凭据主密钥（B3/S7）：只从 .env 注入，缺失时应用启动 fail-closed
+      APP_SECRETS_MASTER_KEY: ${APP_SECRETS_MASTER_KEY}
+      APP_SECRETS_MASTER_KEY_VERSION: ${APP_SECRETS_MASTER_KEY_VERSION:-1}
+      APP_SECRETS_OLD_KEYS: ${APP_SECRETS_OLD_KEYS:-}
     volumes:
       - attachments:/var/lib/b2b/attachments
     depends_on:

@@ -283,6 +283,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     "audit.view",
     // B3/S3：业务员档案读写统一授权项（迁移不回填，由管理组手动授予）。
     "salesman.manage",
+    // B3/S6、S7：后台设置与加密凭据读写统一授权项（迁移不回填，引导账号受控授予）。
+    "settings.manage",
 ];
 
 /// 权限组（角色）。
@@ -724,6 +726,13 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         login_name: &'a str,
     ) -> BoxFuture<'a, Result<Option<StaffLogin>, AppError>>;
 
+    /// 按身份读取后台登录口令摘要（敏感操作二次确认校验用；只读摘要，不返回明文）。
+    fn find_staff_password_hash<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>>;
+
     /// 建立会话：只落令牌摘要与授权版本快照，明文令牌不落库。
     fn create_session<'a>(
         &'a self,
@@ -927,6 +936,17 @@ impl IdentityFacade {
         login_name: &str,
     ) -> Result<Option<StaffLogin>, AppError> {
         self.sessions.find_staff_login(tx, login_name).await
+    }
+
+    /// 按身份读取后台登录口令摘要（敏感操作二次确认校验用）。
+    pub async fn find_staff_password_hash(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<String>, AppError> {
+        self.sessions
+            .find_staff_password_hash(tx, identity_id)
+            .await
     }
 
     /// 建立会话。
@@ -1491,6 +1511,11 @@ mod tests {
         assert!(
             PERMISSION_CODES.contains(&"salesman.manage"),
             "缺少 B3 业务员档案授权项：salesman.manage"
+        );
+        // B3/S6、S7：后台设置与加密凭据读写统一授权项。
+        assert!(
+            PERMISSION_CODES.contains(&"settings.manage"),
+            "缺少 B3 设置与凭据授权项：settings.manage"
         );
     }
 }

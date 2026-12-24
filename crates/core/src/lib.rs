@@ -18,6 +18,7 @@ pub mod pagination;
 pub mod ports;
 pub mod pricing;
 pub mod quote;
+pub mod secrets;
 pub mod state_machine;
 
 pub use clock::{Clock, ShopTimeZone, SystemClock};
@@ -41,3 +42,4 @@ pub use ports::{
 };
 pub use pricing::{BulkPriceMode, PriceSource, ResolvedPrice};
 pub use quote::{QUOTE_TTL_MINUTES, quote_version_hash};
+pub use secrets::{EncryptedSecret, SecretCipher, mask_secret};

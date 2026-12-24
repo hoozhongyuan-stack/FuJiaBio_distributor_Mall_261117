@@ -52,6 +52,7 @@ pub mod return_accept;
 pub mod salesman_admin;
 pub mod salesman_commission;
 pub mod session_check;
+pub mod settings_admin;
 pub mod settlement;
 pub mod sign;
 pub mod stock_ops;
@@ -205,6 +206,12 @@ pub use salesman_admin::{
 };
 pub use salesman_commission::SalesmanCommissionWorkflow;
 pub use session_check::SessionAuthenticator;
+pub use settings_admin::{
+    SECRET_AMAP_KEY, SECRET_AMAP_SECURITY_CODE, SECRET_MINIPROGRAM_APP_SECRET,
+    SECRET_WECHATPAY_API_V3_KEY, SETTINGS_MAP_UPDATE_SCOPE, SETTINGS_MINIPROGRAM_UPDATE_SCOPE,
+    SETTINGS_SHOP_UPDATE_SCOPE, SettingsAdminWorkflow, UpdateMapSettingsRequest,
+    UpdateMiniprogramSettingsRequest, UpdateShopSettingsRequest,
+};
 pub use settlement::{
     COMMISSION_PREFIX, ConfirmSettlementRequest, CreateSettlementRequest, DELIVERY_FEE_PREFIX,
     ListReconciliationRequest, ListSettlementItemsRequest, ListSettlementsRequest,
@@ -230,8 +237,8 @@ pub use submit_order::{
 };
 pub use update_permissions::{
     AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS, DelegationError,
-    SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome,
-    UpdatePermissionsWorkflow, ensure_delegatable,
+    SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, SETTINGS_MANAGE_PERMISSION,
+    UpdatePermissionsOutcome, UpdatePermissionsWorkflow, ensure_delegatable,
 };
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};
 pub use visit_followup::{NewVisit, VisitWorkflow};

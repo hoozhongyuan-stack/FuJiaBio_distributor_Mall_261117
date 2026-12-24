@@ -291,6 +291,24 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn find_staff_password_hash<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let hash: Option<String> = sqlx::query_scalar(
+                "SELECT password_hash FROM staff_credentials WHERE identity_id = $1",
+            )
+            .bind(identity_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(hash)
+        })
+    }
+
     fn create_session<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
