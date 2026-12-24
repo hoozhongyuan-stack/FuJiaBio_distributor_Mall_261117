@@ -10308,6 +10308,201 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /admin/salesmen:
+    get:
+      tags: [admin, customer]
+      summary: 业务员档案列表（B3/S3：分页 + 数据范围收窄）
+      description: |
+        授权项 `salesman.manage`（读写统一；迁移不回填，由管理组手动授予）。
+        复用员工/身份体系（`identities.kind=salesperson`），不建独立账号体系。
+        列表分页 `page/page_size`；数据范围按会话 `salesperson_scope` 收窄：
+        `all` 返回全店，`self`/`assigned` 仅返回本人身份档案（未命中即空页，fail-closed）。
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, disabled] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Salesperson'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          description: 缺少 `salesman.manage`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [admin, customer]
+      summary: 新建业务员档案（B3/S3）
+      description: |
+        授权项 `salesman.manage`；写审计 `salesman.created`。
+        `identity_id` 为空时按手机号复用/新建账号并确保 `salesperson` 身份（角色守卫：
+        命中非 salesperson 身份 422）；显式传入时必须是未建档且启用的 `salesperson` 身份。
+        同一 `identity_id` 重复建档返回 409 `STATE_CONFLICT`（顶层 `current_status` 为既有档案
+        状态，并发兜底 `exists`，`allowed_actions=[]`）。档案端点不做请求级幂等键（沿用单条写接口惯例）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone]
+              properties:
+                name: { type: string, maxLength: 50 }
+                phone: { type: string, maxLength: 20 }
+                region_text: { type: string, maxLength: 100, default: '' }
+                remark: { type: string, maxLength: 500, default: '' }
+                identity_id:
+                  type: [integer, 'null']
+                  format: int64
+                  description: 绑定的 `salesperson` 身份；为空时先确保身份再建档
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salesperson'
+        '403':
+          description: 缺少 `salesman.manage` 或超出数据范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同一 `identity_id` 已建档（`STATE_CONFLICT`，顶层 `current_status` 为既有档案状态）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/salesmen/{salesman_id}:
+    get:
+      tags: [admin, customer]
+      summary: 业务员档案详情（B3/S3）
+      description: 授权项 `salesman.manage`；数据范围 `self`/`assigned` 仅可读本人档案，越权 403 并写 `access.denied`。
+      parameters:
+        - name: salesman_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salesperson'
+        '403':
+          description: 缺少 `salesman.manage` 或超出数据范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [admin, customer]
+      summary: 修改业务员档案（B3/S3）
+      description: |
+        授权项 `salesman.manage`；修改姓名/手机号/区域/备注，写审计 `salesman.updated`（含前后快照）；
+        按 id 自然幂等，不做请求级幂等键；数据范围 `self`/`assigned` 仅可改本人档案。
+      parameters:
+        - name: salesman_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone]
+              properties:
+                name: { type: string, maxLength: 50 }
+                phone: { type: string, maxLength: 20 }
+                region_text: { type: string, maxLength: 100, default: '' }
+                remark: { type: string, maxLength: 500, default: '' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salesperson'
+        '403':
+          description: 缺少 `salesman.manage` 或超出数据范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /admin/salesmen/{salesman_id}/status:
+    put:
+      tags: [admin, customer]
+      summary: 启停业务员档案（B3/S3）
+      description: |
+        授权项 `salesman.manage`；写审计 `salesman.status_changed`。
+        连续设置同一状态返回 200 且不改库、不写审计（单条档案写接口惯例）。
+        停用同步 `identities.status=disabled` 并 bump `auth_version`（旧会话失效、新客户指派按既有
+        校验 422 拒绝）；**既有客户归属保留**、不写 `customer_ownership_changes`。
+      parameters:
+        - name: salesman_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salesperson'
+        '403':
+          description: 缺少 `salesman.manage` 或超出数据范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 并发状态冲突（`STATE_CONFLICT`，顶层 `current_status` 与空 `allowed_actions`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /admin/finance/variance-register:
     get:
       tags: [finance, admin]
@@ -12393,6 +12588,24 @@ components:
         active_task_count:
           type: integer
           description: 在途任务数；停用前用于判断是否需要先转单
+
+    Salesperson:
+      type: object
+      description: 业务员档案（B3/S3；复用 identities.kind=salesperson）
+      properties:
+        salesperson_id: { type: integer, format: int64 }
+        identity_id: { type: integer, format: int64 }
+        name: { type: string }
+        phone: { type: string }
+        region_text: { type: string }
+        remark: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        identity_status:
+          type: string
+          enum: [active, disabled]
+          description: 绑定身份状态（`identities.status`）；与档案 `status` 分开，停用同步但可区分
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
 
     RecoveryProduct:
       type: object

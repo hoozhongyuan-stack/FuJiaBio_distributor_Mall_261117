@@ -31,5 +31,6 @@ pub mod refunds;
 pub mod reports;
 pub mod sales;
 pub mod salesman;
+pub mod salesmen;
 pub mod settlement;
 pub mod stock_ops;

@@ -33,6 +33,7 @@ pub mod pricing;
 pub mod purchase;
 pub mod refund;
 pub mod report;
+pub mod salespeople;
 pub mod settlement;
 pub mod stock_ops;
 pub mod trade;
@@ -177,6 +178,10 @@ pub use report::{
     DailyOrderRow, DailyStockRow, ExportJobFilter, ExportJobRecord, NewExportJob,
     NewReportSnapshot, ReportFacade, ReportFilter, ReportRepository, ReportSnapshotRecord,
     SnapshotFilter,
+};
+pub use salespeople::{
+    SalespeopleFacade, SalespersonAdminView, SalespersonFilter, SalespersonIdentityBinding,
+    SalespersonRepository,
 };
 pub use settlement::{
     CommissionItemView, CommissionSettlementRecord, CourierReconciliationRow,

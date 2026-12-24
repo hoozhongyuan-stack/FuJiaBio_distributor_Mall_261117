@@ -281,6 +281,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     "archive.view",
     // B2/S18：操作日志只读（仅超管；迁移不回填，由超管在权限组页手动授予）。
     "audit.view",
+    // B3/S3：业务员档案读写统一授权项（迁移不回填，由管理组手动授予）。
+    "salesman.manage",
 ];
 
 /// 权限组（角色）。
@@ -862,6 +864,18 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         phone: &'a str,
     ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
+
+    /// 业务员档案按手机号确保「账号 + `salesperson` 身份」存在（B3/S3）。
+    ///
+    /// 角色授予守卫：手机号命中既有用户时，若该用户已有任何非 `salesperson` 身份则拒绝
+    /// （422，提示改用显式 `identity_id`）；只有无任何身份或仅已有 `salesperson` 身份时才复用/补建。
+    /// 已有 `salesperson` 身份停用同样拒绝（422，需先启用身份）。
+    /// 返回 `(user_id, identity_id, created)`（`created` 表示本次新建了 `salesperson` 身份）。
+    fn ensure_salesperson_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
 }
 
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
@@ -1076,6 +1090,15 @@ impl IdentityFacade {
         phone: &str,
     ) -> Result<(UserId, IdentityId, bool), AppError> {
         self.sessions.ensure_courier_identity(tx, phone).await
+    }
+
+    /// 业务员档案：按手机号确保账号与 `salesperson` 身份存在（角色守卫见端口说明）。
+    pub async fn ensure_salesperson_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        phone: &str,
+    ) -> Result<(UserId, IdentityId, bool), AppError> {
+        self.sessions.ensure_salesperson_identity(tx, phone).await
     }
 }
 
@@ -1464,5 +1487,10 @@ mod tests {
                 "缺少 M4 复用授权项：{code}"
             );
         }
+        // B3/S3：业务员档案读写统一授权项。
+        assert!(
+            PERMISSION_CODES.contains(&"salesman.manage"),
+            "缺少 B3 业务员档案授权项：salesman.manage"
+        );
     }
 }

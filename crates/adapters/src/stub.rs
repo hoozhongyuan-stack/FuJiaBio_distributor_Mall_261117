@@ -1623,6 +1623,86 @@ impl CourierRepository for StubRepositories {
     }
 }
 
+impl b2b_modules::SalespersonRepository for StubRepositories {
+    fn list_salespeople<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _filter: &'a b2b_modules::SalespersonFilter,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::SalespersonAdminView>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::list_salespeople")) })
+    }
+
+    fn find_salesperson<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::SalespersonAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::find_salesperson")) })
+    }
+
+    fn lock_salesperson<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::SalespersonAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::lock_salesperson")) })
+    }
+
+    fn find_by_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::SalespersonAdminView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::find_by_identity")) })
+    }
+
+    fn find_identity_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::SalespersonIdentityBinding>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "salespeople::find_identity_binding",
+            ))
+        })
+    }
+
+    fn create_salesperson<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+        _name: &'a str,
+        _phone: &'a str,
+        _region_text: &'a str,
+        _remark: &'a str,
+    ) -> BoxFuture<'a, Result<b2b_modules::SalespersonAdminView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::create_salesperson")) })
+    }
+
+    fn update_profile<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+        _name: &'a str,
+        _phone: &'a str,
+        _region_text: &'a str,
+        _remark: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::update_profile")) })
+    }
+
+    fn set_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: i64,
+        _from_status: &'a str,
+        _to_status: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("salespeople::set_status")) })
+    }
+}
+
 impl RecoveryProductRepository for StubRepositories {
     fn list_products<'a>(
         &'a self,
@@ -1987,6 +2067,18 @@ impl SessionRepository for StubRepositories {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "identity::ensure_courier_identity",
+            ))
+        })
+    }
+
+    fn ensure_salesperson_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::ensure_salesperson_identity",
             ))
         })
     }

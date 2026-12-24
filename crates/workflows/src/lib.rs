@@ -49,6 +49,7 @@ pub mod receipt;
 pub mod refund;
 mod reports;
 pub mod return_accept;
+pub mod salesman_admin;
 pub mod salesman_commission;
 pub mod session_check;
 pub mod settlement;
@@ -197,6 +198,10 @@ pub use return_accept::{
     ACCEPT_RETURN_SCOPE, AcceptReturnItemInput, AcceptReturnRequest, CANCEL_MOVEMENT_KIND,
     REFUND_PREFIX, REJECTED_MOVEMENT_KIND, ReturnAcceptResult, ReturnAcceptWorkflow,
     SHORTAGE_MOVEMENT_KIND, return_inbound_json,
+};
+pub use salesman_admin::{
+    CreateSalesmanRequest, SalesmanAdminWorkflow, SalesmanListRequest, UpdateSalesmanRequest,
+    salesperson_json,
 };
 pub use salesman_commission::SalesmanCommissionWorkflow;
 pub use session_check::SessionAuthenticator;

@@ -21,7 +21,7 @@ use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
     customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
     monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
-    sales, salesman, settlement, stock_ops,
+    sales, salesman, salesmen, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -148,6 +148,19 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/recovery-products/{product_id}/status",
             put(admin_m3::set_recovery_product_status),
+        )
+        // 业务员档案（B3/S3）：/admin/salesmen CRUD 与启停
+        .route(
+            "/admin/salesmen",
+            get(salesmen::list_salesmen).post(salesmen::create_salesman),
+        )
+        .route(
+            "/admin/salesmen/{salesman_id}",
+            get(salesmen::salesman_detail).put(salesmen::update_salesman),
+        )
+        .route(
+            "/admin/salesmen/{salesman_id}/status",
+            put(salesmen::set_salesman_status),
         )
         // 财务（M3-10）：代收交款确认/列表、纸质回单聚合/明细/交回登记
         .route(

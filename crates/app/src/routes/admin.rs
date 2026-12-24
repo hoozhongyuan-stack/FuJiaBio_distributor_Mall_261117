@@ -330,7 +330,7 @@ pub(crate) fn salesperson_target(view: &b2b_modules::SessionView) -> AccessTarge
     }
 }
 
-fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
+pub(crate) fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
     AuditActor {
         user_id: Some(view.session.user_id),
         identity: Some(format!(

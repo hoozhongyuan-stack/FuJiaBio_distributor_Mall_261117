@@ -13,7 +13,8 @@ use b2b_adapters::repositories::{
     PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices, PgNotifications,
     PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing,
     PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
-    PgReturnInbounds, PgSessions, PgSettlements, PgSigns, PgStockOps, PgTransferRequests,
+    PgReturnInbounds, PgSalespeople, PgSessions, PgSettlements, PgSigns, PgStockOps,
+    PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -26,7 +27,7 @@ use b2b_modules::{
     ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade,
     PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
     RecoveryProductFacade, RefundExecutionFacade, ReportFacade, ReturnInboundFacade,
-    SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
+    SalespeopleFacade, SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, AuditLogWorkflow,
@@ -39,8 +40,8 @@ use b2b_workflows::{
     OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow,
     PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
     ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow,
-    SessionAuthenticator, SettlementWorkflow, SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    SalesmanAdminWorkflow, SessionAuthenticator, SettlementWorkflow, SignWorkflow,
+    StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -99,6 +100,8 @@ pub struct AppState {
     pub finance: Arc<FinanceLiteFacade>,
     /// 回收商品档案门面（M3-11）。
     pub recovery_products: Arc<RecoveryProductFacade>,
+    /// 业务员档案门面（B3/S3）。
+    pub salespeople: Arc<SalespeopleFacade>,
     /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
     pub after_sales: Arc<AfterSaleFacade>,
     /// 退款门面（M4-04）：refunds / refund_notifications 唯一写入口。
@@ -171,6 +174,7 @@ impl AppState {
             returns,
             finance,
             recovery_products,
+            salespeople,
             notifications,
             reports,
             archive_center,
@@ -228,6 +232,7 @@ impl AppState {
                     Arc::new(PgPaperReceipts),
                 )),
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
+                Arc::new(SalespeopleFacade::new(Arc::new(PgSalespeople))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
                 Arc::new(ReportFacade::new(Arc::new(PgReports))),
                 Arc::new(ArchiveFacade::new(Arc::new(PgArchive))),
@@ -274,6 +279,7 @@ impl AppState {
                     Arc::new(ReturnInboundFacade::new(stub.clone())),
                     Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
+                    Arc::new(SalespeopleFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub.clone())),
                     Arc::new(ReportFacade::new(stub.clone())),
                     Arc::new(ArchiveFacade::new(stub.clone())),
@@ -308,6 +314,7 @@ impl AppState {
             returns,
             finance,
             recovery_products,
+            salespeople,
             after_sales,
             refunds,
             invoices,
@@ -1065,6 +1072,17 @@ impl AppState {
             Arc::clone(&self.identity),
             Arc::clone(&self.delivery),
             Arc::clone(&self.recovery_products),
+        )
+    }
+
+    /// 组装业务员档案用例（B3/S3）。
+    #[must_use]
+    pub fn salesman_admin_workflow(&self) -> SalesmanAdminWorkflow {
+        SalesmanAdminWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.salespeople),
         )
     }
 
