@@ -934,15 +934,105 @@ fn extract_attr(attrs: &str, target: &str) -> Option<String> {
     }
 }
 
-fn is_safe_href(value: &str) -> bool {
-    let trimmed = value.trim();
+/// 只解码一轮 HTML 实体（与浏览器解析属性值的行为一致）。
+fn decode_html_entities_once(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(pos) = rest.find('&') {
+        output.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        if let Some((decoded, consumed)) = decode_one_entity(after) {
+            output.push(decoded);
+            rest = &after[consumed..];
+        } else {
+            output.push('&');
+            rest = &after[1..];
+        }
+    }
+    output.push_str(rest);
+    output
+}
+
+fn decode_one_entity(value: &str) -> Option<(char, usize)> {
+    let semi = value[1..].find(';')?;
+    let body = &value[1..1 + semi];
+    if body.is_empty() || body.len() > 16 {
+        return None;
+    }
+    let consumed = semi + 2;
+    if let Some(number) = body.strip_prefix('#') {
+        let code = if let Some(hex) = number
+            .strip_prefix('x')
+            .or_else(|| number.strip_prefix('X'))
+        {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            number.parse::<u32>().ok()?
+        };
+        return char::from_u32(code).map(|ch| (ch, consumed));
+    }
+    let ch = match body.to_ascii_lowercase().as_str() {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "sol" => '/',
+        "bsol" => '\\',
+        "colon" => ':',
+        "tab" => '\t',
+        "newline" => '\n',
+        "num" => '#',
+        "lpar" => '(',
+        "rpar" => ')',
+        _ => return None,
+    };
+    Some((ch, consumed))
+}
+
+/// 解码后是否仍残留实体形态（如二次编码 `&amp;#47;`），防止浏览器多轮解码绕过。
+fn contains_entity_like(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            let rest = &value[i + 1..];
+            if rest.starts_with('#') {
+                return true;
+            }
+            for (idx, ch) in rest.char_indices() {
+                if ch == ';' {
+                    if idx > 0 {
+                        return true;
+                    }
+                    break;
+                }
+                if !ch.is_ascii_alphanumeric() || idx >= 16 {
+                    break;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// 校验链接属性值：先解码一轮 HTML 实体再判断，堵住 `&#47;`、`&sol;`、`&#92;`、
+/// `&bsol;` 等解码后变成跨站 `//host` 或反斜杠路径的绕过；返回解码后的安全值。
+fn sanitize_href_value(raw: &str) -> Option<String> {
+    let decoded = decode_html_entities_once(raw.trim());
+    if contains_entity_like(&decoded) {
+        return None;
+    }
+    let trimmed = decoded.trim();
     if trimmed.contains('\\') || trimmed.chars().any(char::is_control) {
-        return false;
+        return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("https://")
+    let safe = lower.starts_with("https://")
         || lower.starts_with("http://")
-        || (trimmed.starts_with('/') && !trimmed.starts_with("//"))
+        || (trimmed.starts_with('/') && !trimmed.starts_with("//"));
+    safe.then(|| trimmed.to_owned())
 }
 
 /// 图片地址收敛到受控文件路径：只接受 `/api/v1/files/<数字>` 或 `/files/<数字>`。
@@ -1145,7 +1235,7 @@ pub fn sanitize_detail_html(raw: &str) -> String {
                 }
                 "a" => {
                     let href = extract_attr(attrs, "href")
-                        .filter(|href| is_safe_href(href))
+                        .and_then(|href| sanitize_href_value(&href))
                         .map(|href| format!(" href=\"{}\"", escape_html_attr(href.trim())))
                         .unwrap_or_default();
                     output.push_str(&format!("<a{href} rel=\"noopener noreferrer\">"));
@@ -1162,6 +1252,164 @@ pub fn sanitize_detail_html(raw: &str) -> String {
         cursor = gt + 1;
     }
     truncate_balanced_html(output, &stack, MAX_DETAIL_HTML_CHARS)
+}
+
+fn is_dangerous_detail_attr(name: &str, value: Option<&str>) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("on") || lower == "srcdoc" {
+        return true;
+    }
+    if !matches!(
+        lower.as_str(),
+        "href" | "src" | "action" | "formaction" | "poster" | "data" | "xlink:href"
+    ) {
+        return false;
+    }
+    let Some(value) = value else {
+        return false;
+    };
+    let decoded = decode_html_entities_once(value);
+    let compact: String = decoded
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && !ch.is_control())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact.starts_with("javascript:")
+        || compact.starts_with("vbscript:")
+        || compact.starts_with("data:text/html")
+        || compact.starts_with("data:image/svg")
+}
+
+/// 去掉标签属性中的 `on*` 事件与危险 URL 协议，其余原文（含空白/引号）保持不变。
+fn strip_dangerous_detail_attrs(attrs: &str) -> String {
+    let bytes = attrs.as_bytes();
+    let mut output = String::with_capacity(attrs.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            output.push_str(&attrs[ws_start..]);
+            break;
+        }
+        if bytes[i] == b'/' {
+            output.push_str(&attrs[ws_start..]);
+            break;
+        }
+        let attr_start = ws_start;
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &attrs[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value: Option<&str> = None;
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let value_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                value = Some(&attrs[value_start..i]);
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let value_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' {
+                    i += 1;
+                }
+                value = Some(&attrs[value_start..i]);
+            }
+        }
+        let attr_end = i;
+        if is_dangerous_detail_attr(name, value) {
+            continue;
+        }
+        output.push_str(&attrs[attr_start..attr_end]);
+    }
+    output
+}
+
+/// 公开详情读侧的只读安全兜底：**不改写安全原文**（不再转义实体/不改大小写），
+/// 只剥离 `script`/`style` 元素、`on*` 事件属性与 `javascript:` 等危险 URL，
+/// 避免库内脏行经匿名读接口直接输出。写侧仍只做一次 [`sanitize_detail_html`]。
+#[must_use]
+pub fn sanitize_detail_html_readonly(raw: &str) -> String {
+    if raw.is_empty() || !raw.contains('<') {
+        return raw.to_owned();
+    }
+    let mut output = String::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    while cursor < raw.len() {
+        let Some(rel_lt) = raw[cursor..].find('<') else {
+            output.push_str(&raw[cursor..]);
+            break;
+        };
+        let lt = cursor + rel_lt;
+        if lt > cursor {
+            output.push_str(&raw[cursor..lt]);
+        }
+        if raw[lt..].starts_with("<!--") {
+            if let Some(end) = raw[lt..].find("-->") {
+                cursor = lt + end + 3;
+                continue;
+            }
+            break;
+        }
+        let Some(rel_gt) = find_tag_end(&raw[lt + 1..]) else {
+            output.push_str(&raw[lt..]);
+            break;
+        };
+        let gt = lt + 1 + rel_gt;
+        let inner = &raw[lt + 1..gt];
+        let trimmed = inner.trim();
+        if trimmed.starts_with('!') || trimmed.starts_with('?') {
+            cursor = gt + 1;
+            continue;
+        }
+        let (closing, rest) = match trimmed.strip_prefix('/') {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, trimmed),
+        };
+        let name_end = rest
+            .find(|ch: char| ch.is_whitespace() || ch == '/')
+            .unwrap_or(rest.len());
+        let name = rest[..name_end].to_ascii_lowercase();
+        if name == "script" || name == "style" {
+            cursor = if closing {
+                gt + 1
+            } else {
+                skip_raw_element(raw, gt + 1, &name)
+            };
+            continue;
+        }
+        let attrs = &rest[name_end..];
+        let kept_attrs = strip_dangerous_detail_attrs(attrs);
+        output.push('<');
+        if closing {
+            output.push('/');
+        }
+        output.push_str(&rest[..name_end]);
+        output.push_str(&kept_attrs);
+        output.push('>');
+        cursor = gt + 1;
+    }
+    output
 }
 
 #[cfg(test)]
@@ -1327,5 +1575,40 @@ mod tests {
         assert!(clean.contains("href=\"https://ok.example/?a=1&amp;b=2\""));
         assert!(!clean.contains("img src=\"https://"));
         assert!(clean.contains("<img src=\"/api/v1/files/12\" alt=\"a &amp; b\">"));
+    }
+
+    #[test]
+    fn detail_html_href_decodes_entities_once_before_scheme_check() {
+        let dirty = r#"<a href="&#47;&#47;evil.example/a">1</a><a href="&sol;&sol;evil.example/b">2</a><a href="&#92;evil.example/c">3</a><a href="&bsol;&bsol;evil.example/d">4</a><a href="https:&#47;&#47;ok.example/x?a=1&amp;b=2">ok</a><a href="/rel/path">rel</a>"#;
+        let clean = sanitize_detail_html(dirty);
+        assert!(!clean.contains("evil.example"), "实体绕过必须拒绝：{clean}");
+        assert!(
+            clean.contains("href=\"https://ok.example/x?a=1&amp;b=2\""),
+            "合法 https 解码后应按原文实体输出：{clean}"
+        );
+        assert!(clean.contains("href=\"/rel/path\""));
+        // 二次编码仍拒绝
+        let double = sanitize_detail_html(r#"<a href="&amp;#47;&#47;evil.example">x</a>"#);
+        assert!(
+            !double.contains("evil.example"),
+            "二次编码绕过必须拒绝：{double}"
+        );
+    }
+
+    #[test]
+    fn detail_html_readonly_fallback_keeps_safe_source_and_strips_dangerous() {
+        let safe = r#"<p>原文 &amp; 实体</p><a href="https://ok.example/?a=1&amp;b=2">link</a><img src="/api/v1/files/12" alt="图">"#;
+        assert_eq!(sanitize_detail_html_readonly(safe), safe);
+
+        let dirty = r#"<p onclick="alert(1)">ok</p><script>alert('x')</script><style>p{}</style><img src="javascript:alert(1)" onerror="x"><a href="java&#115;cript:alert(1)">bad</a><a href="/ok">fine</a>"#;
+        let clean = sanitize_detail_html_readonly(dirty);
+        assert!(!clean.to_ascii_lowercase().contains("<script"));
+        assert!(!clean.contains("alert('x')"));
+        assert!(!clean.to_ascii_lowercase().contains("<style"));
+        assert!(!clean.contains("onclick"));
+        assert!(!clean.contains("onerror"));
+        assert!(!clean.to_ascii_lowercase().contains("javascript:"));
+        assert!(clean.contains("<p>ok</p>"));
+        assert!(clean.contains("href=\"/ok\""));
     }
 }

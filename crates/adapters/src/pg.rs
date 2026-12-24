@@ -519,7 +519,7 @@ mod tests {
     fn lock_and_statement_timeouts_map_to_controlled_retryable_errors() {
         let lock = map_sqlx_error(sqlx::Error::Database(Box::new(FakeDbError("55P03"))));
         assert_eq!(lock.code(), "DB_LOCK_TIMEOUT");
-        assert_eq!(lock.http_status(), 409);
+        assert_eq!(lock.http_status(), 503);
         assert_eq!(lock.retry_after_seconds(), Some(1));
         assert!(matches!(lock, AppError::DbLockTimeout));
 

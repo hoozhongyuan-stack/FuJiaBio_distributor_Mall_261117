@@ -8,6 +8,7 @@
 //! 批量端点要求 `Idempotency-Key`，同键同参重放首次响应、同键不同参 409。
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
@@ -15,15 +16,16 @@ use b2b_core::{
     AppError, CategoryId, CustomerLevelId, FieldError, ProductId, SkuUnitId, TransactionHandle,
 };
 use b2b_modules::{
-    AuditEntry, CatalogFacade, CategoryNode, IdempotencyOutcome, InvoiceFacade,
-    MAX_DETAIL_HTML_CHARS, PlatformFacade, ProductFilter, ProductInput, ProductStatus,
-    ProductUpdateInput, ProductView, SessionView, TwoPhaseClaimOutcome, sanitize_detail_html,
+    AuditEntry, BATCH_LEASE_SECONDS, BATCH_RENEW_INTERVAL_SECONDS, CatalogFacade, CategoryNode,
+    IdempotencyOutcome, InvoiceFacade, MAX_DETAIL_HTML_CHARS, PlatformFacade, ProductFilter,
+    ProductInput, ProductStatus, ProductUpdateInput, ProductView, SessionView,
+    TwoPhaseClaimOutcome, sanitize_detail_html,
 };
 use serde_json::{Value, json};
 
 use crate::batch::{
-    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
-    renew_batch_placeholder,
+    batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
+    release_batch_placeholder, renew_batch_placeholder,
 };
 
 /// 批量上下架幂等作用域（与契约一致）。
@@ -152,8 +154,8 @@ impl CatalogAdminWorkflow {
                     &mut *tx,
                     category_id,
                     name,
-                    parent_id,
-                    icon_key,
+                    parent_id.or(before.parent_id),
+                    icon_key.or(before.icon_key.as_deref()),
                     sort_no.unwrap_or(before.sort_no),
                     hidden.unwrap_or(before.hidden),
                 )
@@ -404,9 +406,16 @@ impl CatalogAdminWorkflow {
 
         // 第一阶段：短事务占位/重放判定，提交后立即归还连接。
         let mut claim_tx = self.uow.begin_batch().await?;
-        match self
+        let claim_id = match self
             .platform
-            .claim_idempotency_two_phase(&mut *claim_tx, actor, scope, idempotency_key, &hash)
+            .claim_idempotency_two_phase(
+                &mut *claim_tx,
+                actor,
+                scope,
+                idempotency_key,
+                &hash,
+                BATCH_LEASE_SECONDS,
+            )
             .await
         {
             Ok(TwoPhaseClaimOutcome::Replay { response_body, .. }) => {
@@ -424,18 +433,22 @@ impl CatalogAdminWorkflow {
                     allowed_actions: vec!["retry".to_owned()],
                 });
             }
-            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Ok(TwoPhaseClaimOutcome::Proceed { claim_id }) => {
+                claim_tx.commit().await?;
+                claim_id
+            }
             Err(err) => {
                 if let Err(rollback_err) = claim_tx.rollback().await {
                     tracing::warn!(error = %rollback_err, "批量上下架占位失败后回滚也失败");
                 }
                 return Err(err);
             }
-        }
+        };
 
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
         let mut failed_items = Vec::new();
+        let mut last_renew = Instant::now();
         for (index, (product_id, status_label)) in items.iter().enumerate() {
             match self
                 .set_product_status_batch_item(
@@ -457,6 +470,8 @@ impl CatalogAdminWorkflow {
                             actor,
                             scope,
                             idempotency_key,
+                            &hash,
+                            claim_id,
                         )
                         .await;
                         return Err(err);
@@ -470,14 +485,26 @@ impl CatalogAdminWorkflow {
                     }));
                 }
             }
-            renew_batch_placeholder(
-                self.uow.as_ref(),
-                self.platform.as_ref(),
-                actor,
-                scope,
-                idempotency_key,
-            )
-            .await;
+            // 按时间阈值节流续租，且最后一条之后不再单独开续租事务。
+            if index + 1 < items.len()
+                && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
+            {
+                let renewed = renew_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    scope,
+                    idempotency_key,
+                    &hash,
+                    claim_id,
+                    BATCH_LEASE_SECONDS,
+                )
+                .await;
+                if !renewed {
+                    return Err(lease_lost_error());
+                }
+                last_renew = Instant::now();
+            }
         }
         let response = json!({
             "total": items.len(),
@@ -495,22 +522,30 @@ impl CatalogAdminWorkflow {
                     actor,
                     scope,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 return Err(err);
             }
         };
         let finalize = async {
-            self.platform
-                .save_idempotent_response(
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
                     &mut *finalize_tx,
                     actor,
                     scope,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                     200,
                     &response,
                 )
                 .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
             let audit = batch_audit_entry(
                 session,
                 request_id,
@@ -538,6 +573,8 @@ impl CatalogAdminWorkflow {
                         actor,
                         scope,
                         idempotency_key,
+                        &hash,
+                        claim_id,
                     )
                     .await;
                     Err(err)
@@ -553,6 +590,8 @@ impl CatalogAdminWorkflow {
                     actor,
                     scope,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 Err(err)

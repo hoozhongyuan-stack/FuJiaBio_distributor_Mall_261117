@@ -10916,7 +10916,12 @@ components:
               reason: { type: string }
         retry_after_seconds:
           type: integer
-          description: RATE_LIMITED（429）与数据库瞬时超时 DB_LOCK_TIMEOUT（409）/ DB_STATEMENT_TIMEOUT（503）返回，与 `Retry-After` 响应头一致，提示客户端稍后重试
+          description: |
+            RATE_LIMITED（429）与数据库瞬时超时 DB_LOCK_TIMEOUT（503）/ DB_STATEMENT_TIMEOUT（503）返回，
+            与 `Retry-After` 响应头一致，提示客户端稍后重试。
+            数据库瞬时超时统一 503 且不带 `current_status`/`allowed_actions`：批量端点遇到
+            DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT 时整批中止、释放幂等占位并原样返回该错误
+            （已成功项不写 failed[]，也不缓存失败响应）；同键重试由客户端按 Retry-After 进行。
 
     StaffLoginResponse:
       type: object

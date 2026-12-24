@@ -211,8 +211,11 @@ pub async fn products(
     ActingCustomer(acting): ActingCustomer,
     Query(query): Query<ProductQuery>,
 ) -> Result<Json<ProductListResponse>, ApiError> {
-    let page = query.page.unwrap_or(1).max(1);
-    let page_size = query.page_size.unwrap_or(20).clamp(1, 50);
+    let (page, normalized_size) = b2b_core::pagination::normalize_page(
+        query.page.unwrap_or(1),
+        query.page_size.unwrap_or(20),
+    );
+    let page_size = normalized_size.min(50);
     let is_staff = session
         .as_ref()
         .is_some_and(|view| view.session.identity_kind != b2b_modules::IdentityKind::Customer);

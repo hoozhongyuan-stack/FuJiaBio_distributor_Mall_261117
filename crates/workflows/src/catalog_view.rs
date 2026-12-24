@@ -232,7 +232,7 @@ impl CatalogQueryWorkflow {
                     name: product.name.clone(),
                     cover_key: product.image_keys.first().cloned(),
                     status: product.status.as_str(),
-                    sku_count: product.skus.len(),
+                    sku_count: product.skus.iter().filter(|sku| sku.on_sale).count(),
                     sku_unit_id: default_unit.map(|(_, unit)| unit.sku_unit_id.get()),
                     sku_id: default_unit.map(|(sku, _)| sku.sku_id.get()),
                     unit_name: default_unit.map(|(_, unit)| unit.unit_name.clone()),
@@ -333,7 +333,7 @@ impl CatalogQueryWorkflow {
                 category_id: product.category_id.get(),
                 category_name: product.category_name,
                 status: product.status.as_str(),
-                detail_html: product.detail_html,
+                detail_html: b2b_modules::sanitize_detail_html_readonly(&product.detail_html),
                 image_keys: product.image_keys,
                 skus,
             })

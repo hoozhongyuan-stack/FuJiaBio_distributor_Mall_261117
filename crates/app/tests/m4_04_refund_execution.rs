@@ -2183,6 +2183,114 @@ async fn p2_1_inflight_same_key_returns_existing_refund_not_500() {
     );
 }
 
+/// P1：退款两阶段租约必须覆盖渠道 IO（10–30s 常见）；超过旧 10s 租约后仍不得被接管，
+/// 同键同参仍返回 200 已有退款（不撞唯一索引 500、不退化 409）。
+#[tokio::test]
+async fn p1_refund_long_channel_io_uses_long_lease_and_same_key_replays_200() {
+    let tag = format!("m404long{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let blocking = Arc::new(BlockingGateway::new(LocalGateway::new(
+        LocalGatewayConfig::development_default(),
+    )));
+    let router = b2b_app::build_router(
+        fx.state
+            .clone()
+            .with_payment_gateway(Arc::clone(&blocking) as Arc<dyn PaymentGateway>),
+    );
+    let finance = staff_login(&router, &format!("m4_04_fin_{tag}")).await;
+    let (order, _) = fx
+        .seed_order("long", "online", 48_000, 0, 48_000, 0, false)
+        .await;
+    let after_sale_no = fx.seed_after_sale(&order, "long", RETURN_PENDING).await;
+    let uri = format!("/api/v1/after-sales/{after_sale_no}/refund");
+    let key = format!("refund-long-{tag}");
+    let body = json!({"remark": "长租约渠道 IO"});
+
+    let first_router = router.clone();
+    let first_token = finance.clone();
+    let first_uri = uri.clone();
+    let first_key = key.clone();
+    let first_body = body.clone();
+    let first = tokio::spawn(async move {
+        post(
+            &first_router,
+            &first_uri,
+            &first_token,
+            &first_key,
+            first_body,
+        )
+        .await
+    });
+    let _entered = blocking
+        .entered
+        .acquire()
+        .await
+        .expect("等待首个请求进入渠道退款");
+
+    // 占位租约是 300s 长租约，不是 10s 短租约。
+    let (claim_id, lease_seconds, response_code): (i64, f64, Option<i32>) = sqlx::query_as(
+        "SELECT id, extract(epoch FROM (expires_at - created_at))::float8, response_code
+           FROM idempotency_keys WHERE scope = 'refund.create' AND key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("直查退款占位租约");
+    assert!(response_code.is_none(), "渠道 IO 期间占位尚未回填");
+    assert!(
+        lease_seconds > 120.0 && lease_seconds <= 300.5,
+        "退款两阶段必须用 300s 长租约覆盖渠道 IO：{lease_seconds}s"
+    );
+
+    // 超过旧 10s 租约的 IO 窗口：占位不得过期被接管。
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    let (status, duplicate) = post(&router, &uri, &finance, &key, body).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "同键同参在长 IO 窗口内必须 200 已有退款，不得 409/500：{duplicate}"
+    );
+    assert!(
+        duplicate["refund_no"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()),
+        "应返回已有退款单号：{duplicate}"
+    );
+    let (row_id, still_null): (i64, Option<i32>) = sqlx::query_as(
+        "SELECT id, response_code FROM idempotency_keys
+          WHERE scope = 'refund.create' AND key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("直查 IO 窗口内的占位");
+    assert_eq!(row_id, claim_id, "长租约不得过期被接管（行 id 不变）");
+    assert!(still_null.is_none(), "窗口内占位仍未回填");
+
+    blocking.release.add_permits(1);
+    let (status, first_resp) = first.await.expect("首个请求任务");
+    assert_eq!(status, StatusCode::OK, "首个请求恢复后应 200：{first_resp}");
+    assert_eq!(first_resp["status"], "processing");
+    assert_eq!(first_resp["refund_no"], duplicate["refund_no"]);
+    assert_eq!(
+        fx.refund_count(order.order_id).await,
+        1,
+        "长 IO 窗口不得生成第二张退款单/撞唯一索引 500"
+    );
+    let (stored_code, long_retention): (i32, bool) = sqlx::query_as(
+        "SELECT response_code, expires_at > now() + interval '6 days'
+           FROM idempotency_keys WHERE scope = 'refund.create' AND key = $1",
+    )
+    .bind(&key)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("直查回填结果");
+    assert_eq!(stored_code, 200);
+    assert!(long_retention, "回填后应为 7 天保留期");
+}
+
 #[tokio::test]
 async fn p2_2_pending_online_refund_query_converges_to_succeeded() {
     let tag = format!("m404p22{}", run_suffix());

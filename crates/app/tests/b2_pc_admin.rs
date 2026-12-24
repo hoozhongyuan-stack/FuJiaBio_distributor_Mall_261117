@@ -1355,10 +1355,10 @@ async fn p1_detail_html_single_sanitize_url_and_tag_stack_true_db() {
     .expect("种图片文件");
 
     let input = format!(
-        r#"<p>A & B &amp; C &lt;tag&gt; 1 < 2 > 0</p><div><p>open</p></div><a href="/\evil.example/x">bad</a><a href="https://ok.example/?a=1&amp;b=2">ok</a><img src="https://evil.example/x.png"><img src="/api/v1/files/{png_id}" alt="a &amp; b"><div><p>tail"#
+        r#"<p>A & B &amp; C &lt;tag&gt; 1 < 2 > 0</p><div><p>open</p></div><a href="/\evil.example/x">bad</a><a href="&#47;&#47;evil.example/slash">bad2</a><a href="&sol;&sol;evil.example/sol">bad3</a><a href="&#92;evil.example/bs">bad4</a><a href="&bsol;evil.example/bsol">bad5</a><a href="https://ok.example/?a=1&amp;b=2">ok</a><img src="https://evil.example/x.png"><img src="/api/v1/files/{png_id}" alt="a &amp; b"><div><p>tail"#
     );
     let expected = format!(
-        "<p>A &amp; B &amp; C &lt;tag&gt; 1 &lt; 2 &gt; 0</p><div><p>open</p></div><a rel=\"noopener noreferrer\">bad</a><a href=\"https://ok.example/?a=1&amp;b=2\" rel=\"noopener noreferrer\">ok</a><img src=\"/api/v1/files/{png_id}\" alt=\"a &amp; b\"><div><p>tail</p></div>"
+        "<p>A &amp; B &amp; C &lt;tag&gt; 1 &lt; 2 &gt; 0</p><div><p>open</p></div><a rel=\"noopener noreferrer\">bad</a><a rel=\"noopener noreferrer\">bad2</a><a rel=\"noopener noreferrer\">bad3</a><a rel=\"noopener noreferrer\">bad4</a><a rel=\"noopener noreferrer\">bad5</a><a href=\"https://ok.example/?a=1&amp;b=2\" rel=\"noopener noreferrer\">ok</a><img src=\"/api/v1/files/{png_id}\" alt=\"a &amp; b\"><div><p>tail</p></div>"
     );
 
     let (status, created) = call(
@@ -1416,6 +1416,42 @@ async fn p1_detail_html_single_sanitize_url_and_tag_stack_true_db() {
         "公开详情不得再次清洗/二次转义"
     );
     assert!(!detail.to_string().contains("&amp;amp;"));
+
+    // 读侧安全兜底：直接注入库内脏行（绕过写侧清洗），公开详情不得匿名直出脚本/事件/危险协议，
+    // 同时不改写原文（库内仍是脏行，安全原文不被二次转义）。
+    let dirty = r#"<p>安全原文 &amp; 保留</p><script>alert('stored-xss')</script><img src="javascript:alert(1)" onerror="evil()"><a href="java&#115;cript:alert(1)">bad</a><a href="/ok">fine</a>"#;
+    sqlx::query("UPDATE products SET detail_html = $2 WHERE id = $1")
+        .bind(product_id)
+        .bind(dirty)
+        .execute(&pool)
+        .await
+        .expect("注入库内脏行");
+    let (status, public_dirty) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/products/{product_id}"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "匿名公开详情失败：{public_dirty}");
+    let rendered = public_dirty["detail_html"].as_str().unwrap_or("");
+    assert!(!rendered.to_ascii_lowercase().contains("<script"));
+    assert!(!rendered.contains("stored-xss"));
+    assert!(!rendered.contains("onerror"));
+    assert!(!rendered.to_ascii_lowercase().contains("javascript:"));
+    assert!(
+        rendered.contains("<p>安全原文 &amp; 保留</p>"),
+        "安全原文不得改写：{rendered}"
+    );
+    assert!(rendered.contains("href=\"/ok\""));
+    let still_dirty: String = sqlx::query_scalar("SELECT detail_html FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查原文");
+    assert_eq!(still_dirty, dirty, "读侧兜底不得回写改写库内原文");
 
     cleanup(&pool, &suffix).await;
 }
@@ -1804,8 +1840,8 @@ async fn p1_6_idempotency_short_lease_processing_conflict_true_db() {
     .expect("直查租约");
     assert!(response_code.is_none());
     assert!(
-        lease_seconds > 0.0 && lease_seconds <= 15.0,
-        "未完成占位必须是短租约而不是 7 天：{lease_seconds}s"
+        lease_seconds > 50.0 && lease_seconds <= 60.5,
+        "未完成占位必须是 60s 短租约（覆盖 30s 单条上限）而不是 7 天：{lease_seconds}s"
     );
 
     // 并发同键返回 409 processing + allowed_actions=["retry"]，不能误判为幂等键复用。
@@ -1830,6 +1866,21 @@ async fn p1_6_idempotency_short_lease_processing_conflict_true_db() {
     lock_tx.rollback().await.expect("释放外部行锁");
     let (status, done) = first.await.expect("首个请求完成");
     assert_eq!(status, StatusCode::OK, "首请求完成后应 200：{done}");
+    assert_eq!(
+        done["succeeded"].as_array().map(Vec::len),
+        Some(1),
+        "首请求必须真正成功一条：{done}"
+    );
+    assert_eq!(done["failed"].as_array().map(Vec::len), Some(0));
+    let changed_status: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品状态");
+    assert_eq!(
+        changed_status, "off",
+        "不能只断言首请求 200，至少要确认状态真实变更"
+    );
     let (stored_code, remaining_seconds): (i32, f64) = sqlx::query_as(
         "SELECT response_code, extract(epoch FROM (expires_at - now()))::float8
            FROM idempotency_keys WHERE key = $1",
@@ -1913,6 +1964,414 @@ async fn p1_6_expired_placeholder_is_taken_over_true_db() {
         .await
         .expect("直查商品状态");
     assert_eq!(stored_status, "off");
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn p1_6_lease_lost_returns_controlled_conflict_without_touching_new_claim_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+    let (_user_id, identity_id, login) =
+        add_staff(&pool, "lost", &suffix, &["catalog.edit"], false).await;
+    let token = staff_login(&router, &login).await;
+    let category_id = seed_category(&pool, &format!("B2-lostcat-{suffix}"), None).await;
+    let product_id = seed_product(
+        &pool,
+        &format!("B2-LOST-{suffix}"),
+        "租约丢失商品",
+        category_id,
+        "on",
+    )
+    .await;
+
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM products WHERE id = $1 FOR UPDATE")
+        .bind(product_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁商品行");
+
+    let key = format!("b2-lost-{suffix}");
+    let body = json!({"items": [{"product_id": product_id, "status": "off"}]});
+    let first = {
+        let router = router.clone();
+        let token = token.clone();
+        let key = key.clone();
+        let body = body.clone();
+        tokio::spawn(async move {
+            call(
+                &router,
+                Method::POST,
+                "/api/v1/admin/products/batch-status",
+                Some(&token),
+                Some(&key),
+                Some(body),
+            )
+            .await
+        })
+    };
+    let mut old_claim: Option<(i64, String)> = None;
+    for _ in 0..200 {
+        let row: Option<(i64, String)> = sqlx::query_as(
+            "SELECT id, request_hash FROM idempotency_keys
+              WHERE key = $1 AND response_code IS NULL",
+        )
+        .bind(&key)
+        .fetch_optional(&pool)
+        .await
+        .expect("直查占位");
+        if let Some(row) = row {
+            old_claim = Some(row);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (claim_a, request_hash) = old_claim.expect("首个请求应已占位");
+
+    // 模拟租约被后来者接管：旧占位行被替换为新的行 id（同键同参的新持有者）。
+    sqlx::query("DELETE FROM idempotency_keys WHERE id = $1")
+        .bind(claim_a)
+        .execute(&pool)
+        .await
+        .expect("删除旧占位模拟接管");
+    let claim_b: i64 = sqlx::query_scalar(
+        "INSERT INTO idempotency_keys
+           (scope, key, actor_identity_id, request_hash, expires_at)
+         VALUES ('catalog.product.batch_status', $1, $2, $3, now() + interval '60 seconds')
+         RETURNING id",
+    )
+    .bind(&key)
+    .bind(identity_id)
+    .bind(&request_hash)
+    .fetch_one(&pool)
+    .await
+    .expect("插入新占位");
+    assert_ne!(claim_a, claim_b);
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, lost) = first.await.expect("首个请求完成");
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "租约丢失必须受控 409，不得泛化 500 或 200 覆盖新占位：{lost}"
+    );
+    assert_eq!(lost["code"], "STATE_CONFLICT");
+    assert_eq!(lost["current_status"], "processing");
+    assert_eq!(lost["allowed_actions"], json!(["retry"]));
+
+    // 新占位必须原封不动：A 的回填/释放都不得作用于 B 的行。
+    let (row_id, response_code, response_body, row_count): (i64, Option<i32>, Option<Value>, i64) =
+        sqlx::query_as(
+            "SELECT id, response_code, response_body,
+                    (SELECT count(*) FROM idempotency_keys WHERE key = $1)
+               FROM idempotency_keys WHERE key = $1",
+        )
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("直查新占位");
+    assert_eq!(row_id, claim_b, "A 不得删除/替换 B 的占位行");
+    assert_eq!(row_count, 1);
+    assert!(
+        response_code.is_none() && response_body.is_none(),
+        "A 的响应绝不能写进 B 的行：code={response_code:?} body={response_body:?}"
+    );
+
+    // B 过期后同键重试可正常收敛并真实变更状态（且不产生第二行）。
+    sqlx::query(
+        "UPDATE idempotency_keys SET expires_at = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(claim_b)
+    .execute(&pool)
+    .await
+    .expect("令 B 过期");
+    let (status, retried) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products/batch-status",
+        Some(&token),
+        Some(&key),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "过期后同键重试应成功：{retried}");
+    assert_eq!(retried["succeeded"].as_array().map(Vec::len), Some(1));
+    let stored_status: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品状态");
+    assert_eq!(stored_status, "off");
+    let final_code: Option<i32> =
+        sqlx::query_scalar("SELECT response_code FROM idempotency_keys WHERE key = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .expect("直查最终回填");
+    assert_eq!(final_code, Some(200));
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn p1_4_batch_db_lock_timeout_aborts_releases_and_returns_503_with_retry_after_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "lock", &suffix, &["catalog.edit"], false).await;
+    let token = staff_login(&router, &login).await;
+    let category_id = seed_category(&pool, &format!("B2-lockcat-{suffix}"), None).await;
+    let product_id = seed_product(
+        &pool,
+        &format!("B2-LOCK-{suffix}"),
+        "锁超时商品",
+        category_id,
+        "on",
+    )
+    .await;
+
+    // 外部事务锁住商品行，让批量 item 事务真实触发 55P03（lock_timeout=5s）。
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM products WHERE id = $1 FOR UPDATE")
+        .bind(product_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁商品行");
+
+    let key = format!("b2-lock-{suffix}");
+    let body = json!({"items": [{"product_id": product_id, "status": "off"}]});
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/admin/products/batch-status")
+        .header("authorization", format!("Bearer {token}"))
+        .header("idempotency-key", key.as_str())
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求");
+    let response = router.clone().oneshot(request).await.expect("路由可用");
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes();
+    let failed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "55P03 应返回受控 503（不带 409 current_status）：{failed}"
+    );
+    assert_eq!(failed["code"], "DB_LOCK_TIMEOUT");
+    assert_eq!(failed["retry_after_seconds"], 1);
+    assert_eq!(
+        retry_after.as_deref(),
+        Some("1"),
+        "必须带 Retry-After 响应头"
+    );
+    assert!(failed.get("current_status").is_none());
+    assert!(failed.get("allowed_actions").is_none());
+
+    // 不得把瞬时 DB 超时当业务失败 200 缓存进 failed[]：占位已释放，无 response_body。
+    let cached: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("直查占位");
+    assert_eq!(cached, 0, "DB 瞬时超时必须释放占位且不得缓存失败响应");
+    let still_on: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品状态");
+    assert_eq!(still_on, "on");
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, retried) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products/batch-status",
+        Some(&token),
+        Some(&key),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "锁释放后同键重试应成功：{retried}");
+    assert_eq!(retried["succeeded"].as_array().map(Vec::len), Some(1));
+    assert_eq!(retried["failed"].as_array().map(Vec::len), Some(0));
+    let stored_status: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品状态");
+    assert_eq!(stored_status, "off");
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn b1_category_put_omitted_parent_and_icon_keep_previous_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "catput", &suffix, &["catalog.edit"], false).await;
+    let token = staff_login(&router, &login).await;
+    let parent_id = seed_category(&pool, &format!("B2-parent-{suffix}"), None).await;
+
+    let (status, created) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&token),
+        None,
+        Some(json!({
+            "name": format!("B2-child-{suffix}"),
+            "parent_id": parent_id,
+            "icon_key": "icon/leaf.png",
+            "sort_no": 7,
+            "hidden": false
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "创建分类失败：{created}");
+    let category_id = created["category_id"].as_i64().expect("category_id");
+    assert_eq!(created["parent_id"], parent_id);
+    assert_eq!(created["icon_key"], "icon/leaf.png");
+    assert_eq!(created["sort_no"], 7);
+
+    // PUT 只带 name：parent_id/icon_key/sort_no/hidden 全部保留原值。
+    let (status, renamed) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/categories/{category_id}"),
+        Some(&token),
+        None,
+        Some(json!({"name": format!("B2-child-renamed-{suffix}")})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只改名失败：{renamed}");
+    assert_eq!(
+        renamed["parent_id"], parent_id,
+        "省略 parent_id 必须保留原父级"
+    );
+    assert_eq!(
+        renamed["icon_key"], "icon/leaf.png",
+        "省略 icon_key 必须保留原图标"
+    );
+    assert_eq!(renamed["sort_no"], 7);
+    assert_eq!(renamed["hidden"], false);
+
+    // PUT 只改排序/隐藏：parent_id/icon_key 仍保留。
+    let (status, updated) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/v1/admin/categories/{category_id}"),
+        Some(&token),
+        None,
+        Some(json!({
+            "name": format!("B2-child-renamed-{suffix}"),
+            "sort_no": 9,
+            "hidden": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "改排序失败：{updated}");
+    assert_eq!(updated["parent_id"], parent_id);
+    assert_eq!(updated["icon_key"], "icon/leaf.png");
+    assert_eq!(updated["sort_no"], 9);
+    assert_eq!(updated["hidden"], true);
+
+    let (stored_parent, stored_icon): (Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT parent_id, icon_key FROM categories WHERE id = $1")
+            .bind(category_id)
+            .fetch_one(&pool)
+            .await
+            .expect("直查分类");
+    assert_eq!(stored_parent, Some(parent_id));
+    assert_eq!(stored_icon.as_deref(), Some("icon/leaf.png"));
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn b1_public_product_sku_count_excludes_soft_off_sku_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+    let category_id = seed_category(&pool, &format!("B2-skunum-{suffix}"), None).await;
+    let product_id = seed_product(
+        &pool,
+        &format!("B2-SKUNUM-{suffix}"),
+        &format!("计数组商品 {suffix}"),
+        category_id,
+        "on",
+    )
+    .await;
+    for (suffix2, status) in [("A", "on"), ("B", "off")] {
+        let sku_id: i64 = sqlx::query_scalar(
+            "INSERT INTO skus (product_id, code, base_unit, status)
+             VALUES ($1, $2, '瓶', $3) RETURNING id",
+        )
+        .bind(product_id)
+        .bind(format!("B2-SKUNUM-{suffix}-{suffix2}"))
+        .bind(status)
+        .fetch_one(&pool)
+        .await
+        .expect("种 SKU");
+        sqlx::query(
+            "INSERT INTO sku_units
+               (sku_id, unit_name, factor_to_base, base_price_cent, min_order_qty, sellable, status)
+             VALUES ($1, '瓶', 1, 1000, 1, true, $2)",
+        )
+        .bind(sku_id)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .expect("种单位");
+    }
+    let (status, list) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/products?keyword={suffix}"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "公开列表失败：{list}");
+    let item = list["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["product_id"].as_i64() == Some(product_id))
+        })
+        .expect("列表应包含商品");
+    assert_eq!(
+        item["sku_count"], 1,
+        "sku_count 只计在用 SKU，不得计入软停用 SKU：{item}"
+    );
 
     cleanup(&pool, &suffix).await;
 }

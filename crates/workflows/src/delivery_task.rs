@@ -16,25 +16,27 @@
 //! 幂等（R7）：`task.publish` / `task.unpublish` / `task.assign` / `task.grab` /
 //! `task.start` 按操作者隔离；同键同参重放首次响应，同键不同参 409。
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone, TransactionHandle};
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
-    AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
-    DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, NewOutboxEvent,
-    PlatformFacade, SessionView, SignFacade, TradeFacade, TwoPhaseClaimOutcome,
-    task_allowed_actions_for, weight_as_f64,
+    AuditEntry, AuditResult, BATCH_LEASE_SECONDS, BATCH_RENEW_INTERVAL_SECONDS, CourierRecord,
+    DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord, DocumentFacade, FinanceLiteFacade,
+    IdempotencyOutcome, IdentityKind, NewOutboxEvent, PlatformFacade, SessionView, SignFacade,
+    TradeFacade, TwoPhaseClaimOutcome, task_allowed_actions_for, weight_as_f64,
 };
 use chrono::{Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
 use crate::batch::{
-    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
-    renew_batch_placeholder,
+    batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
+    release_batch_placeholder, renew_batch_placeholder,
 };
 use crate::order::ensure_staff_scope;
 
@@ -364,7 +366,7 @@ impl DeliveryTaskWorkflow {
         }
         let now = self.clock.now();
 
-        let mut tx = self.uow.begin().await?;
+        let mut tx = self.uow.begin_batch().await?;
         let result = async {
             let hash = quote_version_hash(&json!({
                 "task_no": request.task_no,
@@ -517,7 +519,7 @@ impl DeliveryTaskWorkflow {
             "courier_id": request.courier_id,
         }));
         let mut claim_tx = self.uow.begin_batch().await?;
-        match self
+        let claim_id = match self
             .platform
             .claim_idempotency_two_phase(
                 &mut *claim_tx,
@@ -525,6 +527,7 @@ impl DeliveryTaskWorkflow {
                 BATCH_ASSIGN_TASK_SCOPE,
                 &request.idempotency_key,
                 &hash,
+                BATCH_LEASE_SECONDS,
             )
             .await
         {
@@ -546,18 +549,22 @@ impl DeliveryTaskWorkflow {
                     allowed_actions: vec!["retry".to_owned()],
                 });
             }
-            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Ok(TwoPhaseClaimOutcome::Proceed { claim_id }) => {
+                claim_tx.commit().await?;
+                claim_id
+            }
             Err(err) => {
                 if let Err(rollback_err) = claim_tx.rollback().await {
                     warn!(error = %rollback_err, "批量派单占位失败后回滚也失败");
                 }
                 return Err(err);
             }
-        }
+        };
 
         let mut succeeded = Vec::with_capacity(request.task_nos.len());
         let mut failed = Vec::new();
         let mut failed_items = Vec::new();
+        let mut last_renew = Instant::now();
         for (index, task_no) in request.task_nos.iter().enumerate() {
             let single = AssignTaskRequest {
                 task_no: task_no.clone(),
@@ -581,6 +588,8 @@ impl DeliveryTaskWorkflow {
                             actor,
                             BATCH_ASSIGN_TASK_SCOPE,
                             &request.idempotency_key,
+                            &hash,
+                            claim_id,
                         )
                         .await;
                         return Err(err);
@@ -594,14 +603,25 @@ impl DeliveryTaskWorkflow {
                     }));
                 }
             }
-            renew_batch_placeholder(
-                self.uow.as_ref(),
-                self.platform.as_ref(),
-                actor,
-                BATCH_ASSIGN_TASK_SCOPE,
-                &request.idempotency_key,
-            )
-            .await;
+            if index + 1 < request.task_nos.len()
+                && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
+            {
+                let renewed = renew_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                    BATCH_LEASE_SECONDS,
+                )
+                .await;
+                if !renewed {
+                    return Err(lease_lost_error());
+                }
+                last_renew = Instant::now();
+            }
         }
         let response = json!({
             "total": request.task_nos.len(),
@@ -618,22 +638,30 @@ impl DeliveryTaskWorkflow {
                     actor,
                     BATCH_ASSIGN_TASK_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 return Err(err);
             }
         };
         let finalize = async {
-            self.platform
-                .save_idempotent_response(
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
                     &mut *finalize_tx,
                     actor,
                     BATCH_ASSIGN_TASK_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                     200,
                     &response,
                 )
                 .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
             let audit = batch_audit_entry(
                 session,
                 request.request_id.as_deref(),
@@ -664,6 +692,8 @@ impl DeliveryTaskWorkflow {
                         actor,
                         BATCH_ASSIGN_TASK_SCOPE,
                         &request.idempotency_key,
+                        &hash,
+                        claim_id,
                     )
                     .await;
                     Err(err)
@@ -679,6 +709,8 @@ impl DeliveryTaskWorkflow {
                     actor,
                     BATCH_ASSIGN_TASK_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 Err(err)
@@ -1782,6 +1814,14 @@ fn validate_batch_assign(request: &BatchAssignRequest) -> Result<(), AppError> {
         .any(|task_no| task_no.trim().is_empty())
     {
         errors.push(FieldError::new("task_nos", "任务号不能为空"));
+    }
+    let mut seen = HashSet::with_capacity(request.task_nos.len());
+    if request
+        .task_nos
+        .iter()
+        .any(|task_no| !seen.insert(task_no.trim()))
+    {
+        errors.push(FieldError::new("task_nos", "同一批任务号不能重复"));
     }
     if request.courier_id <= 0 {
         errors.push(FieldError::new("courier_id", "配送员 id 必须为正数"));

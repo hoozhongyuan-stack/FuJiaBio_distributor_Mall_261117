@@ -31,10 +31,26 @@ pub fn batch_failure_reason(err: &AppError) -> String {
     err.to_string()
 }
 
-/// 是否为应整批上抛的服务端错误（5xx，含连接池超时收敛出的 Internal）。
+/// 是否为应整批上抛的瞬时/服务端错误。
+///
+/// 包括 5xx、连接池耗尽，以及 55P03/57014 映射出的 DB 瞬时超时与限频；
+/// 这些错误不能作为业务 4xx 缓存在 `failed[]` 里 7 天。
 #[must_use]
 pub fn is_server_failure(err: &AppError) -> bool {
     err.http_status() >= 500
+        || matches!(
+            err,
+            AppError::DbLockTimeout | AppError::DbStatementTimeout | AppError::RateLimited { .. }
+        )
+}
+
+/// 租约丢失（被新占位接管/已过期未续上）时的受控退出错误，避免落到泛化 500。
+#[must_use]
+pub fn lease_lost_error() -> AppError {
+    AppError::StateConflict {
+        current_status: "processing".to_owned(),
+        allowed_actions: vec!["retry".to_owned()],
+    }
 }
 
 /// 整批 `*.batch_*` 审计：记录操作者（entry 字段）、key 摘要、成功/失败计数与失败项 ID/code。
@@ -78,6 +94,8 @@ pub async fn release_batch_placeholder(
     actor: IdentityId,
     scope: &str,
     key: &str,
+    request_hash: &str,
+    claim_id: i64,
 ) {
     let mut tx = match uow.begin_batch().await {
         Ok(tx) => tx,
@@ -87,7 +105,7 @@ pub async fn release_batch_placeholder(
         }
     };
     match platform
-        .release_idempotency(&mut *tx, actor, scope, key)
+        .release_idempotency_owned(&mut *tx, actor, scope, key, request_hash, claim_id)
         .await
     {
         Ok(_) => {
@@ -104,33 +122,49 @@ pub async fn release_batch_placeholder(
     }
 }
 
-/// 续租批量幂等占位：短事务内把未完成占位的租约顺延，防止长批处理被其他请求接管。
+/// 续租批量幂等占位：短事务内按 `claim_id + request_hash` fencing 顺延租约。
+/// 返回 `false` 表示占位已被接管/不存在（或续租事务失败），调用方必须立即停止后续写入。
+#[allow(clippy::too_many_arguments)]
 pub async fn renew_batch_placeholder(
     uow: &dyn UnitOfWork,
     platform: &PlatformFacade,
     actor: IdentityId,
     scope: &str,
     key: &str,
-) {
+    request_hash: &str,
+    claim_id: i64,
+    lease_seconds: i64,
+) -> bool {
     let mut tx = match uow.begin_batch().await {
         Ok(tx) => tx,
         Err(err) => {
             tracing::warn!(error = %err, scope, "续租批量幂等占位时取连接失败");
-            return;
+            return false;
         }
     };
     match platform
-        .renew_idempotency(&mut *tx, actor, scope, key)
+        .renew_idempotency_owned(
+            &mut *tx,
+            actor,
+            scope,
+            key,
+            request_hash,
+            claim_id,
+            lease_seconds,
+        )
         .await
     {
-        Ok(_) => {
+        Ok(affected) => {
             if let Err(err) = tx.commit().await {
                 tracing::warn!(error = %err, scope, "续租批量幂等占位提交失败");
+                return false;
             }
+            affected > 0
         }
         Err(err) => {
             tracing::warn!(error = %err, scope, "续租批量幂等占位失败");
             let _ = tx.rollback().await;
+            false
         }
     }
 }

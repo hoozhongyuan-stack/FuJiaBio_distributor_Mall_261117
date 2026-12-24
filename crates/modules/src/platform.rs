@@ -271,7 +271,7 @@ pub fn mask_audit_secrets(value: &Value) -> Value {
 #[must_use]
 pub fn is_cost_key(key: &str) -> bool {
     let normalized = normalize_mask_key(key);
-    if normalized.contains("visible") {
+    if normalized.contains("visible") || normalized == "canviewcost" {
         return false;
     }
     normalized.contains("cost")
@@ -388,9 +388,22 @@ pub enum IdempotencyOutcome {
 ///
 /// 与 [`IdempotencyOutcome`] 的唯一差别：读到同摘要但 `response_body` 为空的占位时
 /// 返回 `InFlight` 而不是 500，由调用方返回已有业务单（P2-1）。
+/// 批量短事务租约：必须覆盖单条事务上限（`statement_timeout=30s`）并留足余量，
+/// 续租按 [`BATCH_RENEW_INTERVAL_SECONDS`] 节流（每 20 秒最多续一次）。
+pub const BATCH_LEASE_SECONDS: i64 = 60;
+/// 批量处理续租节流阈值（秒）。
+pub const BATCH_RENEW_INTERVAL_SECONDS: i64 = 20;
+/// 退款/外部渠道 IO 类长租约（秒）：渠道确认 10–30s 常见，留足重试与对账窗口。
+pub const REFUND_LEASE_SECONDS: i64 = 300;
+/// 单阶段（同事务占位+回填）与默认两阶段租约。
+pub const DEFAULT_LEASE_SECONDS: i64 = 60;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TwoPhaseClaimOutcome {
-    Proceed,
+    /// 占位成功；`claim_id` 是本次占位行主键（fencing token），后续回填/续租/释放必须携带。
+    Proceed {
+        claim_id: i64,
+    },
     Replay {
         response_code: i32,
         response_body: Value,
@@ -423,11 +436,13 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         scope: &'a str,
         key: &'a str,
         request_hash: &'a str,
+        lease_seconds: i64,
     ) -> BoxFuture<'a, Result<TwoPhaseClaimOutcome, AppError>> {
+        let _ = lease_seconds;
         Box::pin(async move {
             Ok(
                 match self.claim(tx, actor, scope, key, request_hash).await? {
-                    IdempotencyOutcome::Proceed => TwoPhaseClaimOutcome::Proceed,
+                    IdempotencyOutcome::Proceed => TwoPhaseClaimOutcome::Proceed { claim_id: 0 },
                     IdempotencyOutcome::Replay {
                         response_code,
                         response_body,
@@ -463,8 +478,7 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         key: &'a str,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
-    /// 续租尚未回填响应的占位：把现有 `expires_at`（未完成占位时作为短租约）顺延。
-    /// 占位已过期/已回填时返回 0。
+    /// 续租尚未回填响应的占位（旧接口，仅用于无所有权信息的兼容调用）。
     fn renew<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -473,6 +487,53 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         _key: &'a str,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async { Ok(0) })
+    }
+
+    /// 按占位行 `id + request_hash` fencing 回填首次结果；返回受影响行数，
+    /// `0` 表示占位已被接管/删除/已回填（调用方必须视为租约丢失并受控退出）。
+    #[allow(clippy::too_many_arguments)]
+    fn save_response_owned<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
+        _scope: &'a str,
+        _key: &'a str,
+        _request_hash: &'a str,
+        _claim_id: i64,
+        _response_code: i32,
+        _response_body: &'a Value,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("save_response_owned")) })
+    }
+
+    /// 按 `id + request_hash` fencing 释放自己那一次占位；不得删除后来者新占位。
+    #[allow(clippy::too_many_arguments)]
+    fn release_owned<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
+        _scope: &'a str,
+        _key: &'a str,
+        _request_hash: &'a str,
+        _claim_id: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("release_owned")) })
+    }
+
+    /// 按 `id + request_hash` fencing 续租：只要行仍归自己（即使刚好过期但未被接管）
+    /// 就顺延；返回 `0` 表示已失去所有权。
+    #[allow(clippy::too_many_arguments)]
+    fn renew_owned<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
+        _scope: &'a str,
+        _key: &'a str,
+        _request_hash: &'a str,
+        _claim_id: i64,
+        _lease_seconds: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("renew_owned")) })
     }
 }
 
@@ -645,9 +706,10 @@ impl PlatformFacade {
         scope: &str,
         key: &str,
         request_hash: &str,
+        lease_seconds: i64,
     ) -> Result<TwoPhaseClaimOutcome, AppError> {
         self.idempotency
-            .claim_two_phase(tx, actor, scope, key, request_hash)
+            .claim_two_phase(tx, actor, scope, key, request_hash, lease_seconds)
             .await
     }
 
@@ -686,6 +748,66 @@ impl PlatformFacade {
         key: &str,
     ) -> Result<u64, AppError> {
         self.idempotency.renew(tx, actor, scope, key).await
+    }
+
+    /// 按 `claim_id + request_hash` fencing 回填首次结果；返回 0 表示租约已丢失。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_idempotent_response_owned(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        request_hash: &str,
+        claim_id: i64,
+        response_code: i32,
+        response_body: &Value,
+    ) -> Result<u64, AppError> {
+        self.idempotency
+            .save_response_owned(
+                tx,
+                actor,
+                scope,
+                key,
+                request_hash,
+                claim_id,
+                response_code,
+                response_body,
+            )
+            .await
+    }
+
+    /// 按 `claim_id + request_hash` fencing 释放自己那一次占位。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn release_idempotency_owned(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        request_hash: &str,
+        claim_id: i64,
+    ) -> Result<u64, AppError> {
+        self.idempotency
+            .release_owned(tx, actor, scope, key, request_hash, claim_id)
+            .await
+    }
+
+    /// 按 `claim_id + request_hash` fencing 续租；返回 0 表示租约已丢失。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn renew_idempotency_owned(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+        request_hash: &str,
+        claim_id: i64,
+        lease_seconds: i64,
+    ) -> Result<u64, AppError> {
+        self.idempotency
+            .renew_owned(tx, actor, scope, key, request_hash, claim_id, lease_seconds)
+            .await
     }
 
     /// 审计只追加（`audit_logs` 对运行账号只授予 INSERT/SELECT）。
@@ -857,7 +979,8 @@ mod tests {
             "received_amount": 100,
             "loss_value": 5,
             "amount_cent": 123,
-            "cost_visible": true
+            "cost_visible": true,
+            "can_view_cost": true
         });
         let hidden = redact_audit_payload(&payload, false);
         for field in [
@@ -877,6 +1000,10 @@ mod tests {
         // 通用销售金额与开关不属于成本保护集，不得误伤
         assert_eq!(hidden["amount_cent"], 123);
         assert_eq!(hidden["cost_visible"], true);
+        assert_eq!(
+            hidden["can_view_cost"], true,
+            "权限开关原值必须留在审计里：{hidden}"
+        );
 
         let visible = redact_audit_payload(&payload, true);
         assert_eq!(visible["price_diff_cent"], 300);

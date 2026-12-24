@@ -54,7 +54,7 @@ pub use catalog::{
     CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView,
     MAX_DETAIL_HTML_CHARS, ProductFilter, ProductInput, ProductStatus, ProductUpdateInput,
     ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitUpdateInput, SkuUnitView,
-    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html,
+    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html, sanitize_detail_html_readonly,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
@@ -139,11 +139,12 @@ pub use payment::{
     PaymentRepository,
 };
 pub use platform::{
-    AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, AuditResult,
-    DocumentSequenceRepository, IdempotencyOutcome, IdempotencyRepository, ImportBatchView,
-    ImportFacade, ImportKind, ImportRepository, ImportRowView, NewOutboxEvent, OutboxEvent,
-    OutboxRepository, PlatformFacade, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome,
-    is_cost_key, is_sensitive_key, mask_audit_secrets, normalize_mask_key, redact_audit_payload,
+    AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, AuditResult, BATCH_LEASE_SECONDS,
+    BATCH_RENEW_INTERVAL_SECONDS, DEFAULT_LEASE_SECONDS, DocumentSequenceRepository,
+    IdempotencyOutcome, IdempotencyRepository, ImportBatchView, ImportFacade, ImportKind,
+    ImportRepository, ImportRowView, NewOutboxEvent, OutboxEvent, OutboxRepository, PlatformFacade,
+    REFUND_LEASE_SECONDS, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome, is_cost_key,
+    is_sensitive_key, mask_audit_secrets, normalize_mask_key, redact_audit_payload,
 };
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,

@@ -13,6 +13,7 @@ use serde_json::Value;
 use sqlx::postgres::PgPool;
 use sqlx::{FromRow, Row};
 
+use b2b_modules::platform::DEFAULT_LEASE_SECONDS;
 use b2b_modules::{
     AuditEntry, AuditLogFilter, AuditLogRecord, AuditRepository, IdempotencyOutcome,
     IdempotencyRepository, NewOutboxEvent, OutboxEvent, OutboxRepository, RateLimitOutcome,
@@ -155,9 +156,9 @@ fn audit_log_record(row: &sqlx::postgres::PgRow) -> Result<AuditLogRecord, AppEr
 
 /// 幂等键仓库。
 ///
-/// 未回填响应的占位使用短租约（复用现有 `expires_at` 列，无需新增迁移列）：
-/// 失败/进程中断后租约到期即可被后续请求接管；回填响应时再延长为 7 天保留期。
-pub const IDEMPOTENCY_LEASE_SECONDS: i64 = 10;
+/// 未回填响应的占位使用租约（复用现有 `expires_at` 列，无需新增迁移列）：
+/// 租约按作用域显式传入；所有变更都按占位行 `id + request_hash` fencing，
+/// 防止旧持有者覆盖/删除后来接管者的新占位。
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgIdempotency;
@@ -200,7 +201,7 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
-            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
+            .bind(DEFAULT_LEASE_SECONDS as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -248,6 +249,7 @@ impl IdempotencyRepository for PgIdempotency {
         scope: &'a str,
         key: &'a str,
         request_hash: &'a str,
+        lease_seconds: i64,
     ) -> BoxFuture<'a, Result<TwoPhaseClaimOutcome, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -275,12 +277,12 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
-            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
+            .bind(lease_seconds.max(1) as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            if inserted.is_some() {
-                return Ok(TwoPhaseClaimOutcome::Proceed);
+            if let Some(claim_id) = inserted {
+                return Ok(TwoPhaseClaimOutcome::Proceed { claim_id });
             }
             let existing: Option<(String, Option<i32>, Option<Value>)> = sqlx::query_as(
                 "SELECT request_hash, response_code, response_body
@@ -398,7 +400,118 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(scope)
             .bind(key)
             .bind(actor.get())
-            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
+            .bind(DEFAULT_LEASE_SECONDS as f64)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn save_response_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+        response_code: i32,
+        response_body: &'a Value,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET response_code = $5,
+                       response_body = $6,
+                       expires_at = now() + interval '7 days'
+                 WHERE id = $7
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(response_code)
+            .bind(response_body)
+            .bind(claim_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn release_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                DELETE FROM idempotency_keys
+                 WHERE id = $5
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(claim_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn renew_owned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+        request_hash: &'a str,
+        claim_id: i64,
+        lease_seconds: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 只要行仍归本次占位（id + request_hash + 未回填）就允许顺延：
+            // 即使刚好过期但尚未被接管，也能自助续租；被接管后 id 已变，affected=0。
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET expires_at = now() + make_interval(secs => $6)
+                 WHERE id = $5
+                   AND scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND request_hash = $4
+                   AND response_code IS NULL
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(request_hash)
+            .bind(claim_id)
+            .bind(lease_seconds.max(1) as f64)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?

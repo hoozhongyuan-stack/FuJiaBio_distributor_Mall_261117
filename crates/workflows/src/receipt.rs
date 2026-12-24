@@ -9,21 +9,23 @@
 //!
 //! 锁序（AGENTS.md R3）：回单登记 = 回单行（条件更新）→ 审计（INSERT）；查询只读。
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError};
 use b2b_modules::{
-    AuditEntry, AuditResult, FinanceLiteFacade, IdempotencyOutcome, MissingReceiptPage,
-    PaperReceiptFilter, PaperReceiptPageRecord, PaperReceiptSummaryRecord, PlatformFacade,
-    SessionView, TwoPhaseClaimOutcome,
+    AuditEntry, AuditResult, BATCH_LEASE_SECONDS, BATCH_RENEW_INTERVAL_SECONDS, FinanceLiteFacade,
+    IdempotencyOutcome, MissingReceiptPage, PaperReceiptFilter, PaperReceiptPageRecord,
+    PaperReceiptSummaryRecord, PlatformFacade, SessionView, TwoPhaseClaimOutcome,
 };
 use serde_json::{Value, json};
 
 use crate::batch::{
-    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
-    renew_batch_placeholder,
+    batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
+    release_batch_placeholder, renew_batch_placeholder,
 };
 use crate::collection::{
     ensure_finance_permission, ensure_finance_scope, finance_scope_of, normalize_page,
@@ -108,7 +110,7 @@ impl ReceiptWorkflow {
             "remark": request.remark,
         }));
 
-        let mut tx = self.uow.begin().await?;
+        let mut tx = self.uow.begin_batch().await?;
         let result = async {
             let actor = session.session.identity_id;
             match self
@@ -255,7 +257,7 @@ impl ReceiptWorkflow {
             "remark": request.remark,
         }));
         let mut claim_tx = self.uow.begin_batch().await?;
-        match self
+        let claim_id = match self
             .platform
             .claim_idempotency_two_phase(
                 &mut *claim_tx,
@@ -263,6 +265,7 @@ impl ReceiptWorkflow {
                 BATCH_CONFIRM_RECEIPT_SCOPE,
                 &request.idempotency_key,
                 &hash,
+                BATCH_LEASE_SECONDS,
             )
             .await
         {
@@ -281,18 +284,22 @@ impl ReceiptWorkflow {
                     allowed_actions: vec!["retry".to_owned()],
                 });
             }
-            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Ok(TwoPhaseClaimOutcome::Proceed { claim_id }) => {
+                claim_tx.commit().await?;
+                claim_id
+            }
             Err(err) => {
                 if let Err(rollback_err) = claim_tx.rollback().await {
                     tracing::warn!(error = %rollback_err, "批量核对回单占位失败后回滚也失败");
                 }
                 return Err(err);
             }
-        }
+        };
 
         let mut succeeded = Vec::with_capacity(request.receipt_ids.len());
         let mut failed = Vec::new();
         let mut failed_items = Vec::new();
+        let mut last_renew = Instant::now();
         for (index, receipt_id) in request.receipt_ids.iter().enumerate() {
             let single = ReceiveReceiptRequest {
                 receipt_id: *receipt_id,
@@ -315,6 +322,8 @@ impl ReceiptWorkflow {
                             actor,
                             BATCH_CONFIRM_RECEIPT_SCOPE,
                             &request.idempotency_key,
+                            &hash,
+                            claim_id,
                         )
                         .await;
                         return Err(err);
@@ -328,14 +337,25 @@ impl ReceiptWorkflow {
                     }));
                 }
             }
-            renew_batch_placeholder(
-                self.uow.as_ref(),
-                self.platform.as_ref(),
-                actor,
-                BATCH_CONFIRM_RECEIPT_SCOPE,
-                &request.idempotency_key,
-            )
-            .await;
+            if index + 1 < request.receipt_ids.len()
+                && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
+            {
+                let renewed = renew_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_CONFIRM_RECEIPT_SCOPE,
+                    &request.idempotency_key,
+                    &hash,
+                    claim_id,
+                    BATCH_LEASE_SECONDS,
+                )
+                .await;
+                if !renewed {
+                    return Err(lease_lost_error());
+                }
+                last_renew = Instant::now();
+            }
         }
         let response = json!({
             "total": request.receipt_ids.len(),
@@ -352,22 +372,30 @@ impl ReceiptWorkflow {
                     actor,
                     BATCH_CONFIRM_RECEIPT_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 return Err(err);
             }
         };
         let finalize = async {
-            self.platform
-                .save_idempotent_response(
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
                     &mut *finalize_tx,
                     actor,
                     BATCH_CONFIRM_RECEIPT_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                     200,
                     &response,
                 )
                 .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
             let audit = batch_audit_entry(
                 session,
                 request.request_id.as_deref(),
@@ -395,6 +423,8 @@ impl ReceiptWorkflow {
                         actor,
                         BATCH_CONFIRM_RECEIPT_SCOPE,
                         &request.idempotency_key,
+                        &hash,
+                        claim_id,
                     )
                     .await;
                     Err(err)
@@ -410,6 +440,8 @@ impl ReceiptWorkflow {
                     actor,
                     BATCH_CONFIRM_RECEIPT_SCOPE,
                     &request.idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 Err(err)
@@ -594,6 +626,14 @@ fn validate_batch_confirm(request: &BatchConfirmReceiptsRequest) -> Result<(), A
     }
     if request.receipt_ids.iter().any(|id| *id <= 0) {
         errors.push(FieldError::new("receipt_ids", "回单 id 必须为正数"));
+    }
+    let mut seen = HashSet::with_capacity(request.receipt_ids.len());
+    if request
+        .receipt_ids
+        .iter()
+        .any(|receipt_id| !seen.insert(*receipt_id))
+    {
+        errors.push(FieldError::new("receipt_ids", "同一批回单 id 不能重复"));
     }
     if request.idempotency_key.trim().is_empty() {
         errors.push(FieldError::new(

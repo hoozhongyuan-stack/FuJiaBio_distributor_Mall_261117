@@ -52,7 +52,10 @@ pub enum AppError {
     #[error("请求过于频繁")]
     RateLimited { retry_after_seconds: u64 },
 
-    /// PostgreSQL `55P03 lock_not_available`（批量短事务等锁超时）：409 + 可重试提示。
+    /// PostgreSQL `55P03 lock_not_available`（批量短事务等锁超时）：503 + 可重试提示。
+    ///
+    /// 与 `DbStatementTimeout` 同为数据库瞬时超时，不带 `current_status`/`allowed_actions`，
+    /// 因此统一归 503（而非缺字段的 409），并可由 HTTP 层带 `Retry-After`。
     #[error("资源正被占用，请稍后重试")]
     DbLockTimeout,
 
@@ -371,7 +374,6 @@ impl AppError {
             Self::AfterSaleWindowExpired => 403,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
-            | Self::DbLockTimeout
             | Self::LastAdmin
             | Self::QuoteExpired { .. }
             | Self::QuoteChanged { .. }
@@ -385,7 +387,7 @@ impl AppError {
             | Self::TransferVarianceAlreadyClosed { .. }
             | Self::InvoiceAlreadyIssued { .. }
             | Self::SettlementPeriodOverlap { .. } => 409,
-            Self::DbStatementTimeout => 503,
+            Self::DbLockTimeout | Self::DbStatementTimeout => 503,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -714,8 +716,8 @@ mod tests {
         assert_eq!(AppError::InvalidCredentials.http_status(), 401);
         assert_eq!(AppError::InvalidCredentials.code(), "INVALID_CREDENTIALS");
 
-        // 数据库瞬时超时：可区分的受控错误（409/503）+ 可重试提示，不是泛化 500。
-        assert_eq!(AppError::DbLockTimeout.http_status(), 409);
+        // 数据库瞬时超时：统一 503 受控错误 + 可重试提示，不带 409 的 current_status/allowed_actions。
+        assert_eq!(AppError::DbLockTimeout.http_status(), 503);
         assert_eq!(AppError::DbLockTimeout.code(), "DB_LOCK_TIMEOUT");
         assert_eq!(AppError::DbLockTimeout.retry_after_seconds(), Some(1));
         assert_eq!(AppError::DbStatementTimeout.http_status(), 503);

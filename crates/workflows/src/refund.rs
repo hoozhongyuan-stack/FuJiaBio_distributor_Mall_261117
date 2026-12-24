@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use crate::batch::lease_lost_error;
 use b2b_core::auth::request_digest;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
@@ -28,8 +29,9 @@ use b2b_modules::{
     AfterSaleFacade, AfterSaleRecord, AuditEntry, AuditResult, CashLedgerFacade, CustomerFacade,
     DeliveryFacade, DocumentFacade, FinanceLiteFacade, IdentityKind, InventoryFacade,
     InvoiceFacade, NewRefundRecord, OrderSnapshot, PaymentFacade, PlatformFacade,
-    RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView, TradeFacade,
-    TwoPhaseClaimOutcome, after_sale_allowed_actions, refund_allowed_actions, refund_json,
+    REFUND_LEASE_SECONDS, RefundExecutionFacade, RefundListFilter, RefundRecord, SessionView,
+    TradeFacade, TwoPhaseClaimOutcome, after_sale_allowed_actions, refund_allowed_actions,
+    refund_json,
 };
 use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -234,7 +236,7 @@ impl RefundWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let prepared = async {
-            match self
+            let claim_id = match self
                 .platform
                 .claim_idempotency_two_phase(
                     &mut *tx,
@@ -242,6 +244,7 @@ impl RefundWorkflow {
                     REFUND_CREATE_SCOPE,
                     &request.idempotency_key,
                     &request_hash,
+                    REFUND_LEASE_SECONDS,
                 )
                 .await?
             {
@@ -275,8 +278,8 @@ impl RefundWorkflow {
                     )?;
                     return Ok(CreatePrepared::Replayed(refund_json(&existing)));
                 }
-                TwoPhaseClaimOutcome::Proceed => {}
-            }
+                TwoPhaseClaimOutcome::Proceed { claim_id } => claim_id,
+            };
 
             let found = self
                 .after_sales
@@ -486,16 +489,22 @@ impl RefundWorkflow {
 
             if channel == "offline" {
                 let response = refund_json(&record);
-                self.platform
-                    .save_idempotent_response(
+                let saved = self
+                    .platform
+                    .save_idempotent_response_owned(
                         &mut *tx,
                         session.session.identity_id,
                         REFUND_CREATE_SCOPE,
                         &request.idempotency_key,
+                        &request_hash,
+                        claim_id,
                         200,
                         &response,
                     )
                     .await?;
+                if saved == 0 {
+                    return Err(lease_lost_error());
+                }
                 Ok(CreatePrepared::Done(RefundResult {
                     replayed: false,
                     response,
@@ -512,6 +521,7 @@ impl RefundWorkflow {
                     } else {
                         order.paid_cent
                     },
+                    claim_id,
                 })
             }
         }
@@ -540,6 +550,7 @@ impl RefundWorkflow {
                 record,
                 payment,
                 total_cent,
+                claim_id,
             } => {
                 let outcome = self
                     .submit_online_refund(&record, &payment, total_cent)
@@ -548,6 +559,8 @@ impl RefundWorkflow {
                     session,
                     REFUND_CREATE_SCOPE,
                     &request.idempotency_key,
+                    &request_hash,
+                    claim_id,
                     200,
                     &record,
                     outcome,
@@ -601,7 +614,7 @@ impl RefundWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let prepared = async {
-            match self
+            let claim_id = match self
                 .platform
                 .claim_idempotency_two_phase(
                     &mut *tx,
@@ -609,6 +622,7 @@ impl RefundWorkflow {
                     REFUND_QUERY_SCOPE,
                     idempotency_key,
                     &hash,
+                    REFUND_LEASE_SECONDS,
                 )
                 .await?
             {
@@ -634,8 +648,8 @@ impl RefundWorkflow {
                     )?;
                     return Ok(QueryPrepared::Replayed(refund_json(&record)));
                 }
-                TwoPhaseClaimOutcome::Proceed => {}
-            }
+                TwoPhaseClaimOutcome::Proceed { claim_id } => claim_id,
+            };
             let record = self
                 .refunds
                 .find_by_no(&mut *tx, refund_no)
@@ -651,16 +665,22 @@ impl RefundWorkflow {
             )?;
             if record.status == "succeeded" {
                 let response = refund_json(&record);
-                self.platform
-                    .save_idempotent_response(
+                let saved = self
+                    .platform
+                    .save_idempotent_response_owned(
                         &mut *tx,
                         session.session.identity_id,
                         REFUND_QUERY_SCOPE,
                         idempotency_key,
+                        &hash,
+                        claim_id,
                         200,
                         &response,
                     )
                     .await?;
+                if saved == 0 {
+                    return Err(lease_lost_error());
+                }
                 return Ok(QueryPrepared::Done(RefundResult {
                     replayed: false,
                     response,
@@ -669,12 +689,20 @@ impl RefundWorkflow {
             if record.channel != "wechat"
                 || !matches!(record.status.as_str(), "pending" | "processing" | "unknown")
             {
+                self.release_idempotency_best_effort(
+                    session.session.identity_id,
+                    REFUND_QUERY_SCOPE,
+                    idempotency_key,
+                    &hash,
+                    claim_id,
+                )
+                .await;
                 return Err(AppError::StateConflict {
                     current_status: record.status.clone(),
                     allowed_actions: refund_allowed_actions(&record.status),
                 });
             }
-            Ok(QueryPrepared::Query(Box::new(record)))
+            Ok(QueryPrepared::Query(Box::new(record), claim_id))
         }
         .await;
 
@@ -691,7 +719,7 @@ impl RefundWorkflow {
             }
         };
 
-        let record = match prepared {
+        let (record, claim_id) = match prepared {
             QueryPrepared::Replayed(response) => {
                 return Ok(RefundResult {
                     replayed: true,
@@ -699,7 +727,7 @@ impl RefundWorkflow {
                 });
             }
             QueryPrepared::Done(result) => return Ok(result),
-            QueryPrepared::Query(record) => record,
+            QueryPrepared::Query(record, claim_id) => (record, claim_id),
         };
 
         let channel = match self.payment.query_refund(&record.out_refund_no).await {
@@ -709,6 +737,8 @@ impl RefundWorkflow {
                     session.session.identity_id,
                     REFUND_QUERY_SCOPE,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                 )
                 .await;
                 return Err(err);
@@ -737,6 +767,8 @@ impl RefundWorkflow {
                                 session.session.identity_id,
                                 REFUND_QUERY_SCOPE,
                                 idempotency_key,
+                                &hash,
+                                claim_id,
                                 200,
                                 &response,
                             )
@@ -750,6 +782,8 @@ impl RefundWorkflow {
                             session.session.identity_id,
                             REFUND_QUERY_SCOPE,
                             idempotency_key,
+                            &hash,
+                            claim_id,
                         )
                         .await;
                         return Err(err);
@@ -760,6 +794,8 @@ impl RefundWorkflow {
                     session.session.identity_id,
                     REFUND_QUERY_SCOPE,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                     200,
                     &response,
                 )
@@ -828,16 +864,22 @@ impl RefundWorkflow {
                         .await?
                         .ok_or(AppError::NotFound)?;
                     let response = refund_json(&fresh);
-                    self.platform
-                        .save_idempotent_response(
+                    let saved = self
+                        .platform
+                        .save_idempotent_response_owned(
                             &mut *tx,
                             session.session.identity_id,
                             REFUND_QUERY_SCOPE,
                             idempotency_key,
+                            &hash,
+                            claim_id,
                             200,
                             &response,
                         )
                         .await?;
+                    if saved == 0 {
+                        return Err(lease_lost_error());
+                    }
                     Ok(RefundResult {
                         replayed: false,
                         response,
@@ -866,7 +908,7 @@ impl RefundWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let prepared = async {
-            match self
+            let claim_id = match self
                 .platform
                 .claim_idempotency_two_phase(
                     &mut *tx,
@@ -874,6 +916,7 @@ impl RefundWorkflow {
                     REFUND_RETRY_SCOPE,
                     idempotency_key,
                     &hash,
+                    REFUND_LEASE_SECONDS,
                 )
                 .await?
             {
@@ -917,8 +960,8 @@ impl RefundWorkflow {
                         allowed_actions: refund_allowed_actions(&old.status),
                     });
                 }
-                TwoPhaseClaimOutcome::Proceed => {}
-            }
+                TwoPhaseClaimOutcome::Proceed { claim_id } => claim_id,
+            };
             let probe = self
                 .refunds
                 .find_by_no(&mut *tx, refund_no)
@@ -1069,6 +1112,7 @@ impl RefundWorkflow {
                 } else {
                     order.paid_cent
                 },
+                claim_id,
             })
         }
         .await;
@@ -1095,6 +1139,7 @@ impl RefundWorkflow {
                 record,
                 payment,
                 total_cent,
+                claim_id,
             } => {
                 let outcome = self
                     .submit_online_refund(&record, &payment, total_cent)
@@ -1103,6 +1148,8 @@ impl RefundWorkflow {
                     session,
                     REFUND_RETRY_SCOPE,
                     idempotency_key,
+                    &hash,
+                    claim_id,
                     201,
                     &record,
                     outcome,
@@ -1253,6 +1300,8 @@ impl RefundWorkflow {
         session: &SessionView,
         scope: &str,
         idempotency_key: &str,
+        request_hash: &str,
+        claim_id: i64,
         response_code: i32,
         record: &RefundRecord,
         outcome: ChannelRefundResult,
@@ -1286,16 +1335,22 @@ impl RefundWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             let response = refund_json(&fresh);
-            self.platform
-                .save_idempotent_response(
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
                     &mut *tx,
                     session.session.identity_id,
                     scope,
                     idempotency_key,
+                    request_hash,
+                    claim_id,
                     response_code,
                     &response,
                 )
                 .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
             Ok(RefundResult {
                 replayed: false,
                 response,
@@ -1315,6 +1370,8 @@ impl RefundWorkflow {
                     session.session.identity_id,
                     scope,
                     idempotency_key,
+                    request_hash,
+                    claim_id,
                 )
                 .await;
                 Err(err)
@@ -1322,19 +1379,36 @@ impl RefundWorkflow {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn save_idempotent_response(
         &self,
         identity_id: IdentityId,
         scope: &str,
         key: &str,
+        request_hash: &str,
+        claim_id: i64,
         code: i32,
         response: &Value,
     ) -> Result<(), AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            self.platform
-                .save_idempotent_response(&mut *tx, identity_id, scope, key, code, response)
-                .await
+            let saved = self
+                .platform
+                .save_idempotent_response_owned(
+                    &mut *tx,
+                    identity_id,
+                    scope,
+                    key,
+                    request_hash,
+                    claim_id,
+                    code,
+                    response,
+                )
+                .await?;
+            if saved == 0 {
+                return Err(lease_lost_error());
+            }
+            Ok(())
         }
         .await;
         finish(tx, result).await
@@ -1356,6 +1430,8 @@ impl RefundWorkflow {
         identity_id: IdentityId,
         scope: &str,
         key: &str,
+        request_hash: &str,
+        claim_id: i64,
     ) {
         let Ok(mut tx) = self.uow.begin().await else {
             warn!("释放退款幂等占位：开启事务失败");
@@ -1363,7 +1439,7 @@ impl RefundWorkflow {
         };
         match self
             .platform
-            .release_idempotency(&mut *tx, identity_id, scope, key)
+            .release_idempotency_owned(&mut *tx, identity_id, scope, key, request_hash, claim_id)
             .await
         {
             Ok(_) => {
@@ -1511,13 +1587,14 @@ enum CreatePrepared {
         record: Box<RefundRecord>,
         payment: Box<OnlinePayment>,
         total_cent: i64,
+        claim_id: i64,
     },
 }
 
 enum QueryPrepared {
     Replayed(Value),
     Done(RefundResult),
-    Query(Box<RefundRecord>),
+    Query(Box<RefundRecord>, i64),
 }
 
 enum RetryPrepared {
@@ -1526,6 +1603,7 @@ enum RetryPrepared {
         record: Box<RefundRecord>,
         payment: Box<OnlinePayment>,
         total_cent: i64,
+        claim_id: i64,
     },
 }
 
