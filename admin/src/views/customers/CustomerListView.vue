@@ -171,11 +171,24 @@ const detailTab = ref<'profile' | 'prices'>('profile')
 const detail = ref<CustomerDetail | null>(null)
 
 function onDetailTabChange(name: string | number): void {
-  if (name === 'profile' || name === 'prices') detailTab.value = name
+  if (name === 'profile' || name === 'prices') {
+    detailTab.value = name
+    if (name === 'profile') ensureFollowUpsLoaded()
+  }
 }
 const followUps = ref<SalesFollowUp[]>([])
 const followUpsLoading = ref(false)
 const followUpsError = ref('')
+// 跟进记录按当前详情客户懒加载一次；从 prices 等非 profile 入口打开后切回档案时补拉。
+const followUpsLoadedForId = ref<number | null>(null)
+
+function ensureFollowUpsLoaded(): void {
+  const current = detail.value
+  if (!current || !canViewFollowUps()) return
+  if (followUpsLoadedForId.value === current.customer_id) return
+  followUpsLoadedForId.value = current.customer_id
+  void loadFollowUps(current.customer_id)
+}
 
 async function loadFollowUps(customerId: number): Promise<void> {
   followUps.value = []
@@ -332,9 +345,10 @@ async function openDetail(row: CustomerSummary, tab: 'profile' | 'prices' = 'pro
   detail.value = null
   followUps.value = []
   followUpsError.value = ''
+  followUpsLoadedForId.value = null
   try {
     detail.value = await fetchAdminCustomerDetail(row.customer_id)
-    if (tab === 'profile') void loadFollowUps(row.customer_id)
+    if (tab === 'profile') ensureFollowUpsLoaded()
   } catch (caught) {
     if (caught instanceof ApiError) {
       ElMessage.error(describeCustomerActionError(caught))

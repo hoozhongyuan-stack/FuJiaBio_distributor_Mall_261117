@@ -625,7 +625,7 @@ async function applyBulk(): Promise<void> {
             </div>
           </template>
 
-          <div v-if="canEdit()" class="bulk-section" data-test="customer-price-bulk">
+          <div class="bulk-section" data-test="customer-price-bulk">
             <div class="price-head">
               <div>
                 <h4 class="price-title">批量改价（预览 → 应用）</h4>
@@ -675,6 +675,7 @@ async function applyBulk(): Promise<void> {
                   预览
                 </el-button>
                 <el-button
+                  v-if="canEdit()"
                   type="primary"
                   plain
                   :loading="bulkApplying"

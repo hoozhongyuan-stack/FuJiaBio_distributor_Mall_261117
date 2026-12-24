@@ -5,6 +5,7 @@
  * `next_document_no(prefix, business_date, min_width DEFAULT 4)`（C23），
  * 以及 `crates/workflows/src/*.rs` 中各单据实际取号前缀。
  * 本表只读展示，规则变更需改代码与迁移；页面不提供保存入口。
+ * 按设计评审口径不直出代码路径，因此不保留 `source` 字段。
  */
 
 export const DOCUMENT_NUMBER_DEFAULT_DIGITS = 4
@@ -50,7 +51,7 @@ function rule(prefix: string, prefixMeaning: string, document: string): Document
 }
 
 /**
- * 全部单据编号规则（与后端 `next_document_no` 调用点逐条对照）。
+ * 全部单据编号规则（按后端 `next_document_no` 实际取号前缀维护，页面不直出代码路径）。
  * `RT` 为退货/拒收/少货三类入库单共用前缀，分列展示便于业务核对。
  */
 export const DOCUMENT_NUMBER_RULES: DocumentNumberRule[] = [

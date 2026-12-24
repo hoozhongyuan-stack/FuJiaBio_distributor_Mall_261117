@@ -296,15 +296,27 @@ describe('CustomerPricePanel 一客一价页签', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('专属价已清除')
   })
 
-  it('无 price.edit 只读：显著只读提示，不显示任何写操作与批量区', async () => {
+  it('无 price.edit 只读：显著只读提示，可批量预览，不显示改价/清除/应用', async () => {
     session.permissions = ['price.view']
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-test="customer-price-readonly"]').text()).toContain('只读模式')
     expect(wrapper.find('[data-test="customer-price-edit"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="customer-price-clear"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="customer-price-bulk"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="customer-price-bulk-preview"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customer-price-bulk"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="customer-price-bulk-preview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="customer-price-bulk-apply"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="customer-price-table"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="customer-price-bulk-value"]').setValue('9')
+    await wrapper.find('[data-test="customer-price-bulk-preview"]').trigger('click')
+    await flushPromises()
+    expect(api.previewCustomerBulkPrices).toHaveBeenCalledWith(11, {
+      mode: 'discount',
+      value: 900,
+      include_existing: false,
+    })
+    expect(wrapper.find('[data-test="customer-price-preview-table"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="customer-price-bulk-apply"]').exists()).toBe(false)
   })
 
   it('批量预览 → 批量应用两段式：先校验，再预览，应用前二次确认', async () => {

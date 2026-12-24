@@ -388,6 +388,45 @@ describe('CustomerListView 客户管理', () => {
     expect(api.fetchCustomerPrices).toHaveBeenCalledWith(11)
   })
 
+  it('从专属价徽标进入 prices 后切回客户档案：补拉跟进记录且不因 tab 切换重复请求', async () => {
+    session.permissions = ['customer.view', 'customer.edit', 'price.view', 'sales.edit']
+    api.fetchCustomerPrices.mockResolvedValue({
+      items: [
+        {
+          sku_unit_id: 1,
+          sku_code: 'SP001',
+          unit_name: '箱',
+          amount_cent: 4680,
+          price_source: 'level_discount',
+          coupon_allowed: true,
+          has_customer_price: false,
+        },
+      ],
+      customer_prices: [{ sku_unit_id: 1, amount_cent: 4500, coupon_allowed: true }],
+    })
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-price-badge"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-panel"]').exists()).toBe(true)
+    expect(api.fetchSalesFollowUps).not.toHaveBeenCalled()
+
+    const tabs = wrapper.findAll('.detail-tabs .el-tabs__item')
+    await tabs[0]!.trigger('click')
+    await flushPromises()
+    expect(api.fetchSalesFollowUps).toHaveBeenCalledTimes(1)
+    expect(api.fetchSalesFollowUps).toHaveBeenCalledWith({ customer_id: 11, limit: 50 })
+    expect(wrapper.find('[data-test="customer-detail-followups"]').text()).toContain(
+      '客户反馈需要追加陈列',
+    )
+
+    // 来回切换 tab 不重复请求
+    await tabs[1]!.trigger('click')
+    await flushPromises()
+    await tabs[0]!.trigger('click')
+    await flushPromises()
+    expect(api.fetchSalesFollowUps).toHaveBeenCalledTimes(1)
+  })
+
   it('专属价列：无 price.view 时列不渲染且不请求价格接口', async () => {
     const wrapper = await mountView(CustomerListView)
     expect(api.fetchCustomerPrices).not.toHaveBeenCalled()
