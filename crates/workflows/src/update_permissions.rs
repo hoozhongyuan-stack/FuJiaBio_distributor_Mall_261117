@@ -22,13 +22,19 @@ pub const AUDIT_VIEW_PERMISSION: &str = "audit.view";
 /// 业务员档案授权项（B3/S3：仅 Staff 管理组，受控引导授予，限制转授）。
 pub const SALESMAN_MANAGE_PERMISSION: &str = "salesman.manage";
 
+/// 后台设置与凭据授权项（B3/S6、S7：仅 Staff 管理组，受控引导授予，限制转授）。
+pub const SETTINGS_MANAGE_PERMISSION: &str = "settings.manage";
+
 /// 可引导授予码：迁移不回填，允许同时持有 `admin.identity` + `admin.permission`
 /// 的引导账号向**任意非本组 Staff 管理组**授予（自身无需先持有该码）。
 ///
 /// 普通持有者不得转授；目标组含非 Staff 身份时拒绝（防止业务员被配上后 `scope=all` 管全员）。
 /// 新增引导码只改本集合，不再逐条写 `if`。
-pub const BOOTSTRAP_GRANTABLE_PERMISSIONS: &[&str] =
-    &[AUDIT_VIEW_PERMISSION, SALESMAN_MANAGE_PERMISSION];
+pub const BOOTSTRAP_GRANTABLE_PERMISSIONS: &[&str] = &[
+    AUDIT_VIEW_PERMISSION,
+    SALESMAN_MANAGE_PERMISSION,
+    SETTINGS_MANAGE_PERMISSION,
+];
 
 /// 敏感授权项：即使满足「子集」也必须额外留痕，且禁止通过改自己所在组获得（H1）。
 pub const SENSITIVE_PERMISSIONS: &[&str] = &[
@@ -36,6 +42,7 @@ pub const SENSITIVE_PERMISSIONS: &[&str] = &[
     "admin.permission",
     "audit.view",
     "salesman.manage",
+    "settings.manage",
     "cost.view",
     "export.execute",
 ];
@@ -493,6 +500,26 @@ mod tests {
         }
         assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&AUDIT_VIEW_PERMISSION));
         assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&SALESMAN_MANAGE_PERMISSION));
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&SETTINGS_MANAGE_PERMISSION));
+    }
+
+    #[test]
+    fn settings_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["settings.manage".to_owned()], &bootstrap),
+            Ok(())
+        );
+        let holder = vec!["admin.permission".to_owned(), "settings.manage".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["settings.manage".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["settings.manage".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["settings.manage".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
     }
 
     #[test]

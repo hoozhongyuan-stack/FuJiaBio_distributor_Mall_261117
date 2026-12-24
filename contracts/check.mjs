@@ -1543,6 +1543,168 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3o. B3/S6、S7 后台设置与加密凭据（0025：/admin/settings/* + settings.manage） ----------
+{
+  const SETTINGS_PATHS = [
+    '/admin/settings/shop',
+    '/admin/settings/miniprogram',
+    '/admin/settings/map',
+  ]
+  for (const path of SETTINGS_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B3 设置/凭据端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'settings.manage',
+    'settings.updated',
+    'secret.updated',
+    'BOOTSTRAP_GRANTABLE_PERMISSIONS',
+    '迁移不回填',
+    '仅含 Staff 身份',
+    'confirm=true',
+    'current_password',
+    'orders.pay_deadline_at',
+    '永不返回明文',
+    '掩码',
+    'wechatpay_api_v3_key',
+    'app_secret',
+    'amap_key',
+    'amap_security_code',
+  ]) {
+    check(raw.includes(marker), `B3 设置/凭据契约缺少口径标记 ${marker}`)
+  }
+  for (const field of [
+    'shop_name',
+    'service_phone',
+    'service_note',
+    'logo_key',
+    'address',
+    'business_hours',
+    'notice',
+  ]) {
+    check(
+      schemaProperties('ShopSettingsShop').has(field),
+      `B3 契约 schema ShopSettingsShop 缺少字段 ${field}`,
+    )
+  }
+  for (const field of [
+    'min_order_cent',
+    'pay_timeout_minutes',
+    'after_sale_days',
+    'auto_confirm_days',
+    'cod_reminder_days',
+  ]) {
+    check(
+      schemaProperties('ShopSettingsTrade').has(field),
+      `B3 契约 schema ShopSettingsTrade 缺少字段 ${field}`,
+    )
+  }
+  for (const field of [
+    'cod_enabled',
+    'online_pay_enabled',
+    'wechat_mch_id',
+    'notify_url',
+    'wechatpay_api_v3_key_configured',
+    'wechatpay_api_v3_key_masked',
+  ]) {
+    check(
+      schemaProperties('ShopSettingsPayment').has(field),
+      `B3 契约 schema ShopSettingsPayment 缺少字段 ${field}`,
+    )
+  }
+  check(
+    schemaProperties('ShopSettingsPaymentInput').has('wechatpay_api_v3_key'),
+    'B3 契约 schema ShopSettingsPaymentInput 缺少只写字段 wechatpay_api_v3_key',
+  )
+  for (const field of [
+    'app_id',
+    'app_secret_configured',
+    'app_secret_masked',
+    'app_secret_updated_at',
+  ]) {
+    check(
+      schemaProperties('MiniprogramSettings').has(field),
+      `B3 契约 schema MiniprogramSettings 缺少字段 ${field}`,
+    )
+  }
+  for (const field of [
+    'amap_key_configured',
+    'amap_key_masked',
+    'amap_key_updated_at',
+    'amap_security_code_configured',
+    'amap_security_code_masked',
+    'amap_security_code_updated_at',
+  ]) {
+    check(
+      schemaProperties('MapSettings').has(field),
+      `B3 契约 schema MapSettings 缺少字段 ${field}`,
+    )
+  }
+
+  const shopGet = doc?.paths?.['/admin/settings/shop']?.get
+  const shopPut = doc?.paths?.['/admin/settings/shop']?.put
+  check(Boolean(shopGet) && Boolean(shopPut), 'B3 /admin/settings/shop 必须支持 GET/PUT')
+  if (shopGet) {
+    const params = new Set(
+      (shopGet.parameters ?? []).map((item) => item?.name).filter(Boolean),
+    )
+    check(params.has('group'), 'B3 GET /admin/settings/shop 缺少 group 查询参数')
+  }
+  const settingsPuts = [
+    ['/admin/settings/shop', shopPut],
+    ['/admin/settings/miniprogram', doc?.paths?.['/admin/settings/miniprogram']?.put],
+    ['/admin/settings/map', doc?.paths?.['/admin/settings/map']?.put],
+  ]
+  for (const [path, op] of settingsPuts) {
+    check(Boolean(op), `B3 PUT ${path} 缺失`)
+    if (!op) continue
+    const idem = (op.parameters ?? []).some(
+      (param) =>
+        param?.name === 'Idempotency-Key' ||
+        (typeof param?.$ref === 'string' && param.$ref.endsWith('/IdempotencyKey')),
+    )
+    check(idem, `B3 PUT ${path} 未声明 Idempotency-Key 必填`)
+    const bodySchema = op.requestBody?.content?.['application/json']?.schema
+    check(
+      Boolean(bodySchema?.properties?.confirm),
+      `B3 PUT ${path} 入参缺少显式二次确认字段 confirm`,
+    )
+    check(
+      Boolean(op.responses?.['409']),
+      `B3 PUT ${path} 未声明同键异参 409`,
+    )
+    check(
+      Boolean(op.responses?.['403']),
+      `B3 PUT ${path} 未声明 403`,
+    )
+    check(
+      Boolean(op.responses?.['422']),
+      `B3 PUT ${path} 未声明 422`,
+    )
+  }
+  const shopPutBody = shopPut?.requestBody?.content?.['application/json']?.schema
+  check(
+    Boolean(shopPutBody?.properties?.current_password),
+    'B3 PUT /admin/settings/shop 缺少支付段二次确认字段 current_password',
+  )
+  check(
+    Boolean(shopPutBody?.properties?.clear),
+    'B3 PUT /admin/settings/shop 缺少凭据清除字段 clear',
+  )
+  const miniPutBody =
+    doc?.paths?.['/admin/settings/miniprogram']?.put?.requestBody?.content?.['application/json']
+      ?.schema
+  check(
+    Boolean(miniPutBody?.properties?.clear),
+    'B3 PUT /admin/settings/miniprogram 缺少凭据清除字段 clear',
+  )
+  const mapPutBody =
+    doc?.paths?.['/admin/settings/map']?.put?.requestBody?.content?.['application/json']?.schema
+  check(
+    Boolean(mapPutBody?.properties?.clear),
+    'B3 PUT /admin/settings/map 缺少凭据清除字段 clear',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

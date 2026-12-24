@@ -13,7 +13,7 @@ use b2b_adapters::repositories::{
     PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices, PgNotifications,
     PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing,
     PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
-    PgReturnInbounds, PgSalespeople, PgSessions, PgSettlements, PgSigns, PgStockOps,
+    PgReturnInbounds, PgSalespeople, PgSessions, PgSettings, PgSettlements, PgSigns, PgStockOps,
     PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
@@ -27,7 +27,7 @@ use b2b_modules::{
     ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade,
     PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
     RecoveryProductFacade, RefundExecutionFacade, ReportFacade, ReturnInboundFacade,
-    SalespeopleFacade, SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
+    SalespeopleFacade, SettingsFacade, SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, AuditLogWorkflow,
@@ -40,8 +40,8 @@ use b2b_workflows::{
     OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow,
     PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
     ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow,
-    SalesmanAdminWorkflow, SessionAuthenticator, SettlementWorkflow, SignWorkflow,
-    StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    SalesmanAdminWorkflow, SessionAuthenticator, SettingsAdminWorkflow, SettlementWorkflow,
+    SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -102,6 +102,10 @@ pub struct AppState {
     pub recovery_products: Arc<RecoveryProductFacade>,
     /// 业务员档案门面（B3/S3）。
     pub salespeople: Arc<SalespeopleFacade>,
+    /// 设置与加密凭据门面（B3/S6、S7）。
+    pub settings: Arc<SettingsFacade>,
+    /// 凭据主密钥环（B3/S7）：只由 server 按配置注入；`None` 时凭据读写 fail-closed。
+    secret_cipher: Option<Arc<b2b_core::SecretCipher>>,
     /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
     pub after_sales: Arc<AfterSaleFacade>,
     /// 退款门面（M4-04）：refunds / refund_notifications 唯一写入口。
@@ -175,6 +179,7 @@ impl AppState {
             finance,
             recovery_products,
             salespeople,
+            settings,
             notifications,
             reports,
             archive_center,
@@ -233,6 +238,7 @@ impl AppState {
                 )),
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(SalespeopleFacade::new(Arc::new(PgSalespeople))),
+                Arc::new(SettingsFacade::new(Arc::new(PgSettings))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
                 Arc::new(ReportFacade::new(Arc::new(PgReports))),
                 Arc::new(ArchiveFacade::new(Arc::new(PgArchive))),
@@ -280,6 +286,7 @@ impl AppState {
                     Arc::new(FinanceLiteFacade::new(stub.clone(), stub.clone())),
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
                     Arc::new(SalespeopleFacade::new(stub.clone())),
+                    Arc::new(SettingsFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub.clone())),
                     Arc::new(ReportFacade::new(stub.clone())),
                     Arc::new(ArchiveFacade::new(stub.clone())),
@@ -315,6 +322,8 @@ impl AppState {
             finance,
             recovery_products,
             salespeople,
+            settings,
+            secret_cipher: None,
             after_sales,
             refunds,
             invoices,
@@ -357,6 +366,13 @@ impl AppState {
     #[must_use]
     pub fn with_payment_notify_url(mut self, notify_url: Option<String>) -> Self {
         self.payment_notify_url = notify_url;
+        self
+    }
+
+    /// 显式注入凭据主密钥环（B3/S7）；未注入时凭据读写 fail-closed。
+    #[must_use]
+    pub fn with_secret_cipher(mut self, cipher: Arc<b2b_core::SecretCipher>) -> Self {
+        self.secret_cipher = Some(cipher);
         self
     }
 
@@ -1083,6 +1099,18 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.identity),
             Arc::clone(&self.salespeople),
+        )
+    }
+
+    /// 组装后台设置与加密凭据用例（B3/S6、S7）。
+    #[must_use]
+    pub fn settings_admin_workflow(&self) -> SettingsAdminWorkflow {
+        SettingsAdminWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.settings),
+            self.secret_cipher.clone(),
         )
     }
 

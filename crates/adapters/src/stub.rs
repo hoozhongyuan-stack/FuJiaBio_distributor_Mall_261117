@@ -1703,6 +1703,90 @@ impl b2b_modules::SalespersonRepository for StubRepositories {
     }
 }
 
+impl b2b_modules::SettingsRepository for StubRepositories {
+    fn load_shop_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::load_shop_settings")) })
+    }
+
+    fn lock_shop_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::lock_shop_settings")) })
+    }
+
+    fn update_shop_info<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::ShopInfoUpdate,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::update_shop_info")) })
+    }
+
+    fn update_trade_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::TradeSettingsUpdate,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::update_trade_settings")) })
+    }
+
+    fn update_payment_settings<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _input: &'a b2b_modules::PaymentSettingsUpdate,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settings::update_payment_settings",
+            ))
+        })
+    }
+
+    fn update_miniprogram_app_id<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _app_id: &'a str,
+    ) -> BoxFuture<'a, Result<b2b_modules::ShopSettingsRecord, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settings::update_miniprogram_app_id",
+            ))
+        })
+    }
+
+    fn find_secrets<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _names: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::SecretRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::find_secrets")) })
+    }
+
+    fn upsert_secret<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+        _cipher_text: &'a [u8],
+        _nonce: &'a [u8],
+        _key_version: i16,
+        _updated_by: Option<i64>,
+    ) -> BoxFuture<'a, Result<b2b_modules::SecretRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::upsert_secret")) })
+    }
+
+    fn delete_secret<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("settings::delete_secret")) })
+    }
+}
+
 impl RecoveryProductRepository for StubRepositories {
     fn list_products<'a>(
         &'a self,
@@ -1922,6 +2006,18 @@ impl SessionRepository for StubRepositories {
         _login_name: &'a str,
     ) -> BoxFuture<'a, Result<Option<StaffLogin>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("identity::find_staff_login")) })
+    }
+
+    fn find_staff_password_hash<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<String>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::find_staff_password_hash",
+            ))
+        })
     }
 
     fn create_session<'a>(

@@ -21,7 +21,7 @@ use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
     customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
     monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
-    sales, salesman, salesmen, settlement, stock_ops,
+    sales, salesman, salesmen, settings, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -161,6 +161,19 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/salesmen/{salesman_id}/status",
             put(salesmen::set_salesman_status),
+        )
+        // 后台设置与加密凭据（B3/S6、S7）：店铺/交易/支付、小程序、地图凭据
+        .route(
+            "/admin/settings/shop",
+            get(settings::get_shop_settings).put(settings::update_shop_settings),
+        )
+        .route(
+            "/admin/settings/miniprogram",
+            get(settings::get_miniprogram_settings).put(settings::update_miniprogram_settings),
+        )
+        .route(
+            "/admin/settings/map",
+            get(settings::get_map_settings).put(settings::update_map_settings),
         )
         // 财务（M3-10）：代收交款确认/列表、纸质回单聚合/明细/交回登记
         .route(

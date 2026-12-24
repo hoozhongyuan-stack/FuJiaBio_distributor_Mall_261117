@@ -85,6 +85,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     // L1：只有部署显式声明网关注入可信时才沿用入站 `X-Request-Id`。
     .with_trusted_gateway_request_id(config.trust_gateway_request_id)
+    // B3/S7：凭据主密钥来自环境变量注入的密钥环（缺失已在 Config::from_env fail-closed）。
+    .with_secret_cipher(std::sync::Arc::new(config.secrets.clone()))
     // V4-B：回调地址是下单参数，由配置注入，用例层不各写一份。
     .with_payment_notify_url(
         Some(config.payment.notify_url.clone()).filter(|url| !url.trim().is_empty()),
