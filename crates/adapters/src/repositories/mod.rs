@@ -4,6 +4,7 @@
 //! 表名与 SQL 只允许出现在本层（AGENTS.md R1/R2）。
 
 mod after_sales;
+mod agreements;
 mod archive_center;
 mod cancellations;
 mod cart;
@@ -45,6 +46,7 @@ mod stock_ops;
 mod transfer_requests;
 
 pub use after_sales::PgAfterSales;
+pub use agreements::PgAgreements;
 pub use archive_center::PgArchive;
 pub use cancellations::PgCancellations;
 pub use cart::PgCarts;

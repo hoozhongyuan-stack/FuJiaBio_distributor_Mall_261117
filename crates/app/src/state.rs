@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
 use b2b_adapters::repositories::{
-    PgAfterSales, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections, PgCashLedger,
-    PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes, PgDeliveryTasks,
-    PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices, PgNotifications,
-    PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments, PgPricing,
-    PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports, PgReservations,
-    PgReturnInbounds, PgSalespeople, PgSessions, PgSettings, PgSettlements, PgSigns, PgStockOps,
-    PgTransferRequests,
+    PgAfterSales, PgAgreements, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections,
+    PgCashLedger, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes,
+    PgDeliveryTasks, PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices,
+    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments,
+    PgPricing, PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports,
+    PgReservations, PgReturnInbounds, PgSalespeople, PgSessions, PgSettings, PgSettlements,
+    PgSigns, PgStockOps, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -22,26 +22,28 @@ use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::archive_center::ArchiveFacade;
 use b2b_modules::dashboard::DashboardFacade;
 use b2b_modules::{
-    AfterSaleFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade, CustomerFacade,
-    DeliveryFacade, DocumentFacade, FinanceLiteFacade, FinanceReadFacade, IdentityFacade,
-    ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade, OutboundFacade,
-    PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade, PurchaseFacade, QuoteFacade,
-    RecoveryProductFacade, RefundExecutionFacade, ReportFacade, ReturnInboundFacade,
-    SalespeopleFacade, SettingsFacade, SettlementFacade, SignFacade, StockOpsFacade, TradeFacade,
+    AfterSaleFacade, AgreementsFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade,
+    CustomerFacade, DeliveryFacade, DocumentFacade, FinanceLiteFacade, FinanceReadFacade,
+    IdentityFacade, ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade,
+    OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade,
+    PurchaseFacade, QuoteFacade, RecoveryProductFacade, RefundExecutionFacade, ReportFacade,
+    ReturnInboundFacade, SalespeopleFacade, SettingsFacade, SettlementFacade, SignFacade,
+    StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
-    AfterSaleWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow, AuditLogWorkflow,
-    CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow, CatalogQueryWorkflow,
-    CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow, CustomerAdminWorkflow,
-    CustomerPricingWorkflow, DashboardWorkflow, DeliveryNoteWorkflow, DeliveryRejectWorkflow,
-    DeliveryTaskWorkflow, DeliveryTransferWorkflow, DisableIdentityWorkflow, FinanceReadWorkflow,
-    ImportWorkflow, InventoryReportWorkflow, InvoiceWorkflow, IssueDocumentNoWorkflow,
-    LoginWorkflow, LogoutWorkflow, MarketingWorkflow, NotificationWorkflow, OrderWorkflow,
-    OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow, PaymentWorkflow,
-    PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow, QuoteWorkflow,
-    ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow,
-    SalesmanAdminWorkflow, SessionAuthenticator, SettingsAdminWorkflow, SettlementWorkflow,
-    SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
+    AfterSaleWorkflow, AgreementAdminWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow,
+    AuditLogWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
+    CatalogQueryWorkflow, CloseOrdersWorkflow, CollectionWorkflow, ConfirmOutboundWorkflow,
+    CustomerAdminWorkflow, CustomerPricingWorkflow, DashboardWorkflow, DeliveryNoteWorkflow,
+    DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
+    DisableIdentityWorkflow, FinanceReadWorkflow, ImportWorkflow, InventoryReportWorkflow,
+    InvoiceWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
+    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
+    PaymentWorkflow, PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow,
+    QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow,
+    ReturnAcceptWorkflow, SalesmanAdminWorkflow, SessionAuthenticator, SettingsAdminWorkflow,
+    SettlementWorkflow, SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow,
+    UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -104,6 +106,8 @@ pub struct AppState {
     pub salespeople: Arc<SalespeopleFacade>,
     /// 设置与加密凭据门面（B3/S6、S7）。
     pub settings: Arc<SettingsFacade>,
+    /// 协议与版本门面（B3/S10）。
+    pub agreements: Arc<AgreementsFacade>,
     /// 凭据主密钥环（B3/S7）：只由 server 按配置注入；`None` 时凭据读写 fail-closed。
     secret_cipher: Option<Arc<b2b_core::SecretCipher>>,
     /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
@@ -180,6 +184,7 @@ impl AppState {
             recovery_products,
             salespeople,
             settings,
+            agreements,
             notifications,
             reports,
             archive_center,
@@ -239,6 +244,7 @@ impl AppState {
                 Arc::new(RecoveryProductFacade::new(Arc::new(PgRecoveryProducts))),
                 Arc::new(SalespeopleFacade::new(Arc::new(PgSalespeople))),
                 Arc::new(SettingsFacade::new(Arc::new(PgSettings))),
+                Arc::new(AgreementsFacade::new(Arc::new(PgAgreements))),
                 Arc::new(NotificationFacade::new(Arc::new(PgNotifications))),
                 Arc::new(ReportFacade::new(Arc::new(PgReports))),
                 Arc::new(ArchiveFacade::new(Arc::new(PgArchive))),
@@ -287,6 +293,7 @@ impl AppState {
                     Arc::new(RecoveryProductFacade::new(stub.clone())),
                     Arc::new(SalespeopleFacade::new(stub.clone())),
                     Arc::new(SettingsFacade::new(stub.clone())),
+                    Arc::new(AgreementsFacade::new(stub.clone())),
                     Arc::new(NotificationFacade::new(stub.clone())),
                     Arc::new(ReportFacade::new(stub.clone())),
                     Arc::new(ArchiveFacade::new(stub.clone())),
@@ -323,6 +330,7 @@ impl AppState {
             recovery_products,
             salespeople,
             settings,
+            agreements,
             secret_cipher: None,
             after_sales,
             refunds,
@@ -1115,6 +1123,16 @@ impl AppState {
         )
     }
 
+    /// 组装协议管理用例（B3/S10）。
+    #[must_use]
+    pub fn agreement_admin_workflow(&self) -> AgreementAdminWorkflow {
+        AgreementAdminWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.platform),
+            Arc::clone(&self.agreements),
+        )
+    }
+
     /// 当前凭据密钥环版本集合；未注入主密钥时返回 `None`（readiness 据此跳过检查）。
     #[must_use]
     pub(crate) fn secret_key_versions(&self) -> Option<Vec<i16>> {
@@ -1123,8 +1141,12 @@ impl AppState {
             .map(|cipher| cipher.key_versions())
     }
 
-    /// readiness 密钥环完备性检查：只扫描 `app_secrets.key_version` 是否都在当前密钥环内，
-    /// 不解密任何密文；缺失版本时 readiness 报 down（避免带病上线）。
+    /// readiness 密钥环完备性检查（B3 复评修订）：只扫描 `app_secrets.key_version` 是否
+    /// 都在当前密钥环内，不解密任何密文。
+    ///
+    /// 口径：只有 **active 版本**密文所需的 `key_version` 缺失才判 down（503）；
+    /// 历史版本缺失（密钥轮换后旧钥已下线）只记录告警日志（含缺失版本号）并保持 up，
+    /// 避免一条旧钥把整实例摘流（旧版本行的读侧已按 `configured=true, masked=null` 降级）。
     pub async fn secrets_keyring_check(
         &self,
         timeout: Duration,
@@ -1141,6 +1163,7 @@ impl AppState {
             );
         };
         let known = cipher.key_versions();
+        let active_version = cipher.active_version();
         let query = async {
             let mut tx = self.uow.begin().await?;
             let versions = self.settings.distinct_secret_key_versions(&mut *tx).await?;
@@ -1155,17 +1178,26 @@ impl AppState {
                     .into_iter()
                     .filter(|version| !known.contains(version))
                     .collect();
-                if missing.is_empty() {
-                    b2b_core::Check::up("secrets")
-                } else {
+                if missing.contains(&active_version) {
                     b2b_core::Check::down(
                         "secrets",
                         if expose_detail {
-                            format!("app_secrets 存在密钥环外 key_version：{missing:?}")
+                            format!(
+                                "app_secrets 存在 active 版本 {active_version} 的密钥环外 key_version：{missing:?}"
+                            )
                         } else {
                             "凭据密钥环不完整".to_owned()
                         },
                     )
+                } else {
+                    if !missing.is_empty() {
+                        tracing::warn!(
+                            active_key_version = active_version,
+                            missing_key_versions = ?missing,
+                            "app_secrets 存在密钥环外的历史 key_version（非 active 版本，仅告警，readiness 保持 up）"
+                        );
+                    }
+                    b2b_core::Check::up("secrets")
                 }
             }
             Ok(Err(err)) => {

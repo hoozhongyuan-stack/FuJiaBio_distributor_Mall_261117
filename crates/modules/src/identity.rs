@@ -285,6 +285,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     "salesman.manage",
     // B3/S6、S7：后台设置与加密凭据读写统一授权项（迁移不回填，引导账号受控授予）。
     "settings.manage",
+    // B3/S10：协议管理读写统一授权项（迁移不回填，引导账号受控授予）。
+    "agreement.manage",
 ];
 
 /// 权限组（角色）。
@@ -1513,6 +1515,10 @@ mod tests {
             "缺少 B3 业务员档案授权项：salesman.manage"
         );
         // B3/S6、S7：后台设置与加密凭据读写统一授权项。
+        assert!(
+            PERMISSION_CODES.contains(&"agreement.manage"),
+            "PERMISSION_CODES 缺少 B3/S10 授权项 agreement.manage"
+        );
         assert!(
             PERMISSION_CODES.contains(&"settings.manage"),
             "缺少 B3 设置与凭据授权项：settings.manage"

@@ -6,6 +6,7 @@
 pub mod access_denied;
 pub mod actor;
 pub mod after_sale;
+pub mod agreement_admin;
 pub mod archive;
 mod archive_center;
 pub mod audit_log;
@@ -68,6 +69,10 @@ pub use after_sale::{
     AFTER_SALE_WITHDRAW_SCOPE, AfterSaleListRequest, AfterSaleResult, AfterSaleWorkflow,
     CreateAfterSaleItem, CreateAfterSaleRequest, ReceiveAfterSaleItem, ReceiveAfterSaleRequest,
     ReviewAfterSaleRequest, WithdrawAfterSaleRequest,
+};
+pub use agreement_admin::{
+    AGREEMENT_CODES, AGREEMENT_CONTENT_MAX_CHARS, AGREEMENT_TITLE_MAX_CHARS,
+    AgreementAdminWorkflow, CreateAgreementVersionRequest,
 };
 pub use archive::{
     ArchiveWorkflow, CreateCourierRequest, CreateRecoveryProductRequest, courier_json,
@@ -236,8 +241,8 @@ pub use submit_order::{
     SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,
 };
 pub use update_permissions::{
-    AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS, DelegationError,
-    SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, SETTINGS_MANAGE_PERMISSION,
+    AGREEMENT_MANAGE_PERMISSION, AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS,
+    DelegationError, SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, SETTINGS_MANAGE_PERMISSION,
     UpdatePermissionsOutcome, UpdatePermissionsWorkflow, ensure_delegatable,
 };
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};

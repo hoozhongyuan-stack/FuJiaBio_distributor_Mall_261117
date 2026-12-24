@@ -11,6 +11,7 @@
 //! M1 增补 `customer`、`catalog`、`pricing` 与只读 `cart`。
 
 pub mod after_sales;
+pub mod agreements;
 pub mod archive_center;
 pub mod cart;
 pub mod cash_ledger;
@@ -44,6 +45,10 @@ pub use after_sales::{
     AfterSaleReceiveItemUpdate, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRepository,
     NewAfterSale, NewAfterSaleItem, OCCUPYING_STATUSES, OccupiedAfterSale,
     after_sale_allowed_actions, after_sale_item_json, after_sale_json,
+};
+pub use agreements::{
+    AgreementRecord, AgreementRepository, AgreementVersionRecord, AgreementsFacade,
+    PublicAgreementRecord,
 };
 pub use cart::{CartFacade, CartItem, CartRepository, CartSnapshot};
 pub use cash_ledger::{
