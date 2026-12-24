@@ -22,6 +22,11 @@ const api = vi.hoisted(() => ({
   fetchSalesFollowUps: vi.fn(),
   transferAdminCustomer: vi.fn(),
   replaceCustomerPaymentMethods: vi.fn(),
+  fetchCustomerPrices: vi.fn(),
+  setCustomerPrice: vi.fn(),
+  clearCustomerPrice: vi.fn(),
+  previewCustomerBulkPrices: vi.fn(),
+  applyCustomerBulkPrices: vi.fn(),
 }))
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
@@ -173,6 +178,31 @@ beforeEach(() => {
     affected: 1,
     payment_methods: ['cod', 'online'],
   })
+  api.fetchCustomerPrices.mockResolvedValue({ items: [], customer_prices: [] })
+  api.setCustomerPrice.mockResolvedValue({
+    customer_id: 11,
+    sku_unit_id: 1,
+    amount_cent: 4250,
+    price_source: 'customer',
+  })
+  api.clearCustomerPrice.mockResolvedValue({ removed: true })
+  api.previewCustomerBulkPrices.mockResolvedValue({
+    customer_id: 11,
+    mode: 'discount',
+    include_existing: false,
+    changed_count: 0,
+    skipped_count: 0,
+    rows: [],
+  })
+  api.applyCustomerBulkPrices.mockResolvedValue({
+    customer_id: 11,
+    mode: 'discount',
+    include_existing: false,
+    changed_count: 0,
+    skipped_count: 0,
+    rows: [],
+    written_count: 0,
+  })
 })
 
 describe('CustomerListView 客户管理', () => {
@@ -323,6 +353,57 @@ describe('CustomerListView 客户管理', () => {
     await flushPromises()
     expect(api.setAdminCustomerLevel).toHaveBeenLastCalledWith(11, 2)
     expect(wrapper.find('[data-test="customer-level-error"]').text()).toContain('状态已变为')
+  })
+
+  it('专属价列：有 price.view 时显示条数徽标，点击进入客户详情「一客一价」页签', async () => {
+    session.permissions = ['customer.view', 'customer.edit', 'price.view']
+    api.fetchCustomerPrices.mockResolvedValue({
+      items: [
+        {
+          sku_unit_id: 1,
+          sku_code: 'SP001',
+          unit_name: '箱',
+          amount_cent: 4680,
+          price_source: 'level_discount',
+          coupon_allowed: true,
+          has_customer_price: false,
+        },
+      ],
+      customer_prices: [
+        { sku_unit_id: 1, amount_cent: 4500, coupon_allowed: true },
+        { sku_unit_id: 2, amount_cent: 900, coupon_allowed: false },
+      ],
+    })
+    const wrapper = await mountView(CustomerListView)
+    const badge = wrapper.find('[data-test="customer-price-badge"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toBe('2')
+
+    await badge.trigger('click')
+    await flushPromises()
+    expect(api.fetchAdminCustomerDetail).toHaveBeenCalledWith(11)
+    expect(wrapper.find('[data-test="customer-price-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="customer-price-table"]').text()).toContain('等级价/折扣')
+    // 列表加载 + 页签打开各读取一次
+    expect(api.fetchCustomerPrices).toHaveBeenCalledWith(11)
+  })
+
+  it('专属价列：无 price.view 不请求价格接口，单元格显示「—」', async () => {
+    const wrapper = await mountView(CustomerListView)
+    expect(api.fetchCustomerPrices).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="customer-price-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customer-price-none"]').text()).toBe('—')
+  })
+
+  it('客户详情切到「一客一价」页签：无 price.view 给出提示', async () => {
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    const tabs = wrapper.findAll('.detail-tabs .el-tabs__item')
+    expect(tabs.map((node) => node.text())).toEqual(['客户档案', '一客一价'])
+    await tabs[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-no-view"]').text()).toContain('price.view')
   })
 
   it('403 展示无权限提示；空态隐藏分页器', async () => {

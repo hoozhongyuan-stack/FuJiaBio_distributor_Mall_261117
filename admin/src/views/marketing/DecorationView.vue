@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 营销装修与素材库；S8 口径：不做店铺主题色配置，视觉走设计 token。 */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 

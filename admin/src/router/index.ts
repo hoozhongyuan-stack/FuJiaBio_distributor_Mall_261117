@@ -46,7 +46,7 @@ const routes = [
           meta: { module: '工作台', pageKey: 'dashboard', pageTitle: '经营概览' },
         },
         {
-          // 客户模块第一阶段：客户管理 / 注册审核 / 客户等级（query.tab 驱动，一客一价后置不建）。
+          // 客户模块：客户管理 / 注册审核 / 客户等级（query.tab 驱动；一客一价在客户详情页签内）。
           path: 'customers',
           name: 'customers',
           component: () => import('@/views/customers/CustomersView.vue'),
@@ -286,6 +286,17 @@ const routes = [
             module: '设置',
             pageKey: 'notification-settings',
             pageTitle: '通知设置',
+          },
+        },
+        {
+          // S5 单据编号规则：静态只读页（前端常量表，无新增端点、无保存按钮）。
+          path: 'settings/document-numbers',
+          name: 'document-numbers',
+          component: () => import('@/views/settings/DocumentNumbersView.vue'),
+          meta: {
+            module: '设置',
+            pageKey: 'document-numbers',
+            pageTitle: '单据编号规则',
           },
         },
         {

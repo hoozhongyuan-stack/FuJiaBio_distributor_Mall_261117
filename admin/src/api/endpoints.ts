@@ -11,11 +11,16 @@ import type {
   ArchiveBatchList,
   ArchivedOrderList,
   ArchivedStockList,
+  BulkPriceApplyResult,
+  BulkPricePreview,
+  BulkPriceRequest,
   CouponBatch,
   CouponBatchPreview,
   CouponConfig,
   CustomerDetail,
   CustomerLevel,
+  CustomerPriceOverview,
+  CustomerPriceSetResult,
   CustomerSummary,
   DailyOrderReportList,
   DailyStockReportList,
@@ -292,6 +297,54 @@ export function reviewAdminCustomer(
   reviewed_at: string | null
 }> {
   return request('POST', `/admin/customers/${customerId}/review`, { body })
+}
+
+/** 客户当前生效价与专属价（`price.view`；客户不存在或不在范围 404）。 */
+export function fetchCustomerPrices(customerId: number): Promise<CustomerPriceOverview> {
+  return request<CustomerPriceOverview>('GET', `/admin/customers/${customerId}/prices`)
+}
+
+/** 设置单条客户专属价（`price.edit`；清空用 DELETE）。 */
+export function setCustomerPrice(
+  customerId: number,
+  body: { sku_unit_id: number; amount_cent: number; coupon_allowed?: boolean },
+): Promise<CustomerPriceSetResult> {
+  return request<CustomerPriceSetResult>('PUT', `/admin/customers/${customerId}/prices`, { body })
+}
+
+/** 清空单条客户专属价（`price.edit`；回落到等级价/基础价）。 */
+export function clearCustomerPrice(
+  customerId: number,
+  skuUnitId: number,
+): Promise<{ removed: boolean }> {
+  return request<{ removed: boolean }>(
+    'DELETE',
+    `/admin/customers/${customerId}/prices/${skuUnitId}`,
+  )
+}
+
+/** 批量改价预览（`price.view`；不写库）。 */
+export function previewCustomerBulkPrices(
+  customerId: number,
+  body: BulkPriceRequest,
+): Promise<BulkPricePreview> {
+  return request<BulkPricePreview>(
+    'POST',
+    `/admin/customers/${customerId}/prices/bulk-preview`,
+    { body },
+  )
+}
+
+/** 批量改价应用（`price.edit`；覆盖式，逐条留审计）。 */
+export function applyCustomerBulkPrices(
+  customerId: number,
+  body: BulkPriceRequest,
+): Promise<BulkPriceApplyResult> {
+  return request<BulkPriceApplyResult>(
+    'POST',
+    `/admin/customers/${customerId}/prices/bulk-apply`,
+    { body },
+  )
 }
 
 /** 微页面列表（`marketing.decorate`）。 */

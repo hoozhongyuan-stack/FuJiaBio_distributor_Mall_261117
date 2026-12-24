@@ -2,7 +2,7 @@
  * PC 后台客户模块纯逻辑（客户管理 / 注册审核 / 客户等级）：
  * 状态与支付方式文案、折扣折数解析、表单校验与错误映射；不依赖 DOM，便于单测。
  *
- * 口径：客户等级与商品等级价共用 `customer_levels`；本阶段不建「一客一价」。
+ * 口径：客户等级与商品等级价共用 `customer_levels`；客户专属价见 `customerPrices.ts` / `CustomerPricePanel.vue`。
  */
 
 import { ApiError } from '@/api/http'

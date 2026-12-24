@@ -131,6 +131,15 @@ describe('后台路由守卫', () => {
     expect(router.currentRoute.value.path).toBe('/archive')
   })
 
+  it('S5 单据编号规则页不设授权项：任意登录员工可进入', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+    const router = newRouter()
+    await router.push('/settings/document-numbers')
+    await router.isReady()
+    expect(router.currentRoute.value.path).toBe('/settings/document-numbers')
+  })
+
   it('第一批新增页面：/sales 需 sales.edit，/inventory/stock 需 cost.view + price.view', async () => {
     setToken('token-1')
     session.permissions = ['order.view']

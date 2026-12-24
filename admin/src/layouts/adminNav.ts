@@ -40,7 +40,7 @@ export interface AdminModule {
 
 /**
  * 现有全部功能入口 / 页签按设计稿 14 模块归组；单行页签由本配置统一驱动。
- * 客户模块第一阶段只暴露客户管理 / 注册审核 / 客户等级三页；「一客一价」后置，不建占位入口。
+ * 客户模块只暴露客户管理 / 注册审核 / 客户等级三页；客户专属价放在客户详情页签内，不建模块入口。
  */
 export const ADMIN_MODULES: AdminModule[] = [
   {
@@ -442,6 +442,12 @@ export const ADMIN_MODULES: AdminModule[] = [
         label: '通知设置',
         path: '/notifications/config',
         permission: 'notification.manage',
+      },
+      {
+        key: 'document-numbers',
+        label: '单据编号规则',
+        path: '/settings/document-numbers',
+        permission: [],
       },
       {
         key: 'archive',

@@ -552,6 +552,81 @@ export interface CustomerDetail extends CustomerSummary {
   ownership_changes: CustomerOwnershipChange[]
 }
 
+/** 客户生效价格来源（契约 `EffectivePrice.price_source`）。 */
+export type CustomerPriceSource = 'customer' | 'level_fixed' | 'level_discount' | 'base'
+
+/** 客户当前生效价格（`GET /admin/customers/{id}/prices` 的 `items[]`）。 */
+export interface CustomerEffectivePrice {
+  sku_unit_id: number
+  sku_code: string
+  unit_name: string
+  amount_cent: number
+  price_source: CustomerPriceSource
+  coupon_allowed: boolean
+  has_customer_price: boolean
+}
+
+/** 客户专属价行（`GET /admin/customers/{id}/prices` 的 `customer_prices[]`）。 */
+export interface CustomerPriceRow {
+  sku_unit_id: number
+  amount_cent: number
+  coupon_allowed: boolean
+}
+
+/** 一客一价总览。 */
+export interface CustomerPriceOverview {
+  items: CustomerEffectivePrice[]
+  customer_prices: CustomerPriceRow[]
+}
+
+/** 批量改价方式（契约 `BulkPriceRequest.mode`）。 */
+export type BulkPriceMode = 'discount' | 'decrease' | 'fixed'
+
+/** 批量改价请求（`bulk-preview` / `bulk-apply`）。 */
+export interface BulkPriceRequest {
+  mode: BulkPriceMode
+  /** discount 为折数 bps（900 = 9 折）；decrease/fixed 为分。 */
+  value: number
+  include_existing?: boolean
+}
+
+/** 批量改价预览行。 */
+export interface BulkPricePreviewRow {
+  sku_unit_id: number
+  sku_code: string
+  unit_name: string
+  original_amount_cent: number
+  original_source: CustomerPriceSource
+  new_amount_cent: number | null
+  new_source: CustomerPriceSource | null
+  has_customer_price: boolean
+  skipped: boolean
+  skip_reason: string | null
+}
+
+/** 批量改价预览结果。 */
+export interface BulkPricePreview {
+  customer_id: number
+  mode: string
+  include_existing: boolean
+  changed_count: number
+  skipped_count: number
+  rows: BulkPricePreviewRow[]
+}
+
+/** 批量改价应用结果（预览 + 实际写入行数）。 */
+export interface BulkPriceApplyResult extends BulkPricePreview {
+  written_count: number
+}
+
+/** 设置单条专属价响应。 */
+export interface CustomerPriceSetResult {
+  customer_id: number
+  sku_unit_id: number
+  amount_cent: number
+  price_source: 'customer'
+}
+
 /** 后台客户列表筛选（`GET /admin/customers`）。 */
 export interface AdminCustomerQuery {
   status?: string

@@ -147,6 +147,25 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     expect(labels).not.toContain('一客一价')
   })
 
+  it('S5 单据编号规则在设置模块下，无页面授权项（只读静态页）', () => {
+    const settings = ADMIN_MODULES.find((item) => item.key === '设置')
+    const tab = settings?.tabs.find((item) => item.key === 'document-numbers')
+    expect(tab).toMatchObject({
+      label: '单据编号规则',
+      path: '/settings/document-numbers',
+      permission: [],
+    })
+    expect(
+      resolveActiveNav(
+        route('/settings/document-numbers', {}, {
+          module: '设置',
+          pageKey: 'document-numbers',
+          pageTitle: '单据编号规则',
+        }),
+      ),
+    ).toEqual({ moduleKey: '设置', tabKey: 'document-numbers', pageTitle: '单据编号规则' })
+  })
+
   it('第一批新增页签：拜访打卡 / 跟进记录 / 库存查询解析与入口', () => {
     expect(resolveActiveNav(route('/sales', { tab: 'visits' }))).toEqual({
       moduleKey: '业务员',

@@ -2,7 +2,7 @@
 /**
  * 客户等级（PC 后台客户模块 · 客户等级）：
  * 等级定义（名称/默认折扣/排序/启停）+ 已通过客户数 + 商品等级价引用数；
- * 与商品等级价共用 `customer_levels`（sku_level_prices），本阶段不建「一客一价」。
+ * 与商品等级价共用 `customer_levels`（sku_level_prices）；客户专属价在客户详情页签维护。
  * 读需 `customer.view`，写需 `customer.edit`。
  */
 import { onMounted, reactive, ref } from 'vue'
