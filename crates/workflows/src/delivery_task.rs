@@ -571,8 +571,8 @@ impl DeliveryTaskWorkflow {
             let single = AssignTaskRequest {
                 task_no: task_no.clone(),
                 courier_id: request.courier_id,
-                // 内层键带本次外层占位 claim_id，避免跨代接管后同 index 撞旧键。
-                idempotency_key: format!("{}:{claim_id}:{index}", request.idempotency_key),
+                // 内层键带外层请求哈希：同请求体重试可复放已提交条目，跨请求体不撞旧键。
+                idempotency_key: format!("{}:{hash}:{index}", request.idempotency_key),
                 request_id: request.request_id.clone(),
             };
             match self.assign(Some(session), &single).await {

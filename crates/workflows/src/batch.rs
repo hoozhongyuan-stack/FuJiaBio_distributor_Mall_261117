@@ -132,14 +132,38 @@ pub enum RenewOutcome {
     Transient(AppError),
 }
 
-/// 把续租临时故障归一为 503 可重试错误：DB 瞬时超时原样上抛，其余临时故障按
-/// `DB_LOCK_TIMEOUT`（503 + `Retry-After`）返回，绝不返回 409 `processing`。
+/// 是否为 sqlx 连接/连接池层的临时故障摘要（非业务错误，可重试）。
+fn is_transient_internal(err: &AppError) -> bool {
+    let AppError::Internal(detail) = err else {
+        return false;
+    };
+    let kind = detail.rsplit("kind=").next().unwrap_or(detail);
+    matches!(
+        kind,
+        "pool_timed_out" | "pool_closed" | "io" | "tls" | "protocol" | "worker_crashed"
+    )
+}
+
+/// 把续租临时故障归一为可重试错误：
+/// - DB 锁/语句超时原样上抛（503 `DB_LOCK_TIMEOUT` / `DB_STATEMENT_TIMEOUT`）；
+/// - 限频保留 429 `RATE_LIMITED`；
+/// - 连接/连接池临时故障按契约现有的 503 可重试码 `DB_LOCK_TIMEOUT` 返回；
+/// - 其余非瞬时错误原样上抛，不伪装成数据库锁超时，绝不返回 409 `processing`。
 fn transient_renew_error(err: AppError) -> AppError {
     match err {
-        AppError::DbLockTimeout | AppError::DbStatementTimeout => err,
-        other => {
-            tracing::warn!(error = %other, "续租批量幂等占位临时故障，按 503 可重试返回");
+        AppError::DbLockTimeout | AppError::DbStatementTimeout | AppError::RateLimited { .. } => {
+            err
+        }
+        other if is_transient_internal(&other) => {
+            tracing::warn!(
+                error = %other,
+                "续租批量幂等占位遇到连接/连接池临时故障，按 503 可重试返回"
+            );
             AppError::DbLockTimeout
+        }
+        other => {
+            tracing::warn!(error = %other, "续租批量幂等占位遇到非瞬时错误，原样返回");
+            other
         }
     }
 }

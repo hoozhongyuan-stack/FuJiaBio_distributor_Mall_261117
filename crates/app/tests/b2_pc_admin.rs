@@ -371,6 +371,34 @@ async fn seed_customer_with_order(pool: &PgPool, suffix: &str, warehouse_id: i64
     (customer_id, order_id)
 }
 
+async fn seed_courier(pool: &PgPool, suffix: &str) -> i64 {
+    let phone = format!("139{}", &suffix[suffix.len().saturating_sub(8)..]);
+    let user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
+            .bind(format!("b2_courier_{suffix}"))
+            .bind(&phone)
+            .fetch_one(pool)
+            .await
+            .expect("种配送员用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'courier', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("B2CO{suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("种配送员身份");
+    sqlx::query_scalar(
+        "INSERT INTO couriers (identity_id, name, phone) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(identity_id)
+    .bind(format!("B2配送员{suffix}"))
+    .bind(&phone)
+    .fetch_one(pool)
+    .await
+    .expect("种配送员档案")
+}
+
 async fn cleanup(pool: &PgPool, suffix: &str) {
     let like = format!("%{suffix}%");
     for sql in [
@@ -409,6 +437,9 @@ async fn cleanup(pool: &PgPool, suffix: &str) {
            (SELECT id FROM identities WHERE code LIKE $1 OR user_id IN
               (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1))",
         "DELETE FROM staff_credentials WHERE login_name LIKE $1",
+        "DELETE FROM couriers WHERE identity_id IN
+           (SELECT id FROM identities WHERE code LIKE $1 OR user_id IN
+              (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1))",
         "DELETE FROM identities WHERE code LIKE $1 OR user_id IN
            (SELECT id FROM users WHERE openid LIKE $1 OR phone LIKE $1)",
         "DELETE FROM users WHERE openid LIKE $1 OR phone LIKE $1",
@@ -2458,6 +2489,7 @@ async fn p1_detail_html_readonly_html5_vectors_and_chrome_true_db() {
 
     let payload = concat!(
         r#"<img/src=x/onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
+        r#"<img/src/onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
         r#"<img/src=x/ onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
         r#"<img src=x/ onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
         r#"<a/href="javascript:window.__b2_xss=(window.__b2_xss||0)+1">x</a>"#,
@@ -2729,6 +2761,570 @@ async fn b2_batch_confirm_rejects_duplicate_receipt_ids_true_db() {
     .await
     .expect("直查整批审计");
     assert_eq!(audits, 0);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn batch_assign_5xx_retry_converges_without_duplicate_audit_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (user_id, _identity_id, login) =
+        add_staff(&pool, "asrretry", &suffix, &["delivery.manage"], false).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-ASRW-{suffix}")).await;
+    let (_c1, order1) = seed_customer_with_order(&pool, &format!("{suffix}1"), warehouse_id).await;
+    let (_c2, order2) = seed_customer_with_order(&pool, &format!("{suffix}2"), warehouse_id).await;
+    for order_id in [order1, order2] {
+        sqlx::query("UPDATE orders SET status = 'pending_assign' WHERE id = $1")
+            .bind(order_id)
+            .execute(&pool)
+            .await
+            .expect("改订单为待派单");
+    }
+    let task_no1 = format!("B2-ASRT-{suffix}-1");
+    let task_no2 = format!("B2-ASRT-{suffix}-2");
+    let task_id1: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no1)
+    .bind(order1)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种任务1");
+    let task_id2: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no2)
+    .bind(order2)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种任务2");
+    let courier_id = seed_courier(&pool, &suffix).await;
+
+    // 外部事务锁住第 2 条订单行，让第 2 条派单真实触发 55P03（lock_timeout=5s）。
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order2)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁第 2 条订单");
+
+    let key = format!("b2-asr-retry-{suffix}");
+    let body = json!({"task_nos": [task_no1, task_no2], "courier_id": courier_id});
+    let (status, failed) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "第 2 条 55P03 应返回 503：{failed}"
+    );
+    assert_eq!(failed["code"], "DB_LOCK_TIMEOUT");
+    assert!(failed.get("current_status").is_none());
+
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("直查外层占位");
+    assert_eq!(leaked, 0, "5xx 释放路径必须删除外层占位");
+    let inner_saved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys WHERE key LIKE $1 AND response_code = 200",
+    )
+    .bind(format!("{key}:%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查内层幂等键");
+    assert_eq!(inner_saved, 1, "第 1 条已提交响应应保留在内层幂等键");
+
+    let (task1_status, task1_courier): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE id = $1")
+            .bind(task_id1)
+            .fetch_one(&pool)
+            .await
+            .expect("直查任务1");
+    assert_eq!(task1_status, "pending_delivery");
+    assert_eq!(task1_courier, Some(courier_id));
+    let (task2_status, task2_courier): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE id = $1")
+            .bind(task_id2)
+            .fetch_one(&pool)
+            .await
+            .expect("直查任务2");
+    assert_eq!(task2_status, "pending_assign");
+    assert_eq!(task2_courier, None);
+    let order1_status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+        .bind(order1)
+        .fetch_one(&pool)
+        .await
+        .expect("直查订单1");
+    assert_eq!(order1_status, "pending_delivery");
+    let order2_status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+        .bind(order2)
+        .fetch_one(&pool)
+        .await
+        .expect("直查订单2");
+    assert_eq!(order2_status, "pending_assign");
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id2).await,
+        0
+    );
+    let batch_audits = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs
+              WHERE action = 'delivery.task.batch_assign' AND actor_user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .expect("统计整批审计")
+    };
+    assert_eq!(batch_audits().await, 0);
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, retried) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "释放后同键同体重试应收敛：{retried}"
+    );
+    assert_eq!(retried["total"].as_u64(), Some(2));
+    assert_eq!(retried["succeeded"].as_array().map(Vec::len), Some(2));
+    assert_eq!(retried["failed"].as_array().map(Vec::len), Some(0));
+    for task_id in [task_id1, task_id2] {
+        let (task_status, task_courier): (String, Option<i64>) =
+            sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE id = $1")
+                .bind(task_id)
+                .fetch_one(&pool)
+                .await
+                .expect("直查任务");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(task_courier, Some(courier_id));
+    }
+    for order_id in [order1, order2] {
+        let order_status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .expect("直查订单");
+        assert_eq!(order_status, "pending_delivery");
+    }
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events
+          WHERE event_type = 'delivery.assigned' AND payload->>'task_no' LIKE $1",
+    )
+    .bind(format!("B2-ASRT-{suffix}-%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查派单事件");
+    assert_eq!(events, 2, "两条派单事件各入队一次");
+
+    let (status, replay) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键同体重放应 200：{replay}");
+    assert_eq!(replay, retried);
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn batch_status_5xx_retry_converges_without_duplicate_audit_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (user_id, _identity_id, login) =
+        add_staff(&pool, "bsrretry", &suffix, &["catalog.edit"], false).await;
+    let token = staff_login(&router, &login).await;
+    let category_id = seed_category(&pool, &format!("B2-BSRCAT-{suffix}"), None).await;
+    let p1 = seed_product(
+        &pool,
+        &format!("B2-BSRP1-{suffix}"),
+        "收敛商品一",
+        category_id,
+        "on",
+    )
+    .await;
+    let p2 = seed_product(
+        &pool,
+        &format!("B2-BSRP2-{suffix}"),
+        "收敛商品二",
+        category_id,
+        "on",
+    )
+    .await;
+
+    // 外部事务锁住第 2 个商品行，让第 2 条上下架真实触发 55P03。
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM products WHERE id = $1 FOR UPDATE")
+        .bind(p2)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁第 2 个商品");
+
+    let key = format!("b2-bsr-retry-{suffix}");
+    let body = json!({"items": [
+        {"product_id": p1, "status": "off"},
+        {"product_id": p2, "status": "off"}
+    ]});
+    let (status, failed) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products/batch-status",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "第 2 条 55P03 应返回 503：{failed}"
+    );
+    assert_eq!(failed["code"], "DB_LOCK_TIMEOUT");
+
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("直查外层占位");
+    assert_eq!(leaked, 0, "5xx 释放路径必须删除外层占位");
+    let inner_saved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys WHERE key LIKE $1 AND response_code = 200",
+    )
+    .bind(format!("{key}:%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查内层幂等键");
+    assert_eq!(inner_saved, 1, "第 1 条已提交响应应保留在内层幂等键");
+    let p1_status: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(p1)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品1");
+    let p2_status: String = sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+        .bind(p2)
+        .fetch_one(&pool)
+        .await
+        .expect("直查商品2");
+    assert_eq!(p1_status, "off");
+    assert_eq!(p2_status, "on");
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p2).await,
+        0
+    );
+    let batch_audits = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs
+              WHERE action = 'catalog.product.batch_status' AND actor_user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .expect("统计整批审计")
+    };
+    assert_eq!(batch_audits().await, 0);
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, retried) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products/batch-status",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "释放后同键同体重试应收敛：{retried}"
+    );
+    assert_eq!(retried["total"].as_u64(), Some(2));
+    assert_eq!(retried["succeeded"].as_array().map(Vec::len), Some(2));
+    assert_eq!(retried["failed"].as_array().map(Vec::len), Some(0));
+    for product_id in [p1, p2] {
+        let product_status: String =
+            sqlx::query_scalar("SELECT status FROM products WHERE id = $1")
+                .bind(product_id)
+                .fetch_one(&pool)
+                .await
+                .expect("直查商品");
+        assert_eq!(product_status, "off");
+    }
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
+
+    let (status, replay) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products/batch-status",
+        Some(&token),
+        Some(&key),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键同体重放应 200：{replay}");
+    assert_eq!(replay, retried);
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "catalog.product.status_changed", "product", p2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn batch_confirm_5xx_retry_converges_without_duplicate_audit_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (user_id, _identity_id, login) =
+        add_staff(&pool, "bcrretry", &suffix, &["receipt.confirm"], false).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-BCRW-{suffix}")).await;
+    let (_customer_id, order_id) = seed_customer_with_order(&pool, &suffix, warehouse_id).await;
+    let note_no = format!("B2-BCRNOTE-{suffix}");
+    let note_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_notes (note_no, order_id, status)
+         VALUES ($1, $2, 'active') RETURNING id",
+    )
+    .bind(&note_no)
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种送货单");
+    let receipt1: i64 = sqlx::query_scalar(
+        "INSERT INTO paper_receipts (note_id, copy_kind, page_no, status)
+         VALUES ($1, 'finance', 1, 'pending') RETURNING id",
+    )
+    .bind(note_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种回单1");
+    let receipt2: i64 = sqlx::query_scalar(
+        "INSERT INTO paper_receipts (note_id, copy_kind, page_no, status)
+         VALUES ($1, 'finance', 2, 'pending') RETURNING id",
+    )
+    .bind(note_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种回单2");
+
+    // 外部事务锁住第 2 条回单行，让第 2 条核对真实触发 55P03。
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM paper_receipts WHERE id = $1 FOR UPDATE")
+        .bind(receipt2)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁第 2 条回单");
+
+    let key = format!("b2-bcr-retry-{suffix}");
+    let body = json!({
+        "receipt_ids": [receipt1, receipt2],
+        "archived_location": "A-01",
+        "remark": "批量收敛"
+    });
+    let (status, failed) = call(
+        &router,
+        Method::POST,
+        "/api/v1/paper-receipts/batch-confirm",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "第 2 条 55P03 应返回 503：{failed}"
+    );
+    assert_eq!(failed["code"], "DB_LOCK_TIMEOUT");
+
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = $1")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .expect("直查外层占位");
+    assert_eq!(leaked, 0, "5xx 释放路径必须删除外层占位");
+    let inner_saved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM idempotency_keys WHERE key LIKE $1 AND response_code = 200",
+    )
+    .bind(format!("{key}:%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查内层幂等键");
+    assert_eq!(inner_saved, 1, "第 1 条已提交响应应保留在内层幂等键");
+    let (r1_status, r1_received_is_null): (String, bool) =
+        sqlx::query_as("SELECT status, received_at IS NULL FROM paper_receipts WHERE id = $1")
+            .bind(receipt1)
+            .fetch_one(&pool)
+            .await
+            .expect("直查回单1");
+    assert_eq!(r1_status, "received");
+    assert!(!r1_received_is_null);
+    let (r2_status, r2_received_is_null): (String, bool) =
+        sqlx::query_as("SELECT status, received_at IS NULL FROM paper_receipts WHERE id = $1")
+            .bind(receipt2)
+            .fetch_one(&pool)
+            .await
+            .expect("直查回单2");
+    assert_eq!(r2_status, "pending");
+    assert!(r2_received_is_null);
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt2).await,
+        0
+    );
+    let batch_audits = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_logs
+              WHERE action = 'receipt.batch_confirm' AND actor_user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .expect("统计整批审计")
+    };
+    assert_eq!(batch_audits().await, 0);
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, retried) = call(
+        &router,
+        Method::POST,
+        "/api/v1/paper-receipts/batch-confirm",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "释放后同键同体重试应收敛：{retried}"
+    );
+    assert_eq!(retried["total"].as_u64(), Some(2));
+    assert_eq!(retried["succeeded"].as_array().map(Vec::len), Some(2));
+    assert_eq!(retried["failed"].as_array().map(Vec::len), Some(0));
+    for receipt_id in [receipt1, receipt2] {
+        let (receipt_status, received_is_null): (String, bool) =
+            sqlx::query_as("SELECT status, received_at IS NULL FROM paper_receipts WHERE id = $1")
+                .bind(receipt_id)
+                .fetch_one(&pool)
+                .await
+                .expect("直查回单");
+        assert_eq!(receipt_status, "received");
+        assert!(!received_is_null);
+    }
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
+
+    let (status, replay) = call(
+        &router,
+        Method::POST,
+        "/api/v1/paper-receipts/batch-confirm",
+        Some(&token),
+        Some(&key),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "同键同体重放应 200：{replay}");
+    assert_eq!(replay, retried);
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "receipt.received", "paper_receipt", receipt2).await,
+        1
+    );
+    assert_eq!(batch_audits().await, 1);
 
     cleanup(&pool, &suffix).await;
 }

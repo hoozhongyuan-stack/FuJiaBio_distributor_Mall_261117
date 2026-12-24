@@ -456,7 +456,7 @@ impl CatalogAdminWorkflow {
                     *product_id,
                     status_label,
                     idempotency_key,
-                    claim_id,
+                    &hash,
                     index,
                     request_id,
                 )
@@ -605,13 +605,14 @@ impl CatalogAdminWorkflow {
         product_id: i64,
         status_label: &str,
         batch_key: &str,
-        claim_id: i64,
+        request_hash: &str,
         index: usize,
         request_id: Option<&str>,
     ) -> Result<Value, AppError> {
         let status = parse_product_status(status_label)?;
-        // 内层键带本次外层占位 claim_id：租约过期被新代接管后，同 index 不同商品不会撞旧键。
-        let item_key = format!("{batch_key}:{claim_id}:{index}");
+        // 内层键带外层请求哈希：同请求体重试哈希不变，已提交条目可复放；
+        // 不同请求体哈希不同，跨代接管也不会撞旧键。
+        let item_key = format!("{batch_key}:{request_hash}:{index}");
         let item_hash = quote_version_hash(&json!({
             "product_id": product_id,
             "status": status.as_str(),

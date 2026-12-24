@@ -1714,6 +1714,8 @@ mod tests {
                 r#"<img/src=x/onerror=alert(1)>"#,
                 r#"<img src="x/onerror=alert(1)">"#,
             ),
+            // 标签名后直接 `/onerror=`：`/` 后无属性值，事件属性仍必须剥离。
+            (r#"<img/src/onerror=alert(1)>"#, r#"<img src="">"#),
             (r#"<img src=x/ onerror=alert(1)>"#, r#"<img src="x/">"#),
             (r#"<a/href="javascript:alert(1)">x</a>"#, "<a>x</a>"),
             (r#"<svg/onload=alert(1)>"#, "<svg>"),
