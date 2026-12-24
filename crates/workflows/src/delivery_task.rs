@@ -25,12 +25,16 @@ use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AuditEntry, AuditResult, CourierRecord, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskRecord,
     DocumentFacade, FinanceLiteFacade, IdempotencyOutcome, IdentityKind, NewOutboxEvent,
-    PlatformFacade, SessionView, SignFacade, TradeFacade, task_allowed_actions_for, weight_as_f64,
+    PlatformFacade, SessionView, SignFacade, TradeFacade, TwoPhaseClaimOutcome,
+    task_allowed_actions_for, weight_as_f64,
 };
 use chrono::{Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
+use crate::batch::{
+    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+};
 use crate::order::ensure_staff_scope;
 
 /// 发布抢单幂等作用域（与契约一致）。
@@ -494,10 +498,10 @@ impl DeliveryTaskWorkflow {
         finish(tx, result).await
     }
 
-    /// 批量派单（S15）：逐条独立事务、部分成功，整体 200；要求幂等键，上限 200 条。
+    /// 批量派单（S15）：两阶段短事务占位/回填、逐条独立事务、部分成功，整体 200。
     ///
-    /// 整批幂等占位在独立事务中持有到批量结束：同键同参重放首次响应，同键不同参 409，
-    /// 并发同键请求在唯一索引上排队；单条失败只记录到 `failed[]`，不回滚其它条。
+    /// 外层占位用短事务提交后立即归还连接；每条使用独立短事务与内层幂等键，
+    /// 5xx/池超时整批快速失败并释放占位；整批写 `delivery.task.batch_assign` 审计。
     pub async fn batch_assign(
         &self,
         session: Option<&SessionView>,
@@ -507,38 +511,52 @@ impl DeliveryTaskWorkflow {
         ensure_manage(session)?;
         validate_batch_assign(request)?;
         let actor = session.session.identity_id;
-        let mut tx = self.uow.begin().await?;
         let hash = quote_version_hash(&json!({
             "task_nos": request.task_nos,
             "courier_id": request.courier_id,
         }));
+        let mut claim_tx = self.uow.begin().await?;
         match self
             .platform
-            .claim_idempotency(
-                &mut *tx,
+            .claim_idempotency_two_phase(
+                &mut *claim_tx,
                 actor,
                 BATCH_ASSIGN_TASK_SCOPE,
                 &request.idempotency_key,
                 &hash,
             )
-            .await?
+            .await
         {
-            IdempotencyOutcome::Replay { response_body, .. } => {
-                tx.commit().await?;
+            Ok(TwoPhaseClaimOutcome::Replay { response_body, .. }) => {
+                claim_tx.commit().await?;
                 return Ok(TaskActionResult {
                     replayed: true,
                     response: response_body,
                 });
             }
-            IdempotencyOutcome::Conflict => {
-                tx.rollback().await?;
+            Ok(TwoPhaseClaimOutcome::Conflict) => {
+                claim_tx.rollback().await?;
                 return Err(AppError::IdempotencyKeyReused);
             }
-            IdempotencyOutcome::Proceed => {}
+            Ok(TwoPhaseClaimOutcome::InFlight) => {
+                claim_tx.rollback().await?;
+                return Err(AppError::StateConflict {
+                    current_status: "processing".to_owned(),
+                    allowed_actions: vec!["retry".to_owned()],
+                });
+            }
+            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Err(err) => {
+                if let Err(rollback_err) = claim_tx.rollback().await {
+                    warn!(error = %rollback_err, "批量派单占位失败后回滚也失败");
+                }
+                return Err(err);
+            }
         }
 
         let mut succeeded = Vec::with_capacity(request.task_nos.len());
         let mut failed = Vec::new();
+        let mut failed_items = Vec::new();
         for (index, task_no) in request.task_nos.iter().enumerate() {
             let single = AssignTaskRequest {
                 task_no: task_no.clone(),
@@ -554,11 +572,26 @@ impl DeliveryTaskWorkflow {
                         "courier_id": request.courier_id,
                     }));
                 }
-                Err(err) => failed.push(json!({
-                    "task_no": task_no,
-                    "code": err.code(),
-                    "reason": err.to_string(),
-                })),
+                Err(err) => {
+                    if is_server_failure(&err) {
+                        release_batch_placeholder(
+                            self.uow.as_ref(),
+                            self.platform.as_ref(),
+                            actor,
+                            BATCH_ASSIGN_TASK_SCOPE,
+                            &request.idempotency_key,
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                    let code = err.code();
+                    failed_items.push(json!({"task_no": task_no, "code": code}));
+                    failed.push(json!({
+                        "task_no": task_no,
+                        "code": code,
+                        "reason": batch_failure_reason(&err),
+                    }));
+                }
             }
         }
         let response = json!({
@@ -566,28 +599,82 @@ impl DeliveryTaskWorkflow {
             "succeeded": succeeded,
             "failed": failed,
         });
-        if let Err(err) = self
-            .platform
-            .save_idempotent_response(
-                &mut *tx,
-                actor,
-                BATCH_ASSIGN_TASK_SCOPE,
-                &request.idempotency_key,
-                200,
-                &response,
-            )
-            .await
-        {
-            if let Err(rollback_err) = tx.rollback().await {
-                warn!(error = %rollback_err, "批量派单回填幂等响应失败后回滚也失败");
+
+        let mut finalize_tx = match self.uow.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                )
+                .await;
+                return Err(err);
             }
-            return Err(err);
+        };
+        let finalize = async {
+            self.platform
+                .save_idempotent_response(
+                    &mut *finalize_tx,
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            let audit = batch_audit_entry(
+                session,
+                request.request_id.as_deref(),
+                "delivery.task.batch_assign",
+                "delivery_task",
+                &request.idempotency_key,
+                request.task_nos.len(),
+                succeeded.len(),
+                failed.len(),
+                failed_items,
+            );
+            self.platform
+                .append_audit(&mut *finalize_tx, &audit)
+                .await?;
+            Ok::<(), AppError>(())
         }
-        tx.commit().await?;
-        Ok(TaskActionResult {
-            replayed: false,
-            response,
-        })
+        .await;
+        match finalize {
+            Ok(()) => match finalize_tx.commit().await {
+                Ok(()) => Ok(TaskActionResult {
+                    replayed: false,
+                    response,
+                }),
+                Err(err) => {
+                    release_batch_placeholder(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        actor,
+                        BATCH_ASSIGN_TASK_SCOPE,
+                        &request.idempotency_key,
+                    )
+                    .await;
+                    Err(err)
+                }
+            },
+            Err(err) => {
+                if let Err(rollback_err) = finalize_tx.rollback().await {
+                    warn!(error = %rollback_err, "批量派单回填失败后回滚也失败");
+                }
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                )
+                .await;
+                Err(err)
+            }
+        }
     }
 
     /// 抢单（D4）：首个成功者生效；同一责任人重复抢返回 200 首次结果（U120）。

@@ -134,7 +134,7 @@ impl PaperReceiptRepository for PgPaperReceipts {
             let scope_placed_after = filter.scope_placed_after;
             let page = filter.page.max(1);
             let page_size = filter.page_size.max(1);
-            let offset = (page - 1) * page_size;
+            let offset = b2b_core::pagination::page_offset(page, page_size);
 
             let total: i64 = sqlx::query_scalar(&format!(
                 "{SUMMARY_CTE}

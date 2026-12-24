@@ -187,7 +187,7 @@ impl CashCollectionRepository for PgCashCollections {
             let scope_signed_after = filter.scope_signed_after;
             let page = filter.page.max(1);
             let page_size = filter.page_size.max(1);
-            let offset = (page - 1) * page_size;
+            let offset = b2b_core::pagination::page_offset(page, page_size);
 
             let (total, outstanding_total): (i64, i64) = sqlx::query_as(
                 r#"

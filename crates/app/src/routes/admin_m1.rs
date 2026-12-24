@@ -126,16 +126,14 @@ pub struct BulkPriceBody {
     pub include_existing: bool,
 }
 
-/// 分类创建/编辑请求。
+/// 分类创建/编辑请求（PUT 未传 `sort_no` / `hidden` 时保持原值）。
 #[derive(Debug, Deserialize)]
 pub struct CategoryBody {
     pub name: String,
     pub parent_id: Option<i64>,
     pub icon_key: Option<String>,
-    #[serde(default)]
-    pub sort_no: i32,
-    #[serde(default)]
-    pub hidden: bool,
+    pub sort_no: Option<i32>,
+    pub hidden: Option<bool>,
 }
 
 /// 商品列表查询（后台）。
@@ -946,8 +944,8 @@ pub async fn create_category(
             &body.name,
             body.parent_id.map(CategoryId::new),
             body.icon_key.as_deref(),
-            body.sort_no,
-            body.hidden,
+            body.sort_no.unwrap_or(0),
+            body.hidden.unwrap_or(false),
             Some(request_id.as_str()),
         )
         .await
@@ -1015,8 +1013,10 @@ pub async fn list_products(
             ])));
         }
     }
-    let page = query.page.unwrap_or(1).clamp(1, 10_000);
-    let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
+    let (page, page_size) = b2b_core::pagination::normalize_page(
+        query.page.unwrap_or(1),
+        query.page_size.unwrap_or(20),
+    );
     let filter = ProductFilter {
         category_id: query.category_id.map(CategoryId::new),
         keyword: query.keyword,

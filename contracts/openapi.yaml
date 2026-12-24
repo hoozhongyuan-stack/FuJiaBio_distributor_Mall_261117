@@ -248,6 +248,12 @@ paths:
     put:
       tags: [admin]
       summary: 变更权限组授权项（同事务 bump 组内身份授权版本并落审计）
+      description: |
+        禁止修改本组、禁止授出操作者没有的授权项。`audit.view` 纳入 `SENSITIVE_PERMISSIONS`：
+        迁移不回填；仅同时持有 `admin.identity` + `admin.permission` 的引导账号可向**非本组**
+        目标组首次授予（同事务 bump `auth_version` + 写 `permission.change` 审计 + 投递
+        `permission.changed` outbox），普通持有者不得转授；目标组含非 Staff 身份时 403 并写
+        `permission.change.denied`。
       parameters:
         - name: group_id
           in: path
@@ -3538,13 +3544,14 @@ paths:
                   description: 二级分类必须挂在一级分类下
                 icon_key: { type: string }
                 sort_no: { type: integer }
+                hidden: { type: boolean, default: false }
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Category'
+                $ref: '#/components/schemas/AdminCategory'
         '403':
           description: 缺少 `catalog.edit`（`FORBIDDEN`）
           content:
@@ -3619,10 +3626,14 @@ paths:
                 name: { type: string }
                 category_id: { type: integer, format: int64 }
                 status: { type: string, enum: [draft, on, off], default: draft }
-                detail_html: { type: string }
+                detail_html:
+                  type: string
+                  maxLength: 50000
+                  description: 服务端按白名单清洗（剥离脚本/样式/事件属性），超过 50000 字返回 422
                 image_keys:
                   type: array
                   items: { type: string }
+                  description: 只接受经校验的公开文件 id（`files.visibility='public'`）
                 skus:
                   type: array
                   items:
@@ -9954,6 +9965,7 @@ paths:
     put:
       tags: [admin, catalog]
       summary: 编辑分类（改名/排序/图标/显隐/父级；S2）
+      description: 未传 `sort_no` / `hidden` 时保持原值。
       parameters:
         - name: category_id
           in: path
@@ -10049,6 +10061,9 @@ paths:
         商品编号 `code` 留空按 id 生成 `P000001`（C22）；仅当当前编号仍是自动生成号时
         允许改一次，第二次改编号返回 422。未提供的可选字段保持原值；移除的规格/单位以
         `status='off'` 软停用（历史订单引用不破坏）。
+        价格旁路已收回：`base_price_cent` 或 `level_prices` 发生实际变更（含 `amount_cent=null`
+        清空等级价）时，除 `catalog.edit` 外还必须持有 `price.edit`，否则 403。
+        `detail_html` 服务端白名单清洗并限制 50000 字；`image_keys` 只接受校验过的公开 `file_id`。
       parameters:
         - name: product_id
           in: path
@@ -10066,10 +10081,14 @@ paths:
                 name: { type: string }
                 category_id: { type: integer, format: int64 }
                 status: { type: string, enum: [draft, on, off] }
-                detail_html: { type: string }
+                detail_html:
+                  type: string
+                  maxLength: 50000
+                  description: 服务端按白名单清洗（剥离脚本/样式/事件属性），超过 50000 字返回 422
                 image_keys:
                   type: array
                   items: { type: string }
+                  description: 只接受经校验的公开文件 id（`files.visibility='public'`）
                 skus:
                   type: array
                   description: 省略则不改规格/单位；提供则按 sku_id / sku_unit_id 原地更新
@@ -10114,7 +10133,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminProduct'
         '403':
-          description: 缺少 `catalog.edit`（`FORBIDDEN`）
+          description: 缺少 `catalog.edit`，或价格实际变更但缺少 `price.edit`（`FORBIDDEN`）
           content:
             application/json:
               schema:
@@ -10433,10 +10452,12 @@ paths:
       tags: [admin]
       summary: 操作日志列表（S18：仅 audit.view，默认 30 天窗口）
       description: |
-        仅持有 `audit.view` 的非客户身份可读（迁移不回填，由超管手动授予）；
-        未传 `from` 时默认近 30 天窗口；返回的 `before_data/after_data` 中密钥类字段
-        （token/password/secret/cipher/credential/private_key/api_key）统一掩码为 `***`。
-        日志只追加，不提供改/删入口。
+        仅 Staff 身份且显式持有 `audit.view` 的管理组可读（迁移不回填：由同时持有
+        `admin.identity` + `admin.permission` 的引导账号向非本组目标组受控授予，且禁止授予
+        含非 Staff 身份的组；`audit.view` 纳入敏感授权项并限制转授）；
+        未传 `from` 时默认近 30 天窗口；列表默认不返回 `before_data/after_data`，仅详情返回；
+        详情中的密钥类字段、手机号、付款账户等 PII 已脱敏，成本类字段叠加 `cost_visible()`
+        双条件（不满足时置 null）。日志只追加，不提供改/删入口。
       parameters:
         - name: from
           in: query
@@ -10491,7 +10512,7 @@ paths:
   /admin/audit-logs/{id}:
     get:
       tags: [admin]
-      summary: 操作日志详情（S18：含掩码后的 before/after）
+      summary: 操作日志详情（S18：含掩码后的 before/after；密钥/PII 脱敏、成本按 cost_visible() 双条件）
       parameters:
         - name: id
           in: path
@@ -13721,7 +13742,9 @@ components:
 
     AuditLog:
       type: object
-      description: 操作日志行（S18；before_data/after_data 中密钥类字段已掩码为 ***）
+      description: |
+        操作日志行（S18；列表默认省略 before_data/after_data，仅详情返回；详情中密钥/PII 已脱敏、
+        成本字段按 cost_visible() 双条件置 null；before_data/after_data 顶层可为对象、数组或 null）
       properties:
         id: { type: integer, format: int64 }
         actor_user_id: { type: [integer, 'null'], format: int64 }
@@ -13729,8 +13752,8 @@ components:
         action: { type: string }
         object_type: { type: string }
         object_id: { type: [integer, 'null'], format: int64 }
-        before_data: { type: [object, 'null'] }
-        after_data: { type: [object, 'null'] }
+        before_data: { type: [object, array, 'null'] }
+        after_data: { type: [object, array, 'null'] }
         result: { type: string, enum: [ok, failed] }
         request_id: { type: [string, 'null'] }
         created_at: { type: string, format: date-time }

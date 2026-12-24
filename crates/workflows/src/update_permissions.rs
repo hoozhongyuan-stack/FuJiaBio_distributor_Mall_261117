@@ -16,10 +16,14 @@ use serde_json::json;
 
 use crate::actor::AuditActor;
 
+/// 操作日志授权项（仅 Staff 管理组，受控引导授予，限制转授）。
+pub const AUDIT_VIEW_PERMISSION: &str = "audit.view";
+
 /// 敏感授权项：即使满足「子集」也必须额外留痕，且禁止通过改自己所在组获得（H1）。
 pub const SENSITIVE_PERMISSIONS: &[&str] = &[
     "admin.identity",
     "admin.permission",
+    "audit.view",
     "cost.view",
     "export.execute",
 ];
@@ -31,11 +35,15 @@ pub enum DelegationError {
     OwnGroup,
     /// 请求授予的授权项超出操作者当前有效授权。
     Missing(Vec<String>),
+    /// `audit.view` 仅允许授予 Staff 管理组（组内含非 Staff 身份时拒绝）。
+    AuditViewNonStaffGroup,
 }
 
-/// 子集校验：授予集合必须 ⊆ 操作者当前有效授权，且不得修改自己所在组（H1）。
+/// 委派校验：授予集合必须 ⊆ 操作者当前有效授权，且不得修改自己所在组（H1）。
 ///
-/// 单独抽成纯函数，便于在没有数据库的单测里覆盖提权路径。
+/// `audit.view` 例外：迁移不回填，允许同时持有 `admin.identity` + `admin.permission`
+/// 的引导账号向**非本组**目标组首次授予（即使引导账号自身尚未持有 `audit.view`）；
+/// 其余持有者不得转授（限制转授）。单独抽成纯函数，便于单测覆盖提权路径。
 pub fn ensure_delegatable(
     actor_group_id: Option<i64>,
     target_group_id: i64,
@@ -46,9 +54,21 @@ pub fn ensure_delegatable(
         return Err(DelegationError::OwnGroup);
     }
 
+    let is_bootstrap = actor_permissions
+        .iter()
+        .any(|code| code == "admin.identity")
+        && actor_permissions
+            .iter()
+            .any(|code| code == "admin.permission");
     let missing: Vec<String> = requested
         .iter()
-        .filter(|code| !actor_permissions.contains(code))
+        .filter(|code| {
+            if code.as_str() == AUDIT_VIEW_PERMISSION {
+                !is_bootstrap
+            } else {
+                !actor_permissions.contains(*code)
+            }
+        })
         .cloned()
         .collect();
     if missing.is_empty() {
@@ -117,6 +137,38 @@ impl UpdatePermissionsWorkflow {
             return Err(AppError::Forbidden);
         }
 
+        // S18：`audit.view` 禁止授予非 Staff 管理组（含非 Staff 身份即拒绝并留痕）。
+        if permissions.iter().any(|code| code == AUDIT_VIEW_PERMISSION) {
+            let mut probe = self.uow.begin().await?;
+            match self
+                .identity
+                .group_has_non_staff_identity(&mut *probe, group_id)
+                .await
+            {
+                Ok(true) => {
+                    if let Err(rollback_err) = probe.rollback().await {
+                        tracing::warn!(error = %rollback_err, "audit.view 非 Staff 组探测回滚也失败");
+                    }
+                    let denied = DelegationError::AuditViewNonStaffGroup;
+                    self.audit_denied(group_id, &permissions, &denied, actor, request_id)
+                        .await?;
+                    tracing::warn!(
+                        target_group = group_id,
+                        reason = ?denied,
+                        "拒绝授予 audit.view：目标权限组含非 Staff 身份"
+                    );
+                    return Err(AppError::Forbidden);
+                }
+                Ok(false) => probe.commit().await?,
+                Err(err) => {
+                    if let Err(rollback_err) = probe.rollback().await {
+                        tracing::warn!(error = %rollback_err, "audit.view 非 Staff 组探测失败后回滚也失败");
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
         let mut tx = self.uow.begin().await?;
         let result = self
             .run(&mut *tx, group_id, permissions, actor, request_id)
@@ -164,6 +216,9 @@ impl UpdatePermissionsWorkflow {
                 DelegationError::OwnGroup => "不允许修改自己所在的权限组".to_owned(),
                 DelegationError::Missing(missing) => {
                     format!("超出操作者当前有效授权：{}", missing.join(", "))
+                }
+                DelegationError::AuditViewNonStaffGroup => {
+                    "audit.view 仅允许授予 Staff 管理组".to_owned()
                 }
             },
         }));
@@ -384,6 +439,29 @@ mod tests {
         assert_eq!(
             ensure_delegatable(Some(1), 2, &["order.view".to_owned()], &actor),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn audit_view_bootstrap_can_grant_to_non_own_group_without_holding_it() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["audit.view".to_owned()], &bootstrap),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn audit_view_cannot_be_redelegated_by_plain_holder() {
+        let holder = vec!["admin.permission".to_owned(), "audit.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["audit.view".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["audit.view".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["audit.view".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
         );
     }
 }

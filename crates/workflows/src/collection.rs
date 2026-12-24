@@ -333,13 +333,7 @@ fn validate_confirm(request: &ConfirmCollectionRequest) -> Result<(), AppError> 
 }
 
 pub(crate) fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {
-    let page = page.max(1);
-    let page_size = if page_size <= 0 {
-        20
-    } else {
-        page_size.min(100)
-    };
-    (page, page_size)
+    b2b_core::pagination::normalize_page(page, page_size)
 }
 
 pub(crate) fn parse_date(value: Option<&str>, field: &str) -> Result<Option<NaiveDate>, AppError> {

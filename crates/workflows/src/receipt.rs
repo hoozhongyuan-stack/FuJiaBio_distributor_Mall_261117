@@ -17,10 +17,13 @@ use b2b_core::{AppError, Clock, FieldError};
 use b2b_modules::{
     AuditEntry, AuditResult, FinanceLiteFacade, IdempotencyOutcome, MissingReceiptPage,
     PaperReceiptFilter, PaperReceiptPageRecord, PaperReceiptSummaryRecord, PlatformFacade,
-    SessionView,
+    SessionView, TwoPhaseClaimOutcome,
 };
 use serde_json::{Value, json};
 
+use crate::batch::{
+    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+};
 use crate::collection::{
     ensure_finance_permission, ensure_finance_scope, finance_scope_of, normalize_page,
 };
@@ -32,7 +35,7 @@ pub const BATCH_CONFIRM_RECEIPT_SCOPE: &str = "receipt.batch_confirm";
 /// 批量核对回单单次上限。
 pub const MAX_BATCH_CONFIRM_RECEIPTS: usize = 200;
 
-/// 批量核对回单请求（`POST /admin/paper-receipts/batch-confirm`）。
+/// 批量核对回单请求（`POST /paper-receipts/batch-confirm`）。
 #[derive(Debug, Clone)]
 pub struct BatchConfirmReceiptsRequest {
     pub receipt_ids: Vec<i64>,
@@ -233,7 +236,9 @@ impl ReceiptWorkflow {
         finish(tx, result).await.map(|(_, response)| response)
     }
 
-    /// 批量核对回单（S15）：逐条独立事务、部分成功，整体 200；要求幂等键，上限 200 条。
+    /// 批量核对回单（S15）：两阶段短事务占位/回填、逐条独立事务、部分成功，整体 200。
+    ///
+    /// 5xx/池超时整批快速失败并释放占位；整批写 `receipt.batch_confirm` 审计，重放分支不重复写。
     pub async fn batch_confirm(
         &self,
         session: Option<&SessionView>,
@@ -248,31 +253,45 @@ impl ReceiptWorkflow {
             "archived_location": request.archived_location,
             "remark": request.remark,
         }));
-        let mut tx = self.uow.begin().await?;
+        let mut claim_tx = self.uow.begin().await?;
         match self
             .platform
-            .claim_idempotency(
-                &mut *tx,
+            .claim_idempotency_two_phase(
+                &mut *claim_tx,
                 actor,
                 BATCH_CONFIRM_RECEIPT_SCOPE,
                 &request.idempotency_key,
                 &hash,
             )
-            .await?
+            .await
         {
-            IdempotencyOutcome::Replay { response_body, .. } => {
-                tx.commit().await?;
+            Ok(TwoPhaseClaimOutcome::Replay { response_body, .. }) => {
+                claim_tx.commit().await?;
                 return Ok((true, response_body));
             }
-            IdempotencyOutcome::Conflict => {
-                tx.rollback().await?;
+            Ok(TwoPhaseClaimOutcome::Conflict) => {
+                claim_tx.rollback().await?;
                 return Err(AppError::IdempotencyKeyReused);
             }
-            IdempotencyOutcome::Proceed => {}
+            Ok(TwoPhaseClaimOutcome::InFlight) => {
+                claim_tx.rollback().await?;
+                return Err(AppError::StateConflict {
+                    current_status: "processing".to_owned(),
+                    allowed_actions: vec!["retry".to_owned()],
+                });
+            }
+            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Err(err) => {
+                if let Err(rollback_err) = claim_tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "批量核对回单占位失败后回滚也失败");
+                }
+                return Err(err);
+            }
         }
 
         let mut succeeded = Vec::with_capacity(request.receipt_ids.len());
         let mut failed = Vec::new();
+        let mut failed_items = Vec::new();
         for (index, receipt_id) in request.receipt_ids.iter().enumerate() {
             let single = ReceiveReceiptRequest {
                 receipt_id: *receipt_id,
@@ -287,11 +306,26 @@ impl ReceiptWorkflow {
                     "note_no": summary.get("note_no").cloned().unwrap_or(Value::Null),
                     "status": summary.get("status").cloned().unwrap_or(Value::Null),
                 })),
-                Err(err) => failed.push(json!({
-                    "receipt_id": receipt_id,
-                    "code": err.code(),
-                    "reason": err.to_string(),
-                })),
+                Err(err) => {
+                    if is_server_failure(&err) {
+                        release_batch_placeholder(
+                            self.uow.as_ref(),
+                            self.platform.as_ref(),
+                            actor,
+                            BATCH_CONFIRM_RECEIPT_SCOPE,
+                            &request.idempotency_key,
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                    let code = err.code();
+                    failed_items.push(json!({"receipt_id": receipt_id, "code": code}));
+                    failed.push(json!({
+                        "receipt_id": receipt_id,
+                        "code": code,
+                        "reason": batch_failure_reason(&err),
+                    }));
+                }
             }
         }
         let response = json!({
@@ -299,25 +333,79 @@ impl ReceiptWorkflow {
             "succeeded": succeeded,
             "failed": failed,
         });
-        if let Err(err) = self
-            .platform
-            .save_idempotent_response(
-                &mut *tx,
-                actor,
-                BATCH_CONFIRM_RECEIPT_SCOPE,
-                &request.idempotency_key,
-                200,
-                &response,
-            )
-            .await
-        {
-            if let Err(rollback_err) = tx.rollback().await {
-                tracing::warn!(error = %rollback_err, "批量核对回单回填幂等响应失败后回滚也失败");
+
+        let mut finalize_tx = match self.uow.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_CONFIRM_RECEIPT_SCOPE,
+                    &request.idempotency_key,
+                )
+                .await;
+                return Err(err);
             }
-            return Err(err);
+        };
+        let finalize = async {
+            self.platform
+                .save_idempotent_response(
+                    &mut *finalize_tx,
+                    actor,
+                    BATCH_CONFIRM_RECEIPT_SCOPE,
+                    &request.idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            let audit = batch_audit_entry(
+                session,
+                request.request_id.as_deref(),
+                "receipt.batch_confirm",
+                "paper_receipt",
+                &request.idempotency_key,
+                request.receipt_ids.len(),
+                succeeded.len(),
+                failed.len(),
+                failed_items,
+            );
+            self.platform
+                .append_audit(&mut *finalize_tx, &audit)
+                .await?;
+            Ok::<(), AppError>(())
         }
-        tx.commit().await?;
-        Ok((false, response))
+        .await;
+        match finalize {
+            Ok(()) => match finalize_tx.commit().await {
+                Ok(()) => Ok((false, response)),
+                Err(err) => {
+                    release_batch_placeholder(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        actor,
+                        BATCH_CONFIRM_RECEIPT_SCOPE,
+                        &request.idempotency_key,
+                    )
+                    .await;
+                    Err(err)
+                }
+            },
+            Err(err) => {
+                if let Err(rollback_err) = finalize_tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "批量核对回单回填失败后回滚也失败");
+                }
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    BATCH_CONFIRM_RECEIPT_SCOPE,
+                    &request.idempotency_key,
+                )
+                .await;
+                Err(err)
+            }
+        }
     }
 
     /// 后台聚合列表（`GET /admin/paper-receipts`）。

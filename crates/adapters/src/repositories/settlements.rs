@@ -234,7 +234,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.scope_owner_salesperson)
                 .bind(filter.scope_after)
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -482,7 +485,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_after)
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -990,7 +996,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .bind(filter.scope_owner_salesperson)
                 .bind(filter.scope_after_date)
                 .bind(filter.scope_warehouse_ids.clone())
@@ -1004,7 +1013,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .bind(filter.scope_owner_salesperson)
                 .bind(filter.scope_after_date)
                 .bind(filter.scope_warehouse_ids.clone())
@@ -1053,7 +1065,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .bind(filter.scope_after_date)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
@@ -1067,7 +1082,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.subject_id)
                 .bind(filter.status.as_deref())
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .bind(filter.scope_after_date)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
@@ -1391,7 +1409,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.scope_owner_salesperson)
                 .bind(filter.scope_after)
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -1464,7 +1485,10 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_after)
                 .bind(filter.page_size)
-                .bind((filter.page - 1) * filter.page_size)
+                .bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;

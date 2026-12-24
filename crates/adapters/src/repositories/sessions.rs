@@ -638,6 +638,29 @@ impl SessionRepository for PgSessions {
         })
     }
 
+    fn group_has_non_staff_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let has_non_staff: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1
+                       FROM staff_credentials sc
+                       JOIN identities i ON i.id = sc.identity_id
+                      WHERE sc.group_id = $1 AND i.kind <> 'staff'
+                 )",
+            )
+            .bind(group_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(has_non_staff)
+        })
+    }
+
     fn find_identities_by_phone<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

@@ -87,6 +87,155 @@ impl AuditEntry {
     }
 }
 
+/// 掩码键名归一化：小写并去掉 `_` 与 `-`，兼容 `private_key` / `private-key` 等写法。
+#[must_use]
+pub fn normalize_mask_key(key: &str) -> String {
+    key.chars()
+        .filter(|ch| *ch != '_' && *ch != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// 是否为密钥类键名（归一化后匹配 `privatekey` / `apikey` / `sessionkey` / `nonce` 等）。
+#[must_use]
+pub fn is_sensitive_key(key: &str) -> bool {
+    let normalized = normalize_mask_key(key);
+    [
+        "privatekey",
+        "apikey",
+        "sessionkey",
+        "nonce",
+        "token",
+        "password",
+        "secret",
+        "cipher",
+        "credential",
+    ]
+    .iter()
+    .any(|marker| normalized.contains(marker))
+}
+
+/// 是否为手机号类键名。
+fn is_phone_key(key: &str) -> bool {
+    let normalized = normalize_mask_key(key);
+    normalized.contains("phone") || matches!(normalized.as_str(), "mobile" | "tel" | "telephone")
+}
+
+/// 是否为付款账户类键名。
+fn is_account_key(key: &str) -> bool {
+    let normalized = normalize_mask_key(key);
+    [
+        "accountno",
+        "accountnumber",
+        "bankaccount",
+        "paymentaccount",
+        "payeeaccount",
+        "payeraccount",
+        "cardno",
+        "cardnumber",
+        "iban",
+    ]
+    .iter()
+    .any(|marker| normalized.contains(marker))
+}
+
+/// 手机号脱敏：保留前 3 后 4，其余替换为 `****`；过短直接 `***`。
+fn mask_phone_value(value: &Value) -> Value {
+    match value {
+        Value::String(raw) => {
+            let chars: Vec<char> = raw.chars().collect();
+            if chars.len() >= 7 {
+                let head: String = chars.iter().take(3).collect();
+                let tail: String = chars.iter().skip(chars.len() - 4).collect();
+                Value::String(format!("{head}****{tail}"))
+            } else {
+                Value::String("***".to_owned())
+            }
+        }
+        Value::Null => Value::Null,
+        _ => Value::String("***".to_owned()),
+    }
+}
+
+/// 递归脱敏密钥与 PII（手机号、付款账户）；字符串若为 JSON 对象/数组则递归解析后再脱敏。
+#[must_use]
+pub fn mask_audit_secrets(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut masked = serde_json::Map::with_capacity(map.len());
+            for (key, item) in map {
+                if is_sensitive_key(key) {
+                    masked.insert(key.clone(), Value::String("***".to_owned()));
+                } else if is_phone_key(key) {
+                    masked.insert(key.clone(), mask_phone_value(item));
+                } else if is_account_key(key) {
+                    masked.insert(
+                        key.clone(),
+                        if item.is_null() {
+                            Value::Null
+                        } else {
+                            Value::String("***".to_owned())
+                        },
+                    );
+                } else {
+                    masked.insert(key.clone(), mask_audit_secrets(item));
+                }
+            }
+            Value::Object(masked)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(mask_audit_secrets).collect()),
+        Value::String(raw) => {
+            let trimmed = raw.trim();
+            let looks_like_json = (trimmed.starts_with('{') && trimmed.ends_with('}'))
+                || (trimmed.starts_with('[') && trimmed.ends_with(']'));
+            if looks_like_json {
+                if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                    return mask_audit_secrets(&parsed);
+                }
+            }
+            value.clone()
+        }
+        other => other.clone(),
+    }
+}
+
+/// 成本类键名（归一化后含 `cost` / `profit`，排除 `cost_visible` 一类开关字段）。
+#[must_use]
+pub fn is_cost_key(key: &str) -> bool {
+    let normalized = normalize_mask_key(key);
+    !normalized.contains("visible")
+        && (normalized.contains("cost") || normalized.contains("profit"))
+}
+
+fn redact_cost_fields(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut redacted = serde_json::Map::with_capacity(map.len());
+            for (key, item) in map {
+                if is_cost_key(key) {
+                    redacted.insert(key.clone(), Value::Null);
+                } else {
+                    redacted.insert(key.clone(), redact_cost_fields(item));
+                }
+            }
+            Value::Object(redacted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(redact_cost_fields).collect()),
+        other => other.clone(),
+    }
+}
+
+/// 读面脱敏：先脱敏密钥/PII；未满足成本可见双条件时把成本类字段置为 null。
+#[must_use]
+pub fn redact_audit_payload(value: &Value, cost_visible: bool) -> Value {
+    let masked = mask_audit_secrets(value);
+    if cost_visible {
+        masked
+    } else {
+        redact_cost_fields(&masked)
+    }
+}
+
 /// 审计日志查询筛选（S18；默认 30 天窗口由用例层注入）。
 #[derive(Debug, Clone, Default)]
 pub struct AuditLogFilter {
@@ -446,7 +595,11 @@ impl PlatformFacade {
         tx: &mut dyn TransactionHandle,
         entry: &AuditEntry,
     ) -> Result<(), AppError> {
-        self.audit.append(tx, entry).await
+        // 写入侧同步脱敏：密钥与 PII 不落在明文日志里。
+        let mut sanitized = entry.clone();
+        sanitized.before_data = entry.before_data.as_ref().map(mask_audit_secrets);
+        sanitized.after_data = entry.after_data.as_ref().map(mask_audit_secrets);
+        self.audit.append(tx, &sanitized).await
     }
 
     /// 操作日志列表（S18，只读）。

@@ -15,13 +15,20 @@ use b2b_core::{
     AppError, CategoryId, CustomerLevelId, FieldError, ProductId, SkuUnitId, TransactionHandle,
 };
 use b2b_modules::{
-    AuditEntry, CatalogFacade, CategoryNode, IdempotencyOutcome, PlatformFacade, ProductFilter,
-    ProductInput, ProductStatus, ProductUpdateInput, ProductView, SessionView,
+    AuditEntry, CatalogFacade, CategoryNode, IdempotencyOutcome, InvoiceFacade,
+    MAX_DETAIL_HTML_CHARS, PlatformFacade, ProductFilter, ProductInput, ProductStatus,
+    ProductUpdateInput, ProductView, SessionView, TwoPhaseClaimOutcome, sanitize_detail_html,
 };
 use serde_json::{Value, json};
 
+use crate::batch::{
+    batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+};
+
 /// 批量上下架幂等作用域（与契约一致）。
 pub const BATCH_PRODUCT_STATUS_SCOPE: &str = "catalog.product.batch_status";
+/// 批量上下架单条幂等作用域（外层回滚/重放时避免重复执行与重复审计）。
+pub const BATCH_PRODUCT_STATUS_ITEM_SCOPE: &str = "catalog.product.batch_status.item";
 /// 批量上下架单次上限。
 pub const MAX_BATCH_STATUS_ITEMS: usize = 200;
 
@@ -31,6 +38,7 @@ pub struct CatalogAdminWorkflow {
     uow: Arc<dyn UnitOfWork>,
     catalog: Arc<CatalogFacade>,
     platform: Arc<PlatformFacade>,
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl CatalogAdminWorkflow {
@@ -39,11 +47,13 @@ impl CatalogAdminWorkflow {
         uow: Arc<dyn UnitOfWork>,
         catalog: Arc<CatalogFacade>,
         platform: Arc<PlatformFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
             catalog,
             platform,
+            invoices,
         }
     }
 
@@ -122,8 +132,8 @@ impl CatalogAdminWorkflow {
         name: &str,
         parent_id: Option<CategoryId>,
         icon_key: Option<&str>,
-        sort_no: i32,
-        hidden: bool,
+        sort_no: Option<i32>,
+        hidden: Option<bool>,
         request_id: Option<&str>,
     ) -> Result<CategoryNode, AppError> {
         let mut tx = self.uow.begin().await?;
@@ -143,8 +153,8 @@ impl CatalogAdminWorkflow {
                     name,
                     parent_id,
                     icon_key,
-                    sort_no,
-                    hidden,
+                    sort_no.unwrap_or(before.sort_no),
+                    hidden.unwrap_or(before.hidden),
                 )
                 .await?;
             self.append_audit(
@@ -222,7 +232,12 @@ impl CatalogAdminWorkflow {
     ) -> Result<ProductView, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let product = self.catalog.create_product(&mut *tx, input).await?;
+            let mut input = input.clone();
+            input.detail_html = sanitize_detail_field(&input.detail_html)?;
+            input.image_keys = self
+                .validate_image_keys(&mut *tx, &input.image_keys)
+                .await?;
+            let product = self.catalog.create_product(&mut *tx, &input).await?;
             self.append_audit(
                 &mut *tx,
                 session,
@@ -254,9 +269,20 @@ impl CatalogAdminWorkflow {
                 .product(&mut *tx, product_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
+            let mut input = input.clone();
+            if let Some(detail_html) = input.detail_html.as_mut() {
+                *detail_html = sanitize_detail_field(detail_html)?;
+            }
+            if let Some(image_keys) = input.image_keys.as_mut() {
+                *image_keys = self.validate_image_keys(&mut *tx, image_keys).await?;
+            }
+            // 商品 PUT 收回价格旁路：实际变更价格（含清空等级价）时追加 price.edit 校验。
+            if price_changed(&before, &input) && !session.group.has_permission("price.edit") {
+                return Err(AppError::Forbidden);
+            }
             let updated = self
                 .catalog
-                .update_product(&mut *tx, product_id, input)
+                .update_product(&mut *tx, product_id, &input)
                 .await?;
             self.append_audit(
                 &mut *tx,
@@ -275,6 +301,41 @@ impl CatalogAdminWorkflow {
         finish(tx, result).await
     }
 
+    async fn validate_image_keys(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        keys: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut normalized = Vec::with_capacity(keys.len());
+        for key in keys {
+            let trimmed = key.trim();
+            let Some(file_id) = trimmed.parse::<i64>().ok().filter(|id| *id > 0) else {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "image_keys",
+                    format!("图片键只接受公开文件 id：{trimmed}"),
+                )]));
+            };
+            let file = self
+                .invoices
+                .find_file_basic(tx, file_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::Validation(vec![FieldError::new(
+                        "image_keys",
+                        format!("公开文件不存在：{trimmed}"),
+                    )])
+                })?;
+            if file.visibility != "public" {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "image_keys",
+                    format!("图片键只接受公开文件 id：{trimmed}"),
+                )]));
+            }
+            normalized.push(file_id.to_string());
+        }
+        Ok(normalized)
+    }
+
     pub async fn set_product_status(
         &self,
         session: &SessionView,
@@ -290,6 +351,10 @@ impl CatalogAdminWorkflow {
                 .product(&mut *tx, product_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
+            // 状态未变化时短路：不写库、不写审计（回滚后重放也不重复执行）。
+            if before.status == status {
+                return Ok(before);
+            }
             let product = self
                 .catalog
                 .set_product_status(&mut *tx, product_id, status)
@@ -311,7 +376,10 @@ impl CatalogAdminWorkflow {
         finish(tx, result).await
     }
 
-    /// 批量上下架：逐条独立事务、部分成功，整体 200；同键同参重放首次响应。
+    /// 批量上下架：两阶段短事务占位/回填、逐条独立事务、部分成功，整体 200。
+    ///
+    /// 幂等占位在第一段短事务提交后立即释放连接；每条使用独立短事务与内层幂等键，
+    /// 5xx/池超时整批快速失败并释放外层占位，重放不重复执行/不重复写审计。
     pub async fn batch_status(
         &self,
         session: &SessionView,
@@ -322,45 +390,75 @@ impl CatalogAdminWorkflow {
         validate_batch_status(items, idempotency_key)?;
         let hash = quote_version_hash(&json!({ "items": items }));
         let scope = BATCH_PRODUCT_STATUS_SCOPE;
-        let mut tx = self.uow.begin().await?;
+        let actor = session.session.identity_id;
+
+        // 第一阶段：短事务占位/重放判定，提交后立即归还连接。
+        let mut claim_tx = self.uow.begin().await?;
         match self
             .platform
-            .claim_idempotency(
-                &mut *tx,
-                session.session.identity_id,
-                scope,
-                idempotency_key,
-                &hash,
-            )
-            .await?
+            .claim_idempotency_two_phase(&mut *claim_tx, actor, scope, idempotency_key, &hash)
+            .await
         {
-            IdempotencyOutcome::Replay { response_body, .. } => {
-                tx.commit().await?;
+            Ok(TwoPhaseClaimOutcome::Replay { response_body, .. }) => {
+                claim_tx.commit().await?;
                 return Ok((true, response_body));
             }
-            IdempotencyOutcome::Conflict => {
-                tx.rollback().await?;
+            Ok(TwoPhaseClaimOutcome::Conflict) => {
+                claim_tx.rollback().await?;
                 return Err(AppError::IdempotencyKeyReused);
             }
-            IdempotencyOutcome::Proceed => {}
+            Ok(TwoPhaseClaimOutcome::InFlight) => {
+                claim_tx.rollback().await?;
+                return Err(AppError::StateConflict {
+                    current_status: "processing".to_owned(),
+                    allowed_actions: vec!["retry".to_owned()],
+                });
+            }
+            Ok(TwoPhaseClaimOutcome::Proceed) => claim_tx.commit().await?,
+            Err(err) => {
+                if let Err(rollback_err) = claim_tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "批量上下架占位失败后回滚也失败");
+                }
+                return Err(err);
+            }
         }
 
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
-        for (product_id, status_label) in items {
+        let mut failed_items = Vec::new();
+        for (index, (product_id, status_label)) in items.iter().enumerate() {
             match self
-                .set_product_status_one(session, *product_id, status_label, request_id)
+                .set_product_status_batch_item(
+                    session,
+                    *product_id,
+                    status_label,
+                    idempotency_key,
+                    index,
+                    request_id,
+                )
                 .await
             {
-                Ok(product) => succeeded.push(json!({
-                    "product_id": product.product_id.get(),
-                    "status": product.status.as_str(),
-                })),
-                Err(err) => failed.push(json!({
-                    "product_id": product_id,
-                    "code": err.code(),
-                    "reason": err.to_string(),
-                })),
+                Ok(item) => succeeded.push(item),
+                Err(err) => {
+                    if is_server_failure(&err) {
+                        release_batch_placeholder(
+                            self.uow.as_ref(),
+                            self.platform.as_ref(),
+                            actor,
+                            scope,
+                            idempotency_key,
+                        )
+                        .await;
+                        return Err(err);
+                    }
+                    let code = err.code();
+                    failed_items.push(json!({"product_id": product_id, "code": code}));
+                    failed.push(json!({
+                        "product_id": product_id,
+                        "code": code,
+                        "reason": batch_failure_reason(&err),
+                    }));
+                }
             }
         }
         let response = json!({
@@ -368,41 +466,158 @@ impl CatalogAdminWorkflow {
             "succeeded": succeeded,
             "failed": failed,
         });
-        let saved = self
-            .platform
-            .save_idempotent_response(
-                &mut *tx,
-                session.session.identity_id,
-                scope,
-                idempotency_key,
-                200,
-                &response,
-            )
-            .await;
-        if let Err(err) = saved {
-            if let Err(rollback_err) = tx.rollback().await {
-                tracing::warn!(error = %rollback_err, "批量上下架回填幂等响应失败后回滚也失败");
+
+        // 第二阶段：短事务回填响应 + 整批审计；重放分支不会走到这里。
+        let mut finalize_tx = match self.uow.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    scope,
+                    idempotency_key,
+                )
+                .await;
+                return Err(err);
             }
-            return Err(err);
+        };
+        let finalize = async {
+            self.platform
+                .save_idempotent_response(
+                    &mut *finalize_tx,
+                    actor,
+                    scope,
+                    idempotency_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            let audit = batch_audit_entry(
+                session,
+                request_id,
+                "catalog.product.batch_status",
+                "product",
+                idempotency_key,
+                items.len(),
+                succeeded.len(),
+                failed.len(),
+                failed_items,
+            );
+            self.platform
+                .append_audit(&mut *finalize_tx, &audit)
+                .await?;
+            Ok::<(), AppError>(())
         }
-        tx.commit().await?;
-        Ok((false, response))
+        .await;
+        match finalize {
+            Ok(()) => match finalize_tx.commit().await {
+                Ok(()) => Ok((false, response)),
+                Err(err) => {
+                    release_batch_placeholder(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        actor,
+                        scope,
+                        idempotency_key,
+                    )
+                    .await;
+                    Err(err)
+                }
+            },
+            Err(err) => {
+                if let Err(rollback_err) = finalize_tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "批量上下架回填失败后回滚也失败");
+                }
+                release_batch_placeholder(
+                    self.uow.as_ref(),
+                    self.platform.as_ref(),
+                    actor,
+                    scope,
+                    idempotency_key,
+                )
+                .await;
+                Err(err)
+            }
+        }
     }
 
-    async fn set_product_status_one(
+    /// 单条上下架：独立短事务 + 内层幂等键；状态未变化时不写库、不写审计。
+    async fn set_product_status_batch_item(
         &self,
         session: &SessionView,
         product_id: i64,
         status_label: &str,
+        batch_key: &str,
+        index: usize,
         request_id: Option<&str>,
-    ) -> Result<ProductView, AppError> {
-        self.set_product_status(
-            session,
-            ProductId::new(product_id),
-            status_label,
-            request_id,
-        )
-        .await
+    ) -> Result<Value, AppError> {
+        let status = parse_product_status(status_label)?;
+        let item_key = format!("{batch_key}:{index}");
+        let item_hash = quote_version_hash(&json!({
+            "product_id": product_id,
+            "status": status.as_str(),
+        }));
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            match self
+                .platform
+                .claim_idempotency(
+                    &mut *tx,
+                    session.session.identity_id,
+                    BATCH_PRODUCT_STATUS_ITEM_SCOPE,
+                    &item_key,
+                    &item_hash,
+                )
+                .await?
+            {
+                IdempotencyOutcome::Replay { response_body, .. } => return Ok(response_body),
+                IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
+                IdempotencyOutcome::Proceed => {}
+            }
+            let before = self
+                .catalog
+                .product(&mut *tx, ProductId::new(product_id))
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let product = if before.status == status {
+                before
+            } else {
+                let product = self
+                    .catalog
+                    .set_product_status(&mut *tx, ProductId::new(product_id), status)
+                    .await?;
+                self.append_audit(
+                    &mut *tx,
+                    session,
+                    request_id,
+                    "catalog.product.status_changed",
+                    "product",
+                    Some(product_id),
+                    Some(json!({"status": before.status.as_str()})),
+                    Some(json!({"status": product.status.as_str()})),
+                )
+                .await?;
+                product
+            };
+            let response = json!({
+                "product_id": product.product_id.get(),
+                "status": product.status.as_str(),
+            });
+            self.platform
+                .save_idempotent_response(
+                    &mut *tx,
+                    session.session.identity_id,
+                    BATCH_PRODUCT_STATUS_ITEM_SCOPE,
+                    &item_key,
+                    200,
+                    &response,
+                )
+                .await?;
+            Ok(response)
+        }
+        .await;
+        finish(tx, result).await
     }
 
     /// `amount_cent = None` → 清空指定金额，恢复按等级折扣自动计算。
@@ -543,6 +758,70 @@ fn product_snapshot(product: &ProductView) -> Value {
     })
 }
 
+fn sanitize_detail_field(raw: &str) -> Result<String, AppError> {
+    if raw.chars().count() > MAX_DETAIL_HTML_CHARS {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "detail_html",
+            format!("商品详情最多 {MAX_DETAIL_HTML_CHARS} 字"),
+        )]));
+    }
+    Ok(sanitize_detail_html(raw))
+}
+
+/// 判断 `PUT /admin/products/{id}` 是否实际变更了价格（含清空等级价）。
+fn price_changed(before: &ProductView, input: &ProductUpdateInput) -> bool {
+    let Some(skus) = input.skus.as_ref() else {
+        return false;
+    };
+    for sku in skus {
+        let Some(sku_id) = sku.sku_id else {
+            if sku.units.iter().any(|unit| unit.base_price_cent > 0) {
+                return true;
+            }
+            continue;
+        };
+        let Some(before_sku) = before.skus.iter().find(|item| item.sku_id == sku_id) else {
+            return true;
+        };
+        for unit in &sku.units {
+            let Some(unit_id) = unit.sku_unit_id else {
+                return true;
+            };
+            let Some(before_unit) = before_sku
+                .units
+                .iter()
+                .find(|item| item.sku_unit_id == unit_id)
+            else {
+                return true;
+            };
+            if before_unit.base_price_cent != unit.base_price_cent {
+                return true;
+            }
+            for level in &unit.level_prices {
+                match before_unit
+                    .level_prices
+                    .iter()
+                    .find(|item| item.level_id == level.level_id)
+                {
+                    Some(existing) => {
+                        if existing.amount_cent != level.amount_cent
+                            || existing.coupon_allowed != level.coupon_allowed
+                        {
+                            return true;
+                        }
+                    }
+                    None => {
+                        if level.amount_cent.is_some() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn parse_product_status(raw: &str) -> Result<ProductStatus, AppError> {
     ProductStatus::from_literal(raw).ok_or_else(|| {
         AppError::Validation(vec![FieldError::new("status", "只支持 draft / on / off")])
@@ -562,6 +841,21 @@ fn validate_batch_status(items: &[(i64, String)], idempotency_key: &str) -> Resu
     }
     if items.iter().any(|(product_id, _)| *product_id <= 0) {
         errors.push(FieldError::new("product_id", "商品 id 必须为正数"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut duplicated = Vec::new();
+    for (product_id, _) in items {
+        if !seen.insert(*product_id) {
+            duplicated.push(*product_id);
+        }
+    }
+    if !duplicated.is_empty() {
+        duplicated.sort_unstable();
+        duplicated.dedup();
+        errors.push(FieldError::new(
+            "items",
+            format!("同批不能重复商品 id：{duplicated:?}"),
+        ));
     }
     if idempotency_key.trim().is_empty() {
         errors.push(FieldError::new(

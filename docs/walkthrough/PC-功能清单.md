@@ -120,7 +120,7 @@
 | `settings.manage` | 店铺/交易/支付/小程序/地图设置读写 | 手动授予 | B3 |
 | `agreement.manage` | 协议与版本发布 | 手动授予 | B3 |
 | `material.manage` | 素材与素材分组写（视频） | 手动授予 | B3 |
-| `audit.view` | 操作日志（仅超管） | **迁移不回填**，超管手动授予 | B2 |
+| `audit.view` | 操作日志（仅超管口径：Staff + 指定管理组显式标记） | **迁移不回填**；敏感授权项，禁止授予非 Staff 组；由同时持有 `admin.identity`+`admin.permission` 的引导账号向非本组目标组受控一次性授予，限制转授 | B2 |
 
 复用（不新增）：`price.view`/`price.edit`（S1）、`catalog.edit`（S2）、`admin.permission`（S4）、`finance.reconcile`（S11/S12）、`stock.operate`+`purchase.view`（S13）、`delivery.manage`/`receipt.confirm`/`export.execute`（S15）、`report.view`/`report.manage`（S16/S17）。
 
@@ -150,8 +150,8 @@
 
 - **零迁移**：`migrations/` 与 `EXPECTED_SCHEMA_VERSION = 23` 均未改动。
 - **商品与分类（S2，`catalog.edit`）**：`GET/POST /admin/categories`、`PUT/DELETE /admin/categories/{category_id}`；`GET/POST /admin/products`、`GET/PUT /admin/products/{product_id}`、`PUT /admin/products/{product_id}/status`、`POST /admin/products/batch-status`。编号留空生成 `P000001`，仅允许改一次；批量上下架逐条部分成功、上限 200、`Idempotency-Key` 必填；写操作均落 `audit_logs`（带 before/after）。
-- **权限组（S4，`admin.permission`）**：`GET /admin/permission-groups`、`GET /admin/permission-groups/{group_id}`，响应下发 `permission_codes`（来源 `PERMISSION_CODES`，前端不硬编码）；不开放成员增删。`audit.view` 已加入 `PERMISSION_CODES`，**不占迁移号、不回填存量权限组**（由超管手动授予），权限组写接口按常量识别该码。
+- **权限组（S4，`admin.permission`）**：`GET /admin/permission-groups`、`GET /admin/permission-groups/{group_id}`，响应下发 `permission_codes`（来源 `PERMISSION_CODES`，前端不硬编码）；不开放成员增删。`audit.view` 已加入 `PERMISSION_CODES` 与 `SENSITIVE_PERMISSIONS`，**不占迁移号、不回填存量权限组**：引导方案为同时持有 `admin.identity`+`admin.permission` 的引导账号对**非本组** Staff 目标组通过权限组写接口受控授予（同事务 bump `auth_version` + 写 `permission.change` 审计 + 投递 `permission.changed` outbox），并限制普通持有者转授、禁止授予含非 Staff 身份的组。
 - **财务只读（S11/S12，`finance.reconcile`）**：`GET /admin/finance/variance-register`（`read_only: true`+线下处理说明，金额按 `cost.view`+`can_view_cost` 双条件 null 化）、`GET /admin/finance/sales-receipts`（与客户净付款对账同源，汇总口径对齐 `paid_cent`/`refunded_cent`/`net_paid_cent`，支持 `settlement_id`/期间定位）、`GET /admin/finance/recovery-records`；均无 POST/PUT，沿用财务四维范围。
-- **操作日志（S18，`audit.view`）**：`GET /admin/audit-logs`（默认 30 天窗口，筛选/分页）、`GET /admin/audit-logs/{id}`；`before_data/after_data` 密钥类字段递归掩码为 `***`；非 `audit.view` 组 403 并写 `access.denied`。
-- **批量端点（S15）**：`POST /admin/delivery-tasks/batch-assign`（`delivery.manage`）、`POST /paper-receipts/batch-confirm`（`receipt.confirm`）；逐条独立事务、部分成功整体 200、失败明细 `{code, reason}`、上限 200（超限 422）、`Idempotency-Key` 必填幂等（同键同参重放首次响应、同键不同参 409）。
+- **操作日志（S18，`audit.view`）**：`GET /admin/audit-logs`（默认 30 天窗口，筛选/分页，**列表默认不返回 `before_data/after_data`**）、`GET /admin/audit-logs/{id}`（仅详情返回）；仅 Staff 身份 + 显式 `audit.view` 管理组可读，其余 403 并写 `access.denied`；`before_data/after_data` 中密钥类键名归一化匹配（`privatekey`/`apikey`/`sessionkey`/`nonce` 等）并递归解析 JSON 字符串、手机号与付款账户等 PII 脱敏；成本类字段叠加 `cost_visible()` 双条件（不满足置 null）；写入侧同步脱敏。
+- **批量端点（S15）**：`POST /admin/delivery-tasks/batch-assign`（`delivery.manage`）、`POST /paper-receipts/batch-confirm`（`receipt.confirm`）、`POST /admin/products/batch-status`（`catalog.edit`）；两阶段短事务占位/回填、逐条独立短事务、部分成功整体 200、`failed[].reason` 只收业务 4xx（`Validation` 给准确字段说明，5xx 固定文案整批上抛并释放占位）、上限 200（超限 422）、`Idempotency-Key` 必填幂等（同键同参重放首次响应且不重复写审计、同键不同参 409）；整批写 `*.batch_*` 审计（操作者、key 摘要、成功/失败计数、失败项 ID 与 code）。
 - **契约**：`contracts/openapi.yaml` 与 `contracts/check.mjs` 已同步（含 B2 路径/字段/口径断言）。

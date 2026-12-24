@@ -418,7 +418,7 @@ fn page_size(value: i64) -> i64 {
 }
 
 fn offset(page: i64, size: i64) -> i64 {
-    (page.max(1) - 1) * page_size(size)
+    b2b_core::pagination::page_offset(page, size)
 }
 
 fn map_record(row: &sqlx::postgres::PgRow) -> Result<RefundRecord, AppError> {

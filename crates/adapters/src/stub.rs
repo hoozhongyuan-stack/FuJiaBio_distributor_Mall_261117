@@ -1938,6 +1938,18 @@ impl SessionRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("identity::identities_in_group")) })
     }
 
+    fn group_has_non_staff_identity<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "identity::group_has_non_staff_identity",
+            ))
+        })
+    }
+
     fn find_identities_by_phone<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

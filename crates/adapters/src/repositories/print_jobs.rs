@@ -234,7 +234,10 @@ impl PrintJobRepository for PgPrintJobs {
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_placed_after)
             .bind(filter.page_size)
-            .bind((filter.page.max(1) - 1) * filter.page_size)
+            .bind(b2b_core::pagination::page_offset(
+                filter.page,
+                filter.page_size,
+            ))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

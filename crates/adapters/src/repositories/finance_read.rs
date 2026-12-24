@@ -86,7 +86,10 @@ impl FinanceReadRepository for PgFinanceRead {
             .bind(filter.scope_warehouse_ids.clone())
             .bind(filter.scope_after)
             .bind(filter.page_size)
-            .bind((filter.page - 1).max(0) * filter.page_size)
+            .bind(b2b_core::pagination::page_offset(
+                filter.page,
+                filter.page_size,
+            ))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -196,7 +199,10 @@ impl FinanceReadRepository for PgFinanceRead {
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_after)
             .bind(filter.page_size)
-            .bind((filter.page - 1).max(0) * filter.page_size)
+            .bind(b2b_core::pagination::page_offset(
+                filter.page,
+                filter.page_size,
+            ))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -302,7 +308,10 @@ impl FinanceReadRepository for PgFinanceRead {
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_after)
             .bind(filter.page_size)
-            .bind((filter.page - 1).max(0) * filter.page_size)
+            .bind(b2b_core::pagination::page_offset(
+                filter.page,
+                filter.page_size,
+            ))
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

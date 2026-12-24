@@ -51,10 +51,10 @@ pub use cash_ledger::{
     ledger_coverage_json,
 };
 pub use catalog::{
-    CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView, ProductFilter,
-    ProductInput, ProductStatus, ProductUpdateInput, ProductView, SkuInput, SkuStatusRef,
-    SkuUnitInput, SkuUnitRef, SkuUnitUpdateInput, SkuUnitView, SkuUpdateInput, SkuView,
-    WarehouseView,
+    CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView,
+    MAX_DETAIL_HTML_CHARS, ProductFilter, ProductInput, ProductStatus, ProductUpdateInput,
+    ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitUpdateInput, SkuUnitView,
+    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
@@ -143,6 +143,7 @@ pub use platform::{
     DocumentSequenceRepository, IdempotencyOutcome, IdempotencyRepository, ImportBatchView,
     ImportFacade, ImportKind, ImportRepository, ImportRowView, NewOutboxEvent, OutboxEvent,
     OutboxRepository, PlatformFacade, RateLimitOutcome, RateLimitRepository, TwoPhaseClaimOutcome,
+    is_cost_key, is_sensitive_key, mask_audit_secrets, normalize_mask_key, redact_audit_payload,
 };
 pub use pricing::{
     BulkChangePreview, BulkChangeResult, BulkChangeRow, CustomerPrice, EffectivePrice,

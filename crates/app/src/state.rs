@@ -603,6 +603,7 @@ impl AppState {
             Arc::clone(&self.uow),
             Arc::clone(&self.catalog),
             Arc::clone(&self.platform),
+            Arc::clone(&self.invoices),
         )
     }
 

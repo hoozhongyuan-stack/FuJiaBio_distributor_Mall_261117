@@ -1238,7 +1238,7 @@ async fn product_summary_sku_unit_detail_and_add_to_cart() {
     assert_eq!(carton["price_source"], "level_discount");
     assert_eq!(carton["stock_available"], 8);
 
-    // 停售单位详情：can_add_to_cart=false。
+    // 停售单位不再从公开详情返回（过滤 sku.on_sale && unit.on_sale && unit.sellable）。
     let (status, detail2) = get(
         &router,
         &format!("/api/v1/products/{product2_id}"),
@@ -1246,8 +1246,20 @@ async fn product_summary_sku_unit_detail_and_add_to_cart() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{detail2}");
-    assert_eq!(detail2["skus"][0]["units"][0]["sku_unit_id"], unit2);
-    assert_eq!(detail2["skus"][0]["units"][0]["can_add_to_cart"], false);
+    let detail2_units: Vec<Value> = detail2["skus"]
+        .as_array()
+        .map(|skus| {
+            skus.iter()
+                .flat_map(|sku| sku["units"].as_array().cloned().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        detail2_units
+            .iter()
+            .all(|unit| unit["sku_unit_id"].as_i64() != Some(unit2)),
+        "停售单位不得从公开详情返回：{detail2}"
+    );
 
     // 不存在的商品 404。
     let (status, body) = get(&router, "/api/v1/products/999999999", None).await;

@@ -752,6 +752,241 @@ fn validate_product_update(input: &ProductUpdateInput) -> Result<(), AppError> {
     }
 }
 
+/// 商品详情 HTML 长度上限（字符数）。
+pub const MAX_DETAIL_HTML_CHARS: usize = 50_000;
+
+const DETAIL_ALLOWED_TAGS: &[&str] = &[
+    "p",
+    "br",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "div",
+    "span",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "blockquote",
+    "code",
+    "pre",
+    "a",
+    "img",
+];
+
+fn escape_html_text(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn escape_html_attr(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn find_tag_end(rest: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (index, ch) in rest.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some(index),
+            None => {}
+        }
+    }
+    None
+}
+
+fn extract_attr(attrs: &str, target: &str) -> Option<String> {
+    let mut rest = attrs;
+    loop {
+        let trimmed = rest.trim_start();
+        let eq = trimmed.find('=')?;
+        let name_part = trimmed[..eq].trim();
+        let name = name_part
+            .split(|ch: char| ch.is_whitespace() || ch == '/')
+            .next_back()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let after_eq = trimmed[eq + 1..].trim_start();
+        let (value, consumed) = match after_eq.chars().next()? {
+            '"' | '\'' => {
+                let quote = after_eq.chars().next()?;
+                let inner = &after_eq[1..];
+                let end = inner.find(quote)?;
+                (inner[..end].to_owned(), end + 2)
+            }
+            _ => {
+                let end = after_eq
+                    .find(|ch: char| ch.is_whitespace() || ch == '>')
+                    .unwrap_or(after_eq.len());
+                (after_eq[..end].to_owned(), end)
+            }
+        };
+        if name == target {
+            return Some(value);
+        }
+        let consumed_in_eq = trimmed.len() - after_eq.len();
+        let total = (rest.len() - trimmed.len()) + consumed_in_eq + consumed;
+        if total >= rest.len() {
+            return None;
+        }
+        rest = &rest[total..];
+    }
+}
+
+fn is_safe_href(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || (trimmed.starts_with('/') && !trimmed.starts_with("//"))
+}
+
+fn is_safe_img_src(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.starts_with("/api/v1/files/") || trimmed.starts_with("/files/") {
+        let suffix = trimmed
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .split('?')
+            .next()
+            .unwrap_or("");
+        return !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit());
+    }
+    (trimmed.starts_with('/') && !trimmed.starts_with("//")) || trimmed.starts_with("https://")
+}
+
+fn skip_raw_element(raw: &str, from: usize, tag: &str) -> usize {
+    let lower = raw[from..].to_ascii_lowercase();
+    let needle = format!("</{tag}");
+    match lower.find(&needle) {
+        Some(rel) => {
+            let close_start = from + rel;
+            match raw[close_start..].find('>') {
+                Some(end) => close_start + end + 1,
+                None => raw.len(),
+            }
+        }
+        None => raw.len(),
+    }
+}
+
+fn truncate_html_chars(raw: String, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw;
+    }
+    let mut truncated: String = raw.chars().take(max_chars).collect();
+    if let (Some(open), Some(close)) = (truncated.rfind('<'), truncated.rfind('>')) {
+        if open > close {
+            truncated.truncate(open);
+        }
+    }
+    truncated
+}
+
+/// 商品详情 HTML 服务端白名单清洗：只保留安全排版标签，剥离脚本/样式/事件属性，
+/// 仅允许安全链接与图片地址，并按上限截断。
+#[must_use]
+pub fn sanitize_detail_html(raw: &str) -> String {
+    let mut output = String::with_capacity(raw.len().min(MAX_DETAIL_HTML_CHARS * 4));
+    let mut cursor = 0usize;
+    while cursor < raw.len() {
+        let Some(rel_lt) = raw[cursor..].find('<') else {
+            output.push_str(&escape_html_text(&raw[cursor..]));
+            break;
+        };
+        let lt = cursor + rel_lt;
+        if lt > cursor {
+            output.push_str(&escape_html_text(&raw[cursor..lt]));
+        }
+        if raw[lt..].starts_with("<!--") {
+            if let Some(end) = raw[lt..].find("-->") {
+                cursor = lt + end + 3;
+                continue;
+            }
+            break;
+        }
+        let Some(rel_gt) = find_tag_end(&raw[lt + 1..]) else {
+            output.push_str(&escape_html_text(&raw[lt..]));
+            break;
+        };
+        let gt = lt + 1 + rel_gt;
+        let inner = raw[lt + 1..gt].trim();
+        if inner.starts_with('!') || inner.starts_with('?') {
+            cursor = gt + 1;
+            continue;
+        }
+        let (closing, rest) = match inner.strip_prefix('/') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, inner),
+        };
+        let name_end = rest
+            .find(|ch: char| ch.is_whitespace() || ch == '/')
+            .unwrap_or(rest.len());
+        let name = rest[..name_end].to_ascii_lowercase();
+        if !DETAIL_ALLOWED_TAGS.contains(&name.as_str()) {
+            if !closing && (name == "script" || name == "style") {
+                cursor = skip_raw_element(raw, gt + 1, &name);
+                continue;
+            }
+            cursor = gt + 1;
+            continue;
+        }
+        if closing {
+            if name != "br" && name != "img" {
+                output.push_str(&format!("</{name}>"));
+            }
+        } else {
+            let attrs = &rest[name_end..];
+            match name.as_str() {
+                "img" => {
+                    if let Some(src) = extract_attr(attrs, "src") {
+                        if is_safe_img_src(&src) {
+                            output.push_str(&format!(
+                                "<img src=\"{}\"",
+                                escape_html_attr(src.trim())
+                            ));
+                            if let Some(alt) = extract_attr(attrs, "alt") {
+                                output.push_str(&format!(" alt=\"{}\"", escape_html_attr(&alt)));
+                            }
+                            output.push('>');
+                        }
+                    }
+                }
+                "a" => {
+                    let href = extract_attr(attrs, "href")
+                        .filter(|href| is_safe_href(href))
+                        .map(|href| format!(" href=\"{}\"", escape_html_attr(href.trim())))
+                        .unwrap_or_default();
+                    output.push_str(&format!("<a{href} rel=\"noopener noreferrer\">"));
+                }
+                _ => output.push_str(&format!("<{name}>")),
+            }
+        }
+        cursor = gt + 1;
+    }
+    truncate_html_chars(output, MAX_DETAIL_HTML_CHARS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -863,5 +1098,21 @@ mod tests {
         let fields: Vec<_> = details.iter().map(|field| field.field.as_str()).collect();
         assert!(fields.contains(&"unit_name"));
         assert!(fields.contains(&"factor_to_base"));
+    }
+
+    #[test]
+    fn detail_html_whitelist_strips_scripts_and_event_attributes() {
+        let dirty = r#"<p onclick="alert(1)">ok</p><script>alert('x')</script><img src="javascript:alert(1)" onerror="x"><a href="javascript:alert(1)">bad</a><a href="/api/v1/files/12">good</a>"#;
+        let clean = sanitize_detail_html(dirty);
+        assert!(clean.contains("<p>ok</p>"));
+        assert!(!clean.contains("script"));
+        assert!(!clean.contains("onerror"));
+        assert!(!clean.contains("javascript:"));
+        assert!(clean.contains("href=\"/api/v1/files/12\""));
+        let long = "a".repeat(MAX_DETAIL_HTML_CHARS + 10);
+        assert_eq!(
+            sanitize_detail_html(&long).chars().count(),
+            MAX_DETAIL_HTML_CHARS
+        );
     }
 }

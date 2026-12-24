@@ -9,6 +9,7 @@ pub mod after_sale;
 pub mod archive;
 mod archive_center;
 pub mod audit_log;
+pub mod batch;
 pub mod cancellation;
 pub mod cart;
 pub mod catalog_admin;

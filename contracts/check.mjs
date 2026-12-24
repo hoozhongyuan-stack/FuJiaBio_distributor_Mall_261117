@@ -1364,6 +1364,71 @@ for (const path of M5_05_PATHS) {
       )
     }
   }
+
+  // 批量三端点结构化断言：total/succeeded/failed、上限 200 的 422、Idempotency-Key 必填。
+  const batchOps = [
+    ['/admin/products/batch-status', 'post'],
+    ['/admin/delivery-tasks/batch-assign', 'post'],
+    ['/paper-receipts/batch-confirm', 'post'],
+  ]
+  for (const [path, method] of batchOps) {
+    const op = doc?.paths?.[path]?.[method]
+    check(Boolean(op), `B2 批量端点缺失：${method.toUpperCase()} ${path}`)
+    if (!op) continue
+    const desc = String(op.description ?? '')
+    check(
+      /单次上限\s*200/.test(desc) && desc.includes('422'),
+      `B2 批量端点 ${path} 未声明「上限 200 的 422」`,
+    )
+    const idem = (op.parameters ?? []).find((param) => param.name === 'Idempotency-Key')
+    check(
+      idem?.required === true,
+      `B2 批量端点 ${path} 未把 Idempotency-Key 声明为必填`,
+    )
+    const okSchema = op.responses?.['200']?.content?.['application/json']?.schema
+    const required = okSchema?.required ?? []
+    for (const field of ['total', 'succeeded', 'failed']) {
+      check(
+        required.includes(field) && Boolean(okSchema?.properties?.[field]),
+        `B2 批量端点 ${path} 200 响应缺少字段 ${field}`,
+      )
+    }
+  }
+
+  // 分类删除 409 双分支口径与 audit-logs 未传 from 的 30 天默认窗口。
+  const categoryDelete = doc?.paths?.['/admin/categories/{category_id}']?.delete
+  check(
+    Boolean(categoryDelete?.responses?.['409']) &&
+      String(categoryDelete?.description ?? '').includes('current_status=in_use'),
+    'B2 分类删除契约未声明 409 current_status=in_use',
+  )
+  const auditList = doc?.paths?.['/admin/audit-logs']?.get
+  check(
+    String(auditList?.description ?? '').includes('未传 `from` 时默认近 30 天'),
+    'B2 audit-logs 契约未声明未传 from 的 30 天默认窗口',
+  )
+
+  // 分类创建响应改为 AdminCategory 且入参声明 hidden。
+  const categoryPost = doc?.paths?.['/admin/categories']?.post
+  const categoryPostSchema =
+    categoryPost?.responses?.['200']?.content?.['application/json']?.schema
+  check(
+    categoryPostSchema?.$ref === '#/components/schemas/AdminCategory',
+    'B2 POST /admin/categories 响应未对齐 AdminCategory',
+  )
+  check(
+    Boolean(
+      categoryPost?.requestBody?.content?.['application/json']?.schema?.properties?.hidden,
+    ),
+    'B2 POST /admin/categories 入参缺少 hidden 声明',
+  )
+
+  // AuditLog.before_data/after_data 顶层数组与契约类型对齐。
+  const auditBeforeType = doc?.components?.schemas?.AuditLog?.properties?.before_data?.type
+  check(
+    Array.isArray(auditBeforeType) && auditBeforeType.includes('array'),
+    'B2 AuditLog.before_data 类型未允许顶层数组',
+  )
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）

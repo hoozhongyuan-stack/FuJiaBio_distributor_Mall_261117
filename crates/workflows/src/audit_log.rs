@@ -1,15 +1,17 @@
-//! 操作日志只读用例（B2/S18）：仅 `audit.view` 可读，默认 30 天窗口，密钥字段掩码。
+//! 操作日志只读用例（B2/S18）：仅 Staff 且持有 `audit.view` 可读，默认 30 天窗口。
 //!
-//! 操作日志只追加，不提供任何改/删入口；`before_data/after_data` 中的密钥类字段
-//! 统一替换为 `***` 后输出，避免日志页成为泄密面。
+//! 操作日志只追加，不提供任何改/删入口；列表默认省略 `before_data/after_data`，
+//! 仅详情返回；返回前按密钥/PII 掩码，成本类字段叠加 `cost_visible()` 双条件。
 
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
-use b2b_modules::{AuditLogFilter, AuditLogRecord, IdentityKind, PlatformFacade, SessionView};
+use b2b_modules::{
+    AuditLogFilter, AuditLogRecord, IdentityKind, PlatformFacade, SessionView, redact_audit_payload,
+};
 use chrono::{Duration, NaiveDate};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// 操作日志默认窗口（天）。
 pub const AUDIT_DEFAULT_WINDOW_DAYS: i64 = 30;
@@ -61,12 +63,8 @@ impl AuditLogWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_audit_view(session)?;
         validate_result(request.result.as_deref())?;
-        let page = request.page.max(1);
-        let page_size = if request.page_size <= 0 {
-            20
-        } else {
-            request.page_size.min(100)
-        };
+        let (page, page_size) =
+            b2b_core::pagination::normalize_page(request.page, request.page_size);
         let now = self.clock.now();
         let from = match parse_date(request.from.as_deref(), "from")? {
             Some(date) => Some(self.business_day_start(date, "from")?),
@@ -115,7 +113,8 @@ impl AuditLogWorkflow {
         let result = async {
             let (items, total) = self.platform.list_audit_logs(&mut *tx, &filter).await?;
             Ok(json!({
-                "items": items.iter().map(audit_log_json).collect::<Vec<_>>(),
+                // 列表默认不返回 before_data/after_data，仅详情返回。
+                "items": items.iter().map(|item| audit_log_json(item, false, false)).collect::<Vec<_>>(),
                 "meta": { "page": page, "page_size": page_size, "total": total },
             }))
         }
@@ -129,6 +128,7 @@ impl AuditLogWorkflow {
         if id <= 0 {
             return Err(AppError::NotFound);
         }
+        let cost_visible = session.group.cost_visible();
         let mut tx = self.uow.begin().await?;
         let result = async {
             let record = self
@@ -136,7 +136,7 @@ impl AuditLogWorkflow {
                 .find_audit_log(&mut *tx, id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            Ok(audit_log_json(&record))
+            Ok(audit_log_json(&record, true, cost_visible))
         }
         .await;
         finish(tx, result).await
@@ -153,8 +153,9 @@ impl AuditLogWorkflow {
     }
 }
 
+/// 操作日志读面收窄：必须为 Staff 身份且持有 `audit.view`（指定管理组显式授予）。
 fn ensure_audit_view(session: &SessionView) -> Result<(), AppError> {
-    if session.session.identity_kind == IdentityKind::Customer
+    if session.session.identity_kind != IdentityKind::Staff
         || !session.group.has_permission("audit.view")
     {
         return Err(AppError::Forbidden);
@@ -185,57 +186,35 @@ fn parse_date(value: Option<&str>, field: &str) -> Result<Option<NaiveDate>, App
         })
 }
 
-/// 操作日志行 JSON（契约 `AuditLog`；before/after 按密钥字段掩码）。
+/// 操作日志行 JSON（契约 `AuditLog`；列表默认省略 before/after，详情按密钥/PII/成本规则脱敏）。
 #[must_use]
-pub fn audit_log_json(record: &AuditLogRecord) -> Value {
-    json!({
+pub fn audit_log_json(record: &AuditLogRecord, include_payload: bool, cost_visible: bool) -> Value {
+    let mut body = json!({
         "id": record.id,
         "actor_user_id": record.actor_user_id,
         "actor_identity": record.actor_identity,
         "action": record.action,
         "object_type": record.object_type,
         "object_id": record.object_id,
-        "before_data": record.before_data.as_ref().map(mask_secrets),
-        "after_data": record.after_data.as_ref().map(mask_secrets),
         "result": record.result,
         "request_id": record.request_id,
         "created_at": record.created_at,
-    })
+    });
+    if include_payload {
+        body["before_data"] = record.before_data.as_ref().map_or(Value::Null, |value| {
+            redact_audit_payload(value, cost_visible)
+        });
+        body["after_data"] = record.after_data.as_ref().map_or(Value::Null, |value| {
+            redact_audit_payload(value, cost_visible)
+        });
+    }
+    body
 }
 
-/// 递归掩码敏感字段（键名包含 token/password/secret/cipher/credential/private_key/api_key）。
+/// 递归掩码敏感字段（键名归一化后匹配 privatekey/apikey/sessionkey/nonce 等；JSON 字符串递归解析）。
 #[must_use]
 pub fn mask_secrets(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut masked = Map::with_capacity(map.len());
-            for (key, item) in map {
-                if is_sensitive_key(key) {
-                    masked.insert(key.clone(), json!("***"));
-                } else {
-                    masked.insert(key.clone(), mask_secrets(item));
-                }
-            }
-            Value::Object(masked)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(mask_secrets).collect()),
-        other => other.clone(),
-    }
-}
-
-fn is_sensitive_key(key: &str) -> bool {
-    let lowered = key.to_lowercase();
-    [
-        "token",
-        "password",
-        "secret",
-        "cipher",
-        "credential",
-        "private_key",
-        "api_key",
-    ]
-    .iter()
-    .any(|marker| lowered.contains(marker))
+    b2b_modules::mask_audit_secrets(value)
 }
 
 async fn finish<T>(
@@ -259,6 +238,7 @@ async fn finish<T>(
 #[cfg(test)]
 mod tests {
     use super::mask_secrets;
+    use b2b_modules::redact_audit_payload;
     use serde_json::json;
 
     #[test]
@@ -266,6 +246,10 @@ mod tests {
         let masked = mask_secrets(&json!({
             "name": "shop",
             "app_secret": "plain-secret",
+            "private_key": "pk",
+            "api-key": "ak",
+            "session_key": "sk",
+            "nonce": "n1",
             "nested": {
                 "password_hash": "hash",
                 "image_keys": ["a", "b"],
@@ -273,9 +257,37 @@ mod tests {
             }
         }));
         assert_eq!(masked["app_secret"], "***");
+        assert_eq!(masked["private_key"], "***");
+        assert_eq!(masked["api-key"], "***");
+        assert_eq!(masked["session_key"], "***");
+        assert_eq!(masked["nonce"], "***");
         assert_eq!(masked["nested"]["password_hash"], "***");
         assert_eq!(masked["nested"]["image_keys"], json!(["a", "b"]));
         assert_eq!(masked["nested"]["items"][0]["access_token"], "***");
         assert_eq!(masked["name"], "shop");
+    }
+
+    #[test]
+    fn json_string_is_parsed_recursively_and_pii_is_masked() {
+        let masked = mask_secrets(&json!({
+            "payload": "{\"api_key\":\"k\",\"phone\":\"13800138000\"}",
+            "phone": "13912345678",
+            "payment_account": "6222020200001234567"
+        }));
+        assert_eq!(masked["payload"]["api_key"], "***");
+        assert_eq!(masked["payload"]["phone"], "138****8000");
+        assert_eq!(masked["phone"], "139****5678");
+        assert_eq!(masked["payment_account"], "***");
+    }
+
+    #[test]
+    fn cost_fields_are_nulled_unless_cost_visible() {
+        let payload = json!({"unit_cost_cent": 120, "gross_profit": 30, "amount_cent": 500});
+        let hidden = redact_audit_payload(&payload, false);
+        assert!(hidden["unit_cost_cent"].is_null());
+        assert!(hidden["gross_profit"].is_null());
+        assert_eq!(hidden["amount_cent"], 500);
+        let visible = redact_audit_payload(&payload, true);
+        assert_eq!(visible["unit_cost_cent"], 120);
     }
 }

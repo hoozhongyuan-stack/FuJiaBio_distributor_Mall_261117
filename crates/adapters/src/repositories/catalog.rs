@@ -90,7 +90,10 @@ impl CatalogRepository for PgCatalog {
                     filter.page_size
                 })
                 .push(" OFFSET ")
-                .push_bind((filter.page.max(1) - 1) * filter.page_size.max(1));
+                .push_bind(b2b_core::pagination::page_offset(
+                    filter.page,
+                    filter.page_size,
+                ));
 
             let ids: Vec<i64> = query
                 .build_query_scalar()

@@ -826,6 +826,13 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         group_id: i64,
     ) -> BoxFuture<'a, Result<Vec<IdentityId>, AppError>>;
 
+    /// 权限组是否含非 Staff 身份（`audit.view` 禁止授予非 Staff 组）。
+    fn group_has_non_staff_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
     /// 按手机号读取该账号已有的全部身份行（只读；不存在返回空数组）。
     ///
     /// 小程序登录（M3-14）据此判断该手机号是否仅绑定 `courier` 身份。
@@ -1014,6 +1021,17 @@ impl IdentityFacade {
         group_id: i64,
     ) -> Result<Vec<IdentityId>, AppError> {
         self.sessions.identities_in_group(tx, group_id).await
+    }
+
+    /// 权限组是否含非 Staff 身份。
+    pub async fn group_has_non_staff_identity(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<bool, AppError> {
+        self.sessions
+            .group_has_non_staff_identity(tx, group_id)
+            .await
     }
 
     /// 后台权限组列表（含成员数，S4）。

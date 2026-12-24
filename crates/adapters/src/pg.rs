@@ -99,14 +99,31 @@ pub struct PgAdapter {
     >,
 }
 
+/// 会话级保护：等锁最长 5 秒、单条语句最长 30 秒、空闲事务最长 60 秒，避免慢查询/持锁占死连接池。
+const SESSION_GUARDS_SQL: &[&str] = &[
+    "SET lock_timeout = '5s'",
+    "SET statement_timeout = '30s'",
+    "SET idle_in_transaction_session_timeout = '60s'",
+];
+
+fn pool_options(max_connections: u32) -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(3))
+        .after_connect(|conn, _meta| {
+            Box::pin(async move {
+                for sql in SESSION_GUARDS_SQL {
+                    sqlx::query(sql).execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        })
+}
+
 impl PgAdapter {
     /// 建立连接池并校验一次连通性。
     pub async fn connect(database_url: &str, max_connections: u32) -> Result<Self, sqlx::Error> {
-        let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
-            .acquire_timeout(Duration::from_secs(3))
-            .connect(database_url)
-            .await?;
+        let pool = pool_options(max_connections).connect(database_url).await?;
         Ok(Self {
             pool,
             monitoring_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
@@ -115,10 +132,7 @@ impl PgAdapter {
 
     /// 惰性连接：进程启动不因数据库不可用而退出，由 readiness 反映真实状态。
     pub fn connect_lazy(database_url: &str, max_connections: u32) -> Result<Self, sqlx::Error> {
-        let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
-            .acquire_timeout(Duration::from_secs(3))
-            .connect_lazy(database_url)?;
+        let pool = pool_options(max_connections).connect_lazy(database_url)?;
         Ok(Self {
             pool,
             monitoring_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),

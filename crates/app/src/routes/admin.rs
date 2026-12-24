@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use b2b_core::{AppError, IdentityId};
-use b2b_modules::{AccessEntry, AccessTarget, CustomerScope, SalespersonScope};
+use b2b_modules::{AccessEntry, AccessTarget, CustomerScope, IdentityKind, SalespersonScope};
 use b2b_workflows::{AuditActor, AuditLogListRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -131,7 +131,7 @@ pub async fn list_audit_logs(
     AuthedSession(view): AuthedSession,
     Query(query): Query<AuditLogListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "audit.view", &AccessTarget::administrative()).await?;
+    require_staff_audit_view(&state, &view).await?;
     let request = AuditLogListRequest {
         from: query.from,
         to: query.to,
@@ -157,7 +157,7 @@ pub async fn audit_log_detail(
     AuthedSession(view): AuthedSession,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "audit.view", &AccessTarget::administrative()).await?;
+    require_staff_audit_view(&state, &view).await?;
     let body = state
         .audit_log_workflow()
         .detail(Some(&view), id)
@@ -201,6 +201,27 @@ pub async fn update_permissions(
         permissions: outcome.permissions,
         affected_identities: outcome.affected_identities,
     }))
+}
+
+/// 操作日志读面（S18）：仅 Staff 身份 + 显式 `audit.view` 授权，拒绝同样落 `access.denied`。
+async fn require_staff_audit_view(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+) -> Result<(), ApiError> {
+    if view.session.identity_kind != IdentityKind::Staff {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(view),
+                "audit.view",
+                AccessEntry::Detail,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+    require_permission(state, view, "audit.view", &AccessTarget::administrative()).await
 }
 
 /// 授权判定：四类入口里后台管理固定在「详情」入口。

@@ -283,16 +283,12 @@ impl CatalogQueryWorkflow {
             let skus = product
                 .skus
                 .iter()
-                .map(|sku| ProductSkuView {
-                    sku_id: sku.sku_id.get(),
-                    code: sku.code.clone(),
-                    spec_text: sku.spec_text.clone(),
-                    base_unit: sku.base_unit.clone(),
-                    weight_kg_milli: sku.weight_kg_milli,
-                    units: sku
+                .filter(|sku| sku.on_sale)
+                .filter_map(|sku| {
+                    let units: Vec<ProductUnitView> = sku
                         .units
                         .iter()
-                        .filter(|unit| unit.sellable)
+                        .filter(|unit| unit.sellable && unit.on_sale)
                         .map(|unit| {
                             let priced = prices.get(&unit.sku_unit_id);
                             ProductUnitView {
@@ -318,7 +314,15 @@ impl CatalogQueryWorkflow {
                                 ),
                             }
                         })
-                        .collect(),
+                        .collect();
+                    (!units.is_empty()).then_some(ProductSkuView {
+                        sku_id: sku.sku_id.get(),
+                        code: sku.code.clone(),
+                        spec_text: sku.spec_text.clone(),
+                        base_unit: sku.base_unit.clone(),
+                        weight_kg_milli: sku.weight_kg_milli,
+                        units,
+                    })
                 })
                 .collect();
 
@@ -329,7 +333,7 @@ impl CatalogQueryWorkflow {
                 category_id: product.category_id.get(),
                 category_name: product.category_name,
                 status: product.status.as_str(),
-                detail_html: product.detail_html,
+                detail_html: b2b_modules::sanitize_detail_html(&product.detail_html),
                 image_keys: product.image_keys,
                 skus,
             })
