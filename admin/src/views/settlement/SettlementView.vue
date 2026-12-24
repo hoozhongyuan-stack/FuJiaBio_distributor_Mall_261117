@@ -52,7 +52,9 @@ import {
   settlementRowActionEnabled,
   settlementStatusLabel,
   subjectIdOf,
+  summarizeItems,
 } from './settlement'
+import type { ItemsSummary } from './settlement'
 
 type Tab =
   | 'commission'
@@ -123,6 +125,7 @@ const ledgerNote = ref('')
 const ledgerCoverage = ref('')
 const ledgerCovered = ref(false)
 const exporting = ref(false)
+const itemsSummary = ref<ItemsSummary | null>(null)
 
 const createVisible = ref(false)
 const createForm = reactive({ subjectId: '', periodStart: '', periodEnd: '' })
@@ -209,7 +212,14 @@ async function load(): Promise<void> {
   ledgerNote.value = ''
   ledgerCoverage.value = ''
   ledgerCovered.value = false
+  itemsSummary.value = null
   const paged = { page: page.value, page_size: PAGE_SIZE }
+  const itemsQuery = () => ({
+    subject_id: positiveInt(filters.subjectId),
+    period_start: filters.periodStart || undefined,
+    period_end: filters.periodEnd || undefined,
+    only_unsettled: filters.onlyUnsettled || undefined,
+  })
   try {
     let data: { items: Row[]; page: { total: number } }
     if (activeTab.value === 'commission') {
@@ -226,20 +236,48 @@ async function load(): Promise<void> {
       })) as unknown as { items: Row[]; page: { total: number } }
     } else if (activeTab.value === 'commission-items') {
       data = (await fetchCommissionItems({
-        subject_id: positiveInt(filters.subjectId),
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        only_unsettled: filters.onlyUnsettled || undefined,
+        ...itemsQuery(),
         ...paged,
       })) as unknown as { items: Row[]; page: { total: number } }
+      if (data.page.total > data.items.length) {
+        const allRows: Row[] = []
+        let summaryPage = 1
+        while (summaryPage <= 50) {
+          const res = (await fetchCommissionItems({
+            ...itemsQuery(),
+            page: summaryPage,
+            page_size: 100,
+          })) as unknown as { items: Row[]; page: { total: number } }
+          allRows.push(...res.items)
+          if (allRows.length >= res.page.total || res.items.length === 0) break
+          summaryPage += 1
+        }
+        itemsSummary.value = summarizeItems('commission', allRows)
+      } else {
+        itemsSummary.value = summarizeItems('commission', data.items)
+      }
     } else if (activeTab.value === 'delivery-fee-items') {
       data = (await fetchDeliveryFeeItems({
-        subject_id: positiveInt(filters.subjectId),
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        only_unsettled: filters.onlyUnsettled || undefined,
+        ...itemsQuery(),
         ...paged,
       })) as unknown as { items: Row[]; page: { total: number } }
+      if (data.page.total > data.items.length) {
+        const allRows: Row[] = []
+        let summaryPage = 1
+        while (summaryPage <= 50) {
+          const res = (await fetchDeliveryFeeItems({
+            ...itemsQuery(),
+            page: summaryPage,
+            page_size: 100,
+          })) as unknown as { items: Row[]; page: { total: number } }
+          allRows.push(...res.items)
+          if (allRows.length >= res.page.total || res.items.length === 0) break
+          summaryPage += 1
+        }
+        itemsSummary.value = summarizeItems('delivery-fee', allRows)
+      } else {
+        itemsSummary.value = summarizeItems('delivery-fee', data.items)
+      }
     } else if (activeTab.value === 'customers') {
       const response = await fetchCustomerReconciliation({
         period_start: filters.periodStart || undefined,
@@ -267,6 +305,7 @@ async function load(): Promise<void> {
     const failure = describe(caught)
     items.value = []
     total.value = 0
+    itemsSummary.value = null
     if (failure.kind === 'forbidden') {
       forbiddenText.value = failure.message
     } else if (caught instanceof ApiError) {
@@ -588,6 +627,19 @@ onMounted(load)
       </div>
 
       <template v-else>
+        <div v-if="isItemsTab && itemsSummary" class="bulk-bar" data-test="items-summary">
+          <template v-if="activeTab === 'commission-items'">
+            <span>筛选合计：提成 <strong class="num">{{ money(itemsSummary.totalCent) }}</strong> 元 · 共 {{ itemsSummary.count }} 条</span>
+          </template>
+          <template v-else>
+            <span>
+              筛选合计：工资 <strong class="num">{{ money(itemsSummary.totalCent) }}</strong> 元 · 待结
+              <strong class="num" data-test="summary-unsettled">{{ money(itemsSummary.unsettledCent) }}</strong> 元 · 已付
+              <strong class="num" data-test="summary-settled">{{ money(itemsSummary.settledCent) }}</strong> 元（共
+              {{ itemsSummary.count }} 条）
+            </span>
+          </template>
+        </div>
         <el-table v-if="isSettlementTab" :data="items" v-loading="loading" data-test="settlements-table">
           <el-table-column label="结算单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'settlement_no') }}</template>

@@ -344,6 +344,10 @@ describe('结算与对账页（组件）', () => {
     expect(text).toContain('SH202612210001')
     expect(text).toContain('20.00')
     expect(text).toContain('—')
+    const summary = wrapper.find('[data-test="items-summary"]').text()
+    expect(summary).toContain('工资 20.00')
+    expect(summary).toContain('待结 20.00')
+    expect(summary).toContain('已付 0.00')
   })
 
   it('提成明细页签渲染可结算明细', async () => {
@@ -366,6 +370,7 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.find('[data-test="commission-items-table"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('XS202612210001')
     expect(wrapper.text()).toContain('12.00')
+    expect(wrapper.find('[data-test="items-summary"]').text()).toContain('提成 12.00')
   })
 
   it('行带 allowed_actions 时以行为准', async () => {

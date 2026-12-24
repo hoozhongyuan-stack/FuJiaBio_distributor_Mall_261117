@@ -698,4 +698,30 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(emptyCard.find('.el-empty').exists()).toBe(true)
     expect(emptyCard.find('.list-pager').exists()).toBe(false)
   })
+
+  it('弹窗广告活动预览：打开预览弹窗并加载图片与文案', async () => {
+    mockedFetchSlots.mockResolvedValue(
+      paged([
+        slot({
+          id: 8,
+          title: '元旦满减活动',
+          image_file_id: 77,
+          link_type: 'page',
+          link_ref: 'member-day',
+          status: 'enabled',
+        }),
+      ]),
+    )
+    const wrapper = mountView({ tab: 'popup-ads' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="popup-ad-preview"]').exists()).toBe(true)
+    await wrapper.find('[data-test="popup-ad-preview"]').trigger('click')
+    await flushPromises()
+    expect(mockedFetchMaterialPreview).toHaveBeenCalledWith(77)
+    const dialog = wrapper.find('[data-test="popup-preview-dialog"]')
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.text()).toContain('元旦满减活动')
+    expect(dialog.text()).toContain('page / member-day')
+    expect(dialog.find('img').attributes('src')).toBe('blob:preview-77')
+  })
 })

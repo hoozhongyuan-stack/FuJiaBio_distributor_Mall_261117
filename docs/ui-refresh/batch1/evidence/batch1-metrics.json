@@ -1,0 +1,1274 @@
+{
+  "visits-1366x900": {
+    "page": "visits",
+    "state": "content",
+    "tab": "visits",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "拜访打卡",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "打卡记录",
+      "hint": "按打卡时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 3 条打卡记录",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 3 条打卡记录",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 3,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 6,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 3,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1114,
+      "columnsTotal": 1114,
+      "bodyWidth": 1114,
+      "horizontalScroll": false
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "拜访打卡",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "visits-1920x1080": {
+    "page": "visits",
+    "state": "content",
+    "tab": "visits",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "拜访打卡",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "打卡记录",
+      "hint": "按打卡时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 3 条打卡记录",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 3 条打卡记录",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 3,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1668,
+        "columnsTotal": 1668,
+        "bodyWidth": 1668,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 6,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 3,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1668,
+      "columnsTotal": 1668,
+      "bodyWidth": 1668,
+      "horizontalScroll": false
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "拜访打卡",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "visits-empty-1366x900": {
+    "page": "visits",
+    "state": "empty",
+    "tab": "visits",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "拜访打卡",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "打卡记录",
+      "hint": "按打卡时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "empty": {
+      "minHeight": "320px",
+      "title": "暂无拜访打卡记录",
+      "desc": "业务员现场打卡后会显示在这里",
+      "primaryAction": "刷新",
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "拜访打卡",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "visits-loading-1366x900": {
+    "page": "visits",
+    "state": "loading",
+    "tab": "visits",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 6,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "拜访打卡",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "打卡记录",
+      "hint": "按打卡时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "skeleton": {
+      "rows": 8,
+      "headCellCount": 6,
+      "width": 1114,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "拜访打卡",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "followups-1366x900": {
+    "page": "followups",
+    "state": "content",
+    "tab": "follow-ups",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "跟进记录",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "跟进记录",
+      "hint": "按创建时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 3 条跟进记录",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 3 条跟进记录",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 4,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 3,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 4,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 3,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1114,
+      "columnsTotal": 1114,
+      "bodyWidth": 1114,
+      "horizontalScroll": false
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "跟进记录",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "followups-1920x1080": {
+    "page": "followups",
+    "state": "content",
+    "tab": "follow-ups",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "跟进记录",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "跟进记录",
+      "hint": "按创建时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 3 条跟进记录",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 3 条跟进记录",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 4,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 3,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1668,
+        "columnsTotal": 1668,
+        "bodyWidth": 1668,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 4,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 3,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1668,
+      "columnsTotal": 1668,
+      "bodyWidth": 1668,
+      "horizontalScroll": false
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "跟进记录",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "followups-empty-1366x900": {
+    "page": "followups",
+    "state": "empty",
+    "tab": "follow-ups",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "跟进记录",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "跟进记录",
+      "hint": "按创建时间倒序；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "empty": {
+      "minHeight": "320px",
+      "title": "暂无跟进记录",
+      "desc": "业务员提交文字跟进后会显示在这里",
+      "primaryAction": "刷新",
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "拜访打卡",
+      "跟进记录",
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "跟进记录",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "stock-1366x900": {
+    "page": "stock",
+    "state": "content",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 13,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "库存查询",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存查询",
+      "hint": "规格编码精确查询；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 个仓库 · 规格 SKU-001",
+        "noteFontSize": "12px"
+      },
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 条流水",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 2 个仓库 · 规格 SKU-001",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 5,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      },
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 5,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 2,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1114,
+      "columnsTotal": 1114,
+      "bodyWidth": 1114,
+      "horizontalScroll": false
+    },
+    "stockSummary": {
+      "text": "现存总量 30 预占 7 可用量 23 库存金额（元） 90.00 历史订单数 2",
+      "height": 82,
+      "cellCount": 5
+    },
+    "moduleTabs": [
+      "库存查询",
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存查询",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "stock-1920x1080": {
+    "page": "stock",
+    "state": "content",
+    "tab": null,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 13,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "库存查询",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存查询",
+      "hint": "规格编码精确查询；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 个仓库 · 规格 SKU-001",
+        "noteFontSize": "12px"
+      },
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 条流水",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 2 个仓库 · 规格 SKU-001",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 5,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1668,
+        "columnsTotal": 1668,
+        "bodyWidth": 1668,
+        "horizontalScroll": false
+      },
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1668,
+        "columnsTotal": 1668,
+        "bodyWidth": 1668,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 5,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 2,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1668,
+      "columnsTotal": 1668,
+      "bodyWidth": 1668,
+      "horizontalScroll": false
+    },
+    "stockSummary": {
+      "text": "现存总量 30 预占 7 可用量 23 库存金额（元） 90.00 历史订单数 2",
+      "height": 82,
+      "cellCount": 5
+    },
+    "moduleTabs": [
+      "库存查询",
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存查询",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "stock-initial-1366x900": {
+    "page": "stock",
+    "state": "initial",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 4,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "库存查询",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存查询",
+      "hint": "规格编码精确查询；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 2
+    },
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "empty": {
+      "minHeight": "320px",
+      "title": "输入规格编码后查询库存余额与流水",
+      "desc": "支持按规格编码精确匹配；库存流水返回最近 50 条",
+      "primaryAction": null,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "库存查询",
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存查询",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "stock-loading-1366x900": {
+    "page": "stock",
+    "state": "loading",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 4,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "库存查询",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存查询",
+      "hint": "规格编码精确查询；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 2
+    },
+    "pagers": [],
+    "pager": {
+      "present": false
+    },
+    "tables": [],
+    "table": null,
+    "skeleton": {
+      "rows": 8,
+      "headCellCount": 5,
+      "width": 1114,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "库存查询",
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存查询",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  },
+  "stock-cost-hidden-1366x900": {
+    "page": "stock",
+    "state": "cost-hidden",
+    "tab": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 14,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "库存查询",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px"
+    },
+    "card": {
+      "count": 2,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存查询",
+      "hint": "规格编码精确查询；数据范围由后端注入",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pagers": [
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 个仓库 · 规格 SKU-001",
+        "noteFontSize": "12px"
+      },
+      {
+        "height": 56,
+        "padding": "0px 20px",
+        "borderTopWidth": "1px",
+        "insideCard": true,
+        "text": "共 2 条流水",
+        "noteFontSize": "12px"
+      }
+    ],
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "insideCard": true,
+      "text": "共 2 个仓库 · 规格 SKU-001",
+      "noteFontSize": "12px"
+    },
+    "tables": [
+      {
+        "columnCount": 5,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      },
+      {
+        "columnCount": 6,
+        "thHeight": 40,
+        "rowHeight": 44,
+        "rowCount": 2,
+        "stripedClass": false,
+        "borderClass": false,
+        "tableWidth": 1114,
+        "columnsTotal": 1114,
+        "bodyWidth": 1114,
+        "horizontalScroll": false
+      }
+    ],
+    "table": {
+      "columnCount": 5,
+      "thHeight": 40,
+      "rowHeight": 44,
+      "rowCount": 2,
+      "stripedClass": false,
+      "borderClass": false,
+      "tableWidth": 1114,
+      "columnsTotal": 1114,
+      "bodyWidth": 1114,
+      "horizontalScroll": false
+    },
+    "stockSummary": {
+      "text": "现存总量 30 预占 7 可用量 23 库存金额（元） — 历史订单数 2",
+      "height": 82,
+      "cellCount": 5
+    },
+    "moduleTabs": [
+      "库存查询",
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存查询",
+    "sidebarModules": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ]
+  }
+}

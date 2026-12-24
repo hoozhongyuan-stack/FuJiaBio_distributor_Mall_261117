@@ -90,6 +90,20 @@ export const ADMIN_MODULES: AdminModule[] = [
     segment: 2,
     tabs: [
       {
+        key: 'sales-visits',
+        label: '拜访打卡',
+        path: '/sales',
+        query: { tab: 'visits' },
+        permission: 'sales.edit',
+      },
+      {
+        key: 'sales-followups',
+        label: '跟进记录',
+        path: '/sales',
+        query: { tab: 'follow-ups' },
+        permission: 'sales.edit',
+      },
+      {
         key: 'settlement-commission',
         label: '提成结算',
         path: '/settlement',
@@ -164,6 +178,12 @@ export const ADMIN_MODULES: AdminModule[] = [
     key: '仓库',
     segment: 2,
     tabs: [
+      {
+        key: 'warehouse-stock',
+        label: '库存查询',
+        path: '/inventory/stock',
+        permission: 'price.view',
+      },
       {
         key: 'stock-ops-counts',
         label: '库存作业',
@@ -492,6 +512,11 @@ const STOCK_TABS: Record<string, { key: string; label: string }> = {
   loss: { key: 'stock-ops-loss', label: '损耗指标' },
 }
 
+const SALES_TABS: Record<string, { key: string; label: string }> = {
+  visits: { key: 'sales-visits', label: '拜访打卡' },
+  'follow-ups': { key: 'sales-followups', label: '跟进记录' },
+}
+
 const REPORT_TABS: Record<string, { key: string; label: string }> = {
   reports: { key: 'reports', label: '经营报表' },
   snapshots: { key: 'reports-snapshots', label: '报表快照' },
@@ -548,6 +573,10 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
   if (path === '/stock-ops') {
     const tab = STOCK_TABS[queryTab(route, 'counts')] ?? STOCK_TABS.counts!
     return { moduleKey: '仓库', tabKey: tab.key, pageTitle: tab.label }
+  }
+  if (path === '/sales') {
+    const tab = SALES_TABS[queryTab(route, 'visits')] ?? SALES_TABS.visits!
+    return { moduleKey: '业务员', tabKey: tab.key, pageTitle: tab.label }
   }
   if (path === '/settlement') {
     const tab = SETTLEMENT_TABS[queryTab(route, 'commission')] ?? SETTLEMENT_TABS.commission!

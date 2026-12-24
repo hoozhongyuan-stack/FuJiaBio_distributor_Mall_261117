@@ -434,6 +434,29 @@ const slotForm = reactive({
 })
 const slotPreviewUrl = ref('')
 
+// 弹窗广告活动预览（A34：GET /admin/popup-ads 已返回素材与文案，前端渲染预览）
+const popupPreviewVisible = ref(false)
+const popupPreviewSlot = ref<DecorationSlot | null>(null)
+const popupPreviewUrl = ref('')
+const popupPreviewLoading = ref(false)
+const popupPreviewError = ref('')
+
+async function openPopupPreview(slot: DecorationSlot): Promise<void> {
+  popupPreviewSlot.value = slot
+  popupPreviewUrl.value = ''
+  popupPreviewError.value = ''
+  popupPreviewVisible.value = true
+  if (slot.image_file_id === null) return
+  popupPreviewLoading.value = true
+  try {
+    popupPreviewUrl.value = await fetchMaterialPreview(slot.image_file_id)
+  } catch {
+    popupPreviewError.value = '图片预览加载失败（需公开素材或具备读取权限）'
+  } finally {
+    popupPreviewLoading.value = false
+  }
+}
+
 // 素材选择器（按类型筛选 image + 缩略预览 + 选中回填）
 const pickerVisible = ref(false)
 const pickerTarget = ref<'slot' | 'pageImage' | null>(null)
@@ -799,8 +822,22 @@ watch(
                 <el-tag size="small" disable-transitions>{{ slotStatusLabel(row.status) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="180" fixed="right">
+            <el-table-column
+              label="操作"
+              :width="slotResource() === 'popup-ads' ? 240 : 180"
+              fixed="right"
+            >
               <template #default="{ row }">
+                <el-button
+                  v-if="slotResource() === 'popup-ads'"
+                  link
+                  type="primary"
+                  size="small"
+                  data-test="popup-ad-preview"
+                  @click="openPopupPreview(row)"
+                >
+                  预览
+                </el-button>
                 <el-button link type="primary" size="small" @click="openEditSlot(row)">编辑</el-button>
                 <el-button link type="primary" size="small" @click="toggleSlot(row)">
                   {{ row.status === 'enabled' ? '停用' : '上线' }}
@@ -932,6 +969,41 @@ watch(
       </template>
     </el-dialog>
 
+    <el-dialog v-model="popupPreviewVisible" title="弹窗广告活动预览" width="480px">
+      <div class="popup-preview" data-test="popup-preview-dialog">
+        <div class="popup-preview__card">
+          <div class="popup-preview__media">
+            <img
+              v-if="popupPreviewUrl"
+              :src="popupPreviewUrl"
+              class="popup-preview__image"
+              alt="弹窗广告图片"
+            />
+            <div v-else class="popup-preview__placeholder">
+              {{ popupPreviewLoading ? '图片加载中…' : '未配置图片' }}
+            </div>
+          </div>
+          <div class="popup-preview__body">
+            <div class="popup-preview__title">{{ popupPreviewSlot?.title || '未命名活动' }}</div>
+            <div class="popup-preview__meta">
+              链接：{{ popupPreviewSlot?.link_type }} / {{ popupPreviewSlot?.link_ref || '—' }}
+            </div>
+            <div class="popup-preview__meta">
+              状态：{{ popupPreviewSlot ? slotStatusLabel(popupPreviewSlot.status) : '—' }} · 排序：
+              {{ popupPreviewSlot?.sort_no ?? '—' }}
+            </div>
+            <div v-if="popupPreviewSlot?.start_at || popupPreviewSlot?.end_at" class="popup-preview__meta">
+              展示时间：{{ popupPreviewSlot?.start_at || '不限' }} ~ {{ popupPreviewSlot?.end_at || '不限' }}
+            </div>
+            <div v-if="popupPreviewError" class="popup-preview__error">{{ popupPreviewError }}</div>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="popupPreviewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="materialDialogVisible" title="编辑素材" width="520px">
       <el-alert v-if="materialEditError" type="error" :closable="false" :title="materialEditError" />
       <el-form label-width="90px">
@@ -1031,6 +1103,68 @@ watch(
   margin-top: 8px;
   border-radius: var(--radius-button);
   border: 1px solid var(--color-border-default);
+}
+
+.popup-preview {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+  background: var(--color-bg-page);
+  border-radius: var(--radius-card);
+}
+
+.popup-preview__card {
+  width: 300px;
+  overflow: hidden;
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+}
+
+.popup-preview__media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 240px;
+  background: var(--color-bg-inset);
+}
+
+.popup-preview__image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.popup-preview__placeholder {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+}
+
+.popup-preview__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+}
+
+.popup-preview__title {
+  color: var(--color-text-primary);
+  font-size: var(--font-heading-size);
+  font-weight: 600;
+  line-height: var(--font-heading-line-height);
+}
+
+.popup-preview__meta {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  word-break: break-all;
+}
+
+.popup-preview__error {
+  color: var(--color-text-danger, #c0324a);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .hint {

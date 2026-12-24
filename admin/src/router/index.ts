@@ -173,6 +173,30 @@ const routes = [
           },
         },
         {
+          // 第一批接线：业务员拜访打卡 / 跟进记录（query.tab 驱动；GET /sales/visits|follow-ups）。
+          path: 'sales',
+          name: 'sales',
+          component: () => import('@/views/sales/SalesView.vue'),
+          meta: {
+            permission: 'sales.edit',
+            module: '业务员',
+            pageKey: 'sales-visits',
+            pageTitle: '拜访打卡',
+          },
+        },
+        {
+          // 第一批接线：库存查询（GET /admin/inventory/stock；后端要求 cost.view + price.view）。
+          path: 'inventory/stock',
+          name: 'inventory-stock',
+          component: () => import('@/views/inventory/StockQueryView.vue'),
+          meta: {
+            permission: 'price.view',
+            module: '仓库',
+            pageKey: 'warehouse-stock',
+            pageTitle: '库存查询',
+          },
+        },
+        {
           path: 'aftersales',
           name: 'aftersales',
           component: () => import('@/views/aftersales/AfterSaleListView.vue'),

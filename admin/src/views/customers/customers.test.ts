@@ -7,6 +7,8 @@ import {
   accountActionable,
   accountStatusText,
   assignableLevels,
+  batchOutcomeSummary,
+  commonPaymentMethods,
   customerStatusLabel,
   customerStatusTagType,
   discountInputValue,
@@ -17,6 +19,7 @@ import {
   levelPayload,
   parseDiscountBps,
   paymentMethodsText,
+  positiveIdText,
   profileFormIssues,
   reviewFormIssues,
   salespersonText,
@@ -151,5 +154,30 @@ describe('客户模块纯逻辑', () => {
       },
     ]
     expect(assignableLevels(levels).map((level) => level.level_id)).toEqual([1])
+  })
+
+  it('批量支付方式取交集；目标业务员 id 仅接受正整数；批量结果摘要', () => {
+    expect(
+      commonPaymentMethods([
+        { payment_methods: ['cod', 'online'] },
+        { payment_methods: ['cod'] },
+      ]),
+    ).toEqual(['cod'])
+    expect(commonPaymentMethods([])).toEqual([])
+    expect(positiveIdText(' 12 ')).toBe(12)
+    expect(positiveIdText('0')).toBeNull()
+    expect(positiveIdText('-1')).toBeNull()
+    expect(positiveIdText('abc')).toBeNull()
+    expect(batchOutcomeSummary([{ label: '甲', ok: true }])).toEqual({
+      okCount: 1,
+      failures: [],
+      text: '已处理 1 个客户',
+    })
+    const partial = batchOutcomeSummary([
+      { label: '甲', ok: true },
+      { label: '乙', ok: false, message: '不在范围' },
+    ])
+    expect(partial.text).toContain('成功 1 条，失败 1 条')
+    expect(partial.text).toContain('乙：不在范围')
   })
 })
