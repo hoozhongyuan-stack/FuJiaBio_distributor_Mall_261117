@@ -145,3 +145,13 @@
 4. 成本列按 `can_view_cost` 与 `cost.view` 双条件渲染。
 5. 写操作必须带 `Idempotency-Key`，重复提交返回首次结果而非报错。
 6. 纯文档提交（`docs/**/*.md`）在 `main` 上跳过重 job（`AGENTS.md` CI 段），本套三份文档属 docs-only 变更。
+
+## 7. B2 后端无迁移段实现口径（2026-12-24，分支 feat/b2-pc-admin-no-migration）
+
+- **零迁移**：`migrations/` 与 `EXPECTED_SCHEMA_VERSION = 23` 均未改动。
+- **商品与分类（S2，`catalog.edit`）**：`GET/POST /admin/categories`、`PUT/DELETE /admin/categories/{category_id}`；`GET/POST /admin/products`、`GET/PUT /admin/products/{product_id}`、`PUT /admin/products/{product_id}/status`、`POST /admin/products/batch-status`。编号留空生成 `P000001`，仅允许改一次；批量上下架逐条部分成功、上限 200、`Idempotency-Key` 必填；写操作均落 `audit_logs`（带 before/after）。
+- **权限组（S4，`admin.permission`）**：`GET /admin/permission-groups`、`GET /admin/permission-groups/{group_id}`，响应下发 `permission_codes`（来源 `PERMISSION_CODES`，前端不硬编码）；不开放成员增删。`audit.view` 已加入 `PERMISSION_CODES`，**不占迁移号、不回填存量权限组**（由超管手动授予），权限组写接口按常量识别该码。
+- **财务只读（S11/S12，`finance.reconcile`）**：`GET /admin/finance/variance-register`（`read_only: true`+线下处理说明，金额按 `cost.view`+`can_view_cost` 双条件 null 化）、`GET /admin/finance/sales-receipts`（与客户净付款对账同源，汇总口径对齐 `paid_cent`/`refunded_cent`/`net_paid_cent`，支持 `settlement_id`/期间定位）、`GET /admin/finance/recovery-records`；均无 POST/PUT，沿用财务四维范围。
+- **操作日志（S18，`audit.view`）**：`GET /admin/audit-logs`（默认 30 天窗口，筛选/分页）、`GET /admin/audit-logs/{id}`；`before_data/after_data` 密钥类字段递归掩码为 `***`；非 `audit.view` 组 403 并写 `access.denied`。
+- **批量端点（S15）**：`POST /admin/delivery-tasks/batch-assign`（`delivery.manage`）、`POST /paper-receipts/batch-confirm`（`receipt.confirm`）；逐条独立事务、部分成功整体 200、失败明细 `{code, reason}`、上限 200（超限 422）、`Idempotency-Key` 必填幂等（同键同参重放首次响应、同键不同参 409）。
+- **契约**：`contracts/openapi.yaml` 与 `contracts/check.mjs` 已同步（含 B2 路径/字段/口径断言）。
