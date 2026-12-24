@@ -23,6 +23,13 @@ use tracing::warn;
 /// 检查约束会回显整行），一旦进日志就是凭据/客户信息泄露。
 /// 这里只保留可安全落盘的摘要：错误类别、SQLSTATE、表名、约束名。
 pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
+    if let sqlx::Error::Database(db) = &err {
+        match db.code().as_deref() {
+            Some("55P03") => return AppError::DbLockTimeout,
+            Some("57014") => return AppError::DbStatementTimeout,
+            _ => {}
+        }
+    }
     AppError::Internal(summarize_sqlx_error(&err))
 }
 
@@ -99,25 +106,21 @@ pub struct PgAdapter {
     >,
 }
 
-/// 会话级保护：等锁最长 5 秒、单条语句最长 30 秒、空闲事务最长 60 秒，避免慢查询/持锁占死连接池。
-const SESSION_GUARDS_SQL: &[&str] = &[
-    "SET lock_timeout = '5s'",
-    "SET statement_timeout = '30s'",
-    "SET idle_in_transaction_session_timeout = '60s'",
+/// 批量短事务保护（仅在 `UnitOfWork::begin_batch` 事务内 `SET LOCAL`）：
+/// 等锁最长 5 秒、单条语句最长 30 秒、空闲事务最长 60 秒。
+///
+/// **不得设到全局池的 `after_connect`**：普通业务撞行锁等 5 秒就会 500，迁移器/长 SQL
+/// 也会被 30 秒打断。普通业务事务不设这些上限；只有批量短事务显式启用且随事务结束失效。
+const BATCH_GUARDS_SQL: &[&str] = &[
+    "SET LOCAL lock_timeout = '5s'",
+    "SET LOCAL statement_timeout = '30s'",
+    "SET LOCAL idle_in_transaction_session_timeout = '60s'",
 ];
 
 fn pool_options(max_connections: u32) -> PgPoolOptions {
     PgPoolOptions::new()
         .max_connections(max_connections)
         .acquire_timeout(Duration::from_secs(3))
-        .after_connect(|conn, _meta| {
-            Box::pin(async move {
-                for sql in SESSION_GUARDS_SQL {
-                    sqlx::query(sql).execute(&mut *conn).await?;
-                }
-                Ok(())
-            })
-        })
 }
 
 impl PgAdapter {
@@ -299,6 +302,16 @@ impl UnitOfWork for PgUnitOfWork {
         })
     }
 
+    fn begin_batch(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+            for sql in BATCH_GUARDS_SQL {
+                tx.execute(*sql).await.map_err(map_sqlx_error)?;
+            }
+            Ok(Box::new(PgTransaction { tx: Some(tx) }) as Box<dyn TransactionHandle>)
+        })
+    }
+
     fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
@@ -463,6 +476,58 @@ mod tests {
             !detail.contains("already exists"),
             "数据库原文不得整串带进日志：{detail}"
         );
+    }
+
+    #[derive(Debug)]
+    struct FakeDbError(&'static str);
+
+    impl std::fmt::Display for FakeDbError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "fake database error {}", self.0)
+        }
+    }
+
+    impl std::error::Error for FakeDbError {}
+
+    impl sqlx::error::DatabaseError for FakeDbError {
+        fn message(&self) -> &str {
+            "fake"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(self.0.into())
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn lock_and_statement_timeouts_map_to_controlled_retryable_errors() {
+        let lock = map_sqlx_error(sqlx::Error::Database(Box::new(FakeDbError("55P03"))));
+        assert_eq!(lock.code(), "DB_LOCK_TIMEOUT");
+        assert_eq!(lock.http_status(), 409);
+        assert_eq!(lock.retry_after_seconds(), Some(1));
+        assert!(matches!(lock, AppError::DbLockTimeout));
+
+        let timeout = map_sqlx_error(sqlx::Error::Database(Box::new(FakeDbError("57014"))));
+        assert_eq!(timeout.code(), "DB_STATEMENT_TIMEOUT");
+        assert_eq!(timeout.http_status(), 503);
+        assert_eq!(timeout.retry_after_seconds(), Some(1));
+        assert!(matches!(timeout, AppError::DbStatementTimeout));
     }
 
     #[test]

@@ -1,6 +1,4 @@
-//! 批量端点公共支撑：失败分类、整批审计与幂等占位释放。
-
-use std::time::Duration;
+//! 批量端点公共支撑：失败分类、整批审计、幂等占位续租与释放。
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, IdentityId};
@@ -71,7 +69,9 @@ pub fn batch_audit_entry(
     entry
 }
 
-/// 批量 5xx/池超时快速失败时释放幂等占位；释放本身限时 1 秒，不拖住失败响应。
+/// 释放批量幂等占位：**先拿到连接，再完整提交删除**，不再用比取连接更短的 1 秒超时
+/// 截断释放（截断会留下空占位，同键重试只能 409 processing）。若确实取不到连接或
+/// 进程中断，占位由短租约过期后由后续同键请求接管，而不是空占 7 天。
 pub async fn release_batch_placeholder(
     uow: &dyn UnitOfWork,
     platform: &PlatformFacade,
@@ -79,35 +79,58 @@ pub async fn release_batch_placeholder(
     scope: &str,
     key: &str,
 ) {
-    let fut = async {
-        let mut tx = match uow.begin().await {
-            Ok(tx) => tx,
-            Err(err) => {
-                tracing::warn!(error = %err, scope, "释放批量幂等占位时取连接失败");
-                return;
-            }
-        };
-        match platform
-            .release_idempotency(&mut *tx, actor, scope, key)
-            .await
-        {
-            Ok(_) => {
-                if let Err(err) = tx.commit().await {
-                    tracing::warn!(error = %err, scope, "释放批量幂等占位提交失败");
-                }
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, scope, "释放批量幂等占位失败");
-                if let Err(rollback_err) = tx.rollback().await {
-                    tracing::warn!(error = %rollback_err, scope, "释放批量幂等占位回滚也失败");
-                }
-            }
+    let mut tx = match uow.begin_batch().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            tracing::warn!(error = %err, scope, "释放批量幂等占位时取连接失败");
+            return;
         }
     };
-    if tokio::time::timeout(Duration::from_secs(1), fut)
+    match platform
+        .release_idempotency(&mut *tx, actor, scope, key)
         .await
-        .is_err()
     {
-        tracing::warn!(scope, "释放批量幂等占位超时");
+        Ok(_) => {
+            if let Err(err) = tx.commit().await {
+                tracing::warn!(error = %err, scope, "释放批量幂等占位提交失败");
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, scope, "释放批量幂等占位失败");
+            if let Err(rollback_err) = tx.rollback().await {
+                tracing::warn!(error = %rollback_err, scope, "释放批量幂等占位回滚也失败");
+            }
+        }
+    }
+}
+
+/// 续租批量幂等占位：短事务内把未完成占位的租约顺延，防止长批处理被其他请求接管。
+pub async fn renew_batch_placeholder(
+    uow: &dyn UnitOfWork,
+    platform: &PlatformFacade,
+    actor: IdentityId,
+    scope: &str,
+    key: &str,
+) {
+    let mut tx = match uow.begin_batch().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            tracing::warn!(error = %err, scope, "续租批量幂等占位时取连接失败");
+            return;
+        }
+    };
+    match platform
+        .renew_idempotency(&mut *tx, actor, scope, key)
+        .await
+    {
+        Ok(_) => {
+            if let Err(err) = tx.commit().await {
+                tracing::warn!(error = %err, scope, "续租批量幂等占位提交失败");
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, scope, "续租批量幂等占位失败");
+            let _ = tx.rollback().await;
+        }
     }
 }

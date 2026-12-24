@@ -154,6 +154,11 @@ fn audit_log_record(row: &sqlx::postgres::PgRow) -> Result<AuditLogRecord, AppEr
 }
 
 /// 幂等键仓库。
+///
+/// 未回填响应的占位使用短租约（复用现有 `expires_at` 列，无需新增迁移列）：
+/// 失败/进程中断后租约到期即可被后续请求接管；回填响应时再延长为 7 天保留期。
+pub const IDEMPOTENCY_LEASE_SECONDS: i64 = 10;
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PgIdempotency;
 
@@ -185,8 +190,8 @@ impl IdempotencyRepository for PgIdempotency {
             // 首次占位成功；并发的同键同 actor 请求会在唯一索引上等待先提交者。
             let inserted: Option<i64> = sqlx::query_scalar(
                 r#"
-                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash, expires_at)
+                VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
                 ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
                 RETURNING id
                 "#,
@@ -195,6 +200,7 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
+            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -259,8 +265,8 @@ impl IdempotencyRepository for PgIdempotency {
 
             let inserted: Option<i64> = sqlx::query_scalar(
                 r#"
-                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO idempotency_keys (scope, key, actor_identity_id, request_hash, expires_at)
+                VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
                 ON CONFLICT (scope, key, actor_identity_id) DO NOTHING
                 RETURNING id
                 "#,
@@ -269,6 +275,7 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(key)
             .bind(actor.get())
             .bind(request_hash)
+            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
             .fetch_optional(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -317,7 +324,9 @@ impl IdempotencyRepository for PgIdempotency {
             let affected = sqlx::query(
                 r#"
                 UPDATE idempotency_keys
-                   SET response_code = $4, response_body = $5
+                   SET response_code = $4,
+                       response_body = $5,
+                       expires_at = now() + interval '7 days'
                  WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
                    AND response_code IS NULL AND expires_at > now()
                 "#,
@@ -361,6 +370,35 @@ impl IdempotencyRepository for PgIdempotency {
             .bind(scope)
             .bind(key)
             .bind(actor.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            Ok(affected)
+        })
+    }
+
+    fn renew<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &'a str,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE idempotency_keys
+                   SET expires_at = now() + make_interval(secs => $4)
+                 WHERE scope = $1 AND key = $2 AND actor_identity_id = $3
+                   AND response_code IS NULL AND expires_at > now()
+                "#,
+            )
+            .bind(scope)
+            .bind(key)
+            .bind(actor.get())
+            .bind(IDEMPOTENCY_LEASE_SECONDS as f64)
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?

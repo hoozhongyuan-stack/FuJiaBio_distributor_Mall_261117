@@ -1065,6 +1065,66 @@ async fn u167_u168_return_price_diff_snapshot_and_qty_exceeded() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(visible["price_diff_cent"], 300);
 
+    // P1-4 真库证据：生产确认退货写路径把 `price_diff_cent` 写入审计原始数据，
+    // 无 cost_visible 的审计查看者读取详情时必须被遮蔽，有双条件时才可见。
+    let (audit_id, stored_diff): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT id, (after_data->>'price_diff_cent')::bigint FROM audit_logs
+          WHERE action = 'purchase_return.confirmed' AND after_data->>'return_no' = $1
+          ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&return_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("直查退货审计");
+    assert_eq!(stored_diff, Some(300), "审计原始数据应记录成本价差");
+    let audit_viewer = add_staff(
+        &fx.pool,
+        "audmask",
+        &tag,
+        vec!["audit.view".to_owned()],
+        true,
+        vec![],
+        false,
+    )
+    .await;
+    let audit_viewer_token = staff_login(&fx.router, &audit_viewer).await;
+    let (status, audit_hidden) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/audit-logs/{audit_id}"),
+        &audit_viewer_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退货审计详情失败：{audit_hidden}");
+    assert!(
+        audit_hidden["after_data"]["price_diff_cent"].is_null(),
+        "无成本可见性时审计必须遮蔽 price_diff_cent：{audit_hidden}"
+    );
+    let audit_cost_viewer = add_staff(
+        &fx.pool,
+        "audcost",
+        &tag,
+        vec!["audit.view".to_owned(), "cost.view".to_owned()],
+        true,
+        vec![],
+        true,
+    )
+    .await;
+    let audit_cost_token = staff_login(&fx.router, &audit_cost_viewer).await;
+    let (status, audit_visible) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/audit-logs/{audit_id}"),
+        &audit_cost_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "退货审计详情失败：{audit_visible}");
+    assert_eq!(audit_visible["after_data"]["price_diff_cent"], 300);
+
     // U168：已入库 10 箱、已退 1 箱（未退 9 箱 = 108 瓶），再退 10 箱 = 120 瓶 → 422 PURCHASE_RETURN_QTY_EXCEEDED
     let (status, over) = call(
         &fx.router,

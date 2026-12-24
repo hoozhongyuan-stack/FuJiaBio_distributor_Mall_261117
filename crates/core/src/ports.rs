@@ -38,6 +38,10 @@ pub trait UnitOfWork: Send + Sync + Debug {
     /// 普通业务事务。连接级默认 `synchronous_commit=off`（见 ADR-002 D8）。
     fn begin(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
 
+    /// 批量短事务：事务内 `SET LOCAL lock_timeout='5s'` / `statement_timeout='30s'` /
+    /// `idle_in_transaction_session_timeout='60s'`，随事务结束失效；普通业务不使用。
+    fn begin_batch(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
+
     /// `REPEATABLE READ` 只读一致性快照事务（M5-05 归档复制/校验用；同一事务内多次查询看到同一快照）。
     fn begin_repeatable_read(&self) -> BoxFuture<'_, Result<Box<dyn TransactionHandle>, AppError>>;
 

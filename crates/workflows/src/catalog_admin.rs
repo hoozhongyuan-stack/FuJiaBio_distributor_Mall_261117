@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::batch::{
     batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+    renew_batch_placeholder,
 };
 
 /// 批量上下架幂等作用域（与契约一致）。
@@ -331,7 +332,16 @@ impl CatalogAdminWorkflow {
                     format!("图片键只接受公开文件 id：{trimmed}"),
                 )]));
             }
-            normalized.push(file_id.to_string());
+            if !file.mime.to_ascii_lowercase().starts_with("image/") {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "image_keys",
+                    format!("图片键只接受 image/* 类型的公开文件：{trimmed}"),
+                )]));
+            }
+            let normalized_id = file_id.to_string();
+            if !normalized.contains(&normalized_id) {
+                normalized.push(normalized_id);
+            }
         }
         Ok(normalized)
     }
@@ -393,7 +403,7 @@ impl CatalogAdminWorkflow {
         let actor = session.session.identity_id;
 
         // 第一阶段：短事务占位/重放判定，提交后立即归还连接。
-        let mut claim_tx = self.uow.begin().await?;
+        let mut claim_tx = self.uow.begin_batch().await?;
         match self
             .platform
             .claim_idempotency_two_phase(&mut *claim_tx, actor, scope, idempotency_key, &hash)
@@ -460,6 +470,14 @@ impl CatalogAdminWorkflow {
                     }));
                 }
             }
+            renew_batch_placeholder(
+                self.uow.as_ref(),
+                self.platform.as_ref(),
+                actor,
+                scope,
+                idempotency_key,
+            )
+            .await;
         }
         let response = json!({
             "total": items.len(),
@@ -468,7 +486,7 @@ impl CatalogAdminWorkflow {
         });
 
         // 第二阶段：短事务回填响应 + 整批审计；重放分支不会走到这里。
-        let mut finalize_tx = match self.uow.begin().await {
+        let mut finalize_tx = match self.uow.begin_batch().await {
             Ok(tx) => tx,
             Err(err) => {
                 release_batch_placeholder(
@@ -558,7 +576,7 @@ impl CatalogAdminWorkflow {
             "product_id": product_id,
             "status": status.as_str(),
         }));
-        let mut tx = self.uow.begin().await?;
+        let mut tx = self.uow.begin_batch().await?;
         let result = async {
             match self
                 .platform

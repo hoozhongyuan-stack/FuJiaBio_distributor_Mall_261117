@@ -788,17 +788,98 @@ const DETAIL_ALLOWED_TAGS: &[&str] = &[
     "img",
 ];
 
+/// 识别从 `start` 开始的合法 HTML 实体（`&amp;` / `&lt;` / `&#62;` / `&#x3e;`），
+/// 返回实体结束分号后的字节下标；非法则返回 `None`。
+fn valid_entity_end(raw: &str, start: usize) -> Option<usize> {
+    let rest = &raw[start..];
+    let after_amp = rest.strip_prefix('&')?;
+    let bytes = after_amp.as_bytes();
+    let (body_start, hex) = match bytes.first() {
+        Some(b'#') => {
+            if matches!(bytes.get(1), Some(b'x' | b'X')) {
+                (2, true)
+            } else {
+                (1, false)
+            }
+        }
+        _ => (0, false),
+    };
+    let mut index = body_start;
+    if hex {
+        while index < bytes.len() && bytes[index].is_ascii_hexdigit() && index - body_start < 6 {
+            index += 1;
+        }
+        if index == body_start || bytes.get(index) != Some(&b';') {
+            return None;
+        }
+        return Some(start + 1 + index + 1);
+    }
+    if body_start == 0 {
+        if !bytes.first().is_some_and(u8::is_ascii_alphabetic) {
+            return None;
+        }
+        while index < bytes.len() && bytes[index].is_ascii_alphanumeric() && index < 32 {
+            index += 1;
+        }
+    } else {
+        while index < bytes.len() && bytes[index].is_ascii_digit() && index - body_start < 7 {
+            index += 1;
+        }
+        if index == body_start {
+            return None;
+        }
+    }
+    if bytes.get(index) != Some(&b';') {
+        return None;
+    }
+    Some(start + 1 + index + 1)
+}
+
+/// 转义文本/属性，但保留已经合法的 HTML 实体，避免把 `&amp;` / `&lt;` 二次转义成 `&amp;amp;`。
+fn push_escaped_html(raw: &str, escape_quotes: bool, output: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < raw.len() {
+        let ch = raw[cursor..].chars().next().expect("cursor 位于字符边界");
+        match ch {
+            '&' => {
+                if let Some(end) = valid_entity_end(raw, cursor) {
+                    output.push_str(&raw[cursor..end]);
+                    cursor = end;
+                } else {
+                    output.push_str("&amp;");
+                    cursor += 1;
+                }
+            }
+            '<' => {
+                output.push_str("&lt;");
+                cursor += 1;
+            }
+            '>' => {
+                output.push_str("&gt;");
+                cursor += 1;
+            }
+            '"' if escape_quotes => {
+                output.push_str("&quot;");
+                cursor += 1;
+            }
+            _ => {
+                output.push(ch);
+                cursor += ch.len_utf8();
+            }
+        }
+    }
+}
+
 fn escape_html_text(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    let mut output = String::with_capacity(raw.len());
+    push_escaped_html(raw, false, &mut output);
+    output
 }
 
 fn escape_html_attr(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    let mut output = String::with_capacity(raw.len());
+    push_escaped_html(raw, true, &mut output);
+    output
 }
 
 fn find_tag_end(rest: &str) -> Option<usize> {
@@ -855,24 +936,29 @@ fn extract_attr(attrs: &str, target: &str) -> Option<String> {
 
 fn is_safe_href(value: &str) -> bool {
     let trimmed = value.trim();
-    trimmed.starts_with("https://")
-        || trimmed.starts_with("http://")
+    if trimmed.contains('\\') || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
         || (trimmed.starts_with('/') && !trimmed.starts_with("//"))
 }
 
+/// 图片地址收敛到受控文件路径：只接受 `/api/v1/files/<数字>` 或 `/files/<数字>`。
 fn is_safe_img_src(value: &str) -> bool {
     let trimmed = value.trim();
-    if trimmed.starts_with("/api/v1/files/") || trimmed.starts_with("/files/") {
-        let suffix = trimmed
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .split('?')
-            .next()
-            .unwrap_or("");
-        return !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit());
+    if trimmed.contains('\\') || trimmed.chars().any(char::is_control) {
+        return false;
     }
-    (trimmed.starts_with('/') && !trimmed.starts_with("//")) || trimmed.starts_with("https://")
+    let Some(rest) = trimmed
+        .strip_prefix("/api/v1/files/")
+        .or_else(|| trimmed.strip_prefix("/files/"))
+    else {
+        return false;
+    };
+    let suffix = rest.split('?').next().unwrap_or("");
+    !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())
 }
 
 fn skip_raw_element(raw: &str, from: usize, tag: &str) -> usize {
@@ -903,11 +989,84 @@ fn truncate_html_chars(raw: String, max_chars: usize) -> String {
     truncated
 }
 
+fn is_void_detail_tag(name: &str) -> bool {
+    name == "br" || name == "img"
+}
+
+/// 从已清洗的 HTML 中重算仍处于打开状态的标签栈（用于截断后补齐闭合）。
+fn open_tags_in(html: &str) -> Vec<String> {
+    let mut stack: Vec<String> = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(rel_lt) = html[cursor..].find('<') {
+        let lt = cursor + rel_lt;
+        let Some(rel_gt) = html[lt..].find('>') else {
+            break;
+        };
+        let gt = lt + rel_gt;
+        let inner = html[lt + 1..gt].trim();
+        if let Some(rest) = inner.strip_prefix('/') {
+            let name = rest
+                .trim()
+                .split(|ch: char| ch.is_whitespace() || ch == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if let Some(pos) = stack.iter().rposition(|open| open == &name) {
+                stack.truncate(pos);
+            }
+        } else if !inner.ends_with('/') {
+            let name = inner
+                .split(|ch: char| ch.is_whitespace() || ch == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if DETAIL_ALLOWED_TAGS.contains(&name.as_str()) && !is_void_detail_tag(&name) {
+                stack.push(name);
+            }
+        }
+        cursor = gt + 1;
+    }
+    stack
+}
+
+/// 按字符上限截断并补齐闭合标签，保证输出不超上限且标签闭合。
+fn truncate_balanced_html(body: String, stack: &[String], max_chars: usize) -> String {
+    let closers_len: usize = stack.iter().map(|name| name.len() + 3).sum();
+    if body.chars().count() + closers_len <= max_chars {
+        let mut output = body;
+        for name in stack.iter().rev() {
+            output.push_str(&format!("</{name}>"));
+        }
+        return output;
+    }
+    let budget = max_chars.saturating_sub(closers_len);
+    let truncated = truncate_html_chars(body, budget);
+    let remaining = open_tags_in(&truncated);
+    let mut output = truncated;
+    for name in remaining.iter().rev() {
+        output.push_str(&format!("</{name}>"));
+    }
+    output
+}
+
+/// `<` 后是否像一个标签起点（字母 / `/字母` / `!` / `?`）；否则是裸 `<`，必须转义为文本。
+fn looks_like_tag_start(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some(ch) if ch.is_ascii_alphabetic() => true,
+        Some('/') => chars.next().is_some_and(|next| next.is_ascii_alphabetic()),
+        Some('!') | Some('?') => true,
+        _ => false,
+    }
+}
+
 /// 商品详情 HTML 服务端白名单清洗：只保留安全排版标签，剥离脚本/样式/事件属性，
-/// 仅允许安全链接与图片地址，并按上限截断。
+/// 仅允许安全链接与受控文件图片地址；保留合法 HTML 实体，裸 `<` 按文本转义；
+/// 维护开标签栈并在结束/截断时补齐闭合标签。
 #[must_use]
 pub fn sanitize_detail_html(raw: &str) -> String {
     let mut output = String::with_capacity(raw.len().min(MAX_DETAIL_HTML_CHARS * 4));
+    let mut stack: Vec<String> = Vec::new();
     let mut cursor = 0usize;
     while cursor < raw.len() {
         let Some(rel_lt) = raw[cursor..].find('<') else {
@@ -925,9 +1084,15 @@ pub fn sanitize_detail_html(raw: &str) -> String {
             }
             break;
         }
+        if !looks_like_tag_start(&raw[lt + 1..]) {
+            output.push_str("&lt;");
+            cursor = lt + 1;
+            continue;
+        }
         let Some(rel_gt) = find_tag_end(&raw[lt + 1..]) else {
-            output.push_str(&escape_html_text(&raw[lt..]));
-            break;
+            output.push_str("&lt;");
+            cursor = lt + 1;
+            continue;
         };
         let gt = lt + 1 + rel_gt;
         let inner = raw[lt + 1..gt].trim();
@@ -952,8 +1117,14 @@ pub fn sanitize_detail_html(raw: &str) -> String {
             continue;
         }
         if closing {
-            if name != "br" && name != "img" {
-                output.push_str(&format!("</{name}>"));
+            if !is_void_detail_tag(&name) {
+                if let Some(pos) = stack.iter().rposition(|open| open == &name) {
+                    while stack.len() > pos {
+                        if let Some(open) = stack.pop() {
+                            output.push_str(&format!("</{open}>"));
+                        }
+                    }
+                }
             }
         } else {
             let attrs = &rest[name_end..];
@@ -978,13 +1149,19 @@ pub fn sanitize_detail_html(raw: &str) -> String {
                         .map(|href| format!(" href=\"{}\"", escape_html_attr(href.trim())))
                         .unwrap_or_default();
                     output.push_str(&format!("<a{href} rel=\"noopener noreferrer\">"));
+                    stack.push(name);
                 }
-                _ => output.push_str(&format!("<{name}>")),
+                _ => {
+                    output.push_str(&format!("<{name}>"));
+                    if !is_void_detail_tag(&name) {
+                        stack.push(name);
+                    }
+                }
             }
         }
         cursor = gt + 1;
     }
-    truncate_html_chars(output, MAX_DETAIL_HTML_CHARS)
+    truncate_balanced_html(output, &stack, MAX_DETAIL_HTML_CHARS)
 }
 
 #[cfg(test)]
@@ -1114,5 +1291,41 @@ mod tests {
             sanitize_detail_html(&long).chars().count(),
             MAX_DETAIL_HTML_CHARS
         );
+    }
+
+    #[test]
+    fn detail_html_preserves_entities_and_escapes_bare_lt_instead_of_dropping() {
+        let input = "<p>A & B &amp; C &lt;tag&gt; 1 < 2 > 0 &#62; &#x3e;</p>";
+        let clean = sanitize_detail_html(input);
+        assert_eq!(
+            clean,
+            "<p>A &amp; B &amp; C &lt;tag&gt; 1 &lt; 2 &gt; 0 &#62; &#x3e;</p>"
+        );
+        // 幂等：已清洗内容再清洗不会出现 &amp;amp; 或二次转义
+        assert_eq!(sanitize_detail_html(&clean), clean);
+    }
+
+    #[test]
+    fn detail_html_closes_open_tags_on_end_and_mismatched_close() {
+        assert_eq!(sanitize_detail_html("<div><p>hi"), "<div><p>hi</p></div>");
+        assert_eq!(
+            sanitize_detail_html("<div><p>hi</div>"),
+            "<div><p>hi</p></div>"
+        );
+        assert_eq!(
+            sanitize_detail_html("<strong><em>x</strong>"),
+            "<strong><em>x</em></strong>"
+        );
+    }
+
+    #[test]
+    fn detail_html_rejects_backslash_urls_and_limits_img_src_to_managed_files() {
+        let dirty = r#"<a href="/\evil.example/x">bad</a><a href="https://ok.example/?a=1&amp;b=2">ok</a><img src="https://evil.example/x.png"><img src="/api/v1/files/12" alt="a &amp; b">"#;
+        let clean = sanitize_detail_html(dirty);
+        assert!(!clean.contains("evil.example"), "危险地址必须剔除：{clean}");
+        assert!(!clean.contains("\\"), "反斜杠 URL 必须拒绝：{clean}");
+        assert!(clean.contains("href=\"https://ok.example/?a=1&amp;b=2\""));
+        assert!(!clean.contains("img src=\"https://"));
+        assert!(clean.contains("<img src=\"/api/v1/files/12\" alt=\"a &amp; b\">"));
     }
 }

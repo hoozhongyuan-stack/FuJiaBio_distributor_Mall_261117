@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use b2b_adapters::pg::{PgAdapter, map_sqlx_error};
+use b2b_adapters::migrate::Migrator;
+use b2b_adapters::pg::map_sqlx_error;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -25,8 +26,8 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let adapter = match PgAdapter::connect(&database_url, 2).await {
-        Ok(adapter) => adapter,
+    let migrator = match Migrator::connect(&database_url).await {
+        Ok(migrator) => migrator,
         Err(err) => {
             // L6：连接失败原文可能带连接串/主机名/账号，只打印脱敏摘要。
             eprintln!("数据库连接失败：{}", map_sqlx_error(err));
@@ -34,7 +35,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    match adapter.migrator().apply_dir(&dir).await {
+    match migrator.apply_dir(&dir).await {
         Ok(report) => {
             println!(
                 "迁移完成：执行 {:?}，跳过 {:?}",

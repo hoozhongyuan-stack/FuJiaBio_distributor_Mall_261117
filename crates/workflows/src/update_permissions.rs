@@ -42,8 +42,10 @@ pub enum DelegationError {
 /// 委派校验：授予集合必须 ⊆ 操作者当前有效授权，且不得修改自己所在组（H1）。
 ///
 /// `audit.view` 例外：迁移不回填，允许同时持有 `admin.identity` + `admin.permission`
-/// 的引导账号向**非本组**目标组首次授予（即使引导账号自身尚未持有 `audit.view`）；
-/// 其余持有者不得转授（限制转授）。单独抽成纯函数，便于单测覆盖提权路径。
+/// 的引导账号向**任意非本组 Staff 管理组**授予（即使引导账号自身尚未持有 `audit.view`）。
+/// 注意这不是「仅首次」语义：当前没有一次性标记，可重复分发；口径见
+/// `docs/walkthrough/执行批次.md` B2 二次返工说明。其余持有者不得转授（限制转授）。
+/// 单独抽成纯函数，便于单测覆盖提权路径。
 pub fn ensure_delegatable(
     actor_group_id: Option<i64>,
     target_group_id: i64,

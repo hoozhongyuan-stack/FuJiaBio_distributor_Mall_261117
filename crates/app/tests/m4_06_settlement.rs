@@ -603,20 +603,52 @@ async fn u155_u157_u162_settlement_lifecycle_and_period_overlap() {
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-{tag}")),
-        Some(json!({"method": "bank", "account": "6222***0001"})),
+        Some(json!({"method": "bank", "account": "6222020200001234567"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "付款失败：{paid}");
     assert_eq!(paid["status"], "paid");
     assert_eq!(paid["paid_cent"], 2000);
     assert_eq!(paid["closing_unpaid_cent"], 0);
+    // P1-3 真库证据：生产付款写路径把审计 `account` 脱敏为后 4 位后落库，详情也不明文返回。
+    let (audit_id, stored_account): (i64, Option<String>) = sqlx::query_as(
+        "SELECT id, after_data->>'account' FROM audit_logs
+          WHERE action = 'settlement.paid' AND after_data->>'settlement_no' = $1
+          ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&settlement_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("直查付款审计");
+    assert_eq!(
+        stored_account.as_deref(),
+        Some("****4567"),
+        "审计落库必须保留后 4 位而非明文"
+    );
+    let audit_login = add_staff(&fx.pool, "acctaud", &tag, vec!["audit.view".to_owned()]).await;
+    let audit_token = staff_login(&fx.router, &audit_login).await;
+    let (status, audit_detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/audit-logs/{audit_id}"),
+        &audit_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "付款审计详情失败：{audit_detail}");
+    assert_eq!(audit_detail["after_data"]["account"], "****4567");
+    assert!(
+        !audit_detail.to_string().contains("6222020200001234567"),
+        "审计详情不得泄露付款账户明文：{audit_detail}"
+    );
     let (status, again) = call(
         &fx.router,
         Method::POST,
         &format!("/api/v1/admin/commission/settlements/{settlement_no}/pay"),
         &fx.settle_finance,
         Some(&format!("cs-pay-again-{tag}")),
-        Some(json!({"method": "bank", "account": "6222***0001"})),
+        Some(json!({"method": "bank", "account": "6222020200001234567"})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "重复付款必须 409：{again}");

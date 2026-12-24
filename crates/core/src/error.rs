@@ -52,6 +52,14 @@ pub enum AppError {
     #[error("请求过于频繁")]
     RateLimited { retry_after_seconds: u64 },
 
+    /// PostgreSQL `55P03 lock_not_available`（批量短事务等锁超时）：409 + 可重试提示。
+    #[error("资源正被占用，请稍后重试")]
+    DbLockTimeout,
+
+    /// PostgreSQL `57014 query_canceled`（语句执行超时）：503 + 可重试提示。
+    #[error("数据查询超时，请稍后重试")]
+    DbStatementTimeout,
+
     #[error("无权访问")]
     Forbidden,
 
@@ -363,6 +371,7 @@ impl AppError {
             Self::AfterSaleWindowExpired => 403,
             Self::StateConflict { .. }
             | Self::IdempotencyKeyReused
+            | Self::DbLockTimeout
             | Self::LastAdmin
             | Self::QuoteExpired { .. }
             | Self::QuoteChanged { .. }
@@ -376,6 +385,7 @@ impl AppError {
             | Self::TransferVarianceAlreadyClosed { .. }
             | Self::InvoiceAlreadyIssued { .. }
             | Self::SettlementPeriodOverlap { .. } => 409,
+            Self::DbStatementTimeout => 503,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -387,6 +397,8 @@ impl AppError {
             Self::AuthRequired => "AUTH_REQUIRED",
             Self::InvalidCredentials => "INVALID_CREDENTIALS",
             Self::RateLimited { .. } => "RATE_LIMITED",
+            Self::DbLockTimeout => "DB_LOCK_TIMEOUT",
+            Self::DbStatementTimeout => "DB_STATEMENT_TIMEOUT",
             Self::Forbidden => "FORBIDDEN",
             Self::IdentityDisabled => "IDENTITY_DISABLED",
             Self::CustomerDisabled => "CUSTOMER_DISABLED",
@@ -637,13 +649,14 @@ impl AppError {
         }
     }
 
-    /// 429 的 `Retry-After` 秒数；其他错误没有该语义。
+    /// 429 / 数据库瞬时超时的 `Retry-After` 秒数；其他错误没有该语义。
     #[must_use]
     pub fn retry_after_seconds(&self) -> Option<u64> {
         match self {
             Self::RateLimited {
                 retry_after_seconds,
             } => Some(*retry_after_seconds),
+            Self::DbLockTimeout | Self::DbStatementTimeout => Some(1),
             _ => None,
         }
     }
@@ -700,6 +713,14 @@ mod tests {
         assert_eq!(err.retry_after_seconds(), Some(42));
         assert_eq!(AppError::InvalidCredentials.http_status(), 401);
         assert_eq!(AppError::InvalidCredentials.code(), "INVALID_CREDENTIALS");
+
+        // 数据库瞬时超时：可区分的受控错误（409/503）+ 可重试提示，不是泛化 500。
+        assert_eq!(AppError::DbLockTimeout.http_status(), 409);
+        assert_eq!(AppError::DbLockTimeout.code(), "DB_LOCK_TIMEOUT");
+        assert_eq!(AppError::DbLockTimeout.retry_after_seconds(), Some(1));
+        assert_eq!(AppError::DbStatementTimeout.http_status(), 503);
+        assert_eq!(AppError::DbStatementTimeout.code(), "DB_STATEMENT_TIMEOUT");
+        assert_eq!(AppError::DbStatementTimeout.retry_after_seconds(), Some(1));
     }
 
     #[test]

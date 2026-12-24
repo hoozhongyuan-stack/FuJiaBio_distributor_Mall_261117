@@ -277,16 +277,24 @@ mod tests {
         assert_eq!(masked["payload"]["api_key"], "***");
         assert_eq!(masked["payload"]["phone"], "138****8000");
         assert_eq!(masked["phone"], "139****5678");
-        assert_eq!(masked["payment_account"], "***");
+        assert_eq!(masked["payment_account"], "****4567");
     }
 
     #[test]
     fn cost_fields_are_nulled_unless_cost_visible() {
-        let payload = json!({"unit_cost_cent": 120, "gross_profit": 30, "amount_cent": 500});
+        let payload = json!({
+            "unit_cost_cent": 120,
+            "gross_profit": 30,
+            "amount_cent": 500,
+            "price_diff_cent": 300,
+            "restock_value": "78.00000000"
+        });
         let hidden = redact_audit_payload(&payload, false);
         assert!(hidden["unit_cost_cent"].is_null());
         assert!(hidden["gross_profit"].is_null());
         assert_eq!(hidden["amount_cent"], 500);
+        assert!(hidden["price_diff_cent"].is_null());
+        assert!(hidden["restock_value"].is_null());
         let visible = redact_audit_payload(&payload, true);
         assert_eq!(visible["unit_cost_cent"], 120);
     }

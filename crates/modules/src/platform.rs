@@ -97,46 +97,96 @@ pub fn normalize_mask_key(key: &str) -> String {
 }
 
 /// 是否为密钥类键名（归一化后匹配 `privatekey` / `apikey` / `sessionkey` / `nonce` 等）。
+///
+/// 同时排除 ID、计数与布尔开关等非敏感元数据：`api_key_id`、`token_count`、
+/// `password_reset_required` 都只是标识/统计/开关，不能整值遮成 `***`。
 #[must_use]
 pub fn is_sensitive_key(key: &str) -> bool {
     let normalized = normalize_mask_key(key);
-    [
+    if normalized.is_empty() {
+        return false;
+    }
+    let has_secret_marker = [
         "privatekey",
         "apikey",
         "sessionkey",
+        "accesskey",
+        "secretkey",
         "nonce",
         "token",
         "password",
+        "passwd",
         "secret",
         "cipher",
         "credential",
+        "authorization",
     ]
     .iter()
-    .any(|marker| normalized.contains(marker))
+    .any(|marker| normalized.contains(marker));
+    if !has_secret_marker {
+        return false;
+    }
+    // 命中密钥词根后，再排除 ID、计数与布尔开关等非敏感元数据：
+    // api_key_id / token_count / password_reset_required 均不应整值遮罩。
+    !(normalized.ends_with("id")
+        || normalized.ends_with("count")
+        || normalized.ends_with("total")
+        || normalized.ends_with("length")
+        || normalized.ends_with("size")
+        || normalized.ends_with("required")
+        || normalized.ends_with("enabled")
+        || normalized.ends_with("disabled")
+        || normalized.ends_with("expired"))
 }
 
 /// 是否为手机号类键名。
 fn is_phone_key(key: &str) -> bool {
     let normalized = normalize_mask_key(key);
-    normalized.contains("phone") || matches!(normalized.as_str(), "mobile" | "tel" | "telephone")
+    if normalized.ends_with("model") || normalized.ends_with("count") {
+        return false;
+    }
+    matches!(
+        normalized.as_str(),
+        "phone" | "mobile" | "mobileno" | "mobilephone" | "tel" | "telno" | "telephone"
+    ) || normalized.ends_with("phone")
+        || normalized.ends_with("phoneno")
+        || normalized.ends_with("phonenumber")
+        || normalized.ends_with("mobile")
+        || normalized.ends_with("mobileno")
 }
 
-/// 是否为付款账户类键名。
+/// 是否为付款账户类键名（含业务真实键 `account` / `pay_account` / `bank_card`）。
 fn is_account_key(key: &str) -> bool {
     let normalized = normalize_mask_key(key);
-    [
-        "accountno",
-        "accountnumber",
-        "bankaccount",
-        "paymentaccount",
-        "payeeaccount",
-        "payeraccount",
-        "cardno",
-        "cardnumber",
-        "iban",
-    ]
-    .iter()
-    .any(|marker| normalized.contains(marker))
+    if normalized == "account" {
+        return true;
+    }
+    if normalized.ends_with("id") {
+        return false;
+    }
+    // 注意：`account` / `paymentaccount` 等本身以 `count` 结尾，不能按 `count` 误排除。
+    if normalized.ends_with("count") && !normalized.ends_with("account") {
+        return false;
+    }
+    matches!(
+        normalized.as_str(),
+        "account" | "card" | "payaccount" | "bankcard" | "bankcardno" | "iban"
+    ) || normalized.ends_with("account")
+        || [
+            "accountno",
+            "accountnumber",
+            "bankaccount",
+            "paymentaccount",
+            "payeeaccount",
+            "payeraccount",
+            "payaccount",
+            "bankcard",
+            "cardno",
+            "cardnumber",
+            "iban",
+        ]
+        .iter()
+        .any(|marker| normalized.contains(marker))
 }
 
 /// 手机号脱敏：保留前 3 后 4，其余替换为 `****`；过短直接 `***`。
@@ -148,6 +198,23 @@ fn mask_phone_value(value: &Value) -> Value {
                 let head: String = chars.iter().take(3).collect();
                 let tail: String = chars.iter().skip(chars.len() - 4).collect();
                 Value::String(format!("{head}****{tail}"))
+            } else {
+                Value::String("***".to_owned())
+            }
+        }
+        Value::Null => Value::Null,
+        _ => Value::String("***".to_owned()),
+    }
+}
+
+/// 付款账户脱敏：保留后 4 位，其余用 `****` 遮盖；非字符串整值 `***`。
+fn mask_account_value(value: &Value) -> Value {
+    match value {
+        Value::String(raw) => {
+            let chars: Vec<char> = raw.chars().collect();
+            if chars.len() >= 4 {
+                let tail: String = chars.iter().skip(chars.len() - 4).collect();
+                Value::String(format!("****{tail}"))
             } else {
                 Value::String("***".to_owned())
             }
@@ -169,14 +236,7 @@ pub fn mask_audit_secrets(value: &Value) -> Value {
                 } else if is_phone_key(key) {
                     masked.insert(key.clone(), mask_phone_value(item));
                 } else if is_account_key(key) {
-                    masked.insert(
-                        key.clone(),
-                        if item.is_null() {
-                            Value::Null
-                        } else {
-                            Value::String("***".to_owned())
-                        },
-                    );
+                    masked.insert(key.clone(), mask_account_value(item));
                 } else {
                     masked.insert(key.clone(), mask_audit_secrets(item));
                 }
@@ -199,12 +259,28 @@ pub fn mask_audit_secrets(value: &Value) -> Value {
     }
 }
 
-/// 成本类键名（归一化后含 `cost` / `profit`，排除 `cost_visible` 一类开关字段）。
+/// 成本类键名（与各模块 R12 `cost_visible` 保护集对齐）。
+///
+/// - 通用：含 `cost` / `profit`；
+/// - 采购：`price_diff_cent`、`price_diff`；
+/// - 售后退货：`restock_value`、`restock_unit_cost`；
+/// - 库存作业（stock_ops）：`amount`（调拨/差异金额）、`received_amount`、`loss_value`、`unit_cost`、`total_cost`；
+/// - 报表/批次：`cost_*`、`cost_total`、`cost_value_cent*`。
+///
+/// 排除 `cost_visible` 一类开关字段；`amount_cent` 等通用销售金额不在此列，避免误伤。
 #[must_use]
 pub fn is_cost_key(key: &str) -> bool {
     let normalized = normalize_mask_key(key);
-    !normalized.contains("visible")
-        && (normalized.contains("cost") || normalized.contains("profit"))
+    if normalized.contains("visible") {
+        return false;
+    }
+    normalized.contains("cost")
+        || normalized.contains("profit")
+        || normalized.starts_with("pricediff")
+        || normalized.starts_with("restockvalue")
+        || normalized == "lossvalue"
+        || normalized == "amount"
+        || normalized == "receivedamount"
 }
 
 fn redact_cost_fields(value: &Value) -> Value {
@@ -386,6 +462,18 @@ pub trait IdempotencyRepository: Send + Sync + std::fmt::Debug {
         scope: &'a str,
         key: &'a str,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
+
+    /// 续租尚未回填响应的占位：把现有 `expires_at`（未完成占位时作为短租约）顺延。
+    /// 占位已过期/已回填时返回 0。
+    fn renew<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _actor: IdentityId,
+        _scope: &'a str,
+        _key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Ok(0) })
+    }
 }
 
 /// 待投递事件（写入侧）。
@@ -589,6 +677,17 @@ impl PlatformFacade {
         self.idempotency.release(tx, actor, scope, key).await
     }
 
+    /// 续租尚未回填响应的幂等占位（短租约顺延）。
+    pub async fn renew_idempotency(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        actor: IdentityId,
+        scope: &str,
+        key: &str,
+    ) -> Result<u64, AppError> {
+        self.idempotency.renew(tx, actor, scope, key).await
+    }
+
     /// 审计只追加（`audit_logs` 对运行账号只授予 INSERT/SELECT）。
     pub async fn append_audit(
         &self,
@@ -698,6 +797,7 @@ impl PlatformFacade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn audit_entry_defaults_to_success_and_has_no_credentials() {
@@ -713,6 +813,74 @@ mod tests {
     fn idempotency_outcome_is_comparable() {
         assert_eq!(IdempotencyOutcome::Proceed, IdempotencyOutcome::Proceed);
         assert_ne!(IdempotencyOutcome::Conflict, IdempotencyOutcome::Proceed);
+    }
+
+    #[test]
+    fn audit_mask_covers_real_business_keys_without_metadata_false_positives() {
+        let payload = json!({
+            "account": "6222020200001234567",
+            "mobile_no": "13800138000",
+            "pay_account": "6222000011112222",
+            "bank_card": "6222333344445555",
+            "payment_account": "1234567890123456",
+            "api_key_id": "key_123",
+            "token_count": 42,
+            "password_reset_required": true,
+            "phone_model": "iPhone 15",
+            "password": "secret",
+            "access_token": "tok"
+        });
+        let masked = mask_audit_secrets(&payload);
+        assert_eq!(masked["account"], "****4567");
+        assert_eq!(masked["mobile_no"], "138****8000");
+        assert_eq!(masked["pay_account"], "****2222");
+        assert_eq!(masked["bank_card"], "****5555");
+        assert_eq!(masked["payment_account"], "****3456");
+        // 非敏感标识/计数/开关/型号不得误伤
+        assert_eq!(masked["api_key_id"], "key_123");
+        assert_eq!(masked["token_count"], 42);
+        assert_eq!(masked["password_reset_required"], true);
+        assert_eq!(masked["phone_model"], "iPhone 15");
+        // 真正密钥仍整值遮罩
+        assert_eq!(masked["password"], "***");
+        assert_eq!(masked["access_token"], "***");
+    }
+
+    #[test]
+    fn audit_cost_mask_aligns_with_cost_visible_protected_fields() {
+        let payload = json!({
+            "price_diff_cent": 300,
+            "restock_value": "78.00000000",
+            "unit_cost": 100,
+            "total_cost": 200,
+            "amount": 999,
+            "received_amount": 100,
+            "loss_value": 5,
+            "amount_cent": 123,
+            "cost_visible": true
+        });
+        let hidden = redact_audit_payload(&payload, false);
+        for field in [
+            "price_diff_cent",
+            "restock_value",
+            "unit_cost",
+            "total_cost",
+            "amount",
+            "received_amount",
+            "loss_value",
+        ] {
+            assert!(
+                hidden[field].is_null(),
+                "{field} 必须按成本字段遮蔽：{hidden}"
+            );
+        }
+        // 通用销售金额与开关不属于成本保护集，不得误伤
+        assert_eq!(hidden["amount_cent"], 123);
+        assert_eq!(hidden["cost_visible"], true);
+
+        let visible = redact_audit_payload(&payload, true);
+        assert_eq!(visible["price_diff_cent"], 300);
+        assert_eq!(visible["restock_value"], "78.00000000");
     }
 }
 

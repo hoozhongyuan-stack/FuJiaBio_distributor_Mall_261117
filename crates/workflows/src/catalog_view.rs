@@ -333,7 +333,7 @@ impl CatalogQueryWorkflow {
                 category_id: product.category_id.get(),
                 category_name: product.category_name,
                 status: product.status.as_str(),
-                detail_html: b2b_modules::sanitize_detail_html(&product.detail_html),
+                detail_html: product.detail_html,
                 image_keys: product.image_keys,
                 skus,
             })

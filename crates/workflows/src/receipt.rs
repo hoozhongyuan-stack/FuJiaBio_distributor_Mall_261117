@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::batch::{
     batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+    renew_batch_placeholder,
 };
 use crate::collection::{
     ensure_finance_permission, ensure_finance_scope, finance_scope_of, normalize_page,
@@ -253,7 +254,7 @@ impl ReceiptWorkflow {
             "archived_location": request.archived_location,
             "remark": request.remark,
         }));
-        let mut claim_tx = self.uow.begin().await?;
+        let mut claim_tx = self.uow.begin_batch().await?;
         match self
             .platform
             .claim_idempotency_two_phase(
@@ -327,6 +328,14 @@ impl ReceiptWorkflow {
                     }));
                 }
             }
+            renew_batch_placeholder(
+                self.uow.as_ref(),
+                self.platform.as_ref(),
+                actor,
+                BATCH_CONFIRM_RECEIPT_SCOPE,
+                &request.idempotency_key,
+            )
+            .await;
         }
         let response = json!({
             "total": request.receipt_ids.len(),
@@ -334,7 +343,7 @@ impl ReceiptWorkflow {
             "failed": failed,
         });
 
-        let mut finalize_tx = match self.uow.begin().await {
+        let mut finalize_tx = match self.uow.begin_batch().await {
             Ok(tx) => tx,
             Err(err) => {
                 release_batch_placeholder(

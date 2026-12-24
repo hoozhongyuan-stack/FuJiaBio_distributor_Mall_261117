@@ -3629,11 +3629,14 @@ paths:
                 detail_html:
                   type: string
                   maxLength: 50000
-                  description: 服务端按白名单清洗（剥离脚本/样式/事件属性），超过 50000 字返回 422
+                  description: |
+                    写入时服务端按白名单清洗一次（剥离脚本/样式/事件属性，拒绝反斜杠 URL，
+                    img src 仅限受控文件路径，保留合法 HTML 实体并补齐闭合标签），超过 50000 字返回 422；
+                    公开详情读取侧不再二次清洗/转义
                 image_keys:
                   type: array
                   items: { type: string }
-                  description: 只接受经校验的公开文件 id（`files.visibility='public'`）
+                  description: 只接受经校验的公开文件 id（`files.visibility='public'` 且 `file.mime` 为 `image/*`），重复项自动去重
                 skus:
                   type: array
                   items:
@@ -10084,11 +10087,14 @@ paths:
                 detail_html:
                   type: string
                   maxLength: 50000
-                  description: 服务端按白名单清洗（剥离脚本/样式/事件属性），超过 50000 字返回 422
+                  description: |
+                    写入时服务端按白名单清洗一次（剥离脚本/样式/事件属性，拒绝反斜杠 URL，
+                    img src 仅限受控文件路径，保留合法 HTML 实体并补齐闭合标签），超过 50000 字返回 422；
+                    公开详情读取侧不再二次清洗/转义
                 image_keys:
                   type: array
                   items: { type: string }
-                  description: 只接受经校验的公开文件 id（`files.visibility='public'`）
+                  description: 只接受经校验的公开文件 id（`files.visibility='public'` 且 `file.mime` 为 `image/*`），重复项自动去重
                 skus:
                   type: array
                   description: 省略则不改规格/单位；提供则按 sku_id / sku_unit_id 原地更新
@@ -10148,7 +10154,10 @@ paths:
       description: |
         单次上限 200 条（超限 422）；每条独立事务，非法状态或不存在仅进入 `failed[]`，
         其余条目生效；要求 `Idempotency-Key`（幂等作用域 `catalog.product.batch_status`，
-        同键同参重放首次响应，同键不同参 409）。每条成功写 `catalog.product.status_changed` 审计。
+        同键同参重放首次响应，同键不同参 409 `IDEMPOTENCY_KEY_REUSED`）。
+        并发同键且首次请求仍在处理窗口内时返回 409 `STATE_CONFLICT`，
+        顶层 `current_status="processing"`、`allowed_actions=["retry"]`，租约过期后同键重试可接管，
+        前端不得误判为幂等键复用。每条成功写 `catalog.product.status_changed` 审计。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -10206,7 +10215,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          description: |
+            同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`），或同键同参的首次请求仍在处理中
+            （`STATE_CONFLICT`，顶层 `current_status="processing"`、`allowed_actions=["retry"]`，
+            租约过期后重试可接管；不是幂等键复用）。
           content:
             application/json:
               schema:
@@ -10539,7 +10551,8 @@ paths:
       summary: 批量派单（S15：逐条结果、部分成功、整体 200）
       description: |
         入参 `task_nos[] + courier_id`；单次上限 200 条（超限 422）；要求 `Idempotency-Key`
-        （幂等作用域 `delivery.task.batch_assign`，同键同参重放首次响应，同键不同参 409）。
+        （幂等作用域 `delivery.task.batch_assign`，同键同参重放首次响应，同键不同参 409 `IDEMPOTENCY_KEY_REUSED`；
+        同键同参仍在处理窗口内返回 409 `STATE_CONFLICT` + `current_status="processing"` + `allowed_actions=["retry"]`）。
         每条任务独立事务，单条状态冲突/配送员不可用
         进入 `failed[]`，不整批回滚；成功条目逐条写 `delivery.task.assigned` 审计并投递事件。
       parameters:
@@ -10596,7 +10609,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          description: |
+            同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`），或同键同参的首次请求仍在处理中
+            （`STATE_CONFLICT`，顶层 `current_status="processing"`、`allowed_actions=["retry"]`，
+            租约过期后重试可接管；不是幂等键复用）。
           content:
             application/json:
               schema:
@@ -10609,7 +10625,9 @@ paths:
       summary: 批量核对回单（S15：逐条结果、部分成功、重复核对幂等）
       description: |
         入参 `receipt_ids[]`（可选 `archived_location`/`remark`）；单次上限 200 条（超限 422）；
-        要求 `Idempotency-Key`（幂等作用域 `receipt.batch_confirm`）；每条独立事务，已登记回单重复核对按幂等成功返回；
+        要求 `Idempotency-Key`（幂等作用域 `receipt.batch_confirm`；同键同参仍在处理窗口内返回
+        409 `STATE_CONFLICT` + `current_status="processing"` + `allowed_actions=["retry"]`）；
+        每条独立事务，已登记回单重复核对按幂等成功返回；
         成功条目逐条写 `receipt.received` 审计。授权项 `receipt.confirm`。
       parameters:
         - name: Idempotency-Key
@@ -10666,7 +10684,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+          description: |
+            同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`），或同键同参的首次请求仍在处理中
+            （`STATE_CONFLICT`，顶层 `current_status="processing"`、`allowed_actions=["retry"]`，
+            租约过期后重试可接管；不是幂等键复用）。
           content:
             application/json:
               schema:
@@ -10840,6 +10861,8 @@ components:
             - SETTLEMENT_PERIOD_OVERLAP
             - RECON_AMOUNT_MISMATCH
             - RATE_LIMITED
+            - DB_LOCK_TIMEOUT
+            - DB_STATEMENT_TIMEOUT
             - INTERNAL
         message:
           type: string
@@ -10893,7 +10916,7 @@ components:
               reason: { type: string }
         retry_after_seconds:
           type: integer
-          description: 仅 RATE_LIMITED 返回，与 `Retry-After` 响应头一致
+          description: RATE_LIMITED（429）与数据库瞬时超时 DB_LOCK_TIMEOUT（409）/ DB_STATEMENT_TIMEOUT（503）返回，与 `Retry-After` 响应头一致，提示客户端稍后重试
 
     StaffLoginResponse:
       type: object

@@ -34,6 +34,7 @@ use tracing::warn;
 
 use crate::batch::{
     batch_audit_entry, batch_failure_reason, is_server_failure, release_batch_placeholder,
+    renew_batch_placeholder,
 };
 use crate::order::ensure_staff_scope;
 
@@ -515,7 +516,7 @@ impl DeliveryTaskWorkflow {
             "task_nos": request.task_nos,
             "courier_id": request.courier_id,
         }));
-        let mut claim_tx = self.uow.begin().await?;
+        let mut claim_tx = self.uow.begin_batch().await?;
         match self
             .platform
             .claim_idempotency_two_phase(
@@ -593,6 +594,14 @@ impl DeliveryTaskWorkflow {
                     }));
                 }
             }
+            renew_batch_placeholder(
+                self.uow.as_ref(),
+                self.platform.as_ref(),
+                actor,
+                BATCH_ASSIGN_TASK_SCOPE,
+                &request.idempotency_key,
+            )
+            .await;
         }
         let response = json!({
             "total": request.task_nos.len(),
@@ -600,7 +609,7 @@ impl DeliveryTaskWorkflow {
             "failed": failed,
         });
 
-        let mut finalize_tx = match self.uow.begin().await {
+        let mut finalize_tx = match self.uow.begin_batch().await {
             Ok(tx) => tx,
             Err(err) => {
                 release_batch_placeholder(
