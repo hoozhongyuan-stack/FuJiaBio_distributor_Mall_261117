@@ -68,7 +68,7 @@ function changePageSize(next: number): void {
           data-test="doc-no-table"
         >
           <el-table-column prop="document" label="单据" min-width="190" />
-          <el-table-column label="prefix（中文说明）" min-width="150">
+          <el-table-column label="单据前缀" min-width="150">
             <template #default="{ row }">
               <div class="doc-no-prefix-cell">
                 <span class="mono doc-no-prefix">{{ row.prefix }}</span>

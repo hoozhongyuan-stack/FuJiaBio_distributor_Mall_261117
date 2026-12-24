@@ -133,6 +133,28 @@ function preview(): BulkPricePreview {
   }
 }
 
+function previewMany(count: number): BulkPricePreview {
+  return {
+    customer_id: 11,
+    mode: 'discount',
+    include_existing: false,
+    changed_count: count,
+    skipped_count: 0,
+    rows: Array.from({ length: count }, (_, index) => ({
+      sku_unit_id: index + 1,
+      sku_code: `SP${String(index + 1).padStart(3, '0')}`,
+      unit_name: '箱',
+      original_amount_cent: 5000,
+      original_source: 'level_discount' as const,
+      new_amount_cent: 4500,
+      new_source: 'customer' as const,
+      has_customer_price: false,
+      skipped: false,
+      skip_reason: null,
+    })),
+  }
+}
+
 function apiError(status: number, code: string, details: { field: string; reason: string }[] = []) {
   return new ApiError({
     status,
@@ -208,23 +230,23 @@ describe('CustomerPricePanel 一客一价页签', () => {
     expect(empty.find('[data-test="customer-price-empty-refresh"]').exists()).toBe(true)
   })
 
-  it('加载失败保留刷新/重试入口且不暴露内部错误码', async () => {
+  it('加载失败保留刷新入口且不暴露内部错误码', async () => {
     api.fetchCustomerPrices.mockRejectedValueOnce(apiError(500, 'INTERNAL_ERROR'))
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-test="customer-price-refresh"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="customer-price-retry"]').exists()).toBe(false)
     const error = wrapper.find('[data-test="customer-price-error"]')
     expect(error.text()).toContain('价格加载失败')
     expect(error.text()).not.toContain('INTERNAL_ERROR')
     expect(error.text()).not.toContain('请求失败')
-    expect(wrapper.find('[data-test="customer-price-retry"]').exists()).toBe(true)
 
     api.fetchCustomerPrices.mockResolvedValueOnce(overview())
-    await wrapper.find('[data-test="customer-price-retry"]').trigger('click')
+    await wrapper.find('[data-test="customer-price-refresh"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="customer-price-table"]').exists()).toBe(true)
   })
 
-  it('无 price.view 时不请求接口并提示可操作出口；403 展示无权限与重试', async () => {
+  it('无 price.view 时不请求接口并提示可操作出口；403 仅保留页头刷新入口', async () => {
     session.permissions = []
     const noView = await mountPanel()
     expect(api.fetchCustomerPrices).not.toHaveBeenCalled()
@@ -238,7 +260,8 @@ describe('CustomerPricePanel 一客一价页签', () => {
     const text = forbidden.find('[data-test="customer-price-forbidden"]').text()
     expect(text).toContain('暂无权限查看该客户价格')
     expect(text).not.toContain('price.view')
-    expect(forbidden.find('[data-test="customer-price-retry"]').exists()).toBe(true)
+    expect(forbidden.find('[data-test="customer-price-refresh"]').exists()).toBe(true)
+    expect(forbidden.find('[data-test="customer-price-retry"]').exists()).toBe(false)
   })
 
   it('客户端筛选与分页：关键字过滤 + 每页 10 条', async () => {
@@ -349,6 +372,27 @@ describe('CustomerPricePanel 一客一价页签', () => {
     })
     expect(ElMessage.success).toHaveBeenCalledWith('已应用批量改价，写入 1 条')
     expect(wrapper.find('[data-test="customer-price-bulk-applied"]').text()).toContain('写入 1 条')
+  })
+
+  it('批量预览客户端分页：10 条/页，可翻到下一页', async () => {
+    api.previewCustomerBulkPrices.mockResolvedValueOnce(previewMany(12))
+    const wrapper = await mountPanel()
+    await wrapper.find('[data-test="customer-price-bulk-value"]').setValue('9')
+    await wrapper.find('[data-test="customer-price-bulk-preview"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-preview-pager"]').exists()).toBe(true)
+    let table = wrapper.find('[data-test="customer-price-preview-table"]').text()
+    expect(table).toContain('SP001')
+    expect(table).toContain('SP010')
+    expect(table).not.toContain('SP011')
+
+    const next = wrapper.find('[data-test="customer-price-preview-pager"] .btn-next')
+    await next.trigger('click')
+    await flushPromises()
+    table = wrapper.find('[data-test="customer-price-preview-table"]').text()
+    expect(table).toContain('SP011')
+    expect(table).toContain('SP012')
+    expect(table).not.toContain('SP001')
   })
 
   it('批量预览 422 字段错误展示', async () => {

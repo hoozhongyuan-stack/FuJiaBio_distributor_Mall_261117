@@ -705,7 +705,7 @@ onMounted(async () => {
         <span class="blockhead__hint">
           数据范围由后端注入，条数见分页器
           <template v-if="canViewPrices()">
-            ；专属价列按当前页逐客户读取（并发上限 4，仅作条数提示）
+            ；专属价列展示当前页客户的专属价条数（仅作提示）
           </template>
         </span>
       </div>
@@ -959,8 +959,12 @@ onMounted(async () => {
           data-test="customer-detail-tabs"
           @tab-change="onDetailTabChange"
         >
-          <el-tab-pane label="客户档案" name="profile" />
-          <el-tab-pane label="一客一价" name="prices" />
+          <el-tab-pane label="客户档案" name="profile">
+            <span class="tab-panel-placeholder" aria-hidden="true">客户档案</span>
+          </el-tab-pane>
+          <el-tab-pane label="一客一价" name="prices">
+            <span class="tab-panel-placeholder" aria-hidden="true">一客一价</span>
+          </el-tab-pane>
         </el-tabs>
         <template v-if="detail">
           <template v-if="detailTab === 'profile'">
@@ -1254,23 +1258,34 @@ onMounted(async () => {
 }
 
 .price-badge-btn {
+  min-width: 40px;
+  min-height: 28px;
+  margin: -4px 0;
   padding: 0;
-  height: auto;
 }
 
 .price-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
-  height: 20px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
   background: var(--color-brand-50);
   color: var(--color-text-link);
   font-size: var(--font-caption-size);
   font-weight: var(--font-weight-medium);
-  line-height: 20px;
+  line-height: 24px;
+}
+
+.tab-panel-placeholder {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .detail-tabs {

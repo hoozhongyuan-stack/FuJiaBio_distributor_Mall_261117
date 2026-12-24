@@ -23,11 +23,11 @@ export function customerPriceSourceText(source: CustomerPriceSource | string | n
   return '等级价/折扣'
 }
 
-/** 来源标签语义色收敛为两种：专属价 warning，其余 info。 */
+/** 来源标签语义色收敛为两种：专属价 primary（信息蓝），其余 info（中性）。 */
 export function customerPriceSourceTagType(
   source: CustomerPriceSource | string | null | undefined,
-): 'warning' | 'info' {
-  return source === 'customer' ? 'warning' : 'info'
+): 'primary' | 'info' {
+  return source === 'customer' ? 'primary' : 'info'
 }
 
 export function couponAllowedText(allowed: boolean): string {
@@ -54,7 +54,7 @@ export interface CustomerPriceFilterState {
 }
 
 export const PRICE_SOURCE_FILTER_OPTIONS: { value: PriceSourceFilter; label: string }[] = [
-  { value: 'all', label: '全部分类' },
+  { value: 'all', label: '全部来源' },
   { value: 'customer', label: '专属价' },
   { value: 'level', label: '等级价/折扣' },
 ]

@@ -40,8 +40,8 @@ describe('一客一价纯逻辑', () => {
     expect(customerPriceSourceText('level_discount')).toBe('等级价/折扣')
     expect(customerPriceSourceText('base')).toBe('等级价/折扣')
     expect(customerPriceSourceText(null)).toBe('—')
-    // 语义色收敛：仅 warning / info 两种
-    expect(customerPriceSourceTagType('customer')).toBe('warning')
+    // 语义色收敛：专属价用信息蓝、其余中性，共两种且不借 warning 橙
+    expect(customerPriceSourceTagType('customer')).toBe('primary')
     expect(customerPriceSourceTagType('level_discount')).toBe('info')
     expect(customerPriceSourceTagType('base')).toBe('info')
     expect(couponAllowedText(true)).toBe('可用券')

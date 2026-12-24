@@ -263,6 +263,14 @@ const bulkPreviewing = ref(false)
 const bulkApplying = ref(false)
 const preview = ref<BulkPricePreview | null>(null)
 const appliedCount = ref<number | null>(null)
+const previewPage = ref(1)
+const previewPaged = computed(() =>
+  paginatePriceRows(preview.value?.rows ?? [], previewPage.value, PAGE_SIZE),
+)
+
+watch(preview, () => {
+  previewPage.value = 1
+})
 
 watch(
   () => [bulkForm.mode, bulkForm.value, bulkForm.includeExisting],
@@ -397,15 +405,7 @@ async function applyBulk(): Promise<void> {
         data-test="customer-price-forbidden"
       >
         <div class="alert-actions">
-          <span>请确认客户是否在当前范围，或联系管理员确认权限后重试。</span>
-          <el-button
-            size="small"
-            :loading="loading"
-            data-test="customer-price-retry"
-            @click="load"
-          >
-            重试
-          </el-button>
+          <span>请确认客户是否在当前范围，或联系管理员确认权限后点击右上角「刷新」重试。</span>
         </div>
       </el-alert>
       <el-alert
@@ -417,15 +417,7 @@ async function applyBulk(): Promise<void> {
         data-test="customer-price-error"
       >
         <div class="alert-actions">
-          <span>请稍后重试；若持续失败请联系管理员。</span>
-          <el-button
-            size="small"
-            :loading="loading"
-            data-test="customer-price-retry"
-            @click="load"
-          >
-            重试
-          </el-button>
+          <span>请稍后点击右上角「刷新」重试；若持续失败请联系管理员。</span>
         </div>
       </el-alert>
 
@@ -492,6 +484,7 @@ async function applyBulk(): Promise<void> {
             />
             <el-select
               v-model="filters.source"
+              placeholder="全部来源"
               style="width: 140px"
               data-test="customer-price-filter-source"
             >
@@ -504,6 +497,7 @@ async function applyBulk(): Promise<void> {
             </el-select>
             <el-select
               v-model="filters.unit"
+              placeholder="全部单位"
               style="width: 120px"
               data-test="customer-price-filter-unit"
             >
@@ -710,7 +704,11 @@ async function applyBulk(): Promise<void> {
                   {{ preview.include_existing ? '已包含覆盖已有专属价' : '已有专属价默认跳过' }}
                 </span>
               </div>
-              <el-table :data="preview.rows" size="small" data-test="customer-price-preview-table">
+              <el-table
+                :data="previewPaged.rows"
+                size="small"
+                data-test="customer-price-preview-table"
+              >
                 <el-table-column prop="sku_code" label="规格编码" min-width="110" />
                 <el-table-column prop="unit_name" label="单位" min-width="80" />
                 <el-table-column label="原值（元）" min-width="110" align="right">
@@ -734,13 +732,27 @@ async function applyBulk(): Promise<void> {
                 <el-table-column label="结果" min-width="130">
                   <template #default="{ row }">
                     <el-tag v-if="row.skipped" size="small" type="info">跳过</el-tag>
-                    <el-tag v-else size="small" type="warning">将写入专属价</el-tag>
+                    <el-tag v-else size="small" type="primary">将写入专属价</el-tag>
                     <span v-if="row.skipped && row.skip_reason" class="muted skip-reason">
                       {{ row.skip_reason }}
                     </span>
                   </template>
                 </el-table-column>
               </el-table>
+              <div
+                v-if="preview.rows.length > 0"
+                class="list-pager price-pager"
+                data-test="customer-price-preview-pager"
+              >
+                <el-pagination
+                  :current-page="previewPaged.page"
+                  :page-size="PAGE_SIZE"
+                  :total="preview.rows.length"
+                  layout="total, prev, pager, next"
+                  size="small"
+                  @current-change="previewPage = $event"
+                />
+              </div>
             </template>
           </div>
         </template>

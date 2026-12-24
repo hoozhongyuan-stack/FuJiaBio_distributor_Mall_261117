@@ -47,7 +47,9 @@ function onTabChange(name: string | number): void {
         :key="tab.key"
         :label="tab.label"
         :name="tab.key"
-      />
+      >
+        <span class="module-tab-placeholder" aria-hidden="true">{{ tab.label }}</span>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -55,5 +57,14 @@ function onTabChange(name: string | number): void {
 <style scoped>
 .module-tabs :deep(.el-tabs__content) {
   display: none;
+}
+
+.module-tab-placeholder {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 </style>
