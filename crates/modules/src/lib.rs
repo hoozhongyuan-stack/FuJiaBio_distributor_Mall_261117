@@ -57,9 +57,9 @@ pub use catalog::{
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
     CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository,
-    CustomerStatus, FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput,
-    OwnershipChange, PaymentMethodSet, ReviewDecision, ReviewOutcome, SalespersonInvite,
-    VisitInput, VisitRecord, effective_payment_methods,
+    CustomerStatus, FollowUpInput, FollowUpRecord, IdentityProfile, InviteResolution,
+    OpeningBalanceInput, OwnershipChange, PaymentMethodSet, ReviewDecision, ReviewOutcome,
+    SalespersonInvite, VisitInput, VisitRecord, effective_payment_methods,
 };
 pub use delivery::{
     CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,

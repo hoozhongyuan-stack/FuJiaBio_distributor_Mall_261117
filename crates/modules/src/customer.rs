@@ -19,6 +19,15 @@ use b2b_core::{
 };
 use chrono::{DateTime, Utc};
 
+const MAX_COMPANY_NAME_CHARS: usize = 100;
+const MAX_STORE_SHORT_NAME_CHARS: usize = 60;
+const MAX_GROUP_NAME_CHARS: usize = 60;
+const MAX_CONTACT_NAME_CHARS: usize = 40;
+const MAX_PHONE_CHARS: usize = 20;
+const MAX_REJECT_REASON_CHARS: usize = 200;
+const MAX_LEVEL_NAME_CHARS: usize = 40;
+const MAX_LEVEL_SORT_NO: i32 = 99_999;
+
 /// 客户档案状态。取值与 `customers.status` 的 CHECK 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomerStatus {
@@ -149,6 +158,14 @@ impl CustomerProfile {
     pub fn can_view_price(&self) -> bool {
         self.status.can_purchase()
     }
+}
+
+/// 身份基础事实（业务员校验、自审阻断用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityProfile {
+    pub user_id: UserId,
+    pub kind: String,
+    pub status: String,
 }
 
 /// 客户等级。
@@ -408,6 +425,20 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         phone: &'a str,
     ) -> BoxFuture<'a, Result<Option<CustomerProfile>, AppError>>;
+
+    /// 批量读取客户档案（批量支付方式的范围校验与前后值审计）。
+    fn find_by_ids<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_ids: &'a [CustomerId],
+    ) -> BoxFuture<'a, Result<Vec<CustomerProfile>, AppError>>;
+
+    /// 身份基础事实（存在性、kind、status、所属用户）。
+    fn identity_profile<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityProfile>, AppError>>;
 
     /// 首次申请建立档案；驳回后重新申请把状态改回 `pending`（同一账号只有一份有效申请）。
     fn submit_application<'a>(
@@ -671,6 +702,44 @@ impl CustomerFacade {
         self.repo.find_by_phone(tx, phone).await
     }
 
+    pub async fn find_by_ids(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_ids: &[CustomerId],
+    ) -> Result<Vec<CustomerProfile>, AppError> {
+        self.repo.find_by_ids(tx, customer_ids).await
+    }
+
+    pub async fn identity_profile(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<IdentityProfile>, AppError> {
+        self.repo.identity_profile(tx, identity_id).await
+    }
+
+    /// 业务员目标校验：必须存在、`kind=salesperson` 且启用，否则 422。
+    pub async fn ensure_active_salesperson(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        salesperson_id: IdentityId,
+        field: &str,
+    ) -> Result<(), AppError> {
+        let identity = self.repo.identity_profile(tx, salesperson_id).await?;
+        let reason = match identity {
+            None => Some("业务员不存在"),
+            Some(profile) if profile.kind != "salesperson" => Some("该身份不是业务员"),
+            Some(profile) if profile.status != "active" => Some("业务员已停用"),
+            Some(_) => None,
+        };
+        if let Some(reason) = reason {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                field, reason,
+            )]));
+        }
+        Ok(())
+    }
+
     /// 注册/重新申请：公司名、联系人、手机号必填，分组名可空。
     pub async fn submit_application(
         &self,
@@ -696,9 +765,17 @@ impl CustomerFacade {
                     "驳回必须填写原因",
                 )]));
             }
+            if reason.trim().chars().count() > MAX_REJECT_REASON_CHARS {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "reject_reason",
+                    format!("驳回原因不能超过 {MAX_REJECT_REASON_CHARS} 字"),
+                )]));
+            }
         }
         if let ReviewDecision::Approve {
-            payment, level_id, ..
+            payment,
+            level_id,
+            salesperson_id,
         } = decision
         {
             if payment.is_empty() {
@@ -723,6 +800,10 @@ impl CustomerFacade {
                     "已停用的客户等级不能分配给客户",
                 )]));
             }
+            if let Some(salesperson_id) = salesperson_id {
+                self.ensure_active_salesperson(tx, *salesperson_id, "salesperson_id")
+                    .await?;
+            }
         }
 
         let before = self
@@ -730,6 +811,19 @@ impl CustomerFacade {
             .find_by_id(tx, customer_id)
             .await?
             .ok_or(AppError::NotFound)?;
+
+        // 阻断自审：审核人与客户当前归属业务员属于同一 user_id。
+        if before.status == CustomerStatus::Pending {
+            if let (Some(actor_user_id), Some(owner_identity)) =
+                (actor_user_id, before.salesperson_id)
+            {
+                if let Some(owner) = self.repo.identity_profile(tx, owner_identity).await? {
+                    if owner.user_id == actor_user_id {
+                        return Err(AppError::Forbidden);
+                    }
+                }
+            }
+        }
 
         let reviewed = self
             .repo
@@ -805,6 +899,8 @@ impl CustomerFacade {
         reason: &str,
         actor_user_id: Option<UserId>,
     ) -> Result<CustomerProfile, AppError> {
+        self.ensure_active_salesperson(tx, to_salesperson_id, "to_salesperson_id")
+            .await?;
         let before = self
             .repo
             .find_by_id(tx, customer_id)
@@ -861,16 +957,22 @@ impl CustomerFacade {
                 "等级名称不能为空",
             )]));
         }
+        if input.name.trim().chars().count() > MAX_LEVEL_NAME_CHARS {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "name",
+                format!("等级名称不能超过 {MAX_LEVEL_NAME_CHARS} 字"),
+            )]));
+        }
         if !(1..=1000).contains(&input.discount_bps) {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
                 "discount_bps",
                 "默认折扣必须在 1 到 1000 之间（10 折 = 1000）",
             )]));
         }
-        if input.sort_no < 0 {
+        if !(0..=MAX_LEVEL_SORT_NO).contains(&input.sort_no) {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
                 "sort_no",
-                "排序必须为非负整数",
+                format!("排序必须为 0 到 {MAX_LEVEL_SORT_NO} 的整数"),
             )]));
         }
         self.repo.upsert_level(tx, level_id, input).await
@@ -889,13 +991,41 @@ impl CustomerFacade {
                 "company_name",
                 "公司名称不能为空",
             ));
+        } else if input.company_name.trim().chars().count() > MAX_COMPANY_NAME_CHARS {
+            errors.push(b2b_core::FieldError::new(
+                "company_name",
+                format!("公司名称不能超过 {MAX_COMPANY_NAME_CHARS} 字"),
+            ));
+        }
+        if input.store_short_name.trim().chars().count() > MAX_STORE_SHORT_NAME_CHARS {
+            errors.push(b2b_core::FieldError::new(
+                "store_short_name",
+                format!("门店简称不能超过 {MAX_STORE_SHORT_NAME_CHARS} 字"),
+            ));
+        }
+        if input.group_name.trim().chars().count() > MAX_GROUP_NAME_CHARS {
+            errors.push(b2b_core::FieldError::new(
+                "group_name",
+                format!("公司分组名不能超过 {MAX_GROUP_NAME_CHARS} 字"),
+            ));
         }
         if input.contact_name.trim().is_empty() {
             errors.push(b2b_core::FieldError::new("contact_name", "联系人不能为空"));
+        } else if input.contact_name.trim().chars().count() > MAX_CONTACT_NAME_CHARS {
+            errors.push(b2b_core::FieldError::new(
+                "contact_name",
+                format!("联系人不能超过 {MAX_CONTACT_NAME_CHARS} 字"),
+            ));
         }
         let phone = input.phone.trim();
-        if phone.len() < 6 || !phone.bytes().all(|byte| byte.is_ascii_digit()) {
-            errors.push(b2b_core::FieldError::new("phone", "手机号必须是数字"));
+        if phone.len() < 6
+            || phone.len() > MAX_PHONE_CHARS
+            || !phone.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            errors.push(b2b_core::FieldError::new(
+                "phone",
+                format!("手机号必须是 6 到 {MAX_PHONE_CHARS} 位数字"),
+            ));
         }
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
@@ -1179,13 +1309,41 @@ fn validate_application(input: &CustomerApplicationInput) -> Result<(), AppError
             "company_name",
             "公司名称不能为空",
         ));
+    } else if input.company_name.trim().chars().count() > MAX_COMPANY_NAME_CHARS {
+        errors.push(b2b_core::FieldError::new(
+            "company_name",
+            format!("公司名称不能超过 {MAX_COMPANY_NAME_CHARS} 字"),
+        ));
+    }
+    if input.store_short_name.trim().chars().count() > MAX_STORE_SHORT_NAME_CHARS {
+        errors.push(b2b_core::FieldError::new(
+            "store_short_name",
+            format!("门店简称不能超过 {MAX_STORE_SHORT_NAME_CHARS} 字"),
+        ));
+    }
+    if input.group_name.trim().chars().count() > MAX_GROUP_NAME_CHARS {
+        errors.push(b2b_core::FieldError::new(
+            "group_name",
+            format!("公司分组名不能超过 {MAX_GROUP_NAME_CHARS} 字"),
+        ));
     }
     if input.contact_name.trim().is_empty() {
         errors.push(b2b_core::FieldError::new("contact_name", "联系人不能为空"));
+    } else if input.contact_name.trim().chars().count() > MAX_CONTACT_NAME_CHARS {
+        errors.push(b2b_core::FieldError::new(
+            "contact_name",
+            format!("联系人不能超过 {MAX_CONTACT_NAME_CHARS} 字"),
+        ));
     }
     let phone = input.phone.trim();
-    if phone.len() < 6 || !phone.bytes().all(|byte| byte.is_ascii_digit()) {
-        errors.push(b2b_core::FieldError::new("phone", "手机号必须是数字"));
+    if phone.len() < 6
+        || phone.len() > MAX_PHONE_CHARS
+        || !phone.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        errors.push(b2b_core::FieldError::new(
+            "phone",
+            format!("手机号必须是 6 到 {MAX_PHONE_CHARS} 位数字"),
+        ));
     }
     if errors.is_empty() {
         Ok(())

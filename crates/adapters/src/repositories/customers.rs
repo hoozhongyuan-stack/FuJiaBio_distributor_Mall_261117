@@ -13,8 +13,8 @@ use sqlx::{Postgres, QueryBuilder, Row};
 use b2b_modules::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
     CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
-    FollowUpInput, FollowUpRecord, InviteResolution, OpeningBalanceInput, OwnershipChange,
-    PaymentMethodSet, ReviewDecision, SalespersonInvite, VisitInput, VisitRecord,
+    FollowUpInput, FollowUpRecord, IdentityProfile, InviteResolution, OpeningBalanceInput,
+    OwnershipChange, PaymentMethodSet, ReviewDecision, SalespersonInvite, VisitInput, VisitRecord,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -248,6 +248,59 @@ impl CustomerRepository for PgCustomers {
         })
     }
 
+    fn find_by_ids<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_ids: &'a [CustomerId],
+    ) -> BoxFuture<'a, Result<Vec<CustomerProfile>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if customer_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids: Vec<i64> = customer_ids.iter().map(|id| id.get()).collect();
+            let sql = format!(
+                "SELECT {PROFILE_COLUMNS}
+                   FROM customers c
+                   JOIN identities i ON i.id = c.identity_id
+                   LEFT JOIN customer_levels l ON l.id = c.level_id
+                   {PROFILE_REVIEW_JOINS}
+                  WHERE c.id = ANY($1)
+                  ORDER BY c.id"
+            );
+            let rows = sqlx::query(&sql)
+                .bind(&ids)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            rows.iter().map(map_profile).collect()
+        })
+    }
+
+    fn identity_profile<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityProfile>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query("SELECT user_id, kind, status FROM identities WHERE id = $1")
+                .bind(identity_id.get())
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            row.as_ref()
+                .map(|row| {
+                    Ok(IdentityProfile {
+                        user_id: UserId::new(row.try_get("user_id").map_err(map_sqlx_error)?),
+                        kind: row.try_get("kind").map_err(map_sqlx_error)?,
+                        status: row.try_get("status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .transpose()
+        })
+    }
+
     fn submit_application<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -256,7 +309,8 @@ impl CustomerRepository for PgCustomers {
     ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // 同一账号只有一份有效申请：identity_id 唯一；驳回后重新申请回到 pending。
+            // 同一账号只有一份有效申请：identity_id 唯一；驳回后重新申请回到 pending，
+            // 并清空上一次审核人/审核时间，避免重提后仍展示旧审核信息。
             let row = sqlx::query(
                 r#"
                 INSERT INTO customers
@@ -270,6 +324,8 @@ impl CustomerRepository for PgCustomers {
                   phone = EXCLUDED.phone,
                   status = CASE WHEN customers.status = 'rejected' THEN 'pending' ELSE customers.status END,
                   reject_reason = CASE WHEN customers.status = 'rejected' THEN NULL ELSE customers.reject_reason END,
+                  reviewed_by = CASE WHEN customers.status = 'rejected' THEN NULL ELSE customers.reviewed_by END,
+                  reviewed_at = CASE WHEN customers.status = 'rejected' THEN NULL ELSE customers.reviewed_at END,
                   version = customers.version + 1
                 RETURNING id, status
                 "#,
@@ -432,7 +488,13 @@ impl CustomerRepository for PgCustomers {
                     filter.page_size
                 })
                 .push(" OFFSET ")
-                .push_bind((filter.page.max(1) - 1) * filter.page_size.max(1));
+                .push_bind(
+                    filter
+                        .page
+                        .max(1)
+                        .saturating_sub(1)
+                        .saturating_mul(filter.page_size.max(1)),
+                );
 
             let rows = query
                 .build()

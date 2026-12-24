@@ -154,6 +154,28 @@ pub(crate) fn customer_target(view: &b2b_modules::SessionView) -> AccessTarget {
     }
 }
 
+/// 记录一条针对客户对象的范围拒绝审计（`access.denied`，带 `object_id`），返回 403。
+pub(crate) async fn deny_customer_scope(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    permission: &str,
+    customer_id: i64,
+) -> ApiError {
+    let request_id = request_id::current();
+    state
+        .access_denied_workflow()
+        .record_with_object(
+            &actor_of(view),
+            permission,
+            AccessEntry::Detail,
+            "customers",
+            Some(customer_id),
+            request_id.as_deref(),
+        )
+        .await;
+    ApiError(AppError::Forbidden)
+}
+
 /// 业务员类业务行入口：`self`/`assigned` 收敛为本人，`all` 交给用例层按范围过滤。
 pub(crate) fn salesperson_target(view: &b2b_modules::SessionView) -> AccessTarget {
     match view.group.data.salesperson_scope {

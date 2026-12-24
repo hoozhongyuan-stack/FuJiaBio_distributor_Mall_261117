@@ -110,6 +110,17 @@ async fn add_staff(
     permissions: &[&str],
     customer_scope: &str,
 ) -> (i64, String) {
+    add_staff_kind(pool, tag, suffix, permissions, customer_scope, "staff").await
+}
+
+async fn add_staff_kind(
+    pool: &PgPool,
+    tag: &str,
+    suffix: &str,
+    permissions: &[&str],
+    customer_scope: &str,
+    kind: &str,
+) -> (i64, String) {
     let group_id: i64 = sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
@@ -134,9 +145,10 @@ async fn add_staff(
         .await
         .expect("种员工用户");
     let identity_id: i64 = sqlx::query_scalar(
-        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(user_id)
+    .bind(kind)
     .bind(format!("CUSTST{tag}{}", &suffix[..8]))
     .fetch_one(pool)
     .await
@@ -253,22 +265,24 @@ async fn customer_management_review_and_levels_end_to_end() {
         add_staff(&pool, "viewer", &suffix, &["customer.view"], "all").await;
     let viewer = staff_login(&router, &viewer_login).await;
 
-    // 业务员 A / B：本人客户范围。
-    let (sales_a_identity, sales_a_login) = add_staff(
+    // 业务员 A / B：本人客户范围（身份 kind 必须为 salesperson）。
+    let (sales_a_identity, sales_a_login) = add_staff_kind(
         &pool,
         "sa",
         &suffix,
         &["customer.view", "customer.approve", "customer.edit"],
         "own",
+        "salesperson",
     )
     .await;
     let sales_a = staff_login(&router, &sales_a_login).await;
-    let (_sales_b_identity, sales_b_login) = add_staff(
+    let (_sales_b_identity, sales_b_login) = add_staff_kind(
         &pool,
         "sb",
         &suffix,
         &["customer.view", "customer.approve", "customer.edit"],
         "own",
+        "salesperson",
     )
     .await;
     let sales_b = staff_login(&router, &sales_b_login).await;

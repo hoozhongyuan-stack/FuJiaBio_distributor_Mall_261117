@@ -22,21 +22,22 @@ use b2b_modules::{
     DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter,
     DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository,
     FinanceFile, FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
-    IdempotencyRepository, IdentityStatus, ImportBatchView, ImportKind, ImportRepository,
-    ImportRowView, IncomingTransferRecord, InviteResolution, NewAfterSale, NewCancellation,
-    NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
-    NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound, NewSaleOutbound,
-    NewSession, NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
-    NotificationResult, NotificationView, OccupiedAfterSale, OpeningBalanceInput, OpeningStockLine,
-    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
-    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
-    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
-    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
-    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
-    ProductInput, ProductStatus, ProductView, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    RecoveryProductRecord, RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
+    IdempotencyRepository, IdentityProfile, IdentityStatus, ImportBatchView, ImportKind,
+    ImportRepository, ImportRowView, IncomingTransferRecord, InviteResolution, NewAfterSale,
+    NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent,
+    NewPayment, NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound,
+    NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord, NotificationDraft,
+    NotificationRepository, NotificationResult, NotificationView, OccupiedAfterSale,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
+    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
+    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
+    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
+    ProductView, PurchaseInLine, PurchaseReturnOutCost, PurchaseReturnOutLine, QuoteDraft,
+    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecoveryProductRecord,
+    RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
     RefundNotificationRecord, RefundRecord, RefundRepository, ReservationLine,
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
     ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
@@ -2080,6 +2081,22 @@ impl CustomerRepository for StubRepositories {
         _phone: &'a str,
     ) -> BoxFuture<'a, Result<Option<CustomerProfile>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::find_by_phone")) })
+    }
+
+    fn find_by_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_ids: &'a [CustomerId],
+    ) -> BoxFuture<'a, Result<Vec<CustomerProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_by_ids")) })
+    }
+
+    fn identity_profile<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::identity_profile")) })
     }
 
     fn submit_application<'a>(
