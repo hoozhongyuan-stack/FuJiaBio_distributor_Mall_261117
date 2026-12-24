@@ -8,6 +8,7 @@ import type { CustomerDetail, CustomerLevel, CustomerSummary } from '@/api/types
 import CustomerLevelsView from './CustomerLevelsView.vue'
 import CustomerListView from './CustomerListView.vue'
 import RegistrationReviewView from './RegistrationReviewView.vue'
+import { ACCOUNT_STATUS_FILTERS } from './customers'
 
 const api = vi.hoisted(() => ({
   fetchAdminCustomers: vi.fn(),
@@ -122,6 +123,15 @@ async function mountView(component: unknown) {
   return wrapper
 }
 
+/** ElSelect 被 stub 后直接驱动 v-model，避免依赖下拉浮层的开合。 */
+async function selectStubValue(wrapper: Awaited<ReturnType<typeof mountView>>, test: string, value: unknown) {
+  const select = wrapper.findComponent(`[data-test="${test}"]`) as unknown as {
+    vm: { $emit: (event: string, payload: unknown) => void }
+  }
+  select.vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   session.permissions = ['customer.view', 'customer.approve', 'customer.edit']
@@ -147,11 +157,11 @@ beforeEach(() => {
 })
 
 describe('CustomerListView 客户管理', () => {
-  it('展示列表（等级/支付方式/状态）并按筛选条件查询', async () => {
+  it('默认只拉取已通过客户，展示列表并按关键词查询', async () => {
     const wrapper = await mountView(CustomerListView)
     expect(api.fetchAdminCustomers).toHaveBeenCalledWith({
       keyword: undefined,
-      status: undefined,
+      status: 'approved',
       level_id: undefined,
       page: 1,
       page_size: 20,
@@ -168,14 +178,33 @@ describe('CustomerListView 客户管理', () => {
     await flushPromises()
     expect(api.fetchAdminCustomers).toHaveBeenLastCalledWith({
       keyword: '甲',
-      status: undefined,
+      status: 'approved',
       level_id: undefined,
       page: 1,
       page_size: 20,
     })
   })
 
-  it('详情弹窗展示档案、地址与归属变更记录', async () => {
+  it('账号状态筛选只给正常/已停用两项，待审核与已驳回不出现在客户管理', () => {
+    expect(ACCOUNT_STATUS_FILTERS.map((item) => item.value)).toEqual(['approved', 'disabled'])
+    expect(ACCOUNT_STATUS_FILTERS.map((item) => item.label)).toEqual(['正常', '已停用'])
+  })
+
+  it('待审核/已驳回行不出现启用与调整等级操作', async () => {
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [
+        customer({ customer_id: 31, status: 'pending', level_id: null, level_name: null }),
+        customer({ customer_id: 32, status: 'rejected', level_id: null, level_name: null }),
+      ],
+      page: { page: 1, page_size: 20, total: 2 },
+    })
+    const wrapper = await mountView(CustomerListView)
+    expect(wrapper.findAll('[data-test="customer-detail"]')).toHaveLength(2)
+    expect(wrapper.find('[data-test="customer-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customer-adjust-level"]').exists()).toBe(false)
+  })
+
+  it('详情弹窗展示档案、地址与归属变更记录（#id 保留）', async () => {
     const wrapper = await mountView(CustomerListView)
     await wrapper.find('[data-test="customer-detail"]').trigger('click')
     await flushPromises()
@@ -185,6 +214,7 @@ describe('CustomerListView 客户管理', () => {
     expect(dialog).toContain('admin')
     expect(dialog).toContain('福建省厦门市思明区软件园 1 号')
     expect(dialog).toContain('审核通过时分配业务员')
+    expect(dialog).toContain('#7')
   })
 
   it('编辑资料提交字段；422 定位到字段', async () => {
@@ -228,21 +258,36 @@ describe('CustomerListView 客户管理', () => {
     expect(api.fetchAdminCustomers.mock.calls.length).toBeGreaterThanOrEqual(3)
   })
 
-  it('调整等级：仅启用等级可选；提交 level_id 并处理 409', async () => {
+  it('调整等级：必须选择等级后提交；成功与 409 各自断言', async () => {
     const wrapper = await mountView(CustomerListView)
     await wrapper.find('[data-test="customer-adjust-level"]').trigger('click')
     await flushPromises()
-    api.setAdminCustomerLevel.mockResolvedValueOnce(customer({ level_id: 1 }))
-    // 直接驱动组件状态：通过内部 select 触发 v-model 较繁琐，改用第二次调用路径验证接口错误分支
     await wrapper.find('[data-test="customer-level-submit"]').trigger('click')
     await flushPromises()
+    expect(api.setAdminCustomerLevel).not.toHaveBeenCalled()
     expect(wrapper.find('[data-test="customer-level-error"]').text()).toContain('请选择目标等级')
+
+    await selectStubValue(wrapper, 'customer-level-select', 2)
+    await wrapper.find('[data-test="customer-level-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.setAdminCustomerLevel).toHaveBeenCalledWith(11, 2)
+    expect(ElMessage.success).toHaveBeenCalledWith('客户等级已调整')
+
+    api.setAdminCustomerLevel.mockRejectedValueOnce(apiError(409, 'STATE_CONFLICT'))
+    await wrapper.find('[data-test="customer-adjust-level"]').trigger('click')
+    await flushPromises()
+    await selectStubValue(wrapper, 'customer-level-select', 2)
+    await wrapper.find('[data-test="customer-level-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.setAdminCustomerLevel).toHaveBeenLastCalledWith(11, 2)
+    expect(wrapper.find('[data-test="customer-level-error"]').text()).toContain('状态已变为')
   })
 
-  it('403 展示无权限提示；空列表展示空态', async () => {
+  it('403 展示无权限提示；空态隐藏分页器', async () => {
     api.fetchAdminCustomers.mockRejectedValueOnce(apiError(403, 'FORBIDDEN'))
     const forbidden = await mountView(CustomerListView)
     expect(forbidden.find('[data-test="customers-forbidden"]').text()).toContain('customer.view')
+    expect(forbidden.find('.list-pager').exists()).toBe(false)
 
     api.fetchAdminCustomers.mockResolvedValueOnce({
       items: [],
@@ -250,23 +295,62 @@ describe('CustomerListView 客户管理', () => {
     })
     const empty = await mountView(CustomerListView)
     expect(empty.find('[data-test="customers-empty"]').exists()).toBe(true)
+    expect(empty.find('.list-pager').exists()).toBe(false)
+    expect(empty.text()).not.toContain('共 0 条')
+  })
+
+  it('空态主操作按有无筛选在刷新/清空筛选条件之间切换', async () => {
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+    })
+    const wrapper = await mountView(CustomerListView)
+    expect(wrapper.find('[data-test="customers-empty"]').text()).toContain('刷新')
+
+    await wrapper.find('[data-test="customers-keyword"]').setValue('不存在')
+    await wrapper.find('[data-test="customers-search"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customers-empty"]').text()).toContain('清空筛选条件')
+  })
+
+  it('加载态：卡内 8 行骨架、无表无卡底分页', async () => {
+    api.fetchAdminCustomers.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountView(CustomerListView)
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.blockhead__title').text()).toBe('客户列表')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.find('.table-skeleton').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(8)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('内容态：卡底分页器在内容态、无文字计数', async () => {
+    const wrapper = await mountView(CustomerListView)
+    const pager = wrapper.find('.list-pager')
+    expect(pager.exists()).toBe(true)
+    expect(pager.find('.el-pagination').exists()).toBe(true)
+    expect(pager.find('.pager-note').exists()).toBe(false)
+    expect(pager.find('.el-pagination__total').text()).toContain('1')
   })
 })
 
 describe('RegistrationReviewView 注册审核', () => {
+  const pending = () =>
+    customer({
+      status: 'pending',
+      level_id: null,
+      level_name: null,
+      reviewed_by: null,
+      reviewed_by_name: null,
+      reviewed_at: null,
+      reject_reason: null,
+    })
+
   it('默认拉取待审核列表并展示提交时间/审核人/审核时间列', async () => {
     api.fetchAdminCustomers.mockResolvedValue({
-      items: [
-        customer({
-          status: 'pending',
-          level_id: null,
-          level_name: null,
-          reviewed_by: null,
-          reviewed_by_name: null,
-          reviewed_at: null,
-          reject_reason: null,
-        }),
-      ],
+      items: [pending()],
       page: { page: 1, page_size: 20, total: 1 },
     })
     const wrapper = await mountView(RegistrationReviewView)
@@ -280,45 +364,28 @@ describe('RegistrationReviewView 注册审核', () => {
     expect(wrapper.find('[data-test="review-open"]').exists()).toBe(true)
   })
 
-  it('审核通过提交等级/支付方式/业务员；成功提示含审核人', async () => {
-    const pending = customer({
-      status: 'pending',
-      level_id: null,
-      level_name: null,
-      reviewed_by: null,
-      reviewed_by_name: null,
-      reviewed_at: null,
-    })
+  it('审核通过只提交等级/支付方式（不再填业务员 ID）', async () => {
     api.fetchAdminCustomers.mockResolvedValue({
-      items: [pending],
+      items: [pending()],
       page: { page: 1, page_size: 20, total: 1 },
     })
     const wrapper = await mountView(RegistrationReviewView)
     await wrapper.find('[data-test="review-open"]').trigger('click')
     await flushPromises()
-    await wrapper.find('[data-test="review-salesperson"]').setValue('7')
+    expect(wrapper.find('[data-test="review-salesperson"]').exists()).toBe(false)
     await wrapper.find('[data-test="review-submit"]').trigger('click')
     await flushPromises()
     expect(api.reviewAdminCustomer).toHaveBeenCalledWith(11, {
       decision: 'approve',
       level_id: 1,
       payment_methods: ['cod'],
-      salesperson_id: 7,
     })
     expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('admin'))
   })
 
   it('驳回必须填原因；409 冲突提示并刷新', async () => {
-    const pending = customer({
-      status: 'pending',
-      level_id: null,
-      level_name: null,
-      reviewed_by: null,
-      reviewed_by_name: null,
-      reviewed_at: null,
-    })
     api.fetchAdminCustomers.mockResolvedValue({
-      items: [pending],
+      items: [pending()],
       page: { page: 1, page_size: 20, total: 1 },
     })
     const wrapper = await mountView(RegistrationReviewView)
@@ -336,17 +403,66 @@ describe('RegistrationReviewView 注册审核', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="review-conflict"]').exists()).toBe(true)
   })
+
+  it('加载态：与真实表同构的 10 列骨架，无卡底分页', async () => {
+    api.fetchAdminCustomers.mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountView(RegistrationReviewView)
+    const card = wrapper.find('.el-card.list-card')
+    expect(card.find('.blockhead__title').text()).toBe('注册申请')
+    expect(card.find('.card-toolbar').exists()).toBe(true)
+    expect(card.findAll('.table-skeleton__head .table-skeleton__cell')).toHaveLength(10)
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(8)
+    expect(card.find('.el-table').exists()).toBe(false)
+    expect(card.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('内容态有卡底分页；空态隐藏分页且主操作按筛选切换', async () => {
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [pending()],
+      page: { page: 1, page_size: 20, total: 1 },
+    })
+    const wrapper = await mountView(RegistrationReviewView)
+    expect(wrapper.find('.list-pager .el-pagination').exists()).toBe(true)
+
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+    })
+    const empty = await mountView(RegistrationReviewView)
+    expect(empty.find('[data-test="reviews-empty"]').text()).toContain('刷新')
+    expect(empty.find('.list-pager').exists()).toBe(false)
+
+    await empty.find('[data-test="reviews-keyword"]').setValue('不存在')
+    await empty.find('[data-test="reviews-search"]').trigger('click')
+    await flushPromises()
+    expect(empty.find('[data-test="reviews-empty"]').text()).toContain('清空筛选条件')
+  })
 })
 
 describe('CustomerLevelsView 客户等级', () => {
-  it('展示等级定义、已通过客户数、折扣与商品等级价引用数', async () => {
+  it('展示等级定义与具体计数单元格，卡底为文字计数', async () => {
     const wrapper = await mountView(CustomerLevelsView)
-    const text = wrapper.text()
-    expect(text).toContain('金牌')
-    expect(text).toContain('9 折')
-    expect(text).toContain('3')
-    expect(text).toContain('已启用')
-    expect(text).toContain('共 2 个客户等级')
+    const firstRowCells = wrapper.findAll('tbody tr')[0]!.findAll('td')
+    expect(firstRowCells[1]!.text()).toContain('金牌')
+    expect(firstRowCells[2]!.text()).toBe('2')
+    expect(firstRowCells[3]!.text()).toContain('9 折')
+    expect(firstRowCells[4]!.text()).toContain('3')
+    expect(wrapper.find('.list-pager .pager-note').text()).toBe('共 2 个客户等级')
+  })
+
+  it('加载态 6 行骨架无卡底；空态无卡底计数', async () => {
+    api.fetchLevels.mockReturnValueOnce(new Promise(() => {}))
+    const loading = await mountView(CustomerLevelsView)
+    const card = loading.find('.el-card.list-card')
+    expect(card.find('.blockhead__title').text()).toBe('等级列表')
+    expect(card.findAll('.table-skeleton__row')).toHaveLength(6)
+    expect(card.find('.list-pager').exists()).toBe(false)
+
+    api.fetchLevels.mockResolvedValueOnce({ items: [] })
+    const empty = await mountView(CustomerLevelsView)
+    expect(empty.find('[data-test="levels-empty"]').exists()).toBe(true)
+    expect(empty.find('.list-pager').exists()).toBe(false)
+    expect(empty.text()).not.toContain('共 0')
   })
 
   it('新增等级提交 payload；422 映射字段错误', async () => {

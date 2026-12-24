@@ -4,6 +4,7 @@ import { ApiError } from '@/api/http'
 import type { CustomerLevel } from '@/api/types'
 
 import {
+  accountActionable,
   accountStatusText,
   assignableLevels,
   customerStatusLabel,
@@ -56,12 +57,11 @@ describe('客户模块纯逻辑', () => {
     expect(formatDateTime(null)).toBe('—')
   })
 
-  it('审核表单校验：通过需等级+支付方式，可选业务员须正整数；驳回需原因', () => {
+  it('审核表单校验：通过需等级+支付方式；驳回需原因（本阶段不填业务员）', () => {
     expect(
       reviewFormIssues({
         decision: 'approve',
         levelId: null,
-        salespersonId: '',
         paymentMethods: [],
         rejectReason: '',
       }).map((item) => item.field),
@@ -70,16 +70,6 @@ describe('客户模块纯逻辑', () => {
       reviewFormIssues({
         decision: 'approve',
         levelId: 2,
-        salespersonId: 'x',
-        paymentMethods: ['cod'],
-        rejectReason: '',
-      }).map((item) => item.field),
-    ).toEqual(['salesperson_id'])
-    expect(
-      reviewFormIssues({
-        decision: 'approve',
-        levelId: 2,
-        salespersonId: '9',
         paymentMethods: ['cod'],
         rejectReason: '',
       }),
@@ -88,11 +78,18 @@ describe('客户模块纯逻辑', () => {
       reviewFormIssues({
         decision: 'reject',
         levelId: null,
-        salespersonId: '',
         paymentMethods: [],
         rejectReason: '   ',
       }).map((item) => item.field),
     ).toEqual(['reject_reason'])
+  })
+
+  it('账号操作可用性：仅已通过/已停用可启停与调等级', () => {
+    expect(accountActionable('approved')).toBe(true)
+    expect(accountActionable('disabled')).toBe(true)
+    expect(accountActionable('pending')).toBe(false)
+    expect(accountActionable('rejected')).toBe(false)
+    expect(accountActionable(null)).toBe(false)
   })
 
   it('等级表单校验与 payload：名称必填、折扣 0<折≤10、排序 0..99999', () => {

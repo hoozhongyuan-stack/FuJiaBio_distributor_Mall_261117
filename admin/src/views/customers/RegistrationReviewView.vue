@@ -4,7 +4,7 @@
  * 待审核/已通过/已驳回客户列表 + 通过（等级/支付方式/可选业务员）/驳回（必填原因）；
  * 审核结果记录审核时间与操作人（后端 reviewed_by / reviewed_at）。写操作需 `customer.approve`。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import {
@@ -27,19 +27,23 @@ import {
 } from './customers'
 
 const PAGE_SIZE = 20
+const DEFAULT_STATUS = 'pending'
 
+// 骨架与真实表 10 列同构（注册公司/联系人/手机号/分组/提交时间/审核状态/审核人/审核时间/驳回原因/操作）
 const skeletonColumns = [
-  { span: 220, bar: 72 },
-  { span: 100, bar: 55 },
-  { span: 130, bar: 72 },
+  { span: 160, bar: 72 },
+  { span: 75, bar: 55 },
+  { span: 115, bar: 72 },
+  { span: 70, bar: 45 },
+  { span: 140, bar: 65 },
+  { span: 85, bar: 50 },
+  { span: 85, bar: 50 },
+  { span: 140, bar: 65 },
   { span: 120, bar: 55 },
-  { span: 150, bar: 68 },
-  { span: 100, bar: 50 },
-  { span: 140, bar: 60 },
-  { span: 200, bar: 60 },
+  { span: 70, bar: 45 },
 ]
 
-const filters = reactive({ status: 'pending', keyword: '' })
+const filters = reactive({ status: DEFAULT_STATUS, keyword: '' })
 const page = ref(1)
 const total = ref(0)
 const items = ref<CustomerSummary[]>([])
@@ -50,19 +54,22 @@ const error = ref<ApiError | null>(null)
 
 const canApprove = () => hasPermission('customer.approve')
 
+/** 空态主操作按有无筛选切换：有筛选给「清空筛选」，无筛选给「刷新」。 */
+const hasActiveFilters = computed(
+  () => Boolean(filters.keyword.trim()) || filters.status !== DEFAULT_STATUS,
+)
+
 const reviewVisible = ref(false)
 const reviewSaving = ref(false)
 const reviewTarget = ref<CustomerSummary | null>(null)
 const reviewForm = reactive<{
   decision: 'approve' | 'reject'
   levelId: number | null
-  salespersonId: string
   paymentMethods: string[]
   rejectReason: string
 }>({
   decision: 'approve',
   levelId: null,
-  salespersonId: '',
   paymentMethods: ['cod'],
   rejectReason: '',
 })
@@ -116,7 +123,7 @@ async function search(): Promise<void> {
 }
 
 async function reset(): Promise<void> {
-  filters.status = 'pending'
+  filters.status = DEFAULT_STATUS
   filters.keyword = ''
   page.value = 1
   await load()
@@ -131,7 +138,6 @@ function openReview(row: CustomerSummary): void {
   reviewTarget.value = row
   reviewForm.decision = 'approve'
   reviewForm.levelId = levels.value.find((level) => level.active)?.level_id ?? null
-  reviewForm.salespersonId = ''
   reviewForm.paymentMethods = ['cod']
   reviewForm.rejectReason = ''
   reviewConflict.value = ''
@@ -155,9 +161,6 @@ async function submitReview(): Promise<void> {
             decision: 'approve' as const,
             level_id: reviewForm.levelId ?? undefined,
             payment_methods: reviewForm.paymentMethods,
-            salesperson_id: reviewForm.salespersonId.trim()
-              ? Number(reviewForm.salespersonId.trim())
-              : undefined,
           }
         : {
             decision: 'reject' as const,
@@ -276,78 +279,86 @@ onMounted(async () => {
       <div v-else-if="!forbidden && !error && items.length === 0" class="card-pad">
         <el-empty data-test="reviews-empty">
           <template #description>
-            <p>暂无符合条件的注册申请</p>
-            <p class="el-empty__desc">切换审核状态或调整关键词后重新查询</p>
+            <template v-if="hasActiveFilters">
+              <p>暂无符合条件的注册申请</p>
+              <p class="el-empty__desc">试试切换审核状态或调整关键词</p>
+            </template>
+            <template v-else>
+              <p>暂无待审核的注册申请</p>
+              <p class="el-empty__desc">客户提交注册后会出现在这里</p>
+            </template>
           </template>
-          <el-button type="primary" @click="reset">重置筛选</el-button>
+          <el-button v-if="hasActiveFilters" type="primary" @click="reset">清空筛选条件</el-button>
+          <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
         </el-empty>
       </div>
 
-      <el-table
-        v-else-if="!forbidden && !error"
-        :data="items"
-        v-loading="loading"
-        row-key="customer_id"
-        data-test="reviews-table"
-      >
-        <el-table-column label="注册公司" min-width="160">
-          <template #default="{ row }">
-            <div class="company-cell">
-              <span class="company-name">{{ row.company_name }}</span>
-              <span v-if="row.store_short_name" class="company-sub">{{ row.store_short_name }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="contact_name" label="联系人" min-width="75" />
-        <el-table-column prop="phone" label="手机号" min-width="115" />
-        <el-table-column label="分组" min-width="70">
-          <template #default="{ row }">{{ row.group_name || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="提交时间" min-width="140">
-          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-        </el-table-column>
-        <el-table-column label="审核状态" min-width="85">
-          <template #default="{ row }">
-            <el-tag size="small" :type="customerStatusTagType(row.status)">
-              {{ customerStatusLabel(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="审核人" min-width="85">
-          <template #default="{ row }">{{ row.reviewed_by_name || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="审核时间" min-width="140">
-          <template #default="{ row }">{{ formatDateTime(row.reviewed_at) }}</template>
-        </el-table-column>
-        <el-table-column label="驳回原因" min-width="120">
-          <template #default="{ row }">{{ row.reject_reason || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="70" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              v-if="row.status === 'pending' && canApprove()"
-              link
-              type="primary"
-              size="small"
-              data-test="review-open"
-              @click="openReview(row)"
-            >
-              审核
-            </el-button>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-      </el-table>
+      <template v-else-if="!forbidden && !error">
+        <el-table
+          :data="items"
+          v-loading="loading"
+          row-key="customer_id"
+          data-test="reviews-table"
+        >
+          <el-table-column label="注册公司" min-width="160">
+            <template #default="{ row }">
+              <div class="company-cell">
+                <span class="company-name">{{ row.company_name }}</span>
+                <span v-if="row.store_short_name" class="company-sub">{{ row.store_short_name }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="contact_name" label="联系人" min-width="75" />
+          <el-table-column prop="phone" label="手机号" min-width="115" />
+          <el-table-column label="分组" min-width="70">
+            <template #default="{ row }">{{ row.group_name || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="提交时间" min-width="140">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="审核状态" min-width="85">
+            <template #default="{ row }">
+              <el-tag size="small" :type="customerStatusTagType(row.status)">
+                {{ customerStatusLabel(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="审核人" min-width="85">
+            <template #default="{ row }">{{ row.reviewed_by_name || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="审核时间" min-width="140">
+            <template #default="{ row }">{{ formatDateTime(row.reviewed_at) }}</template>
+          </el-table-column>
+          <el-table-column label="驳回原因" min-width="120">
+            <template #default="{ row }">{{ row.reject_reason || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="70" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'pending' && canApprove()"
+                link
+                type="primary"
+                size="small"
+                data-test="review-open"
+                @click="openReview(row)"
+              >
+                审核
+              </el-button>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
 
-      <div v-if="!forbidden && !error" class="list-pager">
-        <el-pagination
-          :current-page="page"
-          :page-size="PAGE_SIZE"
-          :total="total"
-          layout="total, prev, pager, next"
-          @current-change="changePage"
-        />
-      </div>
+        <div class="list-pager">
+          <el-pagination
+            :current-page="page"
+            :page-size="PAGE_SIZE"
+            :total="total"
+            layout="total, prev, pager, next"
+            @current-change="changePage"
+          />
+        </div>
+      </template>
     </el-card>
 
     <el-dialog v-model="reviewVisible" title="注册审核" width="560px">
@@ -378,13 +389,6 @@ onMounted(async () => {
                 <el-checkbox value="cod">货到付款</el-checkbox>
                 <el-checkbox value="online">在线支付</el-checkbox>
               </el-checkbox-group>
-            </el-form-item>
-            <el-form-item label="业务员 ID" :error="reviewFieldErrors.salesperson_id">
-              <el-input
-                v-model="reviewForm.salespersonId"
-                placeholder="可选：分配业务员身份 ID"
-                data-test="review-salesperson"
-              />
             </el-form-item>
           </el-form>
         </template>
@@ -428,17 +432,21 @@ onMounted(async () => {
 
 .company-cell {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .company-name {
   color: var(--color-text-primary);
   font-weight: 500;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .company-sub {
+  flex: none;
   color: var(--color-text-tertiary);
   font-size: var(--font-caption-size);
 }

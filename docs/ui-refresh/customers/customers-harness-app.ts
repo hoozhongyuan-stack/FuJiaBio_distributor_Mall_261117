@@ -22,6 +22,8 @@ const dialog = params.get('dialog') ?? ''
 
 localStorage.setItem('b2b_admin_token', 'harness-token')
 
+// 侧栏权限 mock：保留客户段前后模块（商品 / 业务员 / 采购 / 仓库 / 订单…），
+// 让客户三页在真实侧栏上下文中出图，而不是只剩「客户」孤段。
 const me = {
   user_id: 1,
   identity_id: 1,
@@ -34,8 +36,27 @@ const me = {
     'customer.edit',
     'price.view',
     'price.edit',
-    'order.view',
     'catalog.edit',
+    'order.view',
+    'commission.settle',
+    'purchase.view',
+    'stock.operate',
+    'print.execute',
+    'delivery.manage',
+    'delivery_fee.settle',
+    'after_sale.view',
+    'invoice.manage',
+    'collection.confirm',
+    'receipt.confirm',
+    'finance.reconcile',
+    'report.view',
+    'report.manage',
+    'export.execute',
+    'marketing.decorate',
+    'marketing.view',
+    'notification.manage',
+    'archive.manage',
+    'archive.view',
   ],
   data_scope: {
     warehouse_ids: null,
@@ -233,11 +254,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
   if (apiPath === '/admin/customers') {
     if (state === 'empty') return jsonResponse(paged([]))
     const status = url.searchParams.get('status')
-    if (status === 'pending' || status === 'rejected' || status === 'approved') {
-      const filtered = reviews.filter((row) => row.status === status)
-      return jsonResponse(paged(filtered))
-    }
-    return jsonResponse(paged(customers))
+    const pool =
+      status === 'pending' || status === 'rejected'
+        ? reviews.filter((row) => row.status === status)
+        : status
+          ? customers.filter((row) => row.status === status)
+          : [...customers, ...reviews]
+    return jsonResponse(paged(pool))
   }
   if (apiPath === '/admin/customers/11') return jsonResponse(detail)
   if (apiPath === '/admin/customers/21') return jsonResponse(reviews[0])
@@ -248,7 +271,13 @@ window.fetch = (async (input: RequestInfo | URL) => {
 }) as typeof window.fetch
 
 const stableIcon = document.createElement('style')
-stableIcon.textContent = '.el-icon.is-loading{animation:none!important}'
+stableIcon.textContent = [
+  '.el-icon.is-loading{animation:none!important}',
+  // 弹窗截图等过渡结束：禁用 fade/zoom 过渡，避免拍到半透明中间帧
+  '.el-overlay,.el-overlay-dialog,.el-dialog,.el-message-box{transition:none!important;animation:none!important}',
+  '.dialog-fade-enter-active,.dialog-fade-leave-active{transition:none!important}',
+  '.el-overlay-dialog .el-dialog{opacity:1!important;transform:none!important}',
+].join('')
 document.head.appendChild(stableIcon)
 
 const pathMap: Record<string, { path: string; query?: Record<string, string> }> = {
@@ -353,7 +382,9 @@ function collect(): void {
   const pager = document.querySelector('.list-pager') as HTMLElement | null
   if (pager) {
     const pagination = pager.querySelector('.el-pagination') as HTMLElement | null
+    const note = pager.querySelector('.pager-note') as HTMLElement | null
     out.pager = {
+      present: true,
       height: rect(pager).height,
       padding: css(pager).padding,
       borderTopWidth: css(pager).borderTopWidth,
@@ -361,7 +392,11 @@ function collect(): void {
       paginationMinHeight: pagination ? css(pagination).minHeight : null,
       insideCard: Boolean(pager.closest('.el-card.list-card')),
       note: pagination ? null : (pager.innerText.trim() || null),
+      noteFontSize: note ? css(note).fontSize : null,
     }
+  } else {
+    // 空态/加载态不渲染卡底：显式记 present=false，便于证据直接判定
+    out.pager = { present: false }
   }
 
   const cardPad = document.querySelector('.card-pad') as HTMLElement | null
@@ -392,8 +427,12 @@ function collect(): void {
     const ths = Array.from(table.querySelectorAll('thead th.el-table__cell')) as HTMLElement[]
     const thRects = ths.map((item) => rect(item))
     const columnsTotal = Math.round(thRects.reduce((sum, item) => sum + item.width, 0) * 100) / 100
-    const lastTh = thRects[thRects.length - 1]
     const bodyRect = cardBody ? rect(cardBody) : null
+    const pageHorizontalOverflow = Boolean(
+      (out.overflow as { horizontalOverflow: boolean }).horizontalOverflow,
+    )
+    const scrollable =
+      inner && scrollHost ? inner.scrollWidth > scrollHost.clientWidth + 1 : null
     out.table = {
       count: tables.length,
       businessTableCount: businessTables.length,
@@ -407,13 +446,18 @@ function collect(): void {
       horizontal: {
         scrollWidth: inner ? inner.scrollWidth : null,
         hostClientWidth: scrollHost ? scrollHost.clientWidth : null,
-        scrollable: inner && scrollHost ? inner.scrollWidth > scrollHost.clientWidth + 1 : null,
+        scrollable,
+        scrollInsideTable: scrollable === true && !pageHorizontalOverflow,
+        pageHorizontalOverflow,
       },
       layout: {
         tableWidth: rect(table).width,
         cardBodyWidth: bodyRect ? bodyRect.width : null,
         columnsTotal,
-        rightGap: bodyRect && lastTh ? Math.round((bodyRect.right - lastTh.right) * 100) / 100 : null,
+        // D 口径：列合计 vs 卡主体宽，二者相减判定铺满/溢出；不再用 fixed 列右缘 rightGap
+        columnDelta: bodyRect ? Math.round((columnsTotal - bodyRect.width) * 100) / 100 : null,
+        fillsCard: bodyRect ? Math.abs(columnsTotal - bodyRect.width) <= 1 : null,
+        overflowsCard: bodyRect ? columnsTotal > bodyRect.width + 1 : null,
       },
     }
   }
@@ -423,6 +467,7 @@ function collect(): void {
     out.skeleton = {
       blockCount: document.querySelectorAll('.table-skeleton').length,
       rows: skeleton.querySelectorAll('.table-skeleton__row').length,
+      headCellCount: skeleton.querySelectorAll('.table-skeleton__head .table-skeleton__cell').length,
       width: rect(skeleton).width,
       insideCard: Boolean(skeleton.closest('.el-card.list-card')),
     }
@@ -436,6 +481,8 @@ function collect(): void {
       minHeight: css(emptyEl).minHeight,
       title: paragraphs[0]?.innerText.trim() ?? null,
       desc: paragraphs[1]?.innerText.trim() ?? null,
+      primaryAction:
+        (emptyEl.querySelector('button') as HTMLElement | null)?.innerText.trim() ?? null,
       insideCard: Boolean(emptyEl.closest('.el-card.list-card')),
     }
   }
@@ -446,6 +493,7 @@ function collect(): void {
     out.dialogInfo = {
       title: (dialogEl.querySelector('.el-dialog__title') as HTMLElement | null)?.innerText.trim(),
       width: rect(dialogEl).width,
+      opacity: css(dialogEl).opacity,
       hasTable: Boolean(dialogEl.querySelector('.el-table')),
       tableRowCount: dialogEl.querySelectorAll('.el-table tbody tr').length,
     }
@@ -463,6 +511,9 @@ function collect(): void {
     ),
   )
   out.sidebarSoonBadges = document.querySelectorAll('.nav-soon').length
+  out.sidebarModules = Array.from(document.querySelectorAll('.nav-item .nav-label')).map((node) =>
+    (node as HTMLElement).innerText.trim(),
+  )
 
   const metrics = document.getElementById('harness-metrics')
   if (metrics) metrics.textContent = JSON.stringify(out, null, 2)
@@ -488,6 +539,14 @@ async function waitFor(check: () => boolean, timeoutMs = 12000): Promise<void> {
   }
 }
 
+/** 弹窗等过渡结束：opacity 到 1 再量取/截图，不拍半透明中间帧。 */
+async function waitDialogSettled(): Promise<void> {
+  await waitFor(() => {
+    const dialog = (Array.from(document.querySelectorAll('.el-dialog')) as HTMLElement[]).find(visible)
+    return Boolean(dialog) && css(dialog!).opacity === '1'
+  })
+}
+
 async function runWhenReady(): Promise<void> {
   await nextTick()
   if (state === 'loading') {
@@ -500,13 +559,13 @@ async function runWhenReady(): Promise<void> {
 
   if (dialog === 'detail') {
     findButton('详情')?.click()
-    await waitFor(() => Boolean(document.querySelector('.el-dialog')))
+    await waitDialogSettled()
   } else if (dialog === 'review') {
     findButton('审核')?.click()
-    await waitFor(() => Boolean(document.querySelector('.el-dialog')))
+    await waitDialogSettled()
   } else if (dialog === 'create') {
     findTopButton('新增等级')?.click()
-    await waitFor(() => Boolean(document.querySelector('.el-dialog')))
+    await waitDialogSettled()
   }
 
   await nextTick()

@@ -4,7 +4,7 @@
  * 列表（关键词/状态/等级筛选 + 分页）、详情（档案 + 地址 + 归属变更记录）、
  * 基础资料编辑、启用/停用、调整等级。写操作需 `customer.edit`，只读需 `customer.view`。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
@@ -27,6 +27,8 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { describeConflict } from '@/utils/errors'
 import {
+  ACCOUNT_STATUS_FILTERS,
+  accountActionable,
   accountStatusText,
   assignableLevels,
   customerStatusTagType,
@@ -38,6 +40,8 @@ import {
 } from './customers'
 
 const PAGE_SIZE = 20
+// 默认只列已通过客户：待审核/已驳回只在注册审核页处理，避免误出现启停/调等级操作。
+const DEFAULT_STATUS = 'approved'
 
 const skeletonColumns = [
   { span: 220, bar: 70 },
@@ -50,7 +54,7 @@ const skeletonColumns = [
   { span: 220, bar: 65 },
 ]
 
-const filters = reactive({ keyword: '', status: '', levelId: '' as number | '' })
+const filters = reactive({ keyword: '', status: DEFAULT_STATUS, levelId: '' as number | '' })
 const page = ref(1)
 const pageSize = ref(PAGE_SIZE)
 const total = ref(0)
@@ -61,6 +65,14 @@ const forbidden = ref(false)
 const error = ref<ApiError | null>(null)
 
 const canEdit = () => hasPermission('customer.edit')
+
+/** 空态主操作按有无筛选切换：有筛选给「清空筛选」，无筛选给「刷新」。 */
+const hasActiveFilters = computed(
+  () =>
+    Boolean(filters.keyword.trim()) ||
+    filters.levelId !== '' ||
+    filters.status !== DEFAULT_STATUS,
+)
 
 // 详情
 const detailVisible = ref(false)
@@ -136,7 +148,7 @@ async function search(): Promise<void> {
 
 async function reset(): Promise<void> {
   filters.keyword = ''
-  filters.status = ''
+  filters.status = DEFAULT_STATUS
   filters.levelId = ''
   page.value = 1
   await load()
@@ -331,13 +343,16 @@ onMounted(async () => {
         <el-form-item label="账号状态">
           <el-select
             v-model="filters.status"
-            clearable
             placeholder="全部状态"
             style="width: 130px"
             data-test="customers-status"
           >
-            <el-option label="正常" value="approved" />
-            <el-option label="已停用" value="disabled" />
+            <el-option
+              v-for="option in ACCOUNT_STATUS_FILTERS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="客户等级">
@@ -397,101 +412,111 @@ onMounted(async () => {
       <div v-else-if="!forbidden && !error && items.length === 0" class="card-pad">
         <el-empty data-test="customers-empty">
           <template #description>
-            <p>还没有符合条件的客户</p>
-            <p class="el-empty__desc">调整筛选条件或重置后重新查询</p>
+            <template v-if="hasActiveFilters">
+              <p>没有符合条件的客户</p>
+              <p class="el-empty__desc">试试调整关键词、账号状态或客户等级</p>
+            </template>
+            <template v-else>
+              <p>还没有已通过的客户</p>
+              <p class="el-empty__desc">客户注册审核通过后会显示在这里</p>
+            </template>
           </template>
-          <el-button type="primary" @click="reset">重置筛选</el-button>
+          <el-button v-if="hasActiveFilters" type="primary" @click="reset">清空筛选条件</el-button>
+          <el-button v-else type="primary" :loading="loading" @click="load">刷新</el-button>
         </el-empty>
       </div>
 
-      <el-table
-        v-else-if="!forbidden && !error"
-        :data="items"
-        v-loading="loading"
-        row-key="customer_id"
-        data-test="customers-table"
-      >
-        <el-table-column label="客户名称" min-width="180">
-          <template #default="{ row }">
-            <div class="customer-name">
-              <span class="customer-company">{{ row.company_name }}</span>
-              <span v-if="row.store_short_name" class="customer-store">{{ row.store_short_name }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="contact_name" label="联系人" min-width="80" />
-        <el-table-column prop="phone" label="手机号" min-width="120" />
-        <el-table-column label="客户等级" min-width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.level_name" size="small">{{ row.level_name }}</el-tag>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="所属业务员" min-width="90">
-          <template #default="{ row }">{{ salespersonText(row) }}</template>
-        </el-table-column>
-        <el-table-column label="支付方式" min-width="120">
-          <template #default="{ row }">{{ paymentMethodsText(row.payment_methods) }}</template>
-        </el-table-column>
-        <el-table-column label="账号状态" min-width="80">
-          <template #default="{ row }">
-            <el-tag size="small" :type="customerStatusTagType(row.status)">
-              {{ accountStatusText(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
-          <template #default="{ row }">
-            <div class="nowrap">
-              <el-button link type="primary" size="small" data-test="customer-detail" @click="openDetail(row)">
-                详情
-              </el-button>
-              <el-button
-                v-if="canEdit()"
-                link
-                type="primary"
-                size="small"
-                data-test="customer-edit"
-                @click="openEdit(row)"
-              >
-                编辑
-              </el-button>
-              <el-button
-                v-if="canEdit()"
-                link
-                type="primary"
-                size="small"
-                data-test="customer-adjust-level"
-                @click="openLevel(row)"
-              >
-                调整等级
-              </el-button>
-              <el-button
-                v-if="canEdit()"
-                link
-                :type="row.status === 'approved' ? 'danger' : 'primary'"
-                size="small"
-                data-test="customer-toggle"
-                @click="toggleStatus(row)"
-              >
-                {{ row.status === 'approved' ? '停用' : '启用' }}
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+      <template v-else-if="!forbidden && !error">
+        <el-table
+          :data="items"
+          v-loading="loading"
+          row-key="customer_id"
+          data-test="customers-table"
+        >
+          <el-table-column label="客户名称" min-width="180">
+            <template #default="{ row }">
+              <div class="customer-name">
+                <span class="customer-company">{{ row.company_name }}</span>
+                <span v-if="row.store_short_name" class="customer-store">{{ row.store_short_name }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="contact_name" label="联系人" min-width="80" />
+          <el-table-column prop="phone" label="手机号" min-width="120" />
+          <el-table-column label="客户等级" min-width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.level_name" size="small">{{ row.level_name }}</el-tag>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="所属业务员" min-width="90">
+            <template #default="{ row }">{{ salespersonText(row) }}</template>
+          </el-table-column>
+          <el-table-column label="支付方式" min-width="150">
+            <template #default="{ row }">
+              <span class="nowrap">{{ paymentMethodsText(row.payment_methods) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="账号状态" min-width="80">
+            <template #default="{ row }">
+              <el-tag size="small" :type="customerStatusTagType(row.status)">
+                {{ accountStatusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="240" fixed="right">
+            <template #default="{ row }">
+              <div class="nowrap">
+                <el-button link type="primary" size="small" data-test="customer-detail" @click="openDetail(row)">
+                  详情
+                </el-button>
+                <el-button
+                  v-if="canEdit()"
+                  link
+                  type="primary"
+                  size="small"
+                  data-test="customer-edit"
+                  @click="openEdit(row)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  v-if="canEdit() && accountActionable(row.status)"
+                  link
+                  type="primary"
+                  size="small"
+                  data-test="customer-adjust-level"
+                  @click="openLevel(row)"
+                >
+                  调整等级
+                </el-button>
+                <el-button
+                  v-if="canEdit() && accountActionable(row.status)"
+                  link
+                  :type="row.status === 'approved' ? 'danger' : 'primary'"
+                  size="small"
+                  data-test="customer-toggle"
+                  @click="toggleStatus(row)"
+                >
+                  {{ row.status === 'approved' ? '停用' : '启用' }}
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
 
-      <div v-if="!forbidden && !error" class="list-pager">
-        <el-pagination
-          :current-page="page"
-          :page-size="pageSize"
-          :page-sizes="[10, 20, 50]"
-          :total="total"
-          layout="total, sizes, prev, pager, next"
-          @current-change="changePage"
-          @size-change="changePageSize"
-        />
-      </div>
+        <div class="list-pager">
+          <el-pagination
+            :current-page="page"
+            :page-size="pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="total"
+            layout="total, sizes, prev, pager, next"
+            @current-change="changePage"
+            @size-change="changePageSize"
+          />
+        </div>
+      </template>
     </el-card>
 
     <!-- 详情 -->
@@ -619,18 +644,21 @@ onMounted(async () => {
 
 .customer-name {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .customer-company {
   color: var(--color-text-primary);
   font-weight: 500;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .customer-store {
+  flex: none;
   color: var(--color-text-tertiary);
   font-size: var(--font-caption-size);
 }
