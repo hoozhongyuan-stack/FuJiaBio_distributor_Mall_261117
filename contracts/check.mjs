@@ -1730,14 +1730,15 @@ for (const path of M5_05_PATHS) {
       && mapPutBody?.properties?.amap_security_code?.maxLength === 1024,
     'B3 凭据写入字段 maxLength 必须为 1024（与用例层校验一致）',
   )
-  // B3-2 复评契约补全：PUT /admin/settings/shop 必须声明 429（支付段当前密码限频）与 503。
+  // B3-2/B3-3 契约补全：PUT /admin/settings/shop 必须声明 429（支付段当前密码限频），
+  // 且不得声明 503（普通事务无 lock_timeout/statement_timeout，池超时按 500 呈现）。
   check(
     Boolean(shopPut?.responses?.['429']),
     'B3 PUT /admin/settings/shop 未声明 429（支付段当前密码二次确认限频）',
   )
   check(
-    Boolean(shopPut?.responses?.['503']),
-    'B3 PUT /admin/settings/shop 未声明 503（DB 锁/语句超时）',
+    !shopPut?.responses?.['503'],
+    'B3 PUT /admin/settings/shop 不得声明 503（普通事务无锁/语句超时，池超时按 500 呈现）',
   )
   // `*_masked` 字段必须说明 configured=true 且 masked=null 的含义（旧钥缺失降级）。
   const maskedFields = [
@@ -1789,11 +1790,24 @@ for (const path of M5_05_PATHS) {
     'BOOTSTRAP_GRANTABLE_PERMISSIONS',
     '仅含 Staff 身份',
     'sanitize_detail_html',
+    'sanitize_detail_html_readonly',
     'ux_agreement_published',
-    '已发布版本不可改',
+    '仅 `status`/`published_at` 可写，正文与标题不可改',
+    'current_status="exists"',
+    '409 拒绝不写审计',
+    'SHA-256',
+    '清洗后正文',
+    'Cache-Control',
+    'ETag',
+    'If-None-Match',
+    'draft`/`published`/`archived`',
   ]) {
     check(raw.includes(marker), `B3 协议契约缺少口径标记 ${marker}`)
   }
+  check(
+    !raw.includes('current_status="changed"') && !raw.includes('current_status: changed'),
+    'B3 协议契约不得出现不可达的 current_status=changed',
+  )
   for (const field of [
     'version_id',
     'code',
@@ -1832,6 +1846,10 @@ for (const path of M5_05_PATHS) {
       Boolean(publicGet.responses?.['404']),
       'B3 GET /agreements/{code} 未声明无生效版本 404',
     )
+    check(
+      Boolean(publicGet.responses?.['304']),
+      'B3 GET /agreements/{code} 未声明 If-None-Match 304',
+    )
   }
   const adminList = doc?.paths?.['/admin/agreements']?.get
   check(Boolean(adminList), 'B3 GET /admin/agreements 缺失')
@@ -1841,6 +1859,10 @@ for (const path of M5_05_PATHS) {
     check(
       Boolean(versionsPost.responses?.['201']),
       'B3 POST /admin/agreements/{code}/versions 未声明 201',
+    )
+    check(
+      Boolean(versionsPost.responses?.['409']),
+      'B3 POST /admin/agreements/{code}/versions 未声明 409（current_status="exists"）',
     )
     const bodySchema = versionsPost.requestBody?.content?.['application/json']?.schema
     check(

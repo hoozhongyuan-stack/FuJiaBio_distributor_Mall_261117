@@ -2,7 +2,8 @@
 //!
 //! - 协议主档 `agreements` 由迁移预置（`register` / `privacy`），本模块只读；
 //! - 版本 `agreement_versions` 不可变内容：新建草稿、发布（同事务把旧 `published` 置
-//!   `archived`）、下线（`published → archived`）；已发布版本不可改正文/标题；
+//!   `archived`）、下线（`published → archived`）；仅 `status`/`published_at` 可写，
+//!   正文与标题不可改（库层列级授权兜底）；
 //! - 同一协议最多一版 `published`：部分唯一索引 `ux_agreement_published` 兜底，
 //!   23505 由适配器翻译为 409 `STATE_CONFLICT`；
 //! - 正文 `content_html` 的清洗由用例层调用既有 `sanitize_detail_html` 完成，本层只存取；

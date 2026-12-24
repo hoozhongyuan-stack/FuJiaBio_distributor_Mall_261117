@@ -1141,12 +1141,13 @@ impl AppState {
             .map(|cipher| cipher.key_versions())
     }
 
-    /// readiness 密钥环完备性检查（B3 复评修订）：只扫描 `app_secrets.key_version` 是否
+    /// readiness 密钥环完备性检查（B3-3 返工回退）：只扫描 `app_secrets.key_version` 是否
     /// 都在当前密钥环内，不解密任何密文。
     ///
-    /// 口径：只有 **active 版本**密文所需的 `key_version` 缺失才判 down（503）；
-    /// 历史版本缺失（密钥轮换后旧钥已下线）只记录告警日志（含缺失版本号）并保持 up，
-    /// 避免一条旧钥把整实例摘流（旧版本行的读侧已按 `configured=true, masked=null` 降级）。
+    /// 口径：`app_secrets` 每行都是**当前生效**凭据，没有「历史行可豁免」；
+    /// **任何现存行的 `key_version` 不在当前密钥环 → 503**（`missing` 非空即 down），
+    /// 并记录带 `active_key_version` / `missing_key_versions` 的告警日志。
+    /// 若将来真要豁免，必须按显式废弃的 secret `name` 过滤，绝不按版本号比较。
     pub async fn secrets_keyring_check(
         &self,
         timeout: Duration,
@@ -1178,26 +1179,22 @@ impl AppState {
                     .into_iter()
                     .filter(|version| !known.contains(version))
                     .collect();
-                if missing.contains(&active_version) {
+                if missing.is_empty() {
+                    b2b_core::Check::up("secrets")
+                } else {
+                    tracing::warn!(
+                        active_key_version = active_version,
+                        missing_key_versions = ?missing,
+                        "app_secrets 存在密钥环外 key_version，readiness secrets 判 down"
+                    );
                     b2b_core::Check::down(
                         "secrets",
                         if expose_detail {
-                            format!(
-                                "app_secrets 存在 active 版本 {active_version} 的密钥环外 key_version：{missing:?}"
-                            )
+                            format!("app_secrets 存在密钥环外 key_version：{missing:?}")
                         } else {
                             "凭据密钥环不完整".to_owned()
                         },
                     )
-                } else {
-                    if !missing.is_empty() {
-                        tracing::warn!(
-                            active_key_version = active_version,
-                            missing_key_versions = ?missing,
-                            "app_secrets 存在密钥环外的历史 key_version（非 active 版本，仅告警，readiness 保持 up）"
-                        );
-                    }
-                    b2b_core::Check::up("secrets")
                 }
             }
             Ok(Err(err)) => {

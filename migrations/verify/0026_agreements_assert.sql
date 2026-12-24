@@ -178,7 +178,8 @@ SELECT pg_temp.expect_true(
   '0026 部分唯一索引 ux_agreement_published 存在'
 );
 
--- 5) 角色授权（agreements 只读；agreement_versions 无 DELETE）
+-- 5) 角色授权（agreements 只读；agreement_versions 无表级 UPDATE/DELETE，
+--    仅列级 UPDATE(status, published_at)；正文与标题库层不可改）
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'agreements', 'SELECT')
   AND NOT has_table_privilege('b2b_app', 'agreements', 'INSERT')
@@ -186,10 +187,24 @@ SELECT pg_temp.expect_true(
   AND NOT has_table_privilege('b2b_app', 'agreements', 'DELETE')
   AND has_table_privilege('b2b_app', 'agreement_versions', 'SELECT')
   AND has_table_privilege('b2b_app', 'agreement_versions', 'INSERT')
-  AND has_table_privilege('b2b_app', 'agreement_versions', 'UPDATE')
+  AND NOT has_table_privilege('b2b_app', 'agreement_versions', 'UPDATE')
   AND NOT has_table_privilege('b2b_app', 'agreement_versions', 'DELETE')
+  AND NOT has_table_privilege('b2b_login', 'agreement_versions', 'UPDATE')
   AND NOT has_table_privilege('b2b_login', 'agreement_versions', 'DELETE'),
-  '0026 b2b_app 对 agreements 只读、对 agreement_versions 可读写且无 DELETE'
+  '0026 b2b_app 对 agreements 只读、对 agreement_versions 无表级 UPDATE/DELETE'
+);
+SELECT pg_temp.expect_true(
+  has_column_privilege('b2b_app', 'agreement_versions', 'status', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'agreement_versions', 'published_at', 'UPDATE')
+  AND has_column_privilege('b2b_login', 'agreement_versions', 'status', 'UPDATE')
+  AND has_column_privilege('b2b_login', 'agreement_versions', 'published_at', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'title', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'content_html', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'version_no', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'agreement_id', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'created_by', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'agreement_versions', 'created_at', 'UPDATE'),
+  '0026 b2b_app 仅可列级更新 status/published_at（正文/标题等其它列不可写）'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_ro', 'agreements', 'SELECT')
@@ -200,6 +215,38 @@ SELECT pg_temp.expect_true(
   AND NOT has_table_privilege('b2b_ro', 'agreement_versions', 'DELETE'),
   '0026 b2b_ro 只读协议与版本'
 );
+
+-- 5b) 直接以 b2b_app 角色尝试更新其它列必须被库层拒绝（42501）
+SET LOCAL ROLE b2b_app;
+SELECT pg_temp.expect_sqlstate(
+  '42501',
+  $$UPDATE agreement_versions SET title = '被篡改标题'
+     WHERE agreement_id = (SELECT id FROM agreements WHERE code = 'register')
+       AND version_no = 1$$,
+  '0026 b2b_app 更新 title 被拒绝'
+);
+SELECT pg_temp.expect_sqlstate(
+  '42501',
+  $$UPDATE agreement_versions SET content_html = '<p>被篡改正文</p>'
+     WHERE agreement_id = (SELECT id FROM agreements WHERE code = 'register')
+       AND version_no = 1$$,
+  '0026 b2b_app 更新 content_html 被拒绝'
+);
+SELECT pg_temp.expect_sqlstate(
+  '42501',
+  $$UPDATE agreement_versions SET version_no = 99
+     WHERE agreement_id = (SELECT id FROM agreements WHERE code = 'register')
+       AND version_no = 1$$,
+  '0026 b2b_app 更新 version_no 被拒绝'
+);
+SELECT pg_temp.expect_sqlstate(
+  '42501',
+  $$DELETE FROM agreement_versions
+     WHERE agreement_id = (SELECT id FROM agreements WHERE code = 'register')
+       AND version_no = 1$$,
+  '0026 b2b_app 删除版本被拒绝'
+);
+RESET ROLE;
 
 -- 6) 迁移不回填 agreement.manage
 INSERT INTO permission_groups (name, permissions)

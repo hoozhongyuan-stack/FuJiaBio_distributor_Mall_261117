@@ -4,7 +4,8 @@
 //!   路由层写 `access.denied`）；小程序端点无鉴权，只返回当前 `published` 版本；
 //! - 正文清洗：富文本 HTML 写侧统一经既有 `sanitize_detail_html` 白名单清洗（不另造清洗器），
 //!   小程序读侧再用既有 `sanitize_detail_html_readonly` 兜底；
-//! - 版本纪律：已发布内容不可改（要改只能新建版本）；发布新版本同事务把旧版置 `archived`；
+//! - 版本纪律：仅 `status`/`published_at` 可写，正文与标题不可改（要改只能新建版本；
+//!   库层列级授权兜底）；发布新版本同事务把旧版置 `archived`；
 //!   下线 = 当前生效版 `published → archived`（保留生效时间，历史可追溯，小程序随即 404）；
 //! - 审计：新建/发布/下线各一条（`agreement.version_created` / `agreement.published` /
 //!   `agreement.offlined`），只记协议类型、版本号、标题与正文哈希/长度，**不记正文**；
@@ -17,7 +18,8 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, FieldError, TransactionHandle};
 use b2b_modules::{
     AgreementRecord, AgreementVersionRecord, AgreementsFacade, AuditEntry, AuditResult,
-    PlatformFacade, SessionView, sanitize_detail_html, sanitize_detail_html_readonly,
+    IdentityKind, PlatformFacade, SessionView, sanitize_detail_html_bounded,
+    sanitize_detail_html_readonly,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -38,6 +40,27 @@ pub struct CreateAgreementVersionRequest {
     pub title: String,
     pub content_html: String,
     pub request_id: Option<String>,
+}
+
+/// 小程序匿名读取结果（body + 清洗后正文的 SHA-256，用于 ETag）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicAgreementResult {
+    pub body: Value,
+    pub content_sha256: String,
+}
+
+/// 协议类型是否属于闭集（`register` / `privacy`，精确匹配）。
+#[must_use]
+pub fn is_valid_agreement_code(code: &str) -> bool {
+    AGREEMENT_CODES.contains(&code)
+}
+
+fn ensure_valid_code(code: &str) -> Result<(), AppError> {
+    if is_valid_agreement_code(code) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
+    }
 }
 
 /// 协议管理用例。
@@ -98,6 +121,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let agreement = self.require_agreement(&mut *tx, code).await?;
@@ -133,6 +157,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let agreement = self.require_agreement(&mut *tx, code).await?;
@@ -162,6 +187,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let agreement = self.require_agreement(&mut *tx, code).await?;
@@ -185,6 +211,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let (title, content_html) = validate_version_input(&request.title, &request.content_html)?;
         let content_sha256 = sha256_hex(&content_html);
         let content_chars = content_html.chars().count();
@@ -241,6 +268,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let agreement = self
@@ -254,10 +282,10 @@ impl AgreementAdminWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             if target.status != "draft" {
-                return Err(AppError::StateConflict {
-                    current_status: target.status,
-                    allowed_actions: Vec::new(),
-                });
+                return Err(state_conflict(
+                    &target.status,
+                    publish_conflict_actions(&target.status),
+                ));
             }
             self.agreements
                 .archive_published(&mut *tx, agreement.id)
@@ -267,10 +295,14 @@ impl AgreementAdminWorkflow {
                 .mark_published(&mut *tx, agreement.id, version_no)
                 .await?;
             if !published {
-                return Err(AppError::StateConflict {
-                    current_status: "changed".to_owned(),
-                    allowed_actions: Vec::new(),
-                });
+                // 锁内不可达；若发生则回读当前状态，仍只返回闭集内状态。
+                let status = self
+                    .agreements
+                    .find_version(&mut *tx, agreement.id, version_no)
+                    .await?
+                    .map(|version| version.status)
+                    .unwrap_or_else(|| "draft".to_owned());
+                return Err(state_conflict(&status, publish_conflict_actions(&status)));
             }
             let updated = self
                 .agreements
@@ -306,6 +338,7 @@ impl AgreementAdminWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_manage(session)?;
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let agreement = self
@@ -319,20 +352,23 @@ impl AgreementAdminWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             if target.status != "published" {
-                return Err(AppError::StateConflict {
-                    current_status: target.status,
-                    allowed_actions: Vec::new(),
-                });
+                return Err(state_conflict(
+                    &target.status,
+                    offline_conflict_actions(&target.status),
+                ));
             }
             let archived = self
                 .agreements
                 .mark_archived(&mut *tx, agreement.id, version_no)
                 .await?;
             if !archived {
-                return Err(AppError::StateConflict {
-                    current_status: "changed".to_owned(),
-                    allowed_actions: Vec::new(),
-                });
+                let status = self
+                    .agreements
+                    .find_version(&mut *tx, agreement.id, version_no)
+                    .await?
+                    .map(|version| version.status)
+                    .unwrap_or_else(|| "published".to_owned());
+                return Err(state_conflict(&status, offline_conflict_actions(&status)));
             }
             let updated = self
                 .agreements
@@ -359,7 +395,9 @@ impl AgreementAdminWorkflow {
 
     /// 小程序匿名读取（`GET /agreements/{code}`）：只返回当前 `published` 版本；
     /// 无生效版本 / 协议不存在返回 404，不泄露草稿与历史。
-    pub async fn public_get(&self, code: &str) -> Result<Value, AppError> {
+    /// 非闭集 code 在开事务前直接 404（不落到 SQL）。
+    pub async fn public_get(&self, code: &str) -> Result<PublicAgreementResult, AppError> {
+        ensure_valid_code(code)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let record = self
@@ -367,15 +405,21 @@ impl AgreementAdminWorkflow {
                 .find_public_published(&mut *tx, code)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            Ok(json!({
+            // 读侧只读安全兜底：不改写安全原文，仅剥离脏行里的脚本/事件属性。
+            let content_html = sanitize_detail_html_readonly(&record.content_html);
+            let content_sha256 = sha256_hex(&content_html);
+            let body = json!({
                 "code": record.code,
                 "name": record.name,
                 "version_no": record.version_no,
                 "title": record.title,
-                // 读侧只读安全兜底：不改写安全原文，仅剥离脏行里的脚本/事件属性。
-                "content_html": sanitize_detail_html_readonly(&record.content_html),
+                "content_html": content_html,
                 "published_at": record.published_at,
-            }))
+            });
+            Ok(PublicAgreementResult {
+                body,
+                content_sha256,
+            })
         }
         .await;
         finish(tx, result).await
@@ -394,7 +438,9 @@ impl AgreementAdminWorkflow {
 }
 
 /// 版本输入校验与清洗：标题去首尾空白后 1..=100 字（禁控制字符/NUL）；
-/// 正文非空、长度 ≤ 50000 字、禁 NUL，经既有 `sanitize_detail_html` 清洗后不得为空。
+/// 正文非空、禁 NUL，经既有 `sanitize_detail_html` 白名单清洗后：
+/// ① 清洗后不得为空（只含脚本/样式等被剥离内容）；
+/// ② 清洗**之后**再判 50000 字符上限（`&` → `&amp;` 等膨胀超限 422 字段级，不静默截断）。
 fn validate_version_input(
     raw_title: &str,
     raw_content: &str,
@@ -416,18 +462,17 @@ fn validate_version_input(
         errors.push(FieldError::new("content_html", "正文不得包含 U+0000"));
     } else if raw_content.trim().is_empty() {
         errors.push(FieldError::new("content_html", "正文不能为空"));
-    } else if raw_content.chars().count() > AGREEMENT_CONTENT_MAX_CHARS {
-        errors.push(FieldError::new(
-            "content_html",
-            format!("正文长度不能超过 {AGREEMENT_CONTENT_MAX_CHARS} 个字符"),
-        ));
     } else {
-        content_html = sanitize_detail_html(raw_content);
-        if content_html.trim().is_empty() {
-            errors.push(FieldError::new(
+        match sanitize_detail_html_bounded(raw_content, AGREEMENT_CONTENT_MAX_CHARS) {
+            None => errors.push(FieldError::new(
+                "content_html",
+                format!("正文经白名单清洗后长度不能超过 {AGREEMENT_CONTENT_MAX_CHARS} 个字符"),
+            )),
+            Some(clean) if clean.trim().is_empty() => errors.push(FieldError::new(
                 "content_html",
                 "正文经白名单清洗后为空（不允许只包含脚本/样式等被剥离内容）",
-            ));
+            )),
+            Some(clean) => content_html = clean,
         }
     }
 
@@ -468,12 +513,43 @@ fn version_json(code: &str, version: &AgreementVersionRecord) -> Value {
         "code": code,
         "version_no": version.version_no,
         "title": version.title,
-        "content_html": version.content_html,
+        // 后台回显与公开读同口径：库内被 SQL 写脏时仍剥离脚本/事件属性等可执行内容。
+        "content_html": sanitize_detail_html_readonly(&version.content_html),
         "status": version.status,
         "published_at": version.published_at,
         "created_by": version.created_by,
         "created_at": version.created_at,
     })
+}
+
+/// 409 状态冲突：`current_status` 只用 `draft`/`published`/`archived` 闭集。
+fn state_conflict(current_status: &str, allowed_actions: Vec<String>) -> AppError {
+    let status = match current_status {
+        "draft" | "published" | "archived" => current_status,
+        _ => "draft",
+    };
+    AppError::StateConflict {
+        current_status: status.to_owned(),
+        allowed_actions,
+    }
+}
+
+/// 发布冲突时的真实可行动作：仅 `draft` 可发布；已发布/已归档无动作。
+fn publish_conflict_actions(status: &str) -> Vec<String> {
+    if status == "draft" {
+        vec!["publish".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// 下线冲突时的真实可行动作：草稿可先发布；已归档无动作。
+fn offline_conflict_actions(status: &str) -> Vec<String> {
+    if status == "draft" {
+        vec!["publish".to_owned()]
+    } else {
+        Vec::new()
+    }
 }
 
 fn version_summary_json(code: &str, version: &AgreementVersionRecord) -> Value {
@@ -493,6 +569,10 @@ fn version_summary_with_code(code: &str, version: &AgreementVersionRecord) -> Va
 }
 
 fn ensure_manage(session: &SessionView) -> Result<(), AppError> {
+    // 身份边界：协议后台只允许 Staff 身份（即使非 Staff 所在组意外持有 agreement.manage 也拒绝）。
+    if session.session.identity_kind != IdentityKind::Staff {
+        return Err(AppError::Forbidden);
+    }
     if !session.group.has_permission(AGREEMENT_MANAGE_PERMISSION) {
         return Err(AppError::Forbidden);
     }
@@ -555,6 +635,26 @@ mod tests {
         let long = "a".repeat(AGREEMENT_CONTENT_MAX_CHARS + 1);
         assert!(validate_version_input("标题", &long).is_err());
         assert!(validate_version_input(&"t".repeat(101), "<p>x</p>").is_err());
+    }
+
+    #[test]
+    fn version_input_rejects_expansion_over_limit_after_sanitize() {
+        // 原文 12000 字（未超 50000），但每个 `&` 清洗成 `&amp;` 后 60000 字 > 50000 → 422。
+        let expanded = "&".repeat(12_000);
+        let err = validate_version_input("标题", &expanded).unwrap_err();
+        match err {
+            AppError::Validation(fields) => {
+                assert!(
+                    fields.iter().any(|field| field.field == "content_html"),
+                    "膨胀超限应指向 content_html：{fields:?}"
+                );
+            }
+            other => panic!("应为 422 Validation：{other:?}"),
+        }
+        // 边界：10000 个 `&` → 50000 字恰好不超限，允许通过。
+        let boundary = "&".repeat(10_000);
+        let (_, clean) = validate_version_input("标题", &boundary).expect("恰好 50000 字应允许");
+        assert_eq!(clean.chars().count(), AGREEMENT_CONTENT_MAX_CHARS);
     }
 
     #[test]

@@ -12,10 +12,11 @@
 --      - 正文为富文本 HTML（`content_html`），写侧统一经既有 `sanitize_detail_html`
 --        白名单清洗后落库（不另造清洗器），库层限制 1..50000 字符；
 --      - `published_at` 为生效时间：草稿为空，发布时写入；归档/下线保留原生效时间；
---      - 已发布版本不可修改正文/标题（要改只能新建版本），仅允许状态迁移
---        （published → archived，发布新版或下线时同事务完成）。
+--      - 仅 `status`/`published_at` 可写，正文与标题不可改（要改只能新建版本）；
+--        库层对 b2b_app 收回表级 UPDATE，只授列级 `UPDATE (status, published_at)`。
 --   3) 应用角色授权：b2b_app 对 agreements 只读（预置主档，不允许改/删），
---      对 agreement_versions 可读/新增/改状态（显式收回 DELETE）；b2b_ro 只读。
+--      对 agreement_versions 可读/新增且仅 `status`/`published_at` 可写（显式收回表级
+--      UPDATE 与 DELETE，只授列级 UPDATE）；b2b_ro 只读。
 --      同协议串行化由事务级 advisory lock（按 code）承担，不依赖 agreements 行锁。
 --
 -- 授权口径：**迁移不回填** `agreement.manage`——不给任何存量权限组追加该授权项；
@@ -72,7 +73,7 @@ CREATE UNIQUE INDEX ux_agreement_published
   ON agreement_versions (agreement_id) WHERE status = 'published';
 
 COMMENT ON TABLE agreement_versions IS
-  '协议版本（S10）：draft/published/archived；已发布内容不可改，只能发新版本或下线';
+  '协议版本（S10）：draft/published/archived；仅 status/published_at 可写，正文与标题不可改（只能发新版本或下线）';
 COMMENT ON COLUMN agreement_versions.version_no IS
   '协议内版本号（从 1 递增，同一协议唯一）';
 COMMENT ON COLUMN agreement_versions.content_html IS
@@ -84,14 +85,17 @@ COMMENT ON COLUMN agreement_versions.published_at IS
 COMMENT ON COLUMN agreement_versions.created_by IS
   '新建该版本的后台用户（users.id）；系统写入为空';
 
--- 3) 应用角色授权（agreements 只读；agreement_versions 可读/新增/改状态，无 DELETE）
+-- 3) 应用角色授权（agreements 只读；agreement_versions 可读/新增，仅 status/published_at 可写）
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_app') THEN
     REVOKE INSERT, UPDATE, DELETE ON agreements FROM b2b_app;
     GRANT SELECT ON agreements TO b2b_app;
-    REVOKE DELETE ON agreement_versions FROM b2b_app;
-    GRANT SELECT, INSERT, UPDATE ON agreement_versions TO b2b_app;
+    -- 收回表级 UPDATE/DELETE，只授列级 UPDATE（status, published_at）：
+    -- 库层保证正文与标题不可改（其它列 UPDATE 42501）。
+    REVOKE UPDATE, DELETE ON agreement_versions FROM b2b_app;
+    GRANT SELECT, INSERT ON agreement_versions TO b2b_app;
+    GRANT UPDATE (status, published_at) ON agreement_versions TO b2b_app;
     GRANT USAGE, SELECT ON SEQUENCE agreements_id_seq, agreement_versions_id_seq TO b2b_app;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_ro') THEN

@@ -1205,15 +1205,15 @@ fn open_tags_in(html: &str) -> Vec<String> {
     stack
 }
 
-/// 按字符上限截断并补齐闭合标签，保证输出不超上限且标签闭合。
-fn truncate_balanced_html(body: String, stack: &[String], max_chars: usize) -> String {
+/// 按字符上限截断并补齐闭合标签，保证输出不超上限且标签闭合；返回 `(输出, 是否截断)`。
+fn truncate_balanced_html(body: String, stack: &[String], max_chars: usize) -> (String, bool) {
     let closers_len: usize = stack.iter().map(|name| name.len() + 3).sum();
     if body.chars().count() + closers_len <= max_chars {
         let mut output = body;
         for name in stack.iter().rev() {
             output.push_str(&format!("</{name}>"));
         }
-        return output;
+        return (output, false);
     }
     let budget = max_chars.saturating_sub(closers_len);
     let truncated = truncate_html_chars(body, budget);
@@ -1222,7 +1222,7 @@ fn truncate_balanced_html(body: String, stack: &[String], max_chars: usize) -> S
     for name in remaining.iter().rev() {
         output.push_str(&format!("</{name}>"));
     }
-    output
+    (output, true)
 }
 
 /// `<` 后是否像一个标签起点（字母 / `/字母` / `!` / `?`）；否则是裸 `<`，必须转义为文本。
@@ -1241,7 +1241,19 @@ fn looks_like_tag_start(rest: &str) -> bool {
 /// 维护开标签栈并在结束/截断时补齐闭合标签。
 #[must_use]
 pub fn sanitize_detail_html(raw: &str) -> String {
-    let mut output = String::with_capacity(raw.len().min(MAX_DETAIL_HTML_CHARS * 4));
+    sanitize_detail_html_inner(raw, MAX_DETAIL_HTML_CHARS).0
+}
+
+/// 与 [`sanitize_detail_html`] 同一套白名单清洗，但输出超过 `max_chars` 时返回 `None`
+/// （不静默截断）；供需要「清洗后长度超限即拒绝」的调用方使用（如协议正文）。
+#[must_use]
+pub fn sanitize_detail_html_bounded(raw: &str, max_chars: usize) -> Option<String> {
+    let (clean, truncated) = sanitize_detail_html_inner(raw, max_chars);
+    (!truncated).then_some(clean)
+}
+
+fn sanitize_detail_html_inner(raw: &str, max_chars: usize) -> (String, bool) {
+    let mut output = String::with_capacity(raw.len().min(max_chars * 4));
     let mut stack: Vec<String> = Vec::new();
     let mut cursor = 0usize;
     while cursor < raw.len() {
@@ -1337,7 +1349,7 @@ pub fn sanitize_detail_html(raw: &str) -> String {
         }
         cursor = gt + 1;
     }
-    truncate_balanced_html(output, &stack, MAX_DETAIL_HTML_CHARS)
+    truncate_balanced_html(output, &stack, max_chars)
 }
 
 fn is_dangerous_detail_attr(name: &str, value: Option<&str>) -> bool {

@@ -61,7 +61,8 @@ pub use catalog::{
     CatalogFacade, CatalogRepository, CategoryNode, LevelPriceInput, LevelPriceView,
     MAX_DETAIL_HTML_CHARS, ProductFilter, ProductInput, ProductStatus, ProductUpdateInput,
     ProductView, SkuInput, SkuStatusRef, SkuUnitInput, SkuUnitRef, SkuUnitUpdateInput, SkuUnitView,
-    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html, sanitize_detail_html_readonly,
+    SkuUpdateInput, SkuView, WarehouseView, sanitize_detail_html, sanitize_detail_html_bounded,
+    sanitize_detail_html_readonly,
 };
 pub use customer::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,

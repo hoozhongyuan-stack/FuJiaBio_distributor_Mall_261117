@@ -52,8 +52,12 @@ BEGIN
      OR has_table_privilege('b2b_app', 'agreements', 'DELETE')
      OR NOT has_table_privilege('b2b_app', 'agreement_versions', 'SELECT')
      OR NOT has_table_privilege('b2b_app', 'agreement_versions', 'INSERT')
-     OR NOT has_table_privilege('b2b_app', 'agreement_versions', 'UPDATE')
+     OR has_table_privilege('b2b_app', 'agreement_versions', 'UPDATE')
      OR has_table_privilege('b2b_app', 'agreement_versions', 'DELETE')
+     OR NOT has_column_privilege('b2b_app', 'agreement_versions', 'status', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'agreement_versions', 'published_at', 'UPDATE')
+     OR has_column_privilege('b2b_app', 'agreement_versions', 'title', 'UPDATE')
+     OR has_column_privilege('b2b_app', 'agreement_versions', 'content_html', 'UPDATE')
      OR NOT has_table_privilege('b2b_ro', 'agreements', 'SELECT')
      OR NOT has_table_privilege('b2b_ro', 'agreement_versions', 'SELECT')
      OR has_table_privilege('b2b_ro', 'agreement_versions', 'INSERT') THEN

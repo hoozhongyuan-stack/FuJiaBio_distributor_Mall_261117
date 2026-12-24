@@ -10367,7 +10367,8 @@ paths:
         `wechatpay_api_v3_key`，且 `clear` 非空、没有新密钥时不改非密钥列；
         `values.wechatpay_api_v3_key` 只写不回显。
         非法值（负起送额、0 分钟、自动确认天数越界、非法 logo_key/notify_url/app_id/mch_id、
-        U+0000 等）422 字段级；同键异参 409。
+        U+0000 等）422 字段级；同键异参 409。普通事务不启用 lock_timeout/statement_timeout，
+        连接池超时按 500 呈现，故本端点不声明 503；仅支付段密码限频声明 429。
       security:
         - pcSession: []
       parameters:
@@ -10434,7 +10435,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        # 本端点走普通事务，不启用 lock_timeout/statement_timeout，连接池超时实际按 500 呈现，
+        # 因此不声明 503（仅 429 限频）；不要照抄批量端点的 503。
 
   /admin/settings/miniprogram:
     get:
@@ -10585,6 +10587,10 @@ paths:
       description: |
         无鉴权（`security: []`）；只返回当前 `published` 版本（`code/name/version_no/title/
         content_html/published_at`），**不泄露草稿与历史版本**；无生效版本或协议不存在返回 404。
+        `code` 先过闭集 `register`/`privacy`（大小写变体、注入串、含 `%00` 等非闭集直接 404，
+        不落到 SQL）；「从未发布」与「不存在」返回同一 404 错误信封（除 `request_id` 外逐字节相同）。
+        响应头带 `Cache-Control: no-cache` 与 `ETag`（`"<content_sha256>"`，清洗后正文的
+        SHA-256 十六进制小写）；请求带匹配的 `If-None-Match` 返回 304（空 body，仍带上述头）。
         正文写侧经既有 `sanitize_detail_html` 白名单清洗，读侧再用既有只读兜底清洗。
       security: []
       parameters:
@@ -10592,13 +10598,31 @@ paths:
           in: path
           required: true
           schema: { type: string, enum: [register, privacy] }
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
       responses:
         '200':
-          description: 当前生效协议版本
+          description: |
+            当前生效协议版本（带 `Cache-Control: no-cache` 与 `ETag`）
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-cache] }
+            ETag:
+              schema: { type: string, example: '"<64位小写sha256>"' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicAgreement'
+        '304':
+          description: |
+            `If-None-Match` 命中（空 body，仍带 `Cache-Control: no-cache` 与 `ETag`）
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-cache] }
+            ETag:
+              schema: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /admin/agreements:
@@ -10636,7 +10660,11 @@ paths:
     get:
       tags: [admin, agreements]
       summary: 协议详情（B3/S10：主档 + 当前生效版本含正文 + 版本摘要列表）
-      description: 授权项 `agreement.manage`；未知 `code` 404；无权限拒绝写 `access.denied`（入口类型 `detail`）。
+      description: |
+        授权项 `agreement.manage` + `IdentityKind::Staff` 双层守卫（路由与工作流；非 Staff
+        即使被配上含该码的组也 403 并写 `access.denied`）；`code` 先过闭集，非闭集直接 404
+        不落 SQL；未知 `code` 404；无权限拒绝写 `access.denied`（入口类型 `detail`）。
+        回显正文经既有 `sanitize_detail_html_readonly` 兜底（库内被 SQL 写脏也不回显可执行内容）。
       security:
         - pcSession: []
       parameters:
@@ -10710,11 +10738,16 @@ paths:
       tags: [admin, agreements]
       summary: 新建协议草稿版本（B3/S10，201）
       description: |
-        授权项 `agreement.manage`；版本号自动取 `max(version_no)+1`（按协议行锁串行化）。
+        授权项 `agreement.manage` + `IdentityKind::Staff` 双层守卫；`code` 先过闭集（非闭集直接 404
+        不落 SQL）；版本号自动取 `max(version_no)+1`（按协议事务级 advisory lock 串行化）。
         正文 `content_html` 为富文本 HTML，写侧统一经既有 `sanitize_detail_html` 白名单清洗
-        （剥离 `<script>`/`onerror`/`javascript:` 等，不另造清洗器），清洗后为空 422；
-        标题 1–100 字、正文 1–50000 字。写审计 `agreement.version_created`（只记协议类型、
-        版本号、标题与正文哈希/长度，**不记正文**）。
+        （剥离 `<script>`/`onerror`/`javascript:` 等，不另造清洗器）；清洗后为空 422；
+        **清洗之后再判 50000 字符上限**（`&` → `&amp;` 等膨胀超限 422 字段级，不静默截断）；
+        标题 1–100 字。
+        正文哈希口径：`content_sha256` = SHA-256（十六进制小写 64 位），输入是**清洗后正文**
+        `content_html`；`content_chars` = 清洗后正文字符数。
+        写审计 `agreement.version_created`，`after_data` 字段：`code`/`version_no`/`title`/
+        `status`/`published_at`/`content_sha256`/`content_chars`，**不记正文**。
       security:
         - pcSession: []
       parameters:
@@ -10731,7 +10764,9 @@ paths:
               required: [title, content_html]
               properties:
                 title: { type: string, maxLength: 100 }
-                content_html: { type: string, maxLength: 50000, description: 富文本 HTML；写侧经 sanitize_detail_html 白名单清洗 }
+                content_html:
+                  type: string
+                  description: 富文本 HTML；写侧经 sanitize_detail_html 白名单清洗后判 1–50000 字（超限 422 字段级，不静默截断）
       responses:
         '201':
           description: 已创建草稿版本
@@ -10740,19 +10775,30 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgreementVersion'
         '403':
-          description: 缺少 `agreement.manage`（`FORBIDDEN`，写 `access.denied`）
+          description: 缺少 `agreement.manage`、非 Staff 身份或超范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            版本号已存在（`STATE_CONFLICT`，顶层 `current_status="exists"`、`allowed_actions=[]`；
+            并发兜底；正常自动取号下不可达）。**409 拒绝不写审计**（仅成功新建写审计）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/agreements/{code}/versions/{version_no}:
     get:
       tags: [admin, agreements]
       summary: 协议版本详情（B3/S10：含完整正文，历史版本可追溯）
-      description: 授权项 `agreement.manage`；无权限拒绝写 `access.denied`（入口类型 `detail`）。
+      description: |
+        授权项 `agreement.manage` + `IdentityKind::Staff` 双层守卫；`code` 先过闭集（非闭集直接 404
+        不落 SQL）；无权限拒绝写 `access.denied`（入口类型 `detail`）。回显正文与公开读一致，
+        经既有 `sanitize_detail_html_readonly` 兜底（库内被 SQL 写脏也不回显可执行内容）。
       security:
         - pcSession: []
       parameters:
@@ -10784,11 +10830,17 @@ paths:
       tags: [admin, agreements]
       summary: 发布协议版本（B3/S10：同事务把旧版置 archived）
       description: |
-        授权项 `agreement.manage`；仅 `draft` 可发布（非草稿 409 `STATE_CONFLICT`，顶层
-        `current_status` 为当前状态）；同事务把旧 `published` 置 `archived`，部分唯一索引
-        `ux_agreement_published` 保证同协议最多一版生效（并发 23505 → 409）。
-        已发布版本不可改（要改只能发新版本）。写审计 `agreement.published`（只记协议类型、
-        版本号、标题与正文哈希/长度，**不记正文**）。
+        授权项 `agreement.manage` + `IdentityKind::Staff` 双层守卫；`code` 先过闭集（非闭集直接 404
+        不落 SQL）；仅 `draft` 可发布（非草稿 409 `STATE_CONFLICT`，顶层 `current_status` 只用
+        `draft`/`published`/`archived` 闭集，`allowed_actions` 给出真实可行动作：`published`/
+        `archived` 无动作 `[]`）；**409 拒绝不写审计**。同事务把旧 `published` 置 `archived`，
+        部分唯一索引 `ux_agreement_published` 保证同协议最多一版生效（并发 23505 → 409，
+        `current_status="published"`、`allowed_actions=[]`）。
+        **仅 `status`/`published_at` 可写，正文与标题不可改**（库层收回表级 UPDATE、只授列级
+        `UPDATE (status, published_at)`；要改只能发新版本）。
+        正文哈希口径：`content_sha256` = SHA-256（十六进制小写 64 位），输入是清洗后正文；
+        写审计 `agreement.published`，`after_data` 字段：`code`/`version_no`/`title`/`status`/
+        `published_at`/`content_sha256`/`content_chars`，**不记正文**。
       security:
         - pcSession: []
       parameters:
@@ -10821,10 +10873,15 @@ paths:
       tags: [admin, agreements]
       summary: 下线协议版本（B3/S10：published → archived，小程序随即 404）
       description: |
-        授权项 `agreement.manage`；仅当前 `published` 版本可下线（其余 409 `STATE_CONFLICT`，
-        顶层 `current_status` 为当前状态）；下线后保留 `published_at` 与正文（历史可追溯），
-        小程序 `GET /agreements/{code}` 返回 404。写审计 `agreement.offlined`（只记协议类型、
-        版本号、标题与正文哈希/长度，**不记正文**）。
+        授权项 `agreement.manage` + `IdentityKind::Staff` 双层守卫；`code` 先过闭集（非闭集直接 404
+        不落 SQL）；仅当前 `published` 版本可下线（其余 409 `STATE_CONFLICT`，顶层
+        `current_status` 只用 `draft`/`published`/`archived` 闭集，`allowed_actions` 给出真实可行动作：
+        `draft` 为 `["publish"]`、`archived` 为 `[]`）；**409 拒绝不写审计**。下线后保留
+        `published_at` 与正文（历史可追溯），小程序 `GET /agreements/{code}` 返回 404。
+        **仅 `status`/`published_at` 可写，正文与标题不可改**。
+        正文哈希口径：`content_sha256` = SHA-256（十六进制小写 64 位），输入是清洗后正文；
+        写审计 `agreement.offlined`，`after_data` 字段：`code`/`version_no`/`title`/`status`/
+        `published_at`/`content_sha256`/`content_chars`，**不记正文**。
       security:
         - pcSession: []
       parameters:
@@ -14759,7 +14816,7 @@ components:
 
     AgreementVersion:
       type: object
-      description: 协议版本（B3/S10；内容不可变，已发布不可改）
+      description: 协议版本（B3/S10；仅 `status`/`published_at` 可写，正文与标题不可改；库层列级授权兜底）
       required: [version_id, code, version_no, title, content_html, status, published_at, created_at]
       properties:
         version_id: { type: integer, format: int64 }

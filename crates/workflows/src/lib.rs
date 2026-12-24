@@ -72,7 +72,8 @@ pub use after_sale::{
 };
 pub use agreement_admin::{
     AGREEMENT_CODES, AGREEMENT_CONTENT_MAX_CHARS, AGREEMENT_TITLE_MAX_CHARS,
-    AgreementAdminWorkflow, CreateAgreementVersionRequest,
+    AgreementAdminWorkflow, CreateAgreementVersionRequest, PublicAgreementResult,
+    is_valid_agreement_code,
 };
 pub use archive::{
     ArchiveWorkflow, CreateCourierRequest, CreateRecoveryProductRequest, courier_json,

@@ -2070,30 +2070,24 @@ async fn old_key_missing_degrades_reads_writes_and_clear_without_500() {
         add_staff(&pool, tag, "admin", &["settings.manage"]).await;
     let admin_token = staff_login(&router, &admin_login).await;
 
-    // readiness 密钥环完备性（B3 复评修订）：库内只有历史版本（v1）在密钥环外，
-    // 只记录含缺失版本号的告警日志并保持 up（200），不得因一条旧钥把整实例摘流。
+    // readiness 密钥环完备性（B3-3 返工回退）：app_secrets 每行都是当前生效凭据，
+    // 任何现存行 key_version 不在密钥环内即判 down（503），并记录带 active/missing 的告警日志。
     let (log_buffer, log_guard) = capture_logs();
     let (ready_status, secrets_down, ready_body) = readiness_has_secrets_down(&router).await;
     drop(log_guard);
     assert_eq!(
         ready_status,
-        StatusCode::OK,
-        "仅历史版本 key_version 缺失时 readiness 应保持 200：{ready_body}"
+        StatusCode::SERVICE_UNAVAILABLE,
+        "存在密钥环外 key_version 时 readiness 应 503：{ready_body}"
     );
-    assert!(
-        !secrets_down,
-        "历史版本缺失不得把 secrets 判 down：{ready_body}"
-    );
-    let secrets_up = ready_body["checks"].as_array().is_some_and(|checks| {
-        checks
-            .iter()
-            .any(|check| check["name"] == "secrets" && check["status"] == "up")
-    });
-    assert!(secrets_up, "readiness 应包含 secrets=up：{ready_body}");
+    assert!(secrets_down, "readiness 应包含 secrets=down：{ready_body}");
     let logs = String::from_utf8_lossy(&log_buffer.lock().expect("日志缓冲锁")).to_string();
     assert!(
-        logs.contains("missing_key_versions") && logs.contains("[1]"),
-        "历史版本缺失应记录含缺失版本号的告警日志：{logs}"
+        logs.contains("missing_key_versions")
+            && logs.contains("[1]")
+            && logs.contains("active_key_version")
+            && logs.contains("2"),
+        "密钥环外版本应记录含 active_key_version 与 missing_key_versions 的告警日志：{logs}"
     );
 
     // 内部解密路径会失败（旧钥缺失），但后台读接口必须降级 200 且不泄漏明文。
@@ -2411,12 +2405,12 @@ async fn old_key_missing_degrades_reads_writes_and_clear_without_500() {
     assert_eq!(map_cleared["amap_key_configured"], false);
     assert_eq!(map_cleared["amap_security_code_configured"], false);
 
-    // 旧版本行全部清除后 readiness 仍保持 200（secrets 检查 up）。
+    // 旧版本行全部清除后 readiness 恢复 200（secrets 检查 up）。
     let (ready_status, secrets_down, ready_body) = readiness_has_secrets_down(&router).await;
     assert_eq!(
         ready_status,
         StatusCode::OK,
-        "清除全部旧版本行后 readiness 应保持 200：{ready_body}"
+        "清除全部旧版本行后 readiness 应恢复 200：{ready_body}"
     );
     assert!(
         !secrets_down,
@@ -3041,5 +3035,54 @@ async fn password_confirm_does_not_trim_leading_or_trailing_spaces() {
 
     restore_secrets(&pool, &original_secrets).await;
     restore_settings(&pool, &original_settings).await;
+    cleanup(tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn readiness_secrets_check_is_200_when_keyring_covers_all_versions() {
+    let _guard = SETTINGS_TEST_LOCK.lock().await;
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = suffix.as_str();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(tag).await;
+    let original_secrets = snapshot_secrets(&pool).await;
+
+    // 先清空 app_secrets（密钥环完整时无行应 200）。
+    for name in SECRET_NAMES {
+        sqlx::query("DELETE FROM app_secrets WHERE name = $1")
+            .bind(name)
+            .execute(&pool)
+            .await
+            .expect("清空凭据");
+    }
+    let cipher_v2 = SecretCipher::from_single_key(2, [7u8; 32]).expect("v2 主密钥");
+    let (router, _state) = build_state(&url, cipher_v2.clone()).await;
+    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "密钥环完整且无凭据行时 readiness 应 200：{body}"
+    );
+    assert!(!secrets_down, "secrets 检查应 up：{body}");
+
+    // 写入一行 v2 密文（key_version 在密钥环内）→ 仍 200。
+    seed_old_version_secret(&pool, &cipher_v2, "amap_key", "v2-secret-1234").await;
+    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "现存行 key_version 均在密钥环内时 readiness 应 200：{body}"
+    );
+    assert!(!secrets_down, "secrets 检查应 up：{body}");
+    let secrets_up = body["checks"].as_array().is_some_and(|checks| {
+        checks
+            .iter()
+            .any(|check| check["name"] == "secrets" && check["status"] == "up")
+    });
+    assert!(secrets_up, "readiness 应包含 secrets=up：{body}");
+
+    restore_secrets(&pool, &original_secrets).await;
     cleanup(tag).await;
 }

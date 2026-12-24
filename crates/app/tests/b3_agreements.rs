@@ -74,19 +74,54 @@ fn run_suffix() -> String {
     format!("{:012}", mixed % 1_000_000_000_000)
 }
 
-async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+async fn send_full(
+    router: &Router,
+    request: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     let response = router.clone().oneshot(request).await.expect("路由可用");
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response
         .into_body()
         .collect()
         .await
         .expect("读取响应体")
-        .to_bytes();
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let (status, _headers, bytes) = send_full(router, request).await;
     (
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+async fn call_full(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    extra_header: Option<(&str, &str)>,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    if let Some((name, value)) = extra_header {
+        builder = builder.header(name, value);
+    }
+    let request = match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("构造请求"),
+        None => builder.body(Body::empty()).expect("构造请求"),
+    };
+    send_full(router, request).await
 }
 
 async fn call(
@@ -426,6 +461,68 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         "小程序响应不暴露状态/历史"
     );
 
+    // 公开读响应头：Cache-Control: no-cache + ETag（"<sha256>"）；If-None-Match 命中返回 304。
+    let (status, headers, bytes) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-cache"),
+        "公开端点必须带 Cache-Control: no-cache"
+    );
+    let etag_v1 = headers
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("公开端点必须带 ETag")
+        .to_owned();
+    assert!(
+        etag_v1.starts_with('"')
+            && etag_v1.ends_with('"')
+            && etag_v1.trim_matches('"').len() == 64
+            && etag_v1
+                .trim_matches('"')
+                .chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()),
+        "ETag 必须是 64 位小写 SHA-256 引号格式：{etag_v1}"
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+        public_v1,
+        "带 headers 的读取响应体应与普通读取一致"
+    );
+    let (status, headers304, bytes304) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v1.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED, "If-None-Match 命中应 304");
+    assert!(bytes304.is_empty(), "304 响应体应为空");
+    assert_eq!(
+        headers304
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-cache"),
+        "304 仍应带 Cache-Control"
+    );
+    assert_eq!(
+        headers304.get("etag").and_then(|value| value.to_str().ok()),
+        Some(etag_v1.as_str()),
+        "304 仍应带 ETag"
+    );
+
     // 4) 发新版本 v2（草稿）：小程序仍只读到 v1，不泄露草稿。
     let body_marker_v2 = format!("正文唯一标记V2-{tag}");
     let clean_v2 = format!("<p>{body_marker_v2}</p>");
@@ -507,6 +604,43 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         !public_v2.to_string().contains(&body_marker_v1),
         "小程序只返回新版，不泄露旧版：{public_v2}"
     );
+    // 内容变化后 ETag 变化；旧 ETag 不再 304，新 ETag 命中 304。
+    let (status, headers_v2, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let etag_v2 = headers_v2
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("v2 ETag")
+        .to_owned();
+    assert_ne!(etag_v2, etag_v1, "发布新内容后 ETag 必须变化");
+    let (status, _, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v1.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "旧 ETag 不应命中 304（内容已变化）");
+    let (status, _, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v2.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED, "新 ETag 应命中 304");
 
     // 旧版本仍可追溯：后台版本历史 + 版本详情均可读 archived 旧版完整正文。
     let (status, history) = get(
@@ -552,16 +686,22 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     assert_eq!(status, StatusCode::OK, "下线 v2 失败：{offlined}");
     assert_eq!(offlined["status"], "archived");
     assert!(offlined["published_at"].is_string(), "下线保留生效时间");
-    let (status, body) = call(
+    let (status, headers_404, body_404) = call_full(
         &router,
         Method::GET,
         "/api/v1/agreements/register",
         None,
         None,
+        None,
     )
     .await;
+    let body: Value = serde_json::from_slice(&body_404).unwrap_or(Value::Null);
     assert_eq!(status, StatusCode::NOT_FOUND, "下线后小程序应 404：{body}");
     assert_eq!(body["code"], "NOT_FOUND");
+    assert!(
+        headers_404.get("etag").is_none(),
+        "下线后 404 不应再返回 ETag"
+    );
     assert_eq!(
         audit_rows(&pool, admin_user_id, "agreement.offlined")
             .await
@@ -577,6 +717,17 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     assert_eq!(status, StatusCode::OK, "下线版本仍可追溯：{v2_detail}");
     assert_eq!(v2_detail["status"], "archived");
 
+    let audits_before_409 = (
+        audit_rows(&pool, admin_user_id, "agreement.version_created")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.published")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.offlined")
+            .await
+            .len(),
+    );
     let (status, body) = post(
         &router,
         "/api/v1/admin/agreements/register/versions/2/offline",
@@ -605,6 +756,28 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         "发布 archived 版本应 409：{body}"
     );
     assert_eq!(body["current_status"], "archived");
+    assert!(
+        body["allowed_actions"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "archived 版本发布冲突无动作：{body}"
+    );
+    // 409 拒绝不写审计（重复下线/发布 archived 两次 409 后计数不变）。
+    assert_eq!(
+        (
+            audit_rows(&pool, admin_user_id, "agreement.version_created")
+                .await
+                .len(),
+            audit_rows(&pool, admin_user_id, "agreement.published")
+                .await
+                .len(),
+            audit_rows(&pool, admin_user_id, "agreement.offlined")
+                .await
+                .len(),
+        ),
+        audits_before_409,
+        "409 拒绝不得写审计（新建/发布/下线计数不变）"
+    );
 
     // 草稿不能下线：409 顶层 current_status=draft。
     let (status, draft_v3) = post(
@@ -615,6 +788,17 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "新建 v3 失败：{draft_v3}");
+    let audits_before_draft_409 = (
+        audit_rows(&pool, admin_user_id, "agreement.version_created")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.published")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.offlined")
+            .await
+            .len(),
+    );
     let (status, body) = post(
         &router,
         "/api/v1/admin/agreements/register/versions/3/offline",
@@ -624,6 +808,27 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "草稿下线应 409：{body}");
     assert_eq!(body["current_status"], "draft");
+    assert_eq!(
+        body["allowed_actions"],
+        json!(["publish"]),
+        "草稿下线冲突应给出真实可行动作 publish：{body}"
+    );
+    // 409 拒绝不写审计（新建/发布/下线计数与 409 前一致）。
+    let audits_after_409 = (
+        audit_rows(&pool, admin_user_id, "agreement.version_created")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.published")
+            .await
+            .len(),
+        audit_rows(&pool, admin_user_id, "agreement.offlined")
+            .await
+            .len(),
+    );
+    assert_eq!(
+        audits_after_409, audits_before_draft_409,
+        "409 拒绝不得写审计（新建/发布/下线计数不变）"
+    );
 
     // 7) 输入校验与未知资源：422 字段级 / 404。
     for (label, payload, field) in [
@@ -669,6 +874,42 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
             "{label} 422 应指向 {field}：{body}"
         );
     }
+    // 清洗后膨胀超限：原文 12000 字未超 50000，但 `&` → `&amp;` 后 60000 字 → 422 字段级。
+    let version_count_before_expand: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    let (status, body) = post(
+        &router,
+        "/api/v1/admin/agreements/register/versions",
+        &admin_token,
+        json!({"title": "膨胀正文", "content_html": "&".repeat(12_000)}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "清洗后膨胀超限应 422：{body}"
+    );
+    assert!(
+        body["details"]
+            .as_array()
+            .expect("details")
+            .iter()
+            .any(|item| item["field"] == "content_html"),
+        "膨胀超限 422 应指向 content_html：{body}"
+    );
+    let version_count_after_expand: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    assert_eq!(
+        version_count_before_expand, version_count_after_expand,
+        "清洗后超限不得写入版本"
+    );
+
     let (status, body) = post(
         &router,
         "/api/v1/admin/agreements/unknown/versions",
@@ -684,18 +925,79 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "未知版本应 404：{body}");
-    let (status, body) = call(
+
+    // code 闭集：非闭集（%00 / 大小写变体 / 注入串）直接 404 不落 SQL；
+    // 「从未发布」（privacy）与「不存在」（unknown）响应体除 request_id 外逐字节相同。
+    let version_count_before_closed: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    for bad_code in [
+        "reg%00ister",
+        "%00",
+        "REGISTER",
+        "Privacy",
+        "register%27%20OR%201%3D1--",
+        "register%20",
+    ] {
+        let uri = format!("/api/v1/agreements/{bad_code}");
+        let (status, headers, bytes) =
+            call_full(&router, Method::GET, &uri, None, None, None).await;
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "非闭集 code（{bad_code}）应 404 而非 500：{body}"
+        );
+        assert_eq!(body["code"], "NOT_FOUND");
+        assert!(headers.get("etag").is_none());
+    }
+    let (status, _headers, bytes_privacy) = call_full(
         &router,
         Method::GET,
         "/api/v1/agreements/privacy",
         None,
         None,
+        None,
     )
     .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "从未发布的 privacy 应 404");
+    let (status, _headers, bytes_missing) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/not-exists",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "不存在的 code 应 404");
+    let normalize_body = |bytes: &[u8]| -> String {
+        let value: Value = serde_json::from_slice(bytes).expect("错误信封 JSON");
+        let request_id = value["request_id"].as_str().expect("request_id").to_owned();
+        String::from_utf8_lossy(bytes).replace(&request_id, "<request_id>")
+    };
+    assert_eq!(
+        normalize_body(&bytes_privacy),
+        normalize_body(&bytes_missing),
+        "「从未发布」与「不存在」响应体除 request_id 外必须逐字节相同"
+    );
+    // 后台 detail 入口同样先过闭集：%00 直接 404 不落 SQL。
+    let (status, body) = get(&router, "/api/v1/admin/agreements/%00", &admin_token).await;
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
-        "无生效版本隐私政策应 404：{body}"
+        "后台 detail %00 应 404 而非 500：{body}"
+    );
+    let version_count_after_closed: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    assert_eq!(
+        version_count_before_closed, version_count_after_closed,
+        "非闭集 404 不得改动版本"
     );
 
     // 8) 并发发布同一草稿：仅一版生效，后到 409（行锁 + 部分唯一索引兜底）。
@@ -738,6 +1040,179 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     .await
     .expect("并发后查生效版本数");
     assert_eq!(published_count, 1, "并发发布后仍只能有一版 published");
+
+    // 发布 v4（不同内容）后 ETag 再次变化；旧 ETag 不再 304。
+    let (status, headers_v4, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "v4 发布后公开读应 200");
+    let etag_v4 = headers_v4
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("v4 ETag")
+        .to_owned();
+    assert_ne!(etag_v4, etag_v2, "发布 v4 后 ETag 应再次变化");
+    let (status, _, _) = call_full(
+        &router,
+        Method::GET,
+        "/api/v1/agreements/register",
+        None,
+        Some(("if-none-match", etag_v2.as_str())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "旧 v2 ETag 不应命中 304");
+
+    // 后台读版本详情也过 sanitize_detail_html_readonly：
+    // 用 owner 连接模拟库内被 SQL 写脏，后台回显不得含可执行内容。
+    let dirty_html = "<p>safe</p><script>alert('dirty-script')</script>\
+        <img src=\"/api/v1/files/1\" onerror=\"alert('dirty-onerror')\">\
+        <a href=\"javascript:alert('dirty-js')\">dirty-link</a>";
+    let owner_pool = PgPool::connect(&cleanup_database_url())
+        .await
+        .expect("连接 owner 库");
+    sqlx::query(
+        "UPDATE agreement_versions
+            SET content_html = $1
+          WHERE agreement_id = (SELECT id FROM agreements WHERE code = 'register')
+            AND version_no = 1",
+    )
+    .bind(dirty_html)
+    .execute(&owner_pool)
+    .await
+    .expect("SQL 写脏版本正文");
+    let (status, dirty_detail) = get(
+        &router,
+        "/api/v1/admin/agreements/register/versions/1",
+        &admin_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "后台读脏行版本详情应 200：{dirty_detail}"
+    );
+    let echoed = dirty_detail["content_html"].as_str().expect("content_html");
+    assert!(echoed.contains("<p>safe</p>"));
+    assert!(
+        !echoed.contains("<script"),
+        "后台回显不得含 script：{echoed}"
+    );
+    assert!(
+        !echoed.contains("onerror"),
+        "后台回显不得含 onerror：{echoed}"
+    );
+    assert!(
+        !echoed.contains("javascript:"),
+        "后台回显不得含 javascript:：{echoed}"
+    );
+    assert!(
+        !echoed.contains("dirty-script") && !echoed.contains("dirty-onerror"),
+        "后台回显不得含可执行内容：{echoed}"
+    );
+    owner_pool.close().await;
+
+    // 非 Staff 身份 + staff_credentials + 含 agreement.manage 的组：七个后台端点全 403，
+    // 每次写一条 access.denied，库内版本数不变（路由 + 工作流双层 Staff 守卫）。
+    let (ns_user_id, ns_identity_id, ns_login) =
+        add_staff(&pool, tag, "nonstaff", &["agreement.manage"]).await;
+    sqlx::query("UPDATE identities SET kind = 'salesperson' WHERE id = $1")
+        .bind(ns_identity_id)
+        .execute(&pool)
+        .await
+        .expect("把夹具身份改为非 Staff");
+    let ns_token = staff_login(&router, &ns_login).await;
+    let version_count_ns_before: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    let denied_count_before: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'access.denied' AND actor_user_id = $1
+            AND after_data->>'permission' = 'agreement.manage'",
+    )
+    .bind(ns_user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查非 Staff 越权审计基线");
+    assert_eq!(denied_count_before, 0, "非 Staff 越权审计基线应为 0");
+    let ns_endpoints: [(&str, Method, &str, Option<Value>); 7] = [
+        ("list", Method::GET, "/api/v1/admin/agreements", None),
+        (
+            "detail",
+            Method::GET,
+            "/api/v1/admin/agreements/register",
+            None,
+        ),
+        (
+            "versions",
+            Method::GET,
+            "/api/v1/admin/agreements/register/versions",
+            None,
+        ),
+        (
+            "version_detail",
+            Method::GET,
+            "/api/v1/admin/agreements/register/versions/1",
+            None,
+        ),
+        (
+            "create",
+            Method::POST,
+            "/api/v1/admin/agreements/register/versions",
+            Some(json!({"title": "越权", "content_html": "<p>越权</p>"})),
+        ),
+        (
+            "publish",
+            Method::POST,
+            "/api/v1/admin/agreements/register/versions/4/publish",
+            Some(json!({})),
+        ),
+        (
+            "offline",
+            Method::POST,
+            "/api/v1/admin/agreements/register/versions/4/offline",
+            Some(json!({})),
+        ),
+    ];
+    for (index, (label, method, uri, payload)) in ns_endpoints.into_iter().enumerate() {
+        let (status, body) = call(&router, method, uri, Some(&ns_token), payload).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "非 Staff 调用 {label} 应 403：{body}"
+        );
+        let denied_count: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM audit_logs
+              WHERE action = 'access.denied' AND actor_user_id = $1
+                AND after_data->>'permission' = 'agreement.manage'",
+        )
+        .bind(ns_user_id)
+        .fetch_one(&pool)
+        .await
+        .expect("查非 Staff 越权审计");
+        assert_eq!(
+            denied_count,
+            i64::try_from(index).expect("index") + 1,
+            "非 Staff 每次被拒应写一条 access.denied（{label}）"
+        );
+    }
+    let version_count_ns_after: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM agreement_versions")
+            .fetch_one(&pool)
+            .await
+            .expect("查版本数");
+    assert_eq!(
+        version_count_ns_before, version_count_ns_after,
+        "非 Staff 403 不得改动库内版本数"
+    );
 
     // 9) 权限不足 403 + access.denied（读列表与写新建各一条，库内无新增）。
     let (no_perm_user_id, _no_perm_identity, no_perm_login) =
