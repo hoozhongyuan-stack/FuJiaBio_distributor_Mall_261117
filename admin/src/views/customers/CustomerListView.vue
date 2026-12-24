@@ -10,6 +10,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchAdminCustomerDetail,
   fetchAdminCustomers,
+  fetchCustomerPrices,
   fetchLevels,
   fetchSalesFollowUps,
   replaceCustomerPaymentMethods,
@@ -30,6 +31,7 @@ import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import { describeConflict } from '@/utils/errors'
+import CustomerPricePanel from './CustomerPricePanel.vue'
 import {
   ACCOUNT_STATUS_FILTERS,
   PAYMENT_METHOD_OPTIONS,
@@ -53,17 +55,6 @@ const PAGE_SIZE = 20
 // 默认只列已通过客户：待审核/已驳回只在注册审核页处理，避免误出现启停/调等级操作。
 const DEFAULT_STATUS = 'approved'
 
-const skeletonColumns = [
-  { span: 220, bar: 70 },
-  { span: 110, bar: 60 },
-  { span: 140, bar: 75 },
-  { span: 110, bar: 55 },
-  { span: 100, bar: 50 },
-  { span: 140, bar: 70 },
-  { span: 100, bar: 50 },
-  { span: 220, bar: 65 },
-]
-
 const filters = reactive({ keyword: '', status: DEFAULT_STATUS, levelId: '' as number | '' })
 const page = ref(1)
 const pageSize = ref(PAGE_SIZE)
@@ -76,6 +67,83 @@ const error = ref<ApiError | null>(null)
 
 const canEdit = () => hasPermission('customer.edit')
 const canViewFollowUps = () => hasPermission('sales.edit')
+const canViewPrices = () => hasPermission('price.view')
+
+// 骨架列数与真实表列数对齐：勾选列/专属价列随权限显隐。
+const skeletonColumns = computed(() => {
+  const columns: { span: number; bar: number }[] = []
+  if (canEdit()) columns.push({ span: 46, bar: 16 })
+  columns.push(
+    { span: 220, bar: 70 },
+    { span: 110, bar: 60 },
+    { span: 140, bar: 75 },
+    { span: 110, bar: 55 },
+  )
+  if (canViewPrices()) columns.push({ span: 90, bar: 46 })
+  columns.push(
+    { span: 100, bar: 50 },
+    { span: 140, bar: 70 },
+    { span: 100, bar: 50 },
+    { span: 220, bar: 65 },
+  )
+  return columns
+})
+
+// 专属价条数：既有 GET /prices 无列表批量端点，按客户 id 缓存 + 并发上限 4；
+// 翻页/筛选时清空缓存；无 price.view 或列不可见时不发请求（已知限制登记在文档）。
+const PRICE_COUNT_CONCURRENCY = 4
+const priceCounts = ref<Record<number, number>>({})
+const priceCountLoaded = ref<Set<number>>(new Set())
+let priceCountSeq = 0
+
+function priceCountOf(customerId: number): number {
+  return priceCounts.value[customerId] ?? 0
+}
+
+function clearPriceCountCache(): void {
+  priceCountSeq += 1
+  priceCounts.value = {}
+  priceCountLoaded.value = new Set()
+}
+
+function setPriceCount(customerId: number, count: number): void {
+  priceCounts.value = { ...priceCounts.value, [customerId]: count }
+  const next = new Set(priceCountLoaded.value)
+  next.add(customerId)
+  priceCountLoaded.value = next
+}
+
+async function loadPriceCounts(rows: CustomerSummary[]): Promise<void> {
+  if (!canViewPrices()) {
+    clearPriceCountCache()
+    return
+  }
+  const pending = rows.filter((row) => !priceCountLoaded.value.has(row.customer_id))
+  if (pending.length === 0) return
+  const seq = priceCountSeq
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < pending.length) {
+      const row = pending[cursor]!
+      cursor += 1
+      try {
+        const res = await fetchCustomerPrices(row.customer_id)
+        if (seq !== priceCountSeq) return
+        setPriceCount(row.customer_id, res.customer_prices.length)
+      } catch {
+        if (seq !== priceCountSeq) return
+        setPriceCount(row.customer_id, 0)
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(PRICE_COUNT_CONCURRENCY, pending.length) }, () => worker()),
+  )
+}
+
+function onPriceCountChanged(customerId: number, count: number): void {
+  setPriceCount(customerId, count)
+}
 
 const selectedRows = ref<CustomerSummary[]>([])
 const tableRef = ref<{ clearSelection?: () => void } | null>(null)
@@ -99,10 +167,28 @@ const hasActiveFilters = computed(
 // 详情
 const detailVisible = ref(false)
 const detailLoading = ref(false)
+const detailTab = ref<'profile' | 'prices'>('profile')
 const detail = ref<CustomerDetail | null>(null)
+
+function onDetailTabChange(name: string | number): void {
+  if (name === 'profile' || name === 'prices') {
+    detailTab.value = name
+    if (name === 'profile') ensureFollowUpsLoaded()
+  }
+}
 const followUps = ref<SalesFollowUp[]>([])
 const followUpsLoading = ref(false)
 const followUpsError = ref('')
+// 跟进记录按当前详情客户懒加载一次；从 prices 等非 profile 入口打开后切回档案时补拉。
+const followUpsLoadedForId = ref<number | null>(null)
+
+function ensureFollowUpsLoaded(): void {
+  const current = detail.value
+  if (!current || !canViewFollowUps()) return
+  if (followUpsLoadedForId.value === current.customer_id) return
+  followUpsLoadedForId.value = current.customer_id
+  void loadFollowUps(current.customer_id)
+}
 
 async function loadFollowUps(customerId: number): Promise<void> {
   followUps.value = []
@@ -209,6 +295,7 @@ async function load(): Promise<void> {
     const res = await fetchAdminCustomers(query)
     items.value = res.items
     total.value = res.page.total
+    void loadPriceCounts(res.items)
   } catch (caught) {
     if (caught instanceof ApiError) {
       if (caught.status === 403) forbidden.value = true
@@ -225,6 +312,7 @@ async function load(): Promise<void> {
 
 async function search(): Promise<void> {
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
@@ -233,29 +321,34 @@ async function reset(): Promise<void> {
   filters.status = DEFAULT_STATUS
   filters.levelId = ''
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
 async function changePage(next: number): Promise<void> {
   page.value = next
+  clearPriceCountCache()
   await load()
 }
 
 async function changePageSize(next: number): Promise<void> {
   pageSize.value = next
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
-async function openDetail(row: CustomerSummary): Promise<void> {
+async function openDetail(row: CustomerSummary, tab: 'profile' | 'prices' = 'profile'): Promise<void> {
   detailVisible.value = true
+  detailTab.value = tab
   detailLoading.value = true
   detail.value = null
   followUps.value = []
   followUpsError.value = ''
+  followUpsLoadedForId.value = null
   try {
     detail.value = await fetchAdminCustomerDetail(row.customer_id)
-    void loadFollowUps(row.customer_id)
+    if (tab === 'profile') ensureFollowUpsLoaded()
   } catch (caught) {
     if (caught instanceof ApiError) {
       ElMessage.error(describeCustomerActionError(caught))
@@ -609,7 +702,12 @@ onMounted(async () => {
     <el-card shadow="never" class="list-card">
       <div class="blockhead">
         <span class="blockhead__title">客户列表</span>
-        <span class="blockhead__hint">数据范围由后端注入，条数见分页器</span>
+        <span class="blockhead__hint">
+          数据范围由后端注入，条数见分页器
+          <template v-if="canViewPrices()">
+            ；专属价列展示当前页客户的专属价条数（仅作提示）
+          </template>
+        </span>
       </div>
 
       <el-form class="card-toolbar" inline @submit.prevent="search">
@@ -766,6 +864,22 @@ onMounted(async () => {
               <span v-else class="muted">—</span>
             </template>
           </el-table-column>
+          <el-table-column v-if="canViewPrices()" label="专属价" min-width="90" align="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="priceCountOf(row.customer_id) > 0"
+                link
+                type="primary"
+                size="small"
+                class="price-badge-btn"
+                data-test="customer-price-badge"
+                @click="openDetail(row, 'prices')"
+              >
+                <span class="price-badge num">{{ priceCountOf(row.customer_id) }}</span>
+              </el-button>
+              <span v-else class="muted" data-test="customer-price-none">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="所属业务员" min-width="90">
             <template #default="{ row }">{{ salespersonText(row) }}</template>
           </el-table-column>
@@ -837,9 +951,23 @@ onMounted(async () => {
     </el-card>
 
     <!-- 详情 -->
-    <el-dialog v-model="detailVisible" title="客户详情" width="760px">
+    <el-dialog v-model="detailVisible" title="客户详情" width="880px">
       <div v-loading="detailLoading" class="detail-body" data-test="customer-detail-dialog">
+        <el-tabs
+          :model-value="detailTab"
+          class="detail-tabs"
+          data-test="customer-detail-tabs"
+          @tab-change="onDetailTabChange"
+        >
+          <el-tab-pane label="客户档案" name="profile">
+            <span class="tab-panel-placeholder" aria-hidden="true">客户档案</span>
+          </el-tab-pane>
+          <el-tab-pane label="一客一价" name="prices">
+            <span class="tab-panel-placeholder" aria-hidden="true">一客一价</span>
+          </el-tab-pane>
+        </el-tabs>
         <template v-if="detail">
+          <template v-if="detailTab === 'profile'">
           <el-descriptions :column="2" border size="small">
             <el-descriptions-item label="客户编号">{{ detail.identity_code || `#${detail.customer_id}` }}</el-descriptions-item>
             <el-descriptions-item label="账号状态">
@@ -927,16 +1055,25 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column prop="content" label="跟进内容" min-width="260" show-overflow-tooltip />
           </el-table>
+          </template>
+          <CustomerPricePanel
+            v-else
+            :customer-id="detail.customer_id"
+            :customer-name="detail.company_name"
+            @changed="(count) => onPriceCountChanged(detail!.customer_id, count)"
+          />
         </template>
         <el-empty v-else-if="!detailLoading" description="暂无客户详情" />
       </div>
-      <template v-if="detail && canEdit()" #footer>
-        <el-button data-test="customer-detail-transfer" @click="openTransfer(detail)">
-          变更归属
-        </el-button>
-        <el-button data-test="customer-detail-payment" @click="openPayment(detail)">
-          设置支付方式
-        </el-button>
+      <template v-if="detail" #footer>
+        <template v-if="detailTab === 'profile' && canEdit()">
+          <el-button data-test="customer-detail-transfer" @click="openTransfer(detail)">
+            变更归属
+          </el-button>
+          <el-button data-test="customer-detail-payment" @click="openPayment(detail)">
+            设置支付方式
+          </el-button>
+        </template>
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
     </el-dialog>
@@ -1087,14 +1224,14 @@ onMounted(async () => {
 .customer-name {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   white-space: nowrap;
 }
 
 .customer-company {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1120,6 +1257,49 @@ onMounted(async () => {
   line-height: var(--font-caption-line-height);
 }
 
+.price-badge-btn {
+  min-width: 40px;
+  min-height: 28px;
+  margin: -4px 0;
+  padding: 0;
+}
+
+.price-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-brand-50);
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  font-weight: var(--font-weight-medium);
+  line-height: 24px;
+}
+
+.tab-panel-placeholder {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.detail-tabs {
+  margin-bottom: 8px;
+}
+
+.detail-tabs :deep(.el-tabs__header) {
+  margin-bottom: 12px;
+}
+
+.detail-tabs :deep(.el-tabs__content) {
+  display: none;
+}
+
 .error-body {
   display: flex;
   gap: 12px;
@@ -1137,7 +1317,7 @@ onMounted(async () => {
   margin: 8px 0 0;
   color: var(--color-text-primary);
   font-size: var(--font-body-strong-size);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .dialog-stack {
@@ -1148,6 +1328,6 @@ onMounted(async () => {
 
 .dialog-target {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 </style>

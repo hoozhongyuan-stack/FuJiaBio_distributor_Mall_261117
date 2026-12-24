@@ -171,8 +171,9 @@ describe('AdminLayout 外壳（14 模块 / 单行页签 / 面包屑）', () => {
     expect(wrapper.findAll('.nav-item .nav-label').map((node) => node.text())).toEqual([
       '工作台',
       '订单',
+      '设置',
     ])
-    expect(wrapper.findAll('.nav-sep')).toHaveLength(1)
+    expect(wrapper.findAll('.nav-sep')).toHaveLength(2)
   })
 
   it('二级页签栏按 permissionsAll 过滤：仅 cost.view 看不到库存查询，双权限才显示', async () => {

@@ -2,7 +2,7 @@
 /**
  * 经营报表与异步导出（M5-04）。
  *
- * - 报表查询（`report.view`）：日订单/日库存按店铺时区业务日 + 仓库聚合；成本字段按
+ * - 报表查询（`report.view`）：S16 口径维持现状，只做日订单/日库存（不做商品/客户维度）；成本字段按
  *   `cost.view` + 权限组 `can_view_cost` 双条件返回（缺一为 null，页面隐藏成本列）；
  * - 重算与快照确认（`report.manage`）：已确认期间不可变（409 平铺 current_status 提示后刷新）；
  * - 导出任务（独立授权 `export.execute`）：创建 pending 任务，后台 worker 异步生成 CSV 私有文件；

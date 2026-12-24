@@ -1,4 +1,5 @@
 <script setup lang="ts">
+/** 配送任务详情；S14 口径维持现状：转单记录只在本页查看，不做独立页。 */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
