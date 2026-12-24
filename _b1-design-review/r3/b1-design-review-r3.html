@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>B1 P2 增量复评（R3）· 8 条收口核验</title>
+<style>
+  :root{--ink:#1A2940;--ink2:#55637A;--ink3:#67738C;--line:#E7EBF2;--line2:#EDF0F5;--bg:#F4F6FA;--card:#fff;
+    --brand:#2463EB;--brand-50:#F0F4FC;--danger:#C0324A;--danger-50:#FFF0F0;--warning:#AD5C06;--warning-50:#FFF5E5;
+    --success:#008662;--success-50:#E5F9F2;--radius:12px}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:400 14px/22px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+  .wrap{max-width:1080px;margin:0 auto;padding:32px 24px 56px}
+  header.hero{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;margin-bottom:16px}
+  .hero h1{margin:0 0 6px;font-size:20px;line-height:28px;font-weight:600}
+  .hero p{margin:0;color:var(--ink2);font-size:13px;line-height:20px}
+  .verdict{display:inline-flex;align-items:center;gap:8px;margin:14px 0 0;padding:6px 12px;border-radius:999px;background:var(--success-50);color:var(--success);font-size:13px;font-weight:600}
+  .meta{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px;color:var(--ink2);font-size:12px;line-height:18px}
+  .meta b{color:var(--ink);font-weight:500}
+  section{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:16px}
+  h2{margin:0 0 4px;font-size:16px;line-height:24px;font-weight:600}
+  h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+  p.lead{margin:0 0 12px;color:var(--ink3);font-size:13px;line-height:20px}
+  table{width:100%;border-collapse:collapse;font-size:13px;line-height:20px}
+  th{background:#FAFBFD;color:var(--ink2);font-weight:500;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+  td{padding:10px 12px;border-bottom:1px solid var(--line2);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  .tag{display:inline-block;padding:1px 8px;border-radius:4px;font-size:12px;line-height:18px;font-weight:500;white-space:nowrap}
+  .ok{background:var(--success-50);color:var(--success);border:1px solid #C2EFE2}
+  .down{background:var(--warning-50);color:var(--warning);border:1px solid #FAE3C0}
+  .code{font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:12px;background:#F4F6FA;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;color:var(--ink2)}
+  figure{margin:12px 0 0}
+  figure img{width:100%;border:1px solid var(--line);border-radius:8px;display:block;background:#fff}
+  figcaption{margin-top:6px;color:var(--ink3);font-size:12px;line-height:18px}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .callout{border-left:3px solid var(--success);background:var(--success-50);padding:10px 14px;border-radius:6px;color:#04543D;font-size:13px;line-height:20px;margin:12px 0}
+  .callout.neutral{border-left-color:var(--brand);background:var(--brand-50);color:#10378B}
+  footer{color:var(--ink3);font-size:12px;text-align:center;padding-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>B1 P2 增量复评（R3）：8 条收口核验</h1>
+  <p>只核上一轮 8 条 P2 的增量，不重跑全量评审；同时确认这批改动没有引入视觉回归。</p>
+  <div class="verdict">结论：可合（8 条中 7 条完全收口，第 7 条形式收口、语义仍留一处小尾巴）· 无视觉回归</div>
+  <div class="meta">
+    <div><b>复评对象</b> feat/b1-customer-price-and-doc-no @ 8bd06da（父 416f4c2）</div>
+    <div><b>改动面</b> 9 files / +196 −47（含 ca5e44c 的只读预览与跟进懒加载）</div>
+    <div><b>取证方式</b> 真跑该 HEAD（mock 同形契约：26 SKU / 4 客户），1440×960@2x 截图 + 计算样式</div>
+    <div><b>单测</b> <span class="code">vitest run</span> 49 文件 / <b>433 用例全绿</b></div>
+  </div>
+</header>
+
+<section>
+  <h2><span class="n">01</span>8 条 P2 的实测结果</h2>
+  <table>
+    <thead><tr><th style="width:40px">#</th><th style="width:190px">上一轮问题</th><th>实测</th><th style="width:92px">判定</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>筛选项文案</td><td>来源下拉选项实测「全部来源 / 专属价 / 等级价/折扣」；单位下拉空值显示「全部单位」，搜索框「搜索规格编码/单位」</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>2</td><td>块头实现细节</td><td>改为「…；专属价列展示当前页客户的专属价条数（仅作提示）」，不再出现「并发上限 4」</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>3</td><td>预览表分页</td><td>预览表 10 行/页，分页条「共 26 条 ‹ 1 2 3 ›」，第 2 页首行为 <span class="code">QY-SKU-011-XS</span>；翻页后应用仍写入 23 条，未受影响</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>4</td><td>403 双入口</td><td>告警内按钮已移除（<span class="code">buttons: []</span>），文案改为「…点击右上角「刷新」重试」；全屏仅页头一个「刷新」</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>5</td><td>warning 橙</td><td>专属价 = brand-50 底 + <span class="code">#2463EB</span> 字（primary）；等级价/基础价 = <span class="code">#F4F6FA</span> 底 + <span class="code">#67738C</span> 字（info）；预览「将写入专属价」同步改 primary，全屏仅这两色</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>6</td><td>表头中英混写</td><td>列名实测为「单据 / 单据前缀 / 示例号 / 位数 / 取号时机」，无 prefix 残留</td><td><span class="tag ok">已收口</span></td></tr>
+      <tr><td>7</td><td>空 tabpanel</td><td>5 个 tabpanel 均补了占位文本（textLen 4），但占位 span 带 <span class="code">aria-hidden="true"</span>，读屏在面板内仍拿不到内容——视觉与 DOM 层面已非空，语义层面仍是空面板</td><td><span class="tag down">形式收口</span></td></tr>
+      <tr><td>8</td><td>徽标热区</td><td>按钮实测 <b>42×28</b>（min-height 28 生效），药丸本体 40×24；所在行行高仍精确 <b>44.00</b>，未撑高、未错位</td><td><span class="tag ok">已收口</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <b>无视觉回归：</b>客户列表 4 行行高实测均为 44.00px（与 §07 一致）；徽标 28px 热区靠 <span class="code">margin:-4px 0</span> 抵消，未改变行高与列宽节奏；来源两色替换后与「专属价」列药丸同族蓝，层级比原来（橙 vs 蓝）更顺；单据编号页列名缩短后「单据前缀」列未出现挤压或换行。两段式在预览分页后重跑通过（预览 23/跳过 3 → 应用写入 23 → 按钮转禁用）。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>仍留的三处非阻断小尾巴</h2>
+  <table>
+    <thead><tr><th style="width:40px">#</th><th style="width:170px">项</th><th>说明与建议</th></tr></thead>
+    <tbody>
+      <tr><td>a</td><td>tabpanel 占位不可读</td><td>占位文本被 <span class="code">aria-hidden</span> 屏蔽。建议把占位改为面板级 <span class="code">aria-label</span>（或去掉 aria-hidden 仅留视觉隐藏），一条属性即可彻底闭合；对视觉零影响。</td></tr>
+      <tr><td>b</td><td>只读态文案与能力轻微不一致</td><td>只读用户可「预览」但不能「应用」，而批量区说明仍写「…应用后逐条留审计」。建议只读时把该句换成「预览不写入，需有改价权限的同事应用」。</td></tr>
+      <tr><td>c</td><td>灰标签对比度</td><td>info 标签 <span class="code">#67738C</span> on <span class="code">#F4F6FA</span> 约 4.40:1，略低于 4.5:1。属 tokens 既有组合、非本次引入，若追求 AA 建议在 token 层一起调，不在 B1 里单改。</td></tr>
+    </tbody>
+  </table>
+  <div class="callout neutral">
+    以上三项均不阻断合并：a 是语义可访问性的打磨，b 是文案一致性，c 是 token 级既有值。三条可随下一次小修一并处理。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">03</span>截图证据</h2>
+  <div class="grid2">
+    <figure><img src="01-filter.png" alt="筛选"><figcaption>图 01 · 「全部来源 / 全部单位 / 全部状态」三筛选占位与选项文案</figcaption></figure>
+    <figure><img src="02-list-badge.png" alt="徽标"><figcaption>图 02 · 徽标 42×28 热区、药丸 40×24，行高保持 44px；块头提示已去掉并发参数</figcaption></figure>
+  </div>
+  <div class="grid2">
+    <figure><img src="03-preview-pager.png" alt="预览分页"><figcaption>图 03 · 预览表 10 行/页 + 「共 26 条 1 2 3」，第 2 页为 011–020</figcaption></figure>
+    <figure><img src="04-forbidden.png" alt="403"><figcaption>图 04 · 403 仅剩页头「刷新」，告警内按钮已移除</figcaption></figure>
+  </div>
+  <div class="grid2">
+    <figure><img src="05-source-tags.png" alt="来源两色"><figcaption>图 05 · 来源两色：专属价 primary 蓝 / 等级价 info 灰，无 warning 橙</figcaption></figure>
+    <figure><img src="06-doc-headers.png" alt="单据表头"><figcaption>图 06 · 表头「单据 / 单据前缀 / 示例号 / 位数 / 取号时机」</figcaption></figure>
+  </div>
+  <div class="grid2">
+    <figure><img src="07-readonly.png" alt="只读态"><figcaption>图 07 · 只读态：可预览、无「批量应用」、操作列隐藏，提示条说明原因</figcaption></figure>
+  </div>
+</section>
+
+<footer>复评依据：tokens-spec v1.0.0 · states-spec v1.2 · 8bd06da。只评审，未改代码、未合并。</footer>
+</div>
+</body>
+</html>
