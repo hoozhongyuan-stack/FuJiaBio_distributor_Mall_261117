@@ -1453,6 +1453,96 @@ for (const path of M5_05_PATHS) {
   )
 }
 
+// ---------- 3n. B3/S3 业务员档案（0024：/admin/salesmen CRUD + salesman.manage） ----------
+{
+  const SALESMAN_PATHS = [
+    '/admin/salesmen',
+    '/admin/salesmen/{salesman_id}',
+    '/admin/salesmen/{salesman_id}/status',
+  ]
+  for (const path of SALESMAN_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B3 业务员档案端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'salesman.manage',
+    'salesman.created',
+    'salesman.updated',
+    'salesman.status_changed',
+    'salesperson_scope',
+    '迁移不回填',
+    'BOOTSTRAP_GRANTABLE_PERMISSIONS',
+    '仅含 Staff 身份',
+  ]) {
+    check(raw.includes(marker), `B3 业务员档案契约缺少口径标记 ${marker}`)
+  }
+  check(
+    !raw.includes('由管理组手动授予'),
+    'B3 业务员档案契约不得再写「由管理组手动授予」（应说明引导账号受控授予路径）',
+  )
+  for (const field of [
+    'salesperson_id',
+    'identity_id',
+    'name',
+    'phone',
+    'region_text',
+    'remark',
+    'status',
+    'identity_status',
+    'created_at',
+    'updated_at',
+  ]) {
+    check(
+      schemaProperties('Salesperson').has(field),
+      `B3 契约 schema Salesperson 缺少字段 ${field}`,
+    )
+  }
+  const salesmenList = doc?.paths?.['/admin/salesmen']?.get
+  check(Boolean(salesmenList), 'B3 GET /admin/salesmen 缺失')
+  if (salesmenList) {
+    const params = new Set(
+      (salesmenList.parameters ?? []).map((item) => item?.name).filter(Boolean),
+    )
+    for (const param of ['status', 'page', 'page_size']) {
+      check(params.has(param), `B3 GET /admin/salesmen 缺少查询参数 ${param}`)
+    }
+    const okSchema = salesmenList.responses?.['200']?.content?.['application/json']?.schema
+    check(
+      okSchema?.properties?.items?.type === 'array' && Boolean(okSchema?.properties?.meta),
+      'B3 GET /admin/salesmen 响应必须为 {items, meta} 分页对象',
+    )
+  }
+  const salesmenCreate = doc?.paths?.['/admin/salesmen']?.post
+  check(
+    salesmenCreate?.responses?.['409'] !== undefined,
+    'B3 POST /admin/salesmen 未声明重复建档 409',
+  )
+  check(
+    salesmenCreate?.responses?.['201'] !== undefined,
+    'B3 POST /admin/salesmen 未声明 201',
+  )
+  const salesmenItem = doc?.paths?.['/admin/salesmen/{salesman_id}']
+  check(
+    Boolean(salesmenItem?.get) && Boolean(salesmenItem?.put),
+    'B3 /admin/salesmen/{salesman_id} 必须支持 GET/PUT',
+  )
+  check(
+    !salesmenItem?.delete,
+    'B3 /admin/salesmen/{salesman_id} 不得提供 DELETE（S3 不含删除档案）',
+  )
+  const salesmenStatus = doc?.paths?.['/admin/salesmen/{salesman_id}/status']?.put
+  check(Boolean(salesmenStatus), 'B3 PUT /admin/salesmen/{salesman_id}/status 缺失')
+  if (salesmenStatus) {
+    const statusSchema =
+      salesmenStatus.requestBody?.content?.['application/json']?.schema
+    check(
+      Array.isArray(statusSchema?.properties?.status?.enum) &&
+        statusSchema.properties.status.enum.includes('active') &&
+        statusSchema.properties.status.enum.includes('disabled'),
+      'B3 业务员启停入参 status 必须为 active/disabled 闭集',
+    )
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

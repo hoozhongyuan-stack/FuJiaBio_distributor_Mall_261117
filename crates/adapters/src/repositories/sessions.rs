@@ -863,4 +863,83 @@ impl SessionRepository for PgSessions {
             Ok((UserId::new(user_id), IdentityId::new(identity_id), false))
         })
     }
+
+    fn ensure_salesperson_identity<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        phone: &'a str,
+    ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 手机号是账号维度唯一键（C01）：按手机号复用或新建账号。
+            let user_id: i64 = sqlx::query_scalar(
+                "INSERT INTO users (openid, phone)
+                 VALUES ('salesman:' || gen_random_uuid()::text, $1)
+                 ON CONFLICT (phone) DO UPDATE SET phone = EXCLUDED.phone
+                 RETURNING id",
+            )
+            .bind(phone)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            // 角色授予守卫：命中既有用户时检查其全部身份。
+            // - 已有任何非 `salesperson` 身份 → 422，要求改用显式 `identity_id`（避免把客户/员工账号静默扩成业务员）；
+            // - 仅有 `salesperson` 身份 → 复用（停用则 422，需先启用身份）；
+            // - 无任何身份 → 新建 `salesperson` 身份。
+            let rows = sqlx::query(
+                "SELECT id, kind, status FROM identities WHERE user_id = $1 ORDER BY id",
+            )
+            .bind(user_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let mut salesperson_identity: Option<(i64, String)> = None;
+            for row in &rows {
+                let kind: String = sqlx::Row::try_get(row, "kind").map_err(map_sqlx_error)?;
+                if kind != "salesperson" {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "phone",
+                        "该手机号已关联其他身份，请改用 identity_id 显式绑定业务员身份",
+                    )]));
+                }
+                let id: i64 = sqlx::Row::try_get(row, "id").map_err(map_sqlx_error)?;
+                let status: String = sqlx::Row::try_get(row, "status").map_err(map_sqlx_error)?;
+                salesperson_identity = Some((id, status));
+            }
+            if let Some((identity_id, status)) = salesperson_identity {
+                if status != "active" {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "identity_id",
+                        "该业务员身份已停用，请先启用身份",
+                    )]));
+                }
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), false));
+            }
+
+            // 并发下同账号补建 `salesperson` 身份由 `(user_id, kind)` 唯一约束收敛：
+            // 输家 `ON CONFLICT DO NOTHING` 后回读既有身份，不抛 23505。
+            let inserted: Option<i64> = sqlx::query_scalar(
+                "INSERT INTO identities (user_id, kind)
+                 VALUES ($1, 'salesperson')
+                 ON CONFLICT (user_id, kind) DO NOTHING
+                 RETURNING id",
+            )
+            .bind(user_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            if let Some(identity_id) = inserted {
+                return Ok((UserId::new(user_id), IdentityId::new(identity_id), true));
+            }
+            let identity_id: i64 = sqlx::query_scalar(
+                "SELECT id FROM identities WHERE user_id = $1 AND kind = 'salesperson'",
+            )
+            .bind(user_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok((UserId::new(user_id), IdentityId::new(identity_id), false))
+        })
+    }
 }

@@ -238,26 +238,28 @@ pub(crate) async fn require_permission(
     permission: &str,
     target: &AccessTarget,
 ) -> Result<(), ApiError> {
+    require_permission_with_entry(state, view, permission, target, AccessEntry::Detail).await
+}
+
+/// 与 [`require_permission`] 相同，但由调用方显式声明 `access.denied` 的入口类型
+/// （列表入口记 `list`，详情/写入口记 `detail`）。
+pub(crate) async fn require_permission_with_entry(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    permission: &str,
+    target: &AccessTarget,
+    entry: AccessEntry,
+) -> Result<(), ApiError> {
     let denied = view
         .group
-        .authorize(
-            view.session.identity_id,
-            AccessEntry::Detail,
-            permission,
-            target,
-        )
+        .authorize(view.session.identity_id, entry, permission, target)
         .is_err();
 
     if denied {
         let request_id = request_id::current();
         state
             .access_denied_workflow()
-            .record(
-                &actor_of(view),
-                permission,
-                AccessEntry::Detail,
-                request_id.as_deref(),
-            )
+            .record(&actor_of(view), permission, entry, request_id.as_deref())
             .await;
         return Err(ApiError(AppError::Forbidden));
     }
@@ -330,7 +332,7 @@ pub(crate) fn salesperson_target(view: &b2b_modules::SessionView) -> AccessTarge
     }
 }
 
-fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
+pub(crate) fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
     AuditActor {
         user_id: Some(view.session.user_id),
         identity: Some(format!(

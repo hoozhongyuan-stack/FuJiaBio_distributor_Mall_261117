@@ -49,6 +49,7 @@ pub mod receipt;
 pub mod refund;
 mod reports;
 pub mod return_accept;
+pub mod salesman_admin;
 pub mod salesman_commission;
 pub mod session_check;
 pub mod settlement;
@@ -198,6 +199,10 @@ pub use return_accept::{
     REFUND_PREFIX, REJECTED_MOVEMENT_KIND, ReturnAcceptResult, ReturnAcceptWorkflow,
     SHORTAGE_MOVEMENT_KIND, return_inbound_json,
 };
+pub use salesman_admin::{
+    CreateSalesmanRequest, SalesmanAdminWorkflow, SalesmanListRequest, UpdateSalesmanRequest,
+    salesperson_json,
+};
 pub use salesman_commission::SalesmanCommissionWorkflow;
 pub use session_check::SessionAuthenticator;
 pub use settlement::{
@@ -224,8 +229,9 @@ pub use submit_order::{
     SUBMIT_ORDER_SCOPE, SubmitOrderRequest, SubmitOrderResult, SubmitOrderWorkflow,
 };
 pub use update_permissions::{
-    DelegationError, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome, UpdatePermissionsWorkflow,
-    ensure_delegatable,
+    AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS, DelegationError,
+    SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, UpdatePermissionsOutcome,
+    UpdatePermissionsWorkflow, ensure_delegatable,
 };
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};
 pub use visit_followup::{NewVisit, VisitWorkflow};
