@@ -32,8 +32,11 @@ use tower::ServiceExt;
 
 #[path = "support/reconciliation.rs"]
 mod reconciliation;
+#[path = "support/unique_mobile.rs"]
+mod unique_mobile;
 
 use reconciliation::assert_reconciliation_clean;
+use unique_mobile::unique_mobile;
 
 const PASSWORD: &str = "M3-delivery-e2e-pass";
 
@@ -454,11 +457,7 @@ async fn add_courier(pool: &PgPool, tag: &str, index: usize) -> CourierFixture {
 }
 
 async fn add_customer(pool: &PgPool, tag: &str, suffix: &str, company: &str) -> (i64, i64, String) {
-    let suffix_digit = if suffix == "a" { "1" } else { "2" };
-    let phone = format!(
-        "136{}{suffix_digit}",
-        tag.chars().filter(char::is_ascii_digit).collect::<String>()
-    );
+    let phone = unique_mobile("136");
     let user_id: i64 =
         sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
             .bind(format!("m3_del15_customer_{suffix}_{tag}"))
