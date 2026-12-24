@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use b2b_core::health::{Check, Readiness};
+use b2b_core::health::{Check, CheckStatus, Readiness};
 use serde::Serialize;
 
 use crate::state::AppState;
@@ -54,6 +54,19 @@ pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
             },
         )],
     };
+
+    let mut checks = checks;
+    // 凭据主密钥环完备性检查（B3/S7）：只查 app_secrets 的 key_version 是否都在密钥环内，
+    // 不解密；数据库/schema 已 up 且注入了主密钥时执行。
+    if state.secret_key_versions().is_some()
+        && checks.iter().all(|check| check.status == CheckStatus::Up)
+    {
+        checks.push(
+            state
+                .secrets_keyring_check(state.db_health_timeout, expose_detail)
+                .await,
+        );
+    }
 
     let readiness = Readiness::from_checks(checks);
     let status = if readiness.is_ready() {

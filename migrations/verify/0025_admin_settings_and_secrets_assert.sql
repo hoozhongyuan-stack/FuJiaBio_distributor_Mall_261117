@@ -178,16 +178,24 @@ SELECT pg_temp.expect_sqlstate(
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'app_secrets', 'SELECT')
   AND has_table_privilege('b2b_app', 'app_secrets', 'INSERT')
-  AND has_table_privilege('b2b_app', 'app_secrets', 'UPDATE')
-  AND has_table_privilege('b2b_app', 'app_secrets', 'DELETE'),
-  '0025 b2b_app 可读写删凭据（清除走 DELETE）'
+  AND has_table_privilege('b2b_app', 'app_secrets', 'DELETE')
+  AND NOT has_table_privilege('b2b_app', 'app_secrets', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'app_secrets', 'cipher_text', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'app_secrets', 'nonce', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'app_secrets', 'key_version', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'app_secrets', 'updated_by', 'UPDATE')
+  AND has_column_privilege('b2b_app', 'app_secrets', 'updated_at', 'UPDATE')
+  AND NOT has_column_privilege('b2b_app', 'app_secrets', 'name', 'UPDATE'),
+  '0025 b2b_app 可读写删凭据且 UPDATE 仅列级（不可改 name）'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_login', 'app_secrets', 'SELECT')
   AND has_table_privilege('b2b_login', 'app_secrets', 'INSERT')
-  AND has_table_privilege('b2b_login', 'app_secrets', 'UPDATE')
-  AND has_table_privilege('b2b_login', 'app_secrets', 'DELETE'),
-  '0025 b2b_login 继承凭据读写删'
+  AND has_table_privilege('b2b_login', 'app_secrets', 'DELETE')
+  AND NOT has_table_privilege('b2b_login', 'app_secrets', 'UPDATE')
+  AND has_column_privilege('b2b_login', 'app_secrets', 'cipher_text', 'UPDATE')
+  AND NOT has_column_privilege('b2b_login', 'app_secrets', 'name', 'UPDATE'),
+  '0025 b2b_login 继承凭据读写删且 UPDATE 仅列级'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_ro', 'app_secrets', 'SELECT')
@@ -199,9 +207,12 @@ SELECT pg_temp.expect_true(
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'shop_settings', 'SELECT')
   AND has_table_privilege('b2b_app', 'shop_settings', 'UPDATE')
+  AND NOT has_table_privilege('b2b_app', 'shop_settings', 'DELETE')
+  AND NOT has_table_privilege('b2b_login', 'shop_settings', 'DELETE')
   AND has_table_privilege('b2b_ro', 'shop_settings', 'SELECT')
-  AND NOT has_table_privilege('b2b_ro', 'shop_settings', 'UPDATE'),
-  '0025 shop_settings 角色授权正确'
+  AND NOT has_table_privilege('b2b_ro', 'shop_settings', 'UPDATE')
+  AND NOT has_table_privilege('b2b_ro', 'shop_settings', 'DELETE'),
+  '0025 shop_settings 角色授权正确且无 DELETE'
 );
 
 -- 6) 迁移不回填 settings.manage（权限组不会被自动扩权）

@@ -1110,8 +1110,84 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.identity),
             Arc::clone(&self.settings),
+            Arc::clone(&self.invoices),
             self.secret_cipher.clone(),
         )
+    }
+
+    /// 当前凭据密钥环版本集合；未注入主密钥时返回 `None`（readiness 据此跳过检查）。
+    #[must_use]
+    pub(crate) fn secret_key_versions(&self) -> Option<Vec<i16>> {
+        self.secret_cipher
+            .as_ref()
+            .map(|cipher| cipher.key_versions())
+    }
+
+    /// readiness 密钥环完备性检查：只扫描 `app_secrets.key_version` 是否都在当前密钥环内，
+    /// 不解密任何密文；缺失版本时 readiness 报 down（避免带病上线）。
+    pub async fn secrets_keyring_check(
+        &self,
+        timeout: Duration,
+        expose_detail: bool,
+    ) -> b2b_core::Check {
+        let Some(cipher) = self.secret_cipher.as_ref() else {
+            return b2b_core::Check::down(
+                "secrets",
+                if expose_detail {
+                    "未配置凭据主密钥"
+                } else {
+                    "不可用"
+                },
+            );
+        };
+        let known = cipher.key_versions();
+        let query = async {
+            let mut tx = self.uow.begin().await?;
+            let versions = self.settings.distinct_secret_key_versions(&mut *tx).await?;
+            if let Err(err) = tx.rollback().await {
+                tracing::warn!(error = %err, "凭据密钥版本检查回滚失败");
+            }
+            Ok::<Vec<i16>, b2b_core::AppError>(versions)
+        };
+        match tokio::time::timeout(timeout, query).await {
+            Ok(Ok(versions)) => {
+                let missing: Vec<i16> = versions
+                    .into_iter()
+                    .filter(|version| !known.contains(version))
+                    .collect();
+                if missing.is_empty() {
+                    b2b_core::Check::up("secrets")
+                } else {
+                    b2b_core::Check::down(
+                        "secrets",
+                        if expose_detail {
+                            format!("app_secrets 存在密钥环外 key_version：{missing:?}")
+                        } else {
+                            "凭据密钥环不完整".to_owned()
+                        },
+                    )
+                }
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "凭据密钥版本检查失败");
+                b2b_core::Check::down(
+                    "secrets",
+                    if expose_detail {
+                        "凭据密钥版本检查失败"
+                    } else {
+                        "不可用"
+                    },
+                )
+            }
+            Err(_) => b2b_core::Check::down(
+                "secrets",
+                if expose_detail {
+                    "凭据密钥版本检查超时"
+                } else {
+                    "不可用"
+                },
+            ),
+        }
     }
 
     /// 组装营销用例（M2-12/13：我的券、自领、后台券配置）。

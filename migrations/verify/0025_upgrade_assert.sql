@@ -42,6 +42,14 @@ BEGIN
          AND column_name <> 'name') <> 0 THEN
     RAISE EXCEPTION '0025 升级断言失败：app_secrets 出现文本明文列';
   END IF;
+  IF (SELECT data_type FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'app_secrets'
+         AND column_name = 'cipher_text') IS DISTINCT FROM 'bytea'
+     OR (SELECT data_type FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'app_secrets'
+         AND column_name = 'nonce') IS DISTINCT FROM 'bytea' THEN
+    RAISE EXCEPTION '0025 升级断言失败：cipher_text / nonce 必须为 bytea';
+  END IF;
 
   -- 升级前既有设置值必须保留；新增列使用默认值
   IF NOT EXISTS (SELECT 1 FROM shop_settings
@@ -72,13 +80,22 @@ BEGIN
   -- 角色授权
   IF NOT has_table_privilege('b2b_app', 'app_secrets', 'SELECT')
      OR NOT has_table_privilege('b2b_app', 'app_secrets', 'INSERT')
-     OR NOT has_table_privilege('b2b_app', 'app_secrets', 'UPDATE')
      OR NOT has_table_privilege('b2b_app', 'app_secrets', 'DELETE')
+     OR has_table_privilege('b2b_app', 'app_secrets', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'app_secrets', 'cipher_text', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'app_secrets', 'nonce', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'app_secrets', 'key_version', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'app_secrets', 'updated_by', 'UPDATE')
+     OR NOT has_column_privilege('b2b_app', 'app_secrets', 'updated_at', 'UPDATE')
+     OR has_column_privilege('b2b_app', 'app_secrets', 'name', 'UPDATE')
      OR NOT has_table_privilege('b2b_login', 'app_secrets', 'SELECT')
      OR NOT has_table_privilege('b2b_login', 'app_secrets', 'DELETE')
+     OR NOT has_column_privilege('b2b_login', 'app_secrets', 'cipher_text', 'UPDATE')
      OR NOT has_table_privilege('b2b_ro', 'app_secrets', 'SELECT')
-     OR has_table_privilege('b2b_ro', 'app_secrets', 'UPDATE') THEN
-    RAISE EXCEPTION '0025 升级断言失败：app_secrets 角色授权不齐或过宽';
+     OR has_table_privilege('b2b_ro', 'app_secrets', 'UPDATE')
+     OR has_table_privilege('b2b_app', 'shop_settings', 'DELETE')
+     OR has_table_privilege('b2b_login', 'shop_settings', 'DELETE') THEN
+    RAISE EXCEPTION '0025 升级断言失败：app_secrets/shop_settings 角色授权不齐或过宽';
   END IF;
 
   -- 升级前夹具权限组不得被自动追加 settings.manage（迁移不回填）

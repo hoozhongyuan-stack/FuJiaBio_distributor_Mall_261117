@@ -28,6 +28,7 @@ pub const SETTINGS_MANAGE_PERMISSION: &str = "settings.manage";
 /// 可引导授予码：迁移不回填，允许同时持有 `admin.identity` + `admin.permission`
 /// 的引导账号向**任意非本组 Staff 管理组**授予（自身无需先持有该码）。
 ///
+/// 当前包含：`audit.view`（S18）、`salesman.manage`（S3）、`settings.manage`（S6/S7）。
 /// 普通持有者不得转授；目标组含非 Staff 身份时拒绝（防止业务员被配上后 `scope=all` 管全员）。
 /// 新增引导码只改本集合，不再逐条写 `if`。
 pub const BOOTSTRAP_GRANTABLE_PERMISSIONS: &[&str] = &[
@@ -62,7 +63,8 @@ pub enum DelegationError {
 ///
 /// [`BOOTSTRAP_GRANTABLE_PERMISSIONS`] 例外：迁移不回填，允许同时持有
 /// `admin.identity` + `admin.permission` 的引导账号向**任意非本组 Staff 管理组**授予
-/// （即使引导账号自身尚未持有该码）。注意这不是「仅首次」语义：当前没有一次性标记，
+/// （即使引导账号自身尚未持有该码）；当前包含 `audit.view`、`salesman.manage`、
+/// `settings.manage`。注意这不是「仅首次」语义：当前没有一次性标记，
 /// 可重复分发；口径见 `docs/walkthrough/执行批次.md`。其余持有者不得转授（限制转授）。
 /// 单独抽成纯函数，便于单测覆盖提权路径。
 pub fn ensure_delegatable(
@@ -158,7 +160,7 @@ impl UpdatePermissionsWorkflow {
             return Err(AppError::Forbidden);
         }
 
-        // 引导授予码（audit.view / salesman.manage）禁止授予非 Staff 管理组
+        // 引导授予码（audit.view / salesman.manage / settings.manage）禁止授予非 Staff 管理组
         // （含非 Staff 身份即拒绝并留痕，防止业务员被配上后 scope=all 管全员）。
         if permissions
             .iter()

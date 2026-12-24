@@ -15,8 +15,9 @@
 --      表内无任何明文列；cipher_text 为 AEAD 密文（含 16 字节认证标签），nonce 固定 12 字节，
 --      key_version 记录加密主密钥版本，供密钥轮换时多版本共存解密。
 --      主密钥只来自部署侧环境变量（APP_SECRETS_MASTER_KEY 等），不入库、不入仓、不入日志/响应。
---   3) 角色授权：b2b_app 对 shop_settings 可读写、对 app_secrets 可读写删（凭据清除走 DELETE）；
---      b2b_ro 只读；不改变 0001–0024 已有对象。
+--   3) 角色授权：b2b_app 对 shop_settings 可读写（显式收回默认 DELETE，与 0024 同口径）、
+--      对 app_secrets 可读写删（凭据清除走 DELETE；UPDATE 收窄为列级，只允许改密文字段，
+--      不允许改主键 name）；b2b_ro 只读；不改变 0001–0024 已有对象。
 --
 -- 授权口径：**迁移不回填** `settings.manage`——不给任何存量权限组追加该授权项；
 --   该授权项由 `PERMISSION_CODES` 维护，由同时持有 `admin.identity` + `admin.permission`
@@ -104,8 +105,14 @@ COMMENT ON COLUMN app_secrets.updated_at IS
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_app') THEN
+    -- 全店单行设置不允许删除（与 0024 salespeople 同口径，显式收回默认 DELETE）。
+    REVOKE DELETE ON shop_settings FROM b2b_app;
     GRANT SELECT, INSERT, UPDATE ON shop_settings TO b2b_app;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON app_secrets TO b2b_app;
+    -- app_secrets：UPDATE 收窄为列级（只允许密文字段，不允许改主键 name）。
+    REVOKE UPDATE ON app_secrets FROM b2b_app;
+    GRANT SELECT, INSERT, DELETE ON app_secrets TO b2b_app;
+    GRANT UPDATE (cipher_text, nonce, key_version, updated_by, updated_at)
+      ON app_secrets TO b2b_app;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'b2b_ro') THEN
     GRANT SELECT ON shop_settings TO b2b_ro;

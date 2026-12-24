@@ -10359,10 +10359,15 @@ paths:
         授权项 `settings.manage`；`Idempotency-Key` 必填（幂等作用域 `settings.shop.update`），
         写操作必须显式二次确认 `confirm=true`；支付设置段额外要求 `current_password`
         （校验当前登录用户 `staff_credentials.password_hash`，错误 422 字段级，口令不落审计/日志）。
-        写审计 `settings.updated`（`before_data/after_data` 只含该分组非密钥快照与确认方式
-        `confirmation`）；支付密钥写入/清除另写 `secret.updated`（只记字段名与掩码，不记明文）。
-        `clear` 仅支付段支持 `wechatpay_api_v3_key`；`values.wechatpay_api_v3_key` 只写不回显。
-        非法值（负起送额、0 分钟、自动确认天数越界等）422 字段级；同键异参 409。
+        写审计 `settings.updated`（`before_data/after_data` 只含该分组快照与确认方式
+        `confirmation`；支付段 `notify_url` 只留 host、路径与查询掩掉，`wechat_mch_id` 掩码，
+        不落完整回调地址与完整商户号）；支付密钥写入/清除另写 `secret.updated`（只记字段名与
+        掩码，不记明文）；密码二次确认失败写 `settings.confirm.denied`（只记操作者/目标/原因，
+        绝不记口令）。支付段 `values` 为非密钥字段可选补丁；`clear` 仅支付段支持
+        `wechatpay_api_v3_key`，且 `clear` 非空、没有新密钥时不改非密钥列；
+        `values.wechatpay_api_v3_key` 只写不回显。
+        非法值（负起送额、0 分钟、自动确认天数越界、非法 logo_key/notify_url/app_id/mch_id、
+        U+0000 等）422 字段级；同键异参 409。
       security:
         - pcSession: []
       parameters:
@@ -10466,7 +10471,7 @@ paths:
               required: [confirm]
               properties:
                 app_id: { type: string, maxLength: 64 }
-                app_secret: { type: string, description: 只写；空串非法，清除走 clear }
+                app_secret: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
                 clear:
                   type: array
                   items: { type: string, enum: [app_secret] }
@@ -10536,8 +10541,8 @@ paths:
               type: object
               required: [confirm]
               properties:
-                amap_key: { type: string, description: 只写；空串非法，清除走 clear }
-                amap_security_code: { type: string, description: 只写；空串非法，清除走 clear }
+                amap_key: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
+                amap_security_code: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
                 clear:
                   type: array
                   items: { type: string, enum: [amap_key, amap_security_code] }
@@ -14413,8 +14418,9 @@ components:
 
     ShopSettingsPaymentInput:
       type: object
-      description: 支付设置分组写入（B3/S6、S7；wechatpay_api_v3_key 只写不回显）
-      required: [cod_enabled, online_pay_enabled, wechat_mch_id, notify_url]
+      description: |
+        支付设置分组写入（B3/S6、S7；`wechatpay_api_v3_key` 只写不回显）。
+        非密钥字段均为可选补丁；`clear` 非空且没有新密钥时不动非密钥列。
       properties:
         cod_enabled: { type: boolean }
         online_pay_enabled: { type: boolean }
@@ -14422,7 +14428,9 @@ components:
         notify_url: { type: string, maxLength: 500 }
         wechatpay_api_v3_key:
           type: string
-          description: 可选；非空表示写入/替换支付密钥，清除走 clear
+          minLength: 1
+          maxLength: 1024
+          description: 可选；非空表示写入/替换支付密钥，清除走 clear；上限与用例层校验一致
 
     MiniprogramSettings:
       type: object

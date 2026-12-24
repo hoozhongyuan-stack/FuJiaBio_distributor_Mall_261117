@@ -150,6 +150,12 @@ pub trait SettingsRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         name: &'a str,
     ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 读取库内 app_secrets 出现的所有 key_version（只查版本号，不解密；readiness 完备性检查）。
+    fn distinct_secret_key_versions<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<i16>, AppError>>;
 }
 
 /// 设置与凭据门面。
@@ -239,5 +245,12 @@ impl SettingsFacade {
         name: &str,
     ) -> Result<bool, AppError> {
         self.repo.delete_secret(tx, name).await
+    }
+
+    pub async fn distinct_secret_key_versions(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Vec<i16>, AppError> {
+        self.repo.distinct_secret_key_versions(tx).await
     }
 }

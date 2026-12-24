@@ -1556,6 +1556,7 @@ for (const path of M5_05_PATHS) {
   for (const marker of [
     'settings.manage',
     'settings.updated',
+    'settings.confirm.denied',
     'secret.updated',
     'BOOTSTRAP_GRANTABLE_PERMISSIONS',
     '迁移不回填',
@@ -1702,6 +1703,32 @@ for (const path of M5_05_PATHS) {
   check(
     Boolean(mapPutBody?.properties?.clear),
     'B3 PUT /admin/settings/map 缺少凭据清除字段 clear',
+  )
+  // 凭据写入字段的 maxLength 必须与用例层/库内长度约束对齐（1024）。
+  const secretMaxLengths = [
+    ['ShopSettingsPaymentInput.wechatpay_api_v3_key',
+      doc?.components?.schemas?.ShopSettingsPaymentInput?.properties?.wechatpay_api_v3_key?.maxLength],
+    ['PUT miniprogram app_secret',
+      miniPutBody?.properties?.app_secret?.maxLength],
+    ['PUT miniprogram app_id',
+      miniPutBody?.properties?.app_id?.maxLength],
+    ['PUT map amap_key',
+      mapPutBody?.properties?.amap_key?.maxLength],
+    ['PUT map amap_security_code',
+      mapPutBody?.properties?.amap_security_code?.maxLength],
+  ]
+  for (const [label, maxLength] of secretMaxLengths) {
+    check(
+      typeof maxLength === 'number' && maxLength > 0,
+      `B3 ${label} 缺少 maxLength（须与库内/用例长度约束对齐）`,
+    )
+  }
+  check(
+    doc?.components?.schemas?.ShopSettingsPaymentInput?.properties?.wechatpay_api_v3_key?.maxLength === 1024
+      && miniPutBody?.properties?.app_secret?.maxLength === 1024
+      && mapPutBody?.properties?.amap_key?.maxLength === 1024
+      && mapPutBody?.properties?.amap_security_code?.maxLength === 1024,
+    'B3 凭据写入字段 maxLength 必须为 1024（与用例层校验一致）',
   )
 }
 

@@ -61,11 +61,22 @@ fn cleanup_database_url() -> String {
     );
 }
 
+/// 生成 12 位数字唯一 tag：纳秒 + 进程号 + 进程内原子序号混合，
+/// 即使多个 test 二进制并行也不会因「末 8 位纳秒」周期（0.1s）碰撞而互删夹具。
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().to_string())
-        .unwrap_or_else(|_| "0".to_owned())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let seq = u128::from(SEQ.fetch_add(1, Ordering::Relaxed));
+    let pid = u128::from(std::process::id());
+    let mixed = nanos
+        .wrapping_add(pid.wrapping_mul(1_000_003))
+        .wrapping_add(seq.wrapping_mul(97_409));
+    format!("{:012}", mixed % 1_000_000_000_000)
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -225,7 +236,7 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
     let url = database_url();
     let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     cleanup(tag).await;
 
@@ -837,7 +848,7 @@ async fn salesman_profile_validation_and_error_mapping() {
     let url = database_url();
     let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     cleanup(tag).await;
 
@@ -930,7 +941,7 @@ async fn salesman_profile_phone_is_display_only_for_account_reuse() {
     let url = database_url();
     let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     cleanup(tag).await;
 
@@ -1045,7 +1056,7 @@ async fn salesman_manage_bootstrap_grant_e2e() {
     let url = database_url();
     let _guard = SALESMAN_TEST_LOCK.lock().await;
     let suffix = run_suffix();
-    let tag = &suffix[suffix.len().saturating_sub(8)..];
+    let tag = suffix.as_str();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     cleanup(tag).await;
 

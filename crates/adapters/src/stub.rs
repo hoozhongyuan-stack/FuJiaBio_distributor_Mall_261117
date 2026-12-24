@@ -1785,6 +1785,17 @@ impl b2b_modules::SettingsRepository for StubRepositories {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("settings::delete_secret")) })
     }
+
+    fn distinct_secret_key_versions<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<i16>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settings::distinct_secret_key_versions",
+            ))
+        })
+    }
 }
 
 impl RecoveryProductRepository for StubRepositories {

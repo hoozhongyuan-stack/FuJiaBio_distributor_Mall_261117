@@ -20,7 +20,7 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote_version_hash;
 use b2b_core::{AppError, FieldError, SecretCipher, TransactionHandle, mask_secret};
 use b2b_modules::{
-    AuditEntry, AuditResult, IdempotencyOutcome, IdentityFacade, IdentityKind,
+    AuditEntry, AuditResult, IdempotencyOutcome, IdentityFacade, IdentityKind, InvoiceFacade,
     PaymentSettingsUpdate, PlatformFacade, SecretRecord, SessionView, SettingsFacade,
     ShopInfoUpdate, ShopSettingsRecord, TradeSettingsUpdate,
 };
@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::warn;
 
+use crate::login::{LOGIN_FAILURE_LIMIT, LOGIN_WINDOW_SECONDS, is_locked_out, lock_seconds};
 use crate::update_permissions::SETTINGS_MANAGE_PERMISSION;
 
 /// 幂等作用域：店铺设置写（按分组共用，请求摘要含分组）。
@@ -103,7 +104,7 @@ pub struct UpdateMiniprogramSettingsRequest {
 }
 
 /// 更新地图凭据请求（`PUT /admin/settings/map`）。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct UpdateMapSettingsRequest {
     pub amap_key: Option<String>,
     pub amap_security_code: Option<String>,
@@ -133,12 +134,12 @@ struct TradeValues {
     cod_reminder_days: i32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct PaymentValues {
-    cod_enabled: bool,
-    online_pay_enabled: bool,
-    wechat_mch_id: String,
-    notify_url: String,
+    cod_enabled: Option<bool>,
+    online_pay_enabled: Option<bool>,
+    wechat_mch_id: Option<String>,
+    notify_url: Option<String>,
     #[serde(default)]
     wechatpay_api_v3_key: Option<String>,
 }
@@ -150,6 +151,7 @@ pub struct SettingsAdminWorkflow {
     platform: Arc<PlatformFacade>,
     identity: Arc<IdentityFacade>,
     settings: Arc<SettingsFacade>,
+    invoices: Arc<InvoiceFacade>,
     cipher: Option<Arc<SecretCipher>>,
 }
 
@@ -160,6 +162,7 @@ impl SettingsAdminWorkflow {
         platform: Arc<PlatformFacade>,
         identity: Arc<IdentityFacade>,
         settings: Arc<SettingsFacade>,
+        invoices: Arc<InvoiceFacade>,
         cipher: Option<Arc<SecretCipher>>,
     ) -> Self {
         Self {
@@ -167,6 +170,7 @@ impl SettingsAdminWorkflow {
             platform,
             identity,
             settings,
+            invoices,
             cipher,
         }
     }
@@ -194,7 +198,7 @@ impl SettingsAdminWorkflow {
                         .find_secrets(&mut *tx, &[SECRET_WECHATPAY_API_V3_KEY.to_owned()])
                         .await?;
                     let secret = records.first();
-                    let secret = secret_view(cipher, secret, SECRET_WECHATPAY_API_V3_KEY)?;
+                    let secret = secret_view(cipher, secret, SECRET_WECHATPAY_API_V3_KEY);
                     group_response(group, &settings, Some(&secret))?
                 }
             };
@@ -213,7 +217,22 @@ impl SettingsAdminWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_settings_manage(session)?;
         let group = SettingsGroup::parse(&request.group)?;
-        ensure_confirmed(request.confirm)?;
+        if !request.confirm {
+            self.audit_rejected(
+                session,
+                "settings.updated",
+                "shop_settings",
+                Some(1),
+                json!({
+                    "group": group.as_str(),
+                    "reason": "confirmation_required",
+                    "confirmation": if group == SettingsGroup::Payment { "password" } else { "explicit" },
+                }),
+                request.request_id.as_deref(),
+            )
+            .await;
+            ensure_confirmed(request.confirm)?;
+        }
         ensure_idempotency_key(&request.idempotency_key)?;
 
         // 按分组解析与校验字段（不改库）。
@@ -221,8 +240,11 @@ impl SettingsAdminWorkflow {
             SettingsGroup::Shop => {
                 ensure_no_clear(&request.clear)?;
                 let values: ShopInfoValues = parse_values(&request.values)?;
-                let input = validate_shop_info(values)?;
-                ShopParsed::Shop(input)
+                let (input, logo_file_id) = validate_shop_info(values)?;
+                ShopParsed::Shop {
+                    input,
+                    logo_file_id,
+                }
             }
             SettingsGroup::Trade => {
                 ensure_no_clear(&request.clear)?;
@@ -248,13 +270,29 @@ impl SettingsAdminWorkflow {
                         "同一凭据不能同时写入与清除",
                     )]));
                 }
-                let input = validate_payment(values)?;
+                let patch = validate_payment(values)?;
+                if secret_value.is_none() && request.clear.is_empty() && !patch.has_any() {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "values",
+                        "至少提交一项变更（非密钥字段 / 新密钥 / clear）",
+                    )]));
+                }
                 ShopParsed::Payment {
-                    input,
+                    patch,
                     secret_value,
                 }
             }
         };
+
+        // 支付设置段：二次确认在事务外校验（Argon2 不占事务连接），失败写脱敏审计并接入限频。
+        if group == SettingsGroup::Payment {
+            self.confirm_current_password(
+                session,
+                request.current_password.as_deref(),
+                request.request_id.as_deref(),
+            )
+            .await?;
+        }
 
         let request_hash = quote_version_hash(&json!({
             "group": group.as_str(),
@@ -265,37 +303,6 @@ impl SettingsAdminWorkflow {
         let mut tx = self.uow.begin().await?;
         let result = async {
             let actor = session.session.identity_id;
-
-            // 支付设置段：二次确认必须输入当前登录口令（校验失败 422 字段级；不回显口令）。
-            if group == SettingsGroup::Payment {
-                let password = request
-                    .current_password
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        AppError::Validation(vec![FieldError::new(
-                            "current_password",
-                            "支付设置保存必须输入当前登录密码",
-                        )])
-                    })?;
-                let hash = self
-                    .identity
-                    .find_staff_password_hash(&mut *tx, session.session.identity_id)
-                    .await?
-                    .ok_or_else(|| {
-                        AppError::Validation(vec![FieldError::new(
-                            "current_password",
-                            "当前登录密码不正确",
-                        )])
-                    })?;
-                if !verify_password(password, &hash) {
-                    return Err(AppError::Validation(vec![FieldError::new(
-                        "current_password",
-                        "当前登录密码不正确",
-                    )]));
-                }
-            }
 
             match self
                 .platform
@@ -331,13 +338,37 @@ impl SettingsAdminWorkflow {
                     cipher,
                     existing_payment.as_ref(),
                     SECRET_WECHATPAY_API_V3_KEY,
-                )?)
+                ))
             } else {
                 None
             };
-            let before_values = group_values(group, &before, before_secret_view.as_ref())?;
+            let before_values = audit_group_values(group, &before, before_secret_view.as_ref())?;
             let (after, payment_secret_meta, secret_audit) = match parsed {
-                ShopParsed::Shop(input) => {
+                ShopParsed::Shop {
+                    mut input,
+                    logo_file_id,
+                } => {
+                    if let Some(file_id) = logo_file_id {
+                        let file = self
+                            .invoices
+                            .find_file_basic(&mut *tx, file_id)
+                            .await?
+                            .ok_or_else(|| {
+                                AppError::Validation(vec![FieldError::new(
+                                    "logo_key",
+                                    format!("Logo 文件不存在：/api/v1/files/{file_id}"),
+                                )])
+                            })?;
+                        if file.visibility != "public"
+                            || !file.mime.to_ascii_lowercase().starts_with("image/")
+                        {
+                            return Err(AppError::Validation(vec![FieldError::new(
+                                "logo_key",
+                                "logo_key 只接受公开的 image/* 文件",
+                            )]));
+                        }
+                        input.logo_key = format!("/api/v1/files/{file_id}");
+                    }
                     let after = self.settings.update_shop_info(&mut *tx, &input).await?;
                     (after, None, None)
                 }
@@ -349,17 +380,17 @@ impl SettingsAdminWorkflow {
                     (after, None, None)
                 }
                 ShopParsed::Payment {
-                    input,
+                    patch,
                     secret_value,
                 } => {
                     let cipher = self.cipher()?;
                     let existing = existing_payment.as_ref();
-                    let mut secret_audit = None;
-                    if request
+                    let clearing = request
                         .clear
                         .iter()
-                        .any(|name| name == SECRET_WECHATPAY_API_V3_KEY)
-                    {
+                        .any(|name| name == SECRET_WECHATPAY_API_V3_KEY);
+                    let mut secret_audit = None;
+                    if clearing {
                         let deleted = self
                             .settings
                             .delete_secret(&mut *tx, SECRET_WECHATPAY_API_V3_KEY)
@@ -394,15 +425,20 @@ impl SettingsAdminWorkflow {
                             configured: true,
                         });
                     }
-                    let after = self
-                        .settings
-                        .update_payment_settings(&mut *tx, &input)
-                        .await?;
-                    let cleared = request
-                        .clear
-                        .iter()
-                        .any(|name| name == SECRET_WECHATPAY_API_V3_KEY);
-                    let meta = if cleared {
+                    // clear 非空且没有新密钥时不动非密钥列；其余按可选补丁合并。
+                    let has_new_secret =
+                        secret_audit.as_ref().is_some_and(|audit| audit.configured);
+                    let after = if clearing && !has_new_secret {
+                        before.clone()
+                    } else if patch.has_any() {
+                        let input = patch.merge(&before);
+                        self.settings
+                            .update_payment_settings(&mut *tx, &input)
+                            .await?
+                    } else {
+                        before.clone()
+                    };
+                    let meta = if clearing {
                         SecretView {
                             configured: false,
                             masked: None,
@@ -415,29 +451,13 @@ impl SettingsAdminWorkflow {
                             updated_at: None,
                         }
                     } else {
-                        match existing {
-                            Some(record) => SecretView {
-                                configured: true,
-                                masked: Some(mask_secret(&cipher.decrypt(
-                                    SECRET_WECHATPAY_API_V3_KEY,
-                                    &record.cipher_text,
-                                    &record.nonce,
-                                    record.key_version,
-                                )?)),
-                                updated_at: Some(record.updated_at),
-                            },
-                            None => SecretView {
-                                configured: false,
-                                masked: None,
-                                updated_at: None,
-                            },
-                        }
+                        secret_view(cipher, existing, SECRET_WECHATPAY_API_V3_KEY)
                     };
                     (after, Some(meta), secret_audit)
                 }
             };
 
-            let after_values = group_values(group, &after, payment_secret_meta.as_ref())?;
+            let after_values = audit_group_values(group, &after, payment_secret_meta.as_ref())?;
             let confirmation = if group == SettingsGroup::Payment {
                 "password"
             } else {
@@ -474,7 +494,7 @@ impl SettingsAdminWorkflow {
                         .settings
                         .find_secrets(&mut *tx, &[SECRET_WECHATPAY_API_V3_KEY.to_owned()])
                         .await?;
-                    let secret = secret_view(cipher, records.first(), SECRET_WECHATPAY_API_V3_KEY)?;
+                    let secret = secret_view(cipher, records.first(), SECRET_WECHATPAY_API_V3_KEY);
                     group_response(group, &after, Some(&secret))?
                 }
             };
@@ -509,7 +529,7 @@ impl SettingsAdminWorkflow {
                 .settings
                 .find_secrets(&mut *tx, &[SECRET_MINIPROGRAM_APP_SECRET.to_owned()])
                 .await?;
-            let secret = secret_view(cipher, records.first(), SECRET_MINIPROGRAM_APP_SECRET)?;
+            let secret = secret_view(cipher, records.first(), SECRET_MINIPROGRAM_APP_SECRET);
             Ok(miniprogram_response(&settings, &secret))
         }
         .await;
@@ -524,7 +544,22 @@ impl SettingsAdminWorkflow {
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_settings_manage(session)?;
-        ensure_confirmed(request.confirm)?;
+        if !request.confirm {
+            self.audit_rejected(
+                session,
+                "settings.updated",
+                "shop_settings",
+                Some(1),
+                json!({
+                    "group": "miniprogram",
+                    "reason": "confirmation_required",
+                    "confirmation": "explicit",
+                }),
+                request.request_id.as_deref(),
+            )
+            .await;
+            ensure_confirmed(request.confirm)?;
+        }
         ensure_idempotency_key(&request.idempotency_key)?;
         let cipher = self.cipher()?;
 
@@ -654,7 +689,7 @@ impl SettingsAdminWorkflow {
                 .settings
                 .find_secrets(&mut *tx, &[SECRET_MINIPROGRAM_APP_SECRET.to_owned()])
                 .await?;
-            let secret = secret_view(cipher, records.first(), SECRET_MINIPROGRAM_APP_SECRET)?;
+            let secret = secret_view(cipher, records.first(), SECRET_MINIPROGRAM_APP_SECRET);
             let body = miniprogram_response(&settings, &secret);
             self.platform
                 .save_idempotent_response(
@@ -685,12 +720,12 @@ impl SettingsAdminWorkflow {
                 cipher,
                 find_record(&records, SECRET_AMAP_KEY),
                 SECRET_AMAP_KEY,
-            )?;
+            );
             let security_code = secret_view(
                 cipher,
                 find_record(&records, SECRET_AMAP_SECURITY_CODE),
                 SECRET_AMAP_SECURITY_CODE,
-            )?;
+            );
             Ok(map_response(&amap_key, &security_code))
         }
         .await;
@@ -705,7 +740,22 @@ impl SettingsAdminWorkflow {
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_settings_manage(session)?;
-        ensure_confirmed(request.confirm)?;
+        if !request.confirm {
+            self.audit_rejected(
+                session,
+                "secret.updated",
+                "app_secret",
+                None,
+                json!({
+                    "group": "map",
+                    "reason": "confirmation_required",
+                    "confirmation": "explicit",
+                }),
+                request.request_id.as_deref(),
+            )
+            .await;
+            ensure_confirmed(request.confirm)?;
+        }
         ensure_idempotency_key(&request.idempotency_key)?;
         let cipher = self.cipher()?;
 
@@ -761,11 +811,15 @@ impl SettingsAdminWorkflow {
                 IdempotencyOutcome::Proceed => {}
             }
 
+            let _locked = self.settings.lock_shop_settings(&mut *tx).await?;
             let existing = self
                 .settings
                 .find_secrets(&mut *tx, &map_secret_names())
                 .await?;
-            for name in &request.clear {
+            // 多行 app_secrets 操作统一按 name 字典序（在 shop_settings 统一锁下串行，避免 40P01）。
+            let mut clear_sorted = request.clear.clone();
+            clear_sorted.sort();
+            for name in &clear_sorted {
                 let deleted = self.settings.delete_secret(&mut *tx, name).await?;
                 self.append_secret_audit(
                     &mut *tx,
@@ -824,12 +878,12 @@ impl SettingsAdminWorkflow {
                 cipher,
                 find_record(&records, SECRET_AMAP_KEY),
                 SECRET_AMAP_KEY,
-            )?;
+            );
             let security_view = secret_view(
                 cipher,
                 find_record(&records, SECRET_AMAP_SECURITY_CODE),
                 SECRET_AMAP_SECURITY_CODE,
-            )?;
+            );
             let body = map_response(&amap_key_view, &security_view);
             self.platform
                 .save_idempotent_response(
@@ -893,15 +947,213 @@ impl SettingsAdminWorkflow {
         entry.result = AuditResult::Ok;
         self.platform.append_audit(tx, &entry).await
     }
+
+    /// 支付段当前登录密码二次确认：
+    /// - Argon2 校验在 `uow.begin()` 之外执行，不占事务连接；
+    /// - 复用登录失败限频口径（60s 窗口 / 10 次上限，超限 429 + Retry-After）；
+    /// - 失败写独立事务脱敏审计 `settings.confirm.denied`（只记操作者、目标与原因，绝不记口令）。
+    async fn confirm_current_password(
+        &self,
+        session: &SessionView,
+        password: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let subject = format!("settings.confirm:{}", session.session.identity_code);
+        if let Some(state) = self
+            .platform
+            .peek_rate_limit(&subject, "settings.confirm", LOGIN_WINDOW_SECONDS)
+            .await?
+        {
+            if is_locked_out(state.hits) {
+                let retry_after_seconds = lock_seconds(state.hits, state.retry_after_seconds);
+                self.audit_rejected(
+                    session,
+                    "settings.confirm.denied",
+                    "shop_settings",
+                    Some(1),
+                    json!({
+                        "group": "payment",
+                        "reason": "rate_limited",
+                        "retry_after_seconds": retry_after_seconds,
+                    }),
+                    request_id,
+                )
+                .await;
+                return Err(AppError::RateLimited {
+                    retry_after_seconds,
+                });
+            }
+        }
+
+        let Some(password) = password.map(str::trim).filter(|value| !value.is_empty()) else {
+            self.audit_rejected(
+                session,
+                "settings.confirm.denied",
+                "shop_settings",
+                Some(1),
+                json!({
+                    "group": "payment",
+                    "reason": "password_required",
+                }),
+                request_id,
+            )
+            .await;
+            return Err(AppError::Validation(vec![FieldError::new(
+                "current_password",
+                "支付设置保存必须输入当前登录密码",
+            )]));
+        };
+
+        // 只读事务取口令摘要，随后立即回滚释放连接；Argon2 校验在事务外执行。
+        let hash = {
+            let mut tx = self.uow.begin().await?;
+            let result = self
+                .identity
+                .find_staff_password_hash(&mut *tx, session.session.identity_id)
+                .await;
+            if let Err(err) = tx.rollback().await {
+                warn!(error = %err, "读取口令摘要后回滚失败");
+            }
+            result?
+        };
+        let valid = hash
+            .as_deref()
+            .is_some_and(|hash| verify_password(password, hash));
+        if !valid {
+            let outcome = self
+                .platform
+                .hit_rate_limit(
+                    &subject,
+                    "settings.confirm",
+                    LOGIN_WINDOW_SECONDS,
+                    LOGIN_FAILURE_LIMIT,
+                )
+                .await?;
+            if is_locked_out(outcome.hits) {
+                let retry_after_seconds = lock_seconds(outcome.hits, outcome.retry_after_seconds);
+                self.audit_rejected(
+                    session,
+                    "settings.confirm.denied",
+                    "shop_settings",
+                    Some(1),
+                    json!({
+                        "group": "payment",
+                        "reason": "rate_limited",
+                        "retry_after_seconds": retry_after_seconds,
+                    }),
+                    request_id,
+                )
+                .await;
+                return Err(AppError::RateLimited {
+                    retry_after_seconds,
+                });
+            }
+            self.audit_rejected(
+                session,
+                "settings.confirm.denied",
+                "shop_settings",
+                Some(1),
+                json!({
+                    "group": "payment",
+                    "reason": "password_mismatch",
+                }),
+                request_id,
+            )
+            .await;
+            return Err(AppError::Validation(vec![FieldError::new(
+                "current_password",
+                "当前登录密码不正确",
+            )]));
+        }
+        if let Err(err) = self
+            .platform
+            .clear_rate_limit(&subject, "settings.confirm")
+            .await
+        {
+            warn!(error = %err, "密码二次确认成功后清零失败计数失败");
+        }
+        Ok(())
+    }
+
+    /// 二次确认失败（confirm=false / 密码错）写拒绝审计：独立事务提交，
+    /// 只记分组与原因，绝不含口令、凭据或设置值。
+    async fn audit_rejected(
+        &self,
+        session: &SessionView,
+        action: &str,
+        object_type: &str,
+        object_id: Option<i64>,
+        after_data: Value,
+        request_id: Option<&str>,
+    ) {
+        let mut tx = match self.uow.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                warn!(error = %err, action, "写二次确认拒绝审计时开启事务失败");
+                return;
+            }
+        };
+        let mut entry = AuditEntry::ok(action, object_type, object_id);
+        fill_actor(&mut entry, session, request_id);
+        entry.result = AuditResult::Failed;
+        entry.after_data = Some(after_data);
+        if let Err(err) = self.platform.append_audit(&mut *tx, &entry).await {
+            warn!(error = %err, action, "写二次确认拒绝审计失败");
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "拒绝审计失败后回滚也失败");
+            }
+            return;
+        }
+        if let Err(err) = tx.commit().await {
+            warn!(error = %err, action, "提交二次确认拒绝审计失败");
+        }
+    }
 }
 
 enum ShopParsed {
-    Shop(ShopInfoUpdate),
+    Shop {
+        input: ShopInfoUpdate,
+        logo_file_id: Option<i64>,
+    },
     Trade(TradeSettingsUpdate),
     Payment {
-        input: PaymentSettingsUpdate,
+        patch: PaymentPatch,
         secret_value: Option<String>,
     },
+}
+
+#[derive(Default)]
+struct PaymentPatch {
+    cod_enabled: Option<bool>,
+    online_pay_enabled: Option<bool>,
+    wechat_mch_id: Option<String>,
+    notify_url: Option<String>,
+}
+
+impl PaymentPatch {
+    fn has_any(&self) -> bool {
+        self.cod_enabled.is_some()
+            || self.online_pay_enabled.is_some()
+            || self.wechat_mch_id.is_some()
+            || self.notify_url.is_some()
+    }
+
+    fn merge(&self, current: &ShopSettingsRecord) -> PaymentSettingsUpdate {
+        PaymentSettingsUpdate {
+            cod_enabled: self.cod_enabled.unwrap_or(current.cod_enabled),
+            online_pay_enabled: self
+                .online_pay_enabled
+                .unwrap_or(current.online_pay_enabled),
+            wechat_mch_id: self
+                .wechat_mch_id
+                .clone()
+                .unwrap_or_else(|| current.wechat_mch_id.clone()),
+            notify_url: self
+                .notify_url
+                .clone()
+                .unwrap_or_else(|| current.notify_url.clone()),
+        }
+    }
 }
 
 struct SecretAudit {
@@ -918,26 +1170,26 @@ struct SecretView {
     updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-fn secret_view(
-    cipher: &SecretCipher,
-    record: Option<&SecretRecord>,
-    name: &str,
-) -> Result<SecretView, AppError> {
+/// 凭据只读视图：解密失败（例如轮换后旧密钥已移除）时降级为
+/// `configured=true, masked=None`，不 500、不泄漏、不阻断 clear / 非凭据字段写入。
+fn secret_view(cipher: &SecretCipher, record: Option<&SecretRecord>, name: &str) -> SecretView {
     match record {
         Some(record) => {
-            let plain =
-                cipher.decrypt(name, &record.cipher_text, &record.nonce, record.key_version)?;
-            Ok(SecretView {
+            let masked = cipher
+                .decrypt(name, &record.cipher_text, &record.nonce, record.key_version)
+                .ok()
+                .map(|plain| mask_secret(&plain));
+            SecretView {
                 configured: true,
-                masked: Some(mask_secret(&plain)),
+                masked,
                 updated_at: Some(record.updated_at),
-            })
+            }
         }
-        None => Ok(SecretView {
+        None => SecretView {
             configured: false,
             masked: None,
             updated_at: None,
-        }),
+        },
     }
 }
 
@@ -962,7 +1214,7 @@ fn map_secret_names() -> Vec<String> {
 }
 
 fn ensure_settings_manage(session: &SessionView) -> Result<(), AppError> {
-    if session.session.identity_kind == IdentityKind::Customer
+    if session.session.identity_kind != IdentityKind::Staff
         || !session.group.has_permission(SETTINGS_MANAGE_PERMISSION)
     {
         return Err(AppError::Forbidden);
@@ -1025,7 +1277,7 @@ fn parse_values<T: for<'de> Deserialize<'de>>(value: &Value) -> Result<T, AppErr
         .map_err(|_| AppError::Validation(vec![FieldError::new("values", "字段缺失或类型非法")]))
 }
 
-fn validate_shop_info(values: ShopInfoValues) -> Result<ShopInfoUpdate, AppError> {
+fn validate_shop_info(values: ShopInfoValues) -> Result<(ShopInfoUpdate, Option<i64>), AppError> {
     let shop_name = values.shop_name.trim().to_owned();
     let service_phone = values.service_phone.trim().to_owned();
     let service_note = values.service_note.trim().to_owned();
@@ -1034,33 +1286,72 @@ fn validate_shop_info(values: ShopInfoValues) -> Result<ShopInfoUpdate, AppError
     let business_hours = values.business_hours.trim().to_owned();
     let notice = values.notice.trim().to_owned();
     let mut errors = Vec::new();
-    check_chars(&mut errors, "shop_name", &shop_name, 0, 100, false);
-    check_chars(&mut errors, "service_phone", &service_phone, 0, 30, false);
-    check_chars(&mut errors, "service_note", &service_note, 0, 500, false);
-    check_chars(&mut errors, "logo_key", &logo_key, 0, 255, false);
-    check_chars(&mut errors, "address", &address, 0, 200, false);
-    check_chars(
-        &mut errors,
-        "business_hours",
-        &business_hours,
-        0,
-        100,
-        false,
-    );
-    check_chars(&mut errors, "notice", &notice, 0, 1000, false);
+    check_chars(&mut errors, "shop_name", &shop_name, 0, 100, true);
+    check_chars(&mut errors, "service_phone", &service_phone, 0, 30, true);
+    check_chars(&mut errors, "service_note", &service_note, 0, 500, true);
+    check_chars(&mut errors, "address", &address, 0, 200, true);
+    check_chars(&mut errors, "business_hours", &business_hours, 0, 100, true);
+    check_chars(&mut errors, "notice", &notice, 0, 1000, true);
+    let logo_file_id = match parse_logo_key(&logo_key) {
+        Ok(file_id) => file_id,
+        Err(err) => {
+            errors.push(err);
+            None
+        }
+    };
     if errors.is_empty() {
-        Ok(ShopInfoUpdate {
-            shop_name,
-            service_phone,
-            service_note,
-            logo_key,
-            address,
-            business_hours,
-            notice,
-        })
+        Ok((
+            ShopInfoUpdate {
+                shop_name,
+                service_phone,
+                service_note,
+                logo_key,
+                address,
+                business_hours,
+                notice,
+            },
+            logo_file_id,
+        ))
     } else {
         Err(AppError::Validation(errors))
     }
+}
+
+/// Logo 键对齐商品图口径：只接受空串或 `/api/v1/files/<正整数>`；
+/// 禁 `..`、反斜杠、控制字符、非白名单 scheme；文件存在性与 image/* 在事务内校验。
+fn parse_logo_key(raw: &str) -> Result<Option<i64>, FieldError> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().any(|ch| ch.is_control())
+        || raw.contains('\0')
+        || raw.contains("..")
+        || raw.contains('\\')
+    {
+        return Err(FieldError::new("logo_key", "Logo 键包含非法字符或路径"));
+    }
+    let Some(id_raw) = raw.strip_prefix("/api/v1/files/") else {
+        return Err(FieldError::new(
+            "logo_key",
+            "Logo 键只接受 /api/v1/files/<文件id>",
+        ));
+    };
+    if id_raw.is_empty() || !id_raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(FieldError::new(
+            "logo_key",
+            "Logo 键只接受 /api/v1/files/<正整数文件id>",
+        ));
+    }
+    let file_id = id_raw
+        .parse::<i64>()
+        .map_err(|_| FieldError::new("logo_key", "Logo 键只接受 /api/v1/files/<正整数文件id>"))?;
+    if file_id <= 0 {
+        return Err(FieldError::new(
+            "logo_key",
+            "Logo 键只接受 /api/v1/files/<正整数文件id>",
+        ));
+    }
+    Ok(Some(file_id))
 }
 
 fn validate_trade(values: TradeValues) -> Result<TradeSettingsUpdate, AppError> {
@@ -1105,14 +1396,28 @@ fn validate_trade(values: TradeValues) -> Result<TradeSettingsUpdate, AppError> 
     }
 }
 
-fn validate_payment(values: PaymentValues) -> Result<PaymentSettingsUpdate, AppError> {
-    let wechat_mch_id = values.wechat_mch_id.trim().to_owned();
-    let notify_url = values.notify_url.trim().to_owned();
+fn validate_payment(values: PaymentValues) -> Result<PaymentPatch, AppError> {
     let mut errors = Vec::new();
-    check_chars(&mut errors, "wechat_mch_id", &wechat_mch_id, 0, 64, false);
-    check_chars(&mut errors, "notify_url", &notify_url, 0, 500, false);
+    let wechat_mch_id = match values.wechat_mch_id.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            validate_identifier_field(&mut errors, "wechat_mch_id", trimmed, 64);
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    let notify_url = match values.notify_url.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if let Err(message) = validate_notify_url(trimmed) {
+                errors.push(FieldError::new("notify_url", message));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
     if errors.is_empty() {
-        Ok(PaymentSettingsUpdate {
+        Ok(PaymentPatch {
             cod_enabled: values.cod_enabled,
             online_pay_enabled: values.online_pay_enabled,
             wechat_mch_id,
@@ -1126,12 +1431,102 @@ fn validate_payment(values: PaymentValues) -> Result<PaymentSettingsUpdate, AppE
 fn validate_app_id(raw: &str) -> Result<String, AppError> {
     let app_id = raw.trim().to_owned();
     let mut errors = Vec::new();
-    check_chars(&mut errors, "app_id", &app_id, 0, MAX_APP_ID_CHARS, false);
+    validate_identifier_field(&mut errors, "app_id", &app_id, MAX_APP_ID_CHARS);
     if errors.is_empty() {
         Ok(app_id)
     } else {
         Err(AppError::Validation(errors))
     }
+}
+
+/// 标识类字段（app_id / wechat_mch_id）：长度上限 + ASCII 字母数字与 `_ -` + 禁控制字符/NUL。
+fn validate_identifier_field(errors: &mut Vec<FieldError>, field: &str, value: &str, max: usize) {
+    if value.chars().count() > max {
+        errors.push(FieldError::new(field, format!("长度不能超过 {max} 个字符")));
+        return;
+    }
+    if value
+        .chars()
+        .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        errors.push(FieldError::new(
+            field,
+            "只允许 ASCII 字母、数字与 _ -，不得包含控制字符或空格",
+        ));
+    }
+}
+
+/// 回调地址：仅 https、合法 URL、禁控制字符/NUL、预检内网/回环/链路本地地址。
+fn validate_notify_url(raw: &str) -> Result<(), String> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    if raw.chars().any(char::is_control)
+        || raw.contains('\0')
+        || raw.chars().any(char::is_whitespace)
+    {
+        return Err("回调地址不得包含控制字符或空白".to_owned());
+    }
+    if raw.len() > 500 {
+        return Err("回调地址长度不能超过 500 个字符".to_owned());
+    }
+    let parsed = url::Url::parse(raw).map_err(|_| "回调地址不是合法 URL".to_owned())?;
+    if parsed.scheme() != "https" {
+        return Err("回调地址只允许 https://".to_owned());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("回调地址不得包含用户信息".to_owned());
+    }
+    let Some(host) = parsed.host() else {
+        return Err("回调地址缺少主机名".to_owned());
+    };
+    match host {
+        url::Host::Domain(domain) => {
+            let lowered = domain.trim_end_matches('.').to_ascii_lowercase();
+            if lowered.is_empty()
+                || lowered == "localhost"
+                || lowered.ends_with(".localhost")
+                || !lowered.contains('.')
+            {
+                return Err("回调地址不得指向本机或内网域名".to_owned());
+            }
+        }
+        url::Host::Ipv4(ip) => {
+            if is_blocked_ipv4(ip) {
+                return Err("回调地址不得指向内网/回环/链路本地地址".to_owned());
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if is_blocked_ipv6(ip) {
+                return Err("回调地址不得指向内网/回环/链路本地地址".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_blocked_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || octets[0] == 0
+        || (octets[0] == 100 && (64..=127).contains(&octets[1])) // CGNAT 100.64.0.0/10
+}
+
+fn is_blocked_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let segments = ip.segments();
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || (segments[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
+        || (segments[0] & 0xffc0) == 0xfe80 // fe80::/10 link local
+        || ip
+            .to_ipv4_mapped()
+            .is_some_and(is_blocked_ipv4)
 }
 
 fn validate_optional_secret(field: &str, raw: Option<&str>) -> Result<Option<String>, AppError> {
@@ -1162,6 +1557,10 @@ fn check_chars(
     max: usize,
     reject_control: bool,
 ) {
+    if value.contains('\0') {
+        errors.push(FieldError::new(field, "包含非法空字符 U+0000"));
+        return;
+    }
     let count = value.chars().count();
     if count < min || count > max {
         errors.push(FieldError::new(
@@ -1214,6 +1613,48 @@ fn group_values(
             }))
         }
     }
+}
+
+/// 审计用分组快照：支付段 `notify_url` 只留 host（路径/查询掩掉）、`wechat_mch_id` 掩码；
+/// 响应仍返回完整非密钥值供后台编辑。
+fn audit_group_values(
+    group: SettingsGroup,
+    settings: &ShopSettingsRecord,
+    payment_secret: Option<&SecretView>,
+) -> Result<Value, AppError> {
+    let mut values = group_values(group, settings, payment_secret)?;
+    if group == SettingsGroup::Payment {
+        if let Some(object) = values.as_object_mut() {
+            let notify_url = settings.notify_url.trim();
+            object.insert(
+                "notify_url".to_owned(),
+                Value::String(mask_notify_url_host(notify_url)),
+            );
+            object.insert(
+                "wechat_mch_id".to_owned(),
+                Value::String(mask_mch_id(&settings.wechat_mch_id)),
+            );
+        }
+    }
+    Ok(values)
+}
+
+fn mask_notify_url_host(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    url::Url::parse(raw)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "***".to_owned())
+}
+
+fn mask_mch_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    mask_secret(trimmed)
 }
 
 fn group_response(
@@ -1291,6 +1732,72 @@ async fn finish_value<T>(
                 warn!(error = %rollback_err, "设置写入用例失败后回滚也失败");
             }
             Err(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_url_only_accepts_public_https() {
+        assert!(validate_notify_url("").is_ok());
+        assert!(validate_notify_url("https://mall.example.com/api/v1/cb").is_ok());
+        for bad in [
+            "http://mall.example.com/cb",
+            "https://127.0.0.1/cb",
+            "https://10.0.0.1/cb",
+            "https://192.168.1.10/cb",
+            "https://169.254.169.254/latest",
+            "https://[::1]/cb",
+            "https://localhost/cb",
+            "https://singlelabel/cb",
+            "https://mall.example.com/\u{0000}",
+            "https://mall.example.com/cb?x=1 2",
+        ] {
+            assert!(validate_notify_url(bad).is_err(), "应拒绝：{bad}");
+        }
+    }
+
+    #[test]
+    fn logo_key_accepts_only_controlled_file_path() {
+        assert_eq!(parse_logo_key("").unwrap(), None);
+        assert_eq!(parse_logo_key("/api/v1/files/42").unwrap(), Some(42));
+        for bad in [
+            "https://evil.example/logo.png",
+            "../secret.png",
+            "/api/v1/files/../1",
+            "/api/v1/files/1\\2",
+            "/api/v1/files/abc",
+            "/api/v1/files/0",
+            "/files/42",
+        ] {
+            assert!(parse_logo_key(bad).is_err(), "应拒绝：{bad}");
+        }
+    }
+
+    #[test]
+    fn audit_masks_notify_url_and_mch_id() {
+        assert_eq!(
+            mask_notify_url_host("https://mall.example.com/api/v1/callbacks/wechatpay/order?a=1"),
+            "mall.example.com"
+        );
+        assert_eq!(mask_notify_url_host(""), "");
+        assert_eq!(mask_mch_id("1900000025"), "****0025");
+        assert_eq!(mask_mch_id("1234"), "****");
+        assert_eq!(mask_mch_id(""), "");
+    }
+
+    #[test]
+    fn identifier_fields_reject_control_and_non_ascii() {
+        let mut errors = Vec::new();
+        validate_identifier_field(&mut errors, "app_id", "wx1234_ab-C", 64);
+        assert!(errors.is_empty());
+        for bad in ["wx 123", "wx\u{0000}", "wx!@#", "wx中文"] {
+            let mut errors = Vec::new();
+            validate_identifier_field(&mut errors, "app_id", bad, 64);
+            assert!(!errors.is_empty(), "应拒绝：{bad}");
         }
     }
 }

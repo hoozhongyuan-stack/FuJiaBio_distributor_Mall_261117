@@ -95,6 +95,11 @@ export DATABASE_URL='postgres://b2b_login:dev_only_local@127.0.0.1:5432/b2b_dev'
 export APP_BIND=127.0.0.1:8080
 export APP_ENV=development          # production 时探针不回显数据库错误、缺 DATABASE_URL 直接启动失败
 export SHOP_TZ_OFFSET_MINUTES=480   # 店铺时区（分钟），决定单号里的业务日期，默认 480=UTC+8
+# 凭据主密钥（B3/S7）：32 字节标准 base64，缺失/格式非法时启动 fail-closed；不入库、不入仓、不进日志/响应
+export APP_SECRETS_MASTER_KEY="$(openssl rand -base64 32)"
+# 可选：主密钥版本（默认 1）；轮换时递增版本，并把旧密钥放入 APP_SECRETS_OLD_KEYS（逗号分隔 version:base64，仅用于解密既有密文）
+# export APP_SECRETS_MASTER_KEY_VERSION=1
+# export APP_SECRETS_OLD_KEYS="1:<old_base64_key>"
 cargo run --bin b2b-app
 ```
 
@@ -127,10 +132,11 @@ npm run dev      # http://127.0.0.1:5173 ，/api/v1 已代理到 127.0.0.1:8080
 
 ```bash
 cd deploy
-cp .env.example .env        # 填写 POSTGRES_PASSWORD / B2B_LOGIN_PASSWORD / B2B_MIGRATOR_PASSWORD，.env 不入库
+cp .env.example .env        # 填写 POSTGRES_PASSWORD / B2B_LOGIN_PASSWORD / B2B_MIGRATOR_PASSWORD / APP_SECRETS_MASTER_KEY，.env 不入库
 docker compose up -d --build
 ```
 
+- **凭据主密钥（B3/S7）**：`APP_SECRETS_MASTER_KEY` 必填（32 字节标准 base64，可用 `openssl rand -base64 32` 生成），缺失或非法时 `app` 启动 fail-closed；`APP_SECRETS_MASTER_KEY_VERSION`（默认 1）标识当前写入版本，轮换时递增并把旧密钥放入 `APP_SECRETS_OLD_KEYS`（逗号分隔 `version:base64`，只用于解密既有密文，重存后可移除）；主密钥只从 `.env`/密钥挂载注入，不入库、不入仓、不进日志/响应。
 - PostgreSQL 首次初始化只执行 `10_bootstrap_roles.sh`（建角色、注入两个登录口令），**不建业务表**。
 - `migrate` 是一次性服务：以 `b2b_migrator` 登录执行 `b2b-migrate`，建表并登记 `schema_migrations`；
   `app` 通过 `service_completed_successfully` 依赖它，迁移失败时服务不会起来。

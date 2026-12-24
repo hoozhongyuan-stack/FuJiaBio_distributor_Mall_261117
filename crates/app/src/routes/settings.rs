@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use b2b_core::{AppError, FieldError};
-use b2b_modules::{AccessEntry, AccessTarget};
+use b2b_modules::{AccessEntry, AccessTarget, IdentityKind};
 use b2b_workflows::{
     UpdateMapSettingsRequest, UpdateMiniprogramSettingsRequest, UpdateShopSettingsRequest,
 };
@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::require_permission_with_entry;
+use crate::routes::admin::{actor_of, require_permission_with_entry};
 use crate::routes::extract::AuthedSession;
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
@@ -52,7 +52,7 @@ pub struct UpdateMiniprogramBody {
 }
 
 /// 地图凭据写入请求（契约 `PUT /admin/settings/map`）。
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct UpdateMapBody {
     pub amap_key: Option<String>,
     pub amap_security_code: Option<String>,
@@ -192,6 +192,21 @@ async fn require_settings_manage(
     view: &b2b_modules::SessionView,
     entry: AccessEntry,
 ) -> Result<(), ApiError> {
+    // 身份边界：设置与凭据只允许 Staff 身份（即使非 Staff 所在组意外持有 settings.manage 也拒绝），
+    // 拒绝走独立事务写 access.denied 留痕。
+    if view.session.identity_kind != IdentityKind::Staff {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(view),
+                "settings.manage",
+                entry,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
     require_permission_with_entry(
         state,
         view,

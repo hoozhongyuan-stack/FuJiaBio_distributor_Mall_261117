@@ -268,4 +268,20 @@ impl SettingsRepository for PgSettings {
             Ok(result.rows_affected() > 0)
         })
     }
+
+    fn distinct_secret_key_versions<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<i16>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let versions: Vec<i16> = sqlx::query_scalar(
+                "SELECT DISTINCT key_version FROM app_secrets ORDER BY key_version",
+            )
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(versions)
+        })
+    }
 }
