@@ -882,6 +882,11 @@ fn escape_html_attr(raw: &str) -> String {
     output
 }
 
+/// HTML5 ASCII 空白：只有这 5 个字符算空白；VT、NBSP、全角空格都不算。
+fn is_html_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\x0c' | '\r')
+}
+
 /// 找标签结束 `>`（按 HTML5 标签/属性状态机）：只有引号属性值内的 `>` 不算结束，
 /// 无引号属性值里的 `"`/`'` 只是普通字符，不会让标签“吞掉”后续属性。
 fn find_tag_end(rest: &str) -> Option<usize> {
@@ -904,7 +909,7 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                 if ch == '>' {
                     return Some(index);
                 }
-                if ch.is_whitespace() || ch == '/' {
+                if is_html_space(ch) || ch == '/' {
                     state = State::BeforeAttrName;
                 }
             }
@@ -912,7 +917,7 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                 if ch == '>' {
                     return Some(index);
                 }
-                if !ch.is_whitespace() && ch != '/' {
+                if !is_html_space(ch) && ch != '/' {
                     state = State::AttrName;
                 }
             }
@@ -922,7 +927,7 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                 }
                 if ch == '=' {
                     state = State::BeforeAttrValue;
-                } else if ch.is_whitespace() {
+                } else if is_html_space(ch) {
                     state = State::AfterAttrName;
                 } else if ch == '/' {
                     state = State::BeforeAttrName;
@@ -936,7 +941,7 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                     state = State::BeforeAttrValue;
                 } else if ch == '/' {
                     state = State::BeforeAttrName;
-                } else if !ch.is_whitespace() {
+                } else if !is_html_space(ch) {
                     state = State::AttrName;
                 }
             }
@@ -948,7 +953,9 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                     state = State::DoubleQuoted;
                 } else if ch == '\'' {
                     state = State::SingleQuoted;
-                } else if !ch.is_whitespace() {
+                } else if !is_html_space(ch) {
+                    // 非 HTML5 空白（如 VT/NBSP/全角空格）按无引号值首字符处理；
+                    // 随后的 `"` 属于无引号值，不进入引号态。
                     state = State::UnquotedValue;
                 }
             }
@@ -966,7 +973,7 @@ fn find_tag_end(rest: &str) -> Option<usize> {
                 if ch == '>' {
                     return Some(index);
                 }
-                if ch.is_whitespace() {
+                if is_html_space(ch) {
                     state = State::BeforeAttrName;
                 }
             }
@@ -1459,8 +1466,10 @@ pub fn sanitize_detail_html_readonly(raw: &str) -> String {
             break;
         }
         let Some(rel_gt) = find_tag_end(&raw[lt + 1..]) else {
-            output.push_str(&raw[lt..]);
-            break;
+            // 未闭合标签不能原样输出：与写侧一致只转义 `<` 后继续按文本/后续标签处理。
+            output.push_str("&lt;");
+            cursor = lt + 1;
+            continue;
         };
         let gt = lt + 1 + rel_gt;
         let inner = &raw[lt + 1..gt];
@@ -1736,10 +1745,38 @@ mod tests {
             ),
             // 无引号属性值里的 `"` 不进入引号态，标签仍在 `>` 处结束，后续 onerror 被剥掉。
             (r#"<img src=x" onerror=alert(1)>"#, r#"<img src="x&quot;">"#),
+            // find_tag_end 返回 None 时不得原样输出剩余原文。
+            (
+                "<p title=\"unclosed><img/src/onerror=alert(1)>",
+                "&lt;p title=\"unclosed><img src=\"\">",
+            ),
+            // VT/NBSP/全角空格不是 HTML5 空白：不能误入引号态吞掉后续 `>` 与 onerror/base。
+            (
+                "<p title=\u{0b}\"><img src=x onerror=alert(1)>",
+                "<p title=\"\u{0b}&quot;\"><img src=\"x\">",
+            ),
+            (
+                "<p title=\u{00a0}\"><img src=x onerror=alert(1)>",
+                "<p title=\"\u{00a0}&quot;\"><img src=\"x\">",
+            ),
+            (
+                "<p title=\u{3000}\"><base href=\"https://example.com/sub/\"><a href=\"cart.html\">去购物车</a>",
+                "<p title=\"\u{3000}&quot;\"><a href=\"cart.html\">去购物车</a>",
+            ),
         ];
         for (dirty, expected) in cases {
             let clean = sanitize_detail_html_readonly(dirty);
             assert_eq!(clean, expected, "输入：{dirty}");
         }
+    }
+
+    #[test]
+    fn find_tag_end_uses_html5_ascii_whitespace_only() {
+        // 非 HTML5 空白后紧跟 `"` 按无引号值处理，`>` 正常结束标签。
+        assert!(find_tag_end("p title=\u{0b}\"x>tail").is_some());
+        assert!(find_tag_end("p title=\u{00a0}\"x>tail").is_some());
+        assert!(find_tag_end("p title=\u{3000}\"x>tail").is_some());
+        // 真正未闭合的引号仍返回 None。
+        assert_eq!(find_tag_end("p title=\"unclosed>tail"), None);
     }
 }

@@ -2498,6 +2498,13 @@ async fn p1_detail_html_readonly_html5_vectors_and_chrome_true_db() {
         r#"<SVG/ONLOAD="window.__b2_xss=(window.__b2_xss||0)+1"></SVG>"#,
         r#"<base href="https://example.com/sub/">"#,
         r#"<a id="cart-link" href="cart.html">去购物车</a>"#,
+        // find_tag_end 返回 None 的 VT/NBSP 组合：不得把后续 onerror 标签原样输出。
+        "<p title=\"\u{0b}><img/src/onerror=alert(1)>",
+        "<p title=\"\u{00a0}><img/src/onerror=alert(1)>",
+        // VT/NBSP/全角空格不是 HTML5 空白：不能误入引号态吞掉 `>`、onerror 或 base。
+        "<p title=\u{0b}\"><img src=x onerror=\"window.__b2_xss=(window.__b2_xss||0)+1\">",
+        "<p title=\u{00a0}\"><img src=x onerror=\"window.__b2_xss=(window.__b2_xss||0)+1\">",
+        "<p title=\u{3000}\"><base href=\"https://example.com/sub/\"><a id=\"fw-cart-link\" href=\"cart.html\">去购物车</a>",
     );
     sqlx::query("UPDATE products SET detail_html = $2 WHERE id = $1")
         .bind(product_id)
@@ -2976,6 +2983,196 @@ async fn batch_assign_5xx_retry_converges_without_duplicate_audit_true_db() {
         1
     );
     assert_eq!(batch_audits().await, 1);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn batch_assign_expired_takeover_same_body_short_circuit_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (user_id, identity_id, login) =
+        add_staff(&pool, "asrtake", &suffix, &["delivery.manage"], false).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-ASTW-{suffix}")).await;
+    let (_c1, order1) = seed_customer_with_order(&pool, &format!("{suffix}1"), warehouse_id).await;
+    let (_c2, order2) = seed_customer_with_order(&pool, &format!("{suffix}2"), warehouse_id).await;
+    for order_id in [order1, order2] {
+        sqlx::query("UPDATE orders SET status = 'pending_assign' WHERE id = $1")
+            .bind(order_id)
+            .execute(&pool)
+            .await
+            .expect("改订单为待派单");
+    }
+    let task_no1 = format!("B2-ASTT-{suffix}-1");
+    let task_no2 = format!("B2-ASTT-{suffix}-2");
+    let task_id1: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no1)
+    .bind(order1)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种任务1");
+    let task_id2: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign') RETURNING id",
+    )
+    .bind(&task_no2)
+    .bind(order2)
+    .bind(warehouse_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种任务2");
+    let courier_id = seed_courier(&pool, &suffix).await;
+
+    let mut lock_tx = pool.begin().await.expect("开锁事务");
+    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order2)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("锁第 2 条订单");
+
+    let key = format!("b2-ast-takeover-{suffix}");
+    let body = json!({"task_nos": [task_no1, task_no2], "courier_id": courier_id});
+    let (status, failed) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "第 2 条 55P03 应返回 503：{failed}"
+    );
+    assert_eq!(failed["code"], "DB_LOCK_TIMEOUT");
+
+    // 从第 1 条内层键取回外层请求哈希，再模拟「外层占位过期 + 内层键缺失」的跨代接管。
+    let inner_key: String = sqlx::query_scalar(
+        "SELECT key FROM idempotency_keys WHERE key LIKE $1 AND response_code = 200 LIMIT 1",
+    )
+    .bind(format!("{key}:%"))
+    .fetch_one(&pool)
+    .await
+    .expect("读取内层键");
+    let hash = inner_key
+        .strip_prefix(&format!("{key}:"))
+        .and_then(|rest| rest.rsplit_once(':').map(|(hash, _)| hash.to_owned()))
+        .expect("内层键应包含外层请求哈希");
+    sqlx::query("DELETE FROM idempotency_keys WHERE key LIKE $1")
+        .bind(format!("{key}:%"))
+        .execute(&pool)
+        .await
+        .expect("删除内层键模拟跨代不命中");
+    sqlx::query(
+        "INSERT INTO idempotency_keys
+           (scope, key, actor_identity_id, request_hash, expires_at)
+         VALUES ('delivery.task.batch_assign', $1, $2, $3, now() - interval '1 second')",
+    )
+    .bind(&key)
+    .bind(identity_id)
+    .bind(&hash)
+    .execute(&pool)
+    .await
+    .expect("种同 body 过期外层占位");
+
+    lock_tx.rollback().await.expect("释放外部行锁");
+    let (status, taken_over) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "同 body 租约过期接管重试应成功：{taken_over}"
+    );
+    assert_eq!(taken_over["total"].as_u64(), Some(2));
+    assert_eq!(taken_over["succeeded"].as_array().map(Vec::len), Some(2));
+    assert_eq!(taken_over["failed"].as_array().map(Vec::len), Some(0));
+    for task_id in [task_id1, task_id2] {
+        let (task_status, task_courier): (String, Option<i64>) =
+            sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE id = $1")
+                .bind(task_id)
+                .fetch_one(&pool)
+                .await
+                .expect("直查任务");
+        assert_eq!(task_status, "pending_delivery");
+        assert_eq!(task_courier, Some(courier_id));
+    }
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id1).await,
+        1
+    );
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id2).await,
+        1
+    );
+    let batch_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'delivery.task.batch_assign' AND actor_user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("统计整批审计");
+    assert_eq!(batch_audits, 1);
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events
+          WHERE event_type = 'delivery.assigned' AND payload->>'task_no' LIKE $1",
+    )
+    .bind(format!("B2-ASTT-{suffix}-%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查派单事件");
+    assert_eq!(events, 2, "两条派单事件各入队一次");
+
+    // 单条派单自然幂等短路：任务已是 pending_delivery 且同一配送员，新键重试仍成功且不重复审计。
+    let single_key = format!("b2-ast-single-{suffix}");
+    let (status, single) = call(
+        &router,
+        Method::POST,
+        &format!("/api/v1/delivery-tasks/{task_no1}/assign"),
+        Some(&token),
+        Some(&single_key),
+        Some(json!({"courier_id": courier_id})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "单条重复派单同配送员应自然幂等成功：{single}"
+    );
+    assert_eq!(single["status"], "pending_delivery");
+    assert_eq!(single["courier_id"], courier_id);
+    assert_eq!(
+        audit_count(&pool, "delivery.task.assigned", "delivery_task", task_id1).await,
+        1
+    );
+    let events_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_events
+          WHERE event_type = 'delivery.assigned' AND payload->>'task_no' LIKE $1",
+    )
+    .bind(format!("B2-ASTT-{suffix}-%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查派单事件");
+    assert_eq!(events_after, 2, "自然幂等短路不得重复入队事件");
 
     cleanup(&pool, &suffix).await;
 }

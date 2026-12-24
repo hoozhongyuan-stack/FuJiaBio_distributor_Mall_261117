@@ -405,6 +405,23 @@ impl DeliveryTaskWorkflow {
                 .lock_task(&mut *tx, &request.task_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
+            // 自然幂等短路：任务已由同一配送员派单成功，直接视为成功返回，
+            // 不重复写审计/事件，也不让重试落入 409 failed[]（与回单已收货短路对齐）。
+            if task.status == "pending_delivery" && task.courier_id == Some(request.courier_id) {
+                let response = task_json(&task, false, false);
+                self.save_response(
+                    &mut *tx,
+                    session,
+                    ASSIGN_TASK_SCOPE,
+                    &request.idempotency_key,
+                    &response,
+                )
+                .await?;
+                return Ok(TaskActionResult {
+                    replayed: true,
+                    response,
+                });
+            }
             if task.status != "pending_assign" {
                 return Err(task_conflict(&task.status));
             }
