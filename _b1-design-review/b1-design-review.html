@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>B1 设计评审 · 一客一价 / 专属价列 / 单据编号规则</title>
+<style>
+  :root{
+    --ink:#1A2940; --ink2:#55637A; --ink3:#67738C; --line:#E7EBF2; --line2:#EDF0F5;
+    --bg:#F4F6FA; --card:#FFFFFF; --brand:#2463EB; --brand-50:#F0F4FC;
+    --danger:#C0324A; --danger-50:#FFF0F0; --warning:#AD5C06; --warning-50:#FFF5E5;
+    --success:#008662; --success-50:#E5F9F2;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:400 14px/22px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;}
+  .wrap{max-width:1120px;margin:0 auto;padding:32px 24px 64px}
+  header.hero{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;margin-bottom:20px}
+  .hero h1{margin:0 0 6px;font-size:20px;line-height:28px;font-weight:600}
+  .hero p{margin:0;color:var(--ink2);font-size:13px;line-height:20px}
+  .verdict{display:inline-flex;align-items:center;gap:8px;margin:14px 0 0;padding:6px 12px;border-radius:999px;
+    background:var(--danger-50);color:var(--danger);font-size:13px;font-weight:600}
+  .meta{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px;
+    color:var(--ink2);font-size:12px;line-height:18px}
+  .meta b{color:var(--ink);font-weight:500}
+  section{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:16px}
+  h2{margin:0 0 4px;font-size:16px;line-height:24px;font-weight:600}
+  h2 .n{color:var(--ink3);font-weight:400;margin-right:8px}
+  h3{margin:20px 0 8px;font-size:14px;line-height:22px;font-weight:600}
+  p.lead{margin:0 0 12px;color:var(--ink3);font-size:13px;line-height:20px}
+  table{width:100%;border-collapse:collapse;font-size:13px;line-height:20px}
+  th{background:#FAFBFD;color:var(--ink2);font-weight:500;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+  td{padding:10px 12px;border-bottom:1px solid var(--line2);vertical-align:top;color:var(--ink)}
+  td.mut{color:var(--ink3)}
+  tr:last-child td{border-bottom:none}
+  .tag{display:inline-block;padding:1px 8px;border-radius:4px;font-size:12px;line-height:18px;font-weight:500;white-space:nowrap}
+  .p0{background:var(--danger);color:#fff}
+  .p1{background:var(--warning-50);color:var(--warning);border:1px solid #FAE3C0}
+  .p2{background:var(--brand-50);color:#1546B0;border:1px solid #DFE7F9}
+  .ok{background:var(--success-50);color:var(--success);border:1px solid #C2EFE2}
+  .no{background:var(--danger-50);color:var(--danger);border:1px solid #FBD9DC}
+  .code{font-family:"SF Mono","JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px;
+    background:#F4F6FA;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;color:var(--ink2);white-space:nowrap}
+  figure{margin:12px 0 0}
+  figure img{width:100%;border:1px solid var(--line);border-radius:8px;display:block;background:#fff}
+  figcaption{margin-top:6px;color:var(--ink3);font-size:12px;line-height:18px}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .callout{border-left:3px solid var(--danger);background:var(--danger-50);padding:10px 14px;border-radius:6px;
+    color:#86203A;font-size:13px;line-height:20px;margin:12px 0}
+  .callout.neutral{border-left-color:var(--brand);background:var(--brand-50);color:#10378B}
+  ul{margin:8px 0 0;padding-left:20px;color:var(--ink)}
+  li{margin:4px 0;font-size:13px;line-height:20px}
+  .kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 0}
+  .kpi div{border:1px solid var(--line);border-radius:8px;padding:12px}
+  .kpi b{display:block;font-size:20px;line-height:28px;font-weight:600}
+  .kpi span{color:var(--ink3);font-size:12px}
+  footer{color:var(--ink3);font-size:12px;text-align:center;padding-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>B1 设计评审：客户「一客一价」页签 · 客户列表「专属价」徽标 · 设置「单据编号规则」只读页</h1>
+  <p>对照《青屿订货 · 双端设计 Token 规范 v1.0》《青屿订货 · 小程序骨架屏与空数据态规范 v1.2》与 <span class="code">html-mockups/pc-admin.html</span>（只核功能与页面齐全度）。</p>
+  <div class="verdict">结论：需返工（P0 0 项 / P1 7 项 / P2 10 项）· 交互主干与 token 底座合格，空态、错误态、「无专属价」态与信息可读性未达标</div>
+  <div class="meta">
+    <div><b>分支</b> feat/b1-customer-price-and-doc-no @ 858ee67（基线 main 4bf2915）</div>
+    <div><b>改动面</b> 23 files / +1733 −17，仅前端 admin（无后端、无迁移）</div>
+    <div><b>取证方式</b> 用 Vue 3 + Vite 真实运行该分支，mock 同形契约数据，Chrome 1440×960@2x 截图并读计算样式</div>
+    <div><b>单测</b> <span class="code">vitest run</span> 49 文件 / 424 用例全绿（含本次新增 4 个测试文件）</div>
+  </div>
+  <div class="kpi">
+    <div><b>0</b><span>P0（阻断）</span></div>
+    <div><b>7</b><span>P1（需修复）</span></div>
+    <div><b>10</b><span>P2（可排期）</span></div>
+    <div><b>0 处</b><span>硬编码色值绕过 token</span></div>
+  </div>
+</header>
+
+<section>
+  <h2><span class="n">01</span>评审结论与判定依据</h2>
+  <p class="lead">两段式「预览 → 应用」、只读态、无权限态、错误提示的技术实现均在位，token 引用也是干净的（新增样式零硬编码色值）。扣分集中在「状态与文案」：空态不合规、加载失败无重试、无专属价没有独立呈现、价格表缺商品名、无权限与数据为空的视觉无法区分。</p>
+  <div class="callout">
+    <b>判「需返工」的直接理由：</b>空数据态违反 states-spec §03（缺辅助文案与主操作，主文案 14/400 而非 16/24/600，且仓库内已有正确写法可抄）；加载失败违反 S08「加载失败不给重试」；一客一价表首列只有 SKU 编码，运营无法辨识商品（设计稿该列是「商品 + 规格」）。这些都不是打磨项，而是规范明文条款。
+  </div>
+  <div class="callout neutral">
+    <b>范围口径提醒（不算缺陷，但需父级确认）：</b>设计稿「客户」模块下是 4 个页签（客户管理 / 注册审核 / 客户等级 / <b>一客一价</b>），本次把一客一价做进「客户详情」弹窗页签，模块级整页未交付。代码注释已显式写明该取舍（<span class="code">adminNav.ts</span> / <span class="code">CustomersView.vue</span> 注释同步改为「不建模块入口」）。若产品坚持对齐设计稿，这是一整页的缺口；若认可该取舍，本页可视为 P1 级范围替代，仍需补齐 P1 项。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>通过项（已核对，无需返工）</h2>
+  <table>
+    <thead><tr><th style="width:180px">检查项</th><th>实测</th><th style="width:120px">判定</th></tr></thead>
+    <tbody>
+      <tr><td>硬编码色值</td><td>3 个新增/改动文件内 <span class="code">#hex</span> / <span class="code">rgba()</span> 命中 0 次；徽标、标签、骨架、分隔线全部走语义变量</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>页头 / 块头</td><td>页头标题 <span class="code">20/28/600</span>、说明 <span class="code">12/18</span>；块头标题 <span class="code">16/24/600</span>、hint <span class="code">12/18</span> 三级灰——与 §05、§06 一致</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>表格密度</td><td>一客一价表与单据编号表：表头 <span class="code">40px / #FAFBFD / #55637A / 13px 500</span>、行高 <span class="code">44px</span>、单元格 <span class="code">13/20</span>、无斑马纹、无竖线</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>圆角 / 阴影</td><td>标签 <span class="code">4px</span>、按钮与输入 <span class="code">8px</span>、卡片 <span class="code">12px</span>、弹窗 <span class="code">14px</span>、徽标 <span class="code">999px</span>；卡片 <span class="code">box-shadow: none</span> + 1px 边框，仅弹窗有 modal 阴影</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>骨架尺寸与动效</td><td>复用 <span class="code">TableSkeleton</span>：表头 40px、行 44px、条圆角 4px、<span class="code">--skeleton-base</span> + 1100ms 仅 opacity 呼吸（无扫光），与 S02/S03 一致</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>两段式交互</td><td>预览 →（摘要「变更 N / 跳过 N」+ 逐行原值/原来源/新值/结果）→ 二次确认（写明写入与跳过条数、留审计）→ 成功条与 toast；改任一入参自动作废预览并禁用「批量应用」</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>权限闸门</td><td><span class="code">price.view</span> 缺 → 整块替换为提示；<span class="code">price.edit</span> 缺 → 操作列与「批量应用」整体不渲染、文案改「仅可查看」；后端 <span class="code">bulk-preview</span> 只要 <span class="code">price.view</span>，只读用户点预览不会 403</td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>金额格式</td><td>一律 <span class="code">class="num"</span>（<span class="code">tabular-nums</span>）、两位小数、分/元换算走 <span class="code">utils/money.ts</span></td><td><span class="tag ok">通过</span></td></tr>
+      <tr><td>单据编号事实性</td><td>26 条前缀逐一比对后端常量（<span class="code">_PREFIX</span> 定义与 <span class="code">next_document_no</span> 调用点），全部一致；设计稿的 <span class="code">CT</span>/<span class="code">SK</span> 与实现 <span class="code">TH</span>/<span class="code">ZF</span> 不同，以代码为准则实现正确，设计稿侧建议更正</td><td><span class="tag ok">通过</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">03</span>P1 清单（7 项，需修复后再合）</h2>
+  <table>
+    <thead><tr><th style="width:34px">#</th><th style="width:210px">问题</th><th>现象与证据</th><th style="width:150px">违反条款</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="tag p1">P1-1</span></td>
+        <td>空数据态结构不合规</td>
+        <td>用 <span class="code">&lt;el-empty description="暂无可售规格的生效价" /&gt;</span> 单段渲染：图标 72px 合规，但主文案实测 <b>14px/400</b>（应为 16/24/600）、<b>没有辅助文案</b>、<b>没有主操作</b>。仓库内既有的正确写法（<span class="code">CouponListView.vue</span>、<span class="code">SettlementView.vue</span>）是 <span class="code">#description</span> 插槽给主文案 + <span class="code">p.el-empty__desc</span> 辅助文案 + 一个主按钮，<span class="code">theme.css</span> 的 <span class="code">.el-empty__description p</span> 规则正是为该结构而写，用 <span class="code">description</span> 属性会绕过它。</td>
+        <td>states-spec §03 + §3.1；theme.css L665–L680</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-2</span></td>
+        <td>「无专属价」没有独立呈现</td>
+        <td>客户 0 条专属价时，表格所有行「专属价」列都是「—」，页面没有任何「已设 0 / 共 N 项」概览或「该客户尚未设置专属价，可用下方批量改价」的引导——用户必须逐行扫才能确认。设计稿在该位置有「已设专属价 N / M 项」计数与「专属价优先，留空使用等级价或基础价」的口径说明。父级点名要看的三个状态里，这个状态实际没做。</td>
+        <td>设计稿「一客一价」页；states E1 主/辅/操作结构</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-3</span></td>
+        <td>加载失败无重试出口</td>
+        <td><span class="code">error</span> 分支把标题、说明、「刷新」按钮整块替换成一条 <span class="code">el-alert</span>，只剩弹窗底部的「关闭」。500 时用户唯一的动作是关掉弹窗再重开。规范 E6 要求「保留页面头部 + 重新加载」。</td>
+        <td>S08 / E6</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-4</span></td>
+        <td>价格表缺商品名称与规格</td>
+        <td>首列只有 <span class="code">sku_code</span>（如 <span class="code">QY-XS-330-BX</span>）与单位，无商品名、无规格。设计稿该表首列是「商品 + 规格 + 单位 + 专属价」。后端 <span class="code">EffectivePrice</span> 结构只有 <span class="code">sku_code / unit_name</span>，前端无从补齐——需要契约与工作流补 <span class="code">product_name / spec</span>，属跨层返工。</td>
+        <td>设计稿功能齐全度；R3「信息不能只靠代码承载」</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-5</span></td>
+        <td>价格表无分页 / 无筛选 / 无搜索</td>
+        <td><span class="code">GET /prices</span> 返回全部 SKU 生效价，前端一次性 <span class="code">el-table</span> 全量渲染，没有分页条（截图可见表格下方直接接「批量改价」）。规格上百的店铺会在 880px 弹窗里滚一张长表，且无法按分类/单位/「已设置」筛。设计稿有「全部分类 / 全部单位 / 全部价格（已设置·未设置·已修改）」三条筛选与分页。</td>
+        <td>§07 表格密度（分页条 56px）；设计稿功能齐全度</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-6</span></td>
+        <td>客户列表 N+1 请求</td>
+        <td>列表加载后对<b>每一条</b>客户并发发一次 <span class="code">GET /admin/customers/{id}/prices</span> 只为取 <span class="code">customer_prices.length</span>（<span class="code">loadPriceCounts</span>）。20 条/页 = 20 个请求，每个都返回该客户全量 SKU 行。实测 6 行数据即产生 7 次 <span class="code">/prices</span> 调用（6 次列表 + 1 次详情），失败场景下浏览器日志同步出现 7 条 403/500。建议契约加 <span class="code">exclusive_price_count</span> 字段或批量端点。</td>
+        <td>性能红线（首屏请求数）</td>
+      </tr>
+      <tr>
+        <td><span class="tag p1">P1-7</span></td>
+        <td>无权限与「无专属价」视觉同形</td>
+        <td>无 <span class="code">price.view</span> 时列表不请求计数（做法正确），但该列对所有行渲染「—」，与「有权限但确实没有专属价」完全一致——用户会把权限问题读成数据问题，正是 E3/S09 明令禁止的「把权限问题说成数据问题」。该列应整列隐藏或显示「无权限」。</td>
+        <td>E3 / S09</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">04</span>P2 清单（10 项，可排期）</h2>
+  <table>
+    <thead><tr><th style="width:34px">#</th><th style="width:200px">问题</th><th>现象与证据</th><th style="width:140px">条款</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag p2">P2-1</span></td><td>语义状态色被当装饰用</td>
+          <td>「来源」列：专属价 = <span class="code">el-tag type="warning"</span>（#FFF5E5/#AD5C06），等级价 = <span class="code">success</span>（#E5F9F2/#005C40）。价格来源不是状态，占用了警示/成功的语义位；预览表「将写入专属价」又是橙色，跳过是灰色，同屏语义色超过 3 种。规范 E02 要求非状态信息用灰阶 + 文案。另：列表「金牌客户」标签与「3」徽标同为 brand-50 底 + 蓝字，同形不同义。</td><td>E02 / E03 / §04</td></tr>
+      <tr><td><span class="tag p2">P2-2</span></td><td>金额列对齐不一致</td>
+          <td>「当前生效价（元）」<span class="code">align="right"</span>，「专属价」列未设 align 且未加 <span class="code">.num</span> 对齐，实测两者左/右混排（图 14）。规范 R5/E07：金额一律右对齐 + 等宽。</td><td>R5 / E07</td></tr>
+      <tr><td><span class="tag p2">P2-3</span></td><td>间距越出 4pt 刻度</td>
+          <td><span class="code">gap: 10px</span>（批量区）、<span class="code">margin-left: 6px</span>（跳过原因）、徽标 <span class="code">padding: 0 7px / min-width: 22px</span>；数值输入宽 190px 导致 placeholder「填写折数，例如 9.5 表示 9.5 折」被截断成「…9.」。规范 §06 只允许 4/8/12/16/20/24…。</td><td>§06.1</td></tr>
+      <tr><td><span class="tag p2">P2-4</span></td><td>改价弹窗标签换行</td>
+          <td><span class="code">label-width="96px"</span> 装不下「专属价（元）」，标签折成两行，「（元）」落到输入框下方，与「允许用券」行错位（图 17）。改 112px 或标签简化为「专属价」。</td><td>§05.3 表单配对</td></tr>
+      <tr><td><span class="tag p2">P2-5</span></td><td>骨架列数与真实表不符</td>
+          <td>骨架 6 列，有写权限时真实表 7 列（多「操作」130px），数据到达瞬间列宽与行内容整体右移（图 11 vs 图 02）。S04 要求骨架按真实结构反推。</td><td>S04 / §02.5</td></tr>
+      <tr><td><span class="tag p2">P2-6</span></td><td>提示文案暴露内部术语、无出口</td>
+          <td>无权限：「无 price.view 授权，无法查看一客一价」「无权限查看一客一价（需要 price.view 授权项）」；错误：<span class="code">服务内部错误（INTERNAL_ERROR）</span>。授权码与错误枚举是内部术语，规范 §3.1 明确不写；且无权限未给「联系管理员/返回」出口。</td><td>§3.1 / E3</td></tr>
+      <tr><td><span class="tag p2">P2-7</span></td><td>只读态提示层级过低</td>
+          <td>「当前账号无 price.edit 授权，仅可查看」是拼在 12px 三级灰说明段末尾的一句话，且批量区仍展示方式/数值/「预览」却不解释为什么没有「批量应用」。只读态应有一枚独立提示或按钮位旁的禁用说明。</td><td>§04.2 状态可读性</td></tr>
+      <tr><td><span class="tag p2">P2-8</span></td><td>单据编号页三处可读性问题</td>
+          <td>①表头「prefix」中英混写，其余列中文；②「取号位置」直接渲染 <span class="code">crates/workflows/src/xxx.rs</span> 代码路径（面向店长的页面放开发者坐标）；③26 行全量无分页且表头未吸顶（<span class="code">--table-sticky-header: True</span>），滚动到第 15 行后列名消失。</td><td>§3.1 / §07</td></tr>
+      <tr><td><span class="tag p2">P2-9</span></td><td>可访问性两处</td>
+          <td><span class="code">el-tab-pane</span> 内容为空、真实内容渲染在页签外，读屏落到 tabpanel 为空；列表徽标是 <span class="code">height:20px / padding:0</span> 的按钮，点击热区 36×20，小于 <span class="code">--control-height-sm 28px</span>。</td><td>§04 控件尺寸</td></tr>
+      <tr><td><span class="tag p2">P2-10</span></td><td>字重硬编码一处</td>
+          <td><span class="code">.dialog-target { font-weight: 500 }</span> 应走 <span class="code">var(--font-weight-medium)</span>（同文件其余字重都已走变量）。</td><td>R1</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">05</span>功能齐全度对照（设计稿只作功能清单，样式以 token 规范为准）</h2>
+  <table>
+    <thead><tr><th style="width:250px">设计稿 pc-admin.html 的能力</th><th style="width:110px">本次交付</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>客户 ›「一客一价」模块页签（整页）</td><td><span class="tag no">未交付</span></td><td>改为客户详情弹窗页签，注释已声明的取舍；需产品确认（见 §01 提醒）</td></tr>
+      <tr><td>定价客户切换 + 未保存标记</td><td><span class="tag no">无</span></td><td>详情页签天然锁定单客户，可不做；但「未保存草稿」概念随之消失</td></tr>
+      <tr><td>分类 / 单位 / 价格状态 三筛选 + 重置</td><td><span class="tag no">无</span></td><td>见 P1-5</td></tr>
+      <tr><td>表格列：商品信息・规格・销售单位・基础价・等级价・专属价・预计成交价</td><td><span class="tag no">部分</span></td><td>有 规格编码・单位・当前生效价・来源・用券・专属价；缺 商品名/规格/基础价/等级价/预计成交价（P1-4）</td></tr>
+      <tr><td>行内编辑 + 撤销修改 + 保存价格（草稿批量提交）</td><td><span class="tag no">替代</span></td><td>改为「改价」弹窗单条提交 + 「清除」，无草稿与撤销；单条可用性 ok</td></tr>
+      <tr><td>全选（含其他页）+ 批量设置</td><td><span class="tag ok">替代并增强</span></td><td>全量按规则批量（打折/减额/固定价）+「覆盖已有专属价」+ 预览→应用 + 逐条审计，强于设计稿</td></tr>
+      <tr><td>「已设专属价 N / M 项」概览</td><td><span class="tag no">无</span></td><td>P1-2</td></tr>
+      <tr><td>客户详情 › 一客一价区块 +「设置专属价」</td><td><span class="tag ok">有</span></td><td>以页签形态承载，能力等价</td></tr>
+      <tr><td>客户列表 › 专属价列</td><td><span class="tag ok">增强</span></td><td>设计稿列表无此列，本页签新增「专属价」计数徽标（可点直达页签），合理增强</td></tr>
+      <tr><td>设置 › 单据编号（前缀 + 示例号）</td><td><span class="tag ok">覆盖并超出</span></td><td>26 条（含 RT 三类共用前缀分列）+ 位数 + 取号时机 + 取号位置；缺设计稿「补打沿用原送货单号、发票申请号与实际发票号分别记录」口径一句（建议补文案）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">06</span>Token 逐项核查（页头/块头/工具栏/表格/分页/空态/骨架/圆角/阴影/间距/字号）</h2>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th>实测值（浏览器计算样式）</th><th style="width:90px">判定</th></tr></thead>
+    <tbody>
+      <tr><td>页头</td><td>20/28/600 主文本色 + 12/18 次要色说明</td><td><span class="tag ok">合规</span></td></tr>
+      <tr><td>块头</td><td>16/24/600 + 12/18 三级灰 hint + 20px 左右留白</td><td><span class="tag ok">合规</span></td></tr>
+      <tr><td>工具栏</td><td>一客一价无筛选工具条（设计稿有 3 筛选 + 重置）；单据编号页无工具栏（只读页，合理）</td><td><span class="tag no">缺</span></td></tr>
+      <tr><td>表格</td><td>44 行 / 40 表头 / 13-20 / 500 表头 / #FAFBFD / 分隔 #EDF0F5 / 无竖线</td><td><span class="tag ok">合规</span></td></tr>
+      <tr><td>分页</td><td>客户列表 56px 分页条合规；一客一价表无分页</td><td><span class="tag no">缺</span></td></tr>
+      <tr><td>空态</td><td>图标 72px 合规；主文案 14/400（应 16/600）、辅助 13 缺失、主操作缺失、min-height 320 合规</td><td><span class="tag no">不合规</span></td></tr>
+      <tr><td>骨架</td><td>表头 40 / 行 44 / 条 4px 圆角 / #E9EEF7 / 1100ms 呼吸</td><td><span class="tag ok">合规（列数除外）</span></td></tr>
+      <tr><td>圆角</td><td>4 / 8 / 12 / 14 / 999 五档齐用，无随手值</td><td><span class="tag ok">合规</span></td></tr>
+      <tr><td>阴影</td><td>卡片 none + 1px 边框；仅弹窗 modal 阴影（允许）</td><td><span class="tag ok">合规</span></td></tr>
+      <tr><td>间距</td><td>主体 8/12/16/24；越界 10px、6px、7px、22px</td><td><span class="tag no">4 处越界</span></td></tr>
+      <tr><td>字号字重</td><td>12/13/14/16/20 与 400/500/600 均在阶梯内；1 处 500 硬编码</td><td><span class="tag ok">基本合规</span></td></tr>
+      <tr><td>硬编码色值</td><td>0 处（标签/徽标/骨架/分隔线/图标色全走变量）</td><td><span class="tag ok">合规</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">07</span>截图证据</h2>
+  <p class="lead">以下均为该分支真实运行截图（mock 同形契约数据，管理员权限 = price.view + price.edit，只读态 = 仅 price.view）。</p>
+
+  <div class="grid2">
+    <figure>
+      <img src="01-list-badge.png" alt="客户列表专属价徽标">
+      <figcaption>图 01 · 客户列表新增「专属价」列：计数徽标 brand-50 底 + link 色、pill 圆角；无专属价显示「—」</figcaption>
+    </figure>
+    <figure>
+      <img src="02-price-tab.png" alt="一客一价页签">
+      <figcaption>图 02 · 一客一价页签：表头 40px / 行 44px / 表格无分页；来源标签用橙（warning）与绿（success）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="14-price-table-zoom.png" alt="列对齐放大">
+      <figcaption>图 03 · P2-2 证据：「当前生效价」右对齐，「专属价」列左对齐，同一屏两种金额对齐</figcaption>
+    </figure>
+    <figure>
+      <img src="15-bulk-zoom.png" alt="批量区放大">
+      <figcaption>图 04 · 批量区：预览 / 批量应用 主次分明；placeholder 被 190px 截断（P2-3）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="03-bulk-preview.png" alt="批量预览">
+      <figcaption>图 05 · 预览段：摘要「变更 7 / 跳过 3」+ 逐行 原值/原来源/新值/结果 + 跳过原因，信息完整</figcaption>
+    </figure>
+    <figure>
+      <img src="04-apply-confirm.png" alt="应用二次确认">
+      <figcaption>图 06 · 应用段：二次确认写明写入/跳过条数与「逐条留审计」，文案可读</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="05-applied.png" alt="应用成功">
+      <figcaption>图 07 · 应用成功：页内成功条 + toast + 「批量应用」转禁用，状态闭环</figcaption>
+    </figure>
+    <figure>
+      <img src="06-readonly.png" alt="只读态">
+      <figcaption>图 08 · 无 price.edit：操作列与「批量应用」整体消失，说明段末尾一句「仅可查看」（P2-7）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="07-no-view.png" alt="无 price.view">
+      <figcaption>图 09 · 无 price.view：整块替换为提示（但暴露内部授权码、无出口，P2-6；列表该列仍显示「—」，P1-7）</figcaption>
+    </figure>
+    <figure>
+      <img src="16-no-exclusive.png" alt="无专属价">
+      <figcaption>图 10 · 客户 0 条专属价：全列「—」，无 0/N 概览与引导（P1-2）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="08-empty.png" alt="空态">
+      <figcaption>图 11 · 空态：图标 72px 合规，但主文案 14/400、无辅助文案、无主操作（P1-1）</figcaption>
+    </figure>
+    <figure>
+      <img src="11-skeleton.png" alt="骨架屏">
+      <figcaption>图 12 · 骨架屏：呼吸动效与 44px 行高合规，列数比真实表少一列（P2-5）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="10-error.png" alt="加载失败">
+      <figcaption>图 13 · 500：只剩「关闭」，无「重新加载」（P1-3）；文案直接抛 INTERNAL_ERROR（P2-6）</figcaption>
+    </figure>
+    <figure>
+      <img src="12-bulk-error.png" alt="批量预览校验失败">
+      <figcaption>图 14 · 字段级 422：错误条贴在表单下方、句子完整可读（建议改为控件内联红字）</figcaption>
+    </figure>
+  </div>
+
+  <div class="grid2">
+    <figure>
+      <img src="17-edit-dialog.png" alt="改价弹窗">
+      <figcaption>图 15 · 改价弹窗：96px 标签宽导致「专属价（元）」折行错位（P2-4）</figcaption>
+    </figure>
+    <figure>
+      <img src="13-doc-numbers.png" alt="单据编号规则页">
+      <figcaption>图 16 · 单据编号规则：页头/块头/只读 alert/表格密度合规；表头「prefix」中英混写、取号位置为代码路径（P2-8）</figcaption>
+    </figure>
+  </div>
+</section>
+
+<footer>评审依据：tokens-spec v1.0.0（tokens.css 实测取值）· states-spec v1.2 · html-mockups/pc-admin.html · 分支 858ee67。只评审，未改代码、未合并。</footer>
+</div>
+</body>
+</html>
