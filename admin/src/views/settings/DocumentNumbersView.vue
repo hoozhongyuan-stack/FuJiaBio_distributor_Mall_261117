@@ -5,6 +5,8 @@
  * 数据源为前端常量表 `documentNumbers.ts`；不新增端点、无保存按钮。
  * 规则实体见 `migrations/0001_init.sql` 的 `document_sequence` 与 `next_document_no`。
  */
+import { computed, ref } from 'vue'
+
 import PageHeader from '@/components/layout/PageHeader.vue'
 
 import {
@@ -14,6 +16,20 @@ import {
   DOCUMENT_NUMBER_RULES,
   DOCUMENT_NUMBER_TIMING,
 } from './documentNumbers'
+
+const PAGE_SIZE = 10
+
+const page = ref(1)
+const pageSize = ref(PAGE_SIZE)
+const pagedRules = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return DOCUMENT_NUMBER_RULES.slice(start, start + pageSize.value)
+})
+
+function changePageSize(next: number): void {
+  pageSize.value = next
+  page.value = 1
+}
 </script>
 
 <template>
@@ -45,30 +61,45 @@ import {
         <span>口径：{{ DOCUMENT_NUMBER_RECYCLE_NOTE }}（C23），超过 9999 自然扩位不截断</span>
       </div>
 
-      <el-table :data="DOCUMENT_NUMBER_RULES" row-key="document" data-test="doc-no-table">
-        <el-table-column prop="document" label="单据" min-width="190" />
-        <el-table-column label="prefix" min-width="100">
-          <template #default="{ row }">
-            <span class="mono doc-no-prefix">{{ row.prefix }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="示例号" min-width="190">
-          <template #default="{ row }">
-            <span class="mono num">{{ row.example }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="位数" min-width="90" align="right">
-          <template #default="{ row }">
-            <span class="num">{{ row.digits }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="timing" label="取号时机" min-width="150" />
-        <el-table-column label="取号位置" min-width="260">
-          <template #default="{ row }">
-            <span class="mono doc-no-source">{{ row.source }}</span>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="doc-no-table-wrap">
+        <el-table
+          :data="pagedRules"
+          row-key="document"
+          data-test="doc-no-table"
+        >
+          <el-table-column prop="document" label="单据" min-width="190" />
+          <el-table-column label="prefix（中文说明）" min-width="150">
+            <template #default="{ row }">
+              <div class="doc-no-prefix-cell">
+                <span class="mono doc-no-prefix">{{ row.prefix }}</span>
+                <span class="doc-no-prefix-label">{{ row.prefixMeaning }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="示例号" min-width="190">
+            <template #default="{ row }">
+              <span class="mono num">{{ row.example }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="位数" min-width="90" align="right">
+            <template #default="{ row }">
+              <span class="num">{{ row.digits }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="timing" label="取号时机" min-width="150" />
+        </el-table>
+      </div>
+
+      <div class="list-pager" data-test="doc-no-pager">
+        <el-pagination
+          v-model:current-page="page"
+          :page-size="pageSize"
+          :total="DOCUMENT_NUMBER_RULES.length"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @size-change="changePageSize"
+        />
+      </div>
     </el-card>
   </div>
 </template>
@@ -83,10 +114,29 @@ import {
 .doc-no-meta {
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 8px 24px;
+  gap: 8px 16px;
   color: var(--color-text-secondary);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
+}
+
+.doc-no-table-wrap {
+  max-height: 520px;
+  overflow: auto;
+}
+
+/* 表头吸顶：滚动时保持列标题可见 */
+.doc-no-table-wrap :deep(.el-table__header-wrapper) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-table-header-bg);
+}
+
+.doc-no-prefix-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .doc-no-prefix {
@@ -94,7 +144,9 @@ import {
   color: var(--color-text-primary);
 }
 
-.doc-no-source {
-  color: var(--color-text-tertiary);
+.doc-no-prefix-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 </style>

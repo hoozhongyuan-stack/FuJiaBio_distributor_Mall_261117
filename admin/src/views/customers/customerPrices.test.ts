@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import type { CustomerEffectivePrice } from '@/api/types'
+
 import {
   BULK_PRICE_MODE_OPTIONS,
+  PRICE_SOURCE_FILTER_OPTIONS,
+  PRICE_STATE_FILTER_OPTIONS,
   bulkPriceFormIssues,
   bulkPriceModeHint,
   bulkPriceRequest,
@@ -9,7 +13,25 @@ import {
   couponAllowedText,
   customerPriceSourceTagType,
   customerPriceSourceText,
+  customerPriceUnits,
+  emptyPriceFilters,
+  filterCustomerPrices,
+  hasActivePriceFilters,
+  paginatePriceRows,
 } from './customerPrices'
+
+function row(overrides: Partial<CustomerEffectivePrice> = {}): CustomerEffectivePrice {
+  return {
+    sku_unit_id: 1,
+    sku_code: 'SP001',
+    unit_name: '箱',
+    amount_cent: 4680,
+    price_source: 'level_discount',
+    coupon_allowed: true,
+    has_customer_price: false,
+    ...overrides,
+  }
+}
 
 describe('一客一价纯逻辑', () => {
   it('来源文案：专属价单列，其余回落显示「等级价/折扣」', () => {
@@ -18,11 +40,52 @@ describe('一客一价纯逻辑', () => {
     expect(customerPriceSourceText('level_discount')).toBe('等级价/折扣')
     expect(customerPriceSourceText('base')).toBe('等级价/折扣')
     expect(customerPriceSourceText(null)).toBe('—')
+    // 语义色收敛：仅 warning / info 两种
     expect(customerPriceSourceTagType('customer')).toBe('warning')
-    expect(customerPriceSourceTagType('level_discount')).toBe('success')
+    expect(customerPriceSourceTagType('level_discount')).toBe('info')
     expect(customerPriceSourceTagType('base')).toBe('info')
     expect(couponAllowedText(true)).toBe('可用券')
     expect(couponAllowedText(false)).toBe('禁券')
+  })
+
+  it('客户端筛选：关键字 / 来源分类 / 单位 / 价格状态', () => {
+    const items = [
+      row(),
+      row({ sku_unit_id: 2, sku_code: 'SP002', unit_name: '瓶', price_source: 'customer', has_customer_price: true }),
+      row({ sku_unit_id: 3, sku_code: 'SP003', unit_name: '箱', price_source: 'customer' }),
+    ]
+    const ids = new Set([3])
+    const base = emptyPriceFilters()
+    expect(hasActivePriceFilters(base)).toBe(false)
+    expect(PRICE_SOURCE_FILTER_OPTIONS.map((item) => item.value)).toEqual(['all', 'customer', 'level'])
+    expect(PRICE_STATE_FILTER_OPTIONS.map((item) => item.value)).toEqual(['all', 'set', 'unset'])
+    expect(customerPriceUnits(items)).toEqual(['瓶', '箱'])
+
+    expect(filterCustomerPrices(items, base, ids)).toHaveLength(3)
+    expect(filterCustomerPrices(items, { ...base, keyword: 'sp002' }, ids).map((i) => i.sku_unit_id)).toEqual([2])
+    expect(filterCustomerPrices(items, { ...base, keyword: '箱' }, ids).map((i) => i.sku_unit_id)).toEqual([1, 3])
+    expect(filterCustomerPrices(items, { ...base, source: 'customer' }, ids).map((i) => i.sku_unit_id)).toEqual([2, 3])
+    expect(filterCustomerPrices(items, { ...base, source: 'level' }, ids).map((i) => i.sku_unit_id)).toEqual([1])
+    expect(filterCustomerPrices(items, { ...base, unit: '箱' }, ids).map((i) => i.sku_unit_id)).toEqual([1, 3])
+    expect(filterCustomerPrices(items, { ...base, status: 'set' }, ids).map((i) => i.sku_unit_id)).toEqual([2, 3])
+    expect(filterCustomerPrices(items, { ...base, status: 'unset' }, ids).map((i) => i.sku_unit_id)).toEqual([1])
+    expect(hasActivePriceFilters({ ...base, status: 'unset' })).toBe(true)
+  })
+
+  it('客户端分页：越界页码收敛到最后一页', () => {
+    const rows = Array.from({ length: 12 }, (_, index) => index + 1)
+    expect(paginatePriceRows(rows, 1, 10)).toEqual({
+      rows: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      page: 1,
+      pageCount: 2,
+      total: 12,
+    })
+    expect(paginatePriceRows(rows, 9, 10)).toEqual({
+      rows: [11, 12],
+      page: 2,
+      pageCount: 2,
+      total: 12,
+    })
   })
 
   it('整数分 → 元输入：不引入浮点', () => {

@@ -1,11 +1,16 @@
 /**
- * 一客一价页签纯逻辑：来源文案、批量改价表单校验与 payload 拼装。
+ * 一客一价页签纯逻辑：来源文案、客户端筛选分页、批量改价表单校验与 payload 拼装。
  *
  * 金额口径：展示走 `utils/money.ts`（分 → 元），输入走 `yuanToFen`（元 → 分）；
  * 折扣折数复用客户模块的 `parseDiscountBps`（9.5 折 = 950）。
  */
 
-import type { BulkPriceMode, BulkPriceRequest, CustomerPriceSource } from '@/api/types'
+import type {
+  BulkPriceMode,
+  BulkPriceRequest,
+  CustomerEffectivePrice,
+  CustomerPriceSource,
+} from '@/api/types'
 import { formatCent, yuanToFen } from '@/utils/money'
 
 import { parseDiscountBps } from './customers'
@@ -18,12 +23,11 @@ export function customerPriceSourceText(source: CustomerPriceSource | string | n
   return '等级价/折扣'
 }
 
+/** 来源标签语义色收敛为两种：专属价 warning，其余 info。 */
 export function customerPriceSourceTagType(
   source: CustomerPriceSource | string | null | undefined,
-): 'success' | 'info' | 'warning' {
-  if (source === 'customer') return 'warning'
-  if (source === 'base') return 'info'
-  return 'success'
+): 'warning' | 'info' {
+  return source === 'customer' ? 'warning' : 'info'
 }
 
 export function couponAllowedText(allowed: boolean): string {
@@ -37,6 +41,88 @@ export function centToYuanInput(cent: number): string {
   return text.replace(/0+$/, '').replace(/\.$/, '')
 }
 
+// ---------------------------------------------------------------- 客户端筛选 / 分页
+
+export type PriceSourceFilter = 'all' | 'customer' | 'level'
+export type PriceStateFilter = 'all' | 'set' | 'unset'
+
+export interface CustomerPriceFilterState {
+  keyword: string
+  source: PriceSourceFilter
+  unit: string
+  status: PriceStateFilter
+}
+
+export const PRICE_SOURCE_FILTER_OPTIONS: { value: PriceSourceFilter; label: string }[] = [
+  { value: 'all', label: '全部分类' },
+  { value: 'customer', label: '专属价' },
+  { value: 'level', label: '等级价/折扣' },
+]
+
+export const PRICE_STATE_FILTER_OPTIONS: { value: PriceStateFilter; label: string }[] = [
+  { value: 'all', label: '全部状态' },
+  { value: 'set', label: '已设专属价' },
+  { value: 'unset', label: '未设专属价' },
+]
+
+export function emptyPriceFilters(): CustomerPriceFilterState {
+  return { keyword: '', source: 'all', unit: '', status: 'all' }
+}
+
+export function hasActivePriceFilters(state: CustomerPriceFilterState): boolean {
+  return (
+    state.keyword.trim() !== '' ||
+    state.source !== 'all' ||
+    state.unit !== '' ||
+    state.status !== 'all'
+  )
+}
+
+export function customerPriceUnits(items: readonly CustomerEffectivePrice[]): string[] {
+  return [...new Set(items.map((item) => item.unit_name))].sort((a, b) => a.localeCompare(b, 'zh'))
+}
+
+/** 前端过滤：关键字（规格编码/单位）、来源分类、单位、价格状态。 */
+export function filterCustomerPrices(
+  items: readonly CustomerEffectivePrice[],
+  filters: CustomerPriceFilterState,
+  customerPriceIds: ReadonlySet<number>,
+): CustomerEffectivePrice[] {
+  const keyword = filters.keyword.trim().toLowerCase()
+  return items.filter((item) => {
+    const hasExclusive = item.has_customer_price || customerPriceIds.has(item.sku_unit_id)
+    if (keyword && !`${item.sku_code} ${item.unit_name}`.toLowerCase().includes(keyword)) {
+      return false
+    }
+    if (filters.source === 'customer' && item.price_source !== 'customer') return false
+    if (filters.source === 'level' && item.price_source === 'customer') return false
+    if (filters.unit && item.unit_name !== filters.unit) return false
+    if (filters.status === 'set' && !hasExclusive) return false
+    if (filters.status === 'unset' && hasExclusive) return false
+    return true
+  })
+}
+
+/** 客户端分页：返回当前页行与总页数（页码越界时自动收敛到最后一页）。 */
+export function paginatePriceRows<T>(
+  rows: readonly T[],
+  page: number,
+  pageSize: number,
+): { rows: T[]; page: number; pageCount: number; total: number } {
+  const total = rows.length
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const safePage = Math.min(Math.max(1, page), pageCount)
+  const start = (safePage - 1) * pageSize
+  return {
+    rows: rows.slice(start, start + pageSize),
+    page: safePage,
+    pageCount,
+    total,
+  }
+}
+
+// ---------------------------------------------------------------- 批量改价表单
+
 export interface BulkPriceFormState {
   mode: BulkPriceMode
   value: string
@@ -44,9 +130,9 @@ export interface BulkPriceFormState {
 }
 
 export const BULK_PRICE_MODE_OPTIONS: { value: BulkPriceMode; label: string; hint: string }[] = [
-  { value: 'discount', label: '按等级价打折', hint: '填写折数，例如 9.5 表示 9.5 折' },
-  { value: 'decrease', label: '按等级价减额', hint: '填写减多少元（最多两位小数）' },
-  { value: 'fixed', label: '指定专属价', hint: '填写固定单价（元，最多两位小数）' },
+  { value: 'discount', label: '按等级价打折', hint: '填写折数，如 9.5' },
+  { value: 'decrease', label: '按等级价减额', hint: '填写减额（元），如 3' },
+  { value: 'fixed', label: '指定专属价', hint: '填写单价（元），如 42.5' },
 ]
 
 export function bulkPriceModeHint(mode: BulkPriceMode): string {

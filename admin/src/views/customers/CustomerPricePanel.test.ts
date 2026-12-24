@@ -56,6 +56,47 @@ function overview(): CustomerPriceOverview {
   }
 }
 
+function zeroExclusiveOverview(): CustomerPriceOverview {
+  return {
+    items: [
+      {
+        sku_unit_id: 1,
+        sku_code: 'SP001',
+        unit_name: '箱',
+        amount_cent: 4680,
+        price_source: 'level_discount',
+        coupon_allowed: true,
+        has_customer_price: false,
+      },
+      {
+        sku_unit_id: 2,
+        sku_code: 'SP002',
+        unit_name: '瓶',
+        amount_cent: 900,
+        price_source: 'level_fixed',
+        coupon_allowed: true,
+        has_customer_price: false,
+      },
+    ],
+    customer_prices: [],
+  }
+}
+
+function manyItems(count: number): CustomerPriceOverview {
+  return {
+    items: Array.from({ length: count }, (_, index) => ({
+      sku_unit_id: index + 1,
+      sku_code: `SP${String(index + 1).padStart(3, '0')}`,
+      unit_name: index % 2 === 0 ? '箱' : '瓶',
+      amount_cent: 1000 + index * 100,
+      price_source: 'level_discount' as const,
+      coupon_allowed: true,
+      has_customer_price: false,
+    })),
+    customer_prices: [],
+  }
+}
+
 function preview(): BulkPricePreview {
   return {
     customer_id: 11,
@@ -130,7 +171,7 @@ beforeEach(() => {
 })
 
 describe('CustomerPricePanel 一客一价页签', () => {
-  it('展示当前生效价与来源：无专属价显示「等级价/折扣」，有专属价显示「专属价」', async () => {
+  it('展示当前生效价与来源：无专属价显示「等级价/折扣」与「未设」，有专属价显示「专属价」', async () => {
     const wrapper = await mountPanel()
     expect(api.fetchCustomerPrices).toHaveBeenCalledWith(11)
     const text = wrapper.find('[data-test="customer-price-table"]').text()
@@ -141,18 +182,83 @@ describe('CustomerPricePanel 一客一价页签', () => {
     expect(text).toContain('专属价')
     expect(text).toContain('禁券')
     expect(wrapper.find('[data-test="customer-price-exclusive"]').text()).toContain('9.00')
+    expect(wrapper.find('[data-test="customer-price-unset"]').text()).toBe('未设')
+    expect(wrapper.find('[data-test="customer-price-overview"]').text()).toContain('已设 1/2 项')
   })
 
-  it('无 price.view 时不请求接口并提示；403 展示无权限提示', async () => {
+  it('无专属价独立呈现：已设 0/N 概览 + 引导 + 设置第一条专属价', async () => {
+    api.fetchCustomerPrices.mockResolvedValue(zeroExclusiveOverview())
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-test="customer-price-overview"]').text()).toContain('已设 0/2 项')
+    const guide = wrapper.find('[data-test="customer-price-zero-guide"]')
+    expect(guide.text()).toContain('已设 0/2 项')
+    expect(guide.text()).toContain('尚未设置专属价')
+    await wrapper.find('[data-test="customer-price-first-edit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-amount"]').exists()).toBe(true)
+  })
+
+  it('空态按规范：主文案 + 辅助文案 + 刷新主操作', async () => {
+    api.fetchCustomerPrices.mockResolvedValue({ items: [], customer_prices: [] })
+    const wrapper = await mountPanel()
+    const empty = wrapper.find('[data-test="customer-price-empty"]')
+    expect(empty.exists()).toBe(true)
+    expect(empty.text()).toContain('暂无可售规格的生效价')
+    expect(empty.find('.el-empty__desc').text()).toContain('配置后可刷新重试')
+    expect(empty.find('[data-test="customer-price-empty-refresh"]').exists()).toBe(true)
+  })
+
+  it('加载失败保留刷新/重试入口且不暴露内部错误码', async () => {
+    api.fetchCustomerPrices.mockRejectedValueOnce(apiError(500, 'INTERNAL_ERROR'))
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-test="customer-price-refresh"]').exists()).toBe(true)
+    const error = wrapper.find('[data-test="customer-price-error"]')
+    expect(error.text()).toContain('价格加载失败')
+    expect(error.text()).not.toContain('INTERNAL_ERROR')
+    expect(error.text()).not.toContain('请求失败')
+    expect(wrapper.find('[data-test="customer-price-retry"]').exists()).toBe(true)
+
+    api.fetchCustomerPrices.mockResolvedValueOnce(overview())
+    await wrapper.find('[data-test="customer-price-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-table"]').exists()).toBe(true)
+  })
+
+  it('无 price.view 时不请求接口并提示可操作出口；403 展示无权限与重试', async () => {
     session.permissions = []
     const noView = await mountPanel()
     expect(api.fetchCustomerPrices).not.toHaveBeenCalled()
-    expect(noView.find('[data-test="customer-price-no-view"]').text()).toContain('price.view')
+    const noViewText = noView.find('[data-test="customer-price-no-view"]').text()
+    expect(noViewText).toContain('无权查看客户专属价')
+    expect(noViewText).not.toContain('price.view')
 
     session.permissions = ['price.view']
     api.fetchCustomerPrices.mockRejectedValueOnce(apiError(403, 'FORBIDDEN'))
     const forbidden = await mountPanel()
-    expect(forbidden.find('[data-test="customer-price-forbidden"]').text()).toContain('price.view')
+    const text = forbidden.find('[data-test="customer-price-forbidden"]').text()
+    expect(text).toContain('暂无权限查看该客户价格')
+    expect(text).not.toContain('price.view')
+    expect(forbidden.find('[data-test="customer-price-retry"]').exists()).toBe(true)
+  })
+
+  it('客户端筛选与分页：关键字过滤 + 每页 10 条', async () => {
+    api.fetchCustomerPrices.mockResolvedValue(manyItems(12))
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-test="customer-price-pager"]').exists()).toBe(true)
+    let table = wrapper.find('[data-test="customer-price-table"]').text()
+    expect(table).toContain('SP001')
+    expect(table).toContain('SP010')
+    expect(table).not.toContain('SP011')
+
+    await wrapper.find('[data-test="customer-price-filter-keyword"]').setValue('SP012')
+    await flushPromises()
+    table = wrapper.find('[data-test="customer-price-table"]').text()
+    expect(table).toContain('SP012')
+    expect(table).not.toContain('SP001')
+
+    await wrapper.find('[data-test="customer-price-filter-keyword"]').setValue('不存在')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-price-filter-empty"]').text()).toContain('没有符合条件的规格')
   })
 
   it('单条改价：金额按元输入、分提交；422 定位字段', async () => {
@@ -190,22 +296,15 @@ describe('CustomerPricePanel 一客一价页签', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('专属价已清除')
   })
 
-  it('无 price.edit 只读：隐藏改价/清除/批量应用，仍可预览', async () => {
+  it('无 price.edit 只读：显著只读提示，不显示任何写操作与批量区', async () => {
     session.permissions = ['price.view']
     const wrapper = await mountPanel()
+    expect(wrapper.find('[data-test="customer-price-readonly"]').text()).toContain('只读模式')
     expect(wrapper.find('[data-test="customer-price-edit"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="customer-price-clear"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="customer-price-bulk-apply"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('仅可查看')
-
-    await wrapper.find('[data-test="customer-price-bulk-value"]').setValue('9')
-    await wrapper.find('[data-test="customer-price-bulk-preview"]').trigger('click')
-    await flushPromises()
-    expect(api.previewCustomerBulkPrices).toHaveBeenCalledWith(11, {
-      mode: 'discount',
-      value: 900,
-      include_existing: false,
-    })
+    expect(wrapper.find('[data-test="customer-price-bulk"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customer-price-bulk-preview"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customer-price-table"]').exists()).toBe(true)
   })
 
   it('批量预览 → 批量应用两段式：先校验，再预览，应用前二次确认', async () => {

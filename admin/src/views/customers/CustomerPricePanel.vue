@@ -4,6 +4,8 @@
  *
  * 复用既有端点：GET/PUT `/admin/customers/{id}/prices`、DELETE `/{sku_unit_id}`、
  * `/bulk-preview`、`/bulk-apply`。读 `price.view`、写 `price.edit`，无写权限只读。
+ * 列表筛选/分页全部在前端完成；商品名/规格/商品分类未在 EffectivePrice 契约中返回，
+ * 当前按规格编码 + 单位 + 价格来源分类展示（见 docs/walkthrough/搁置决策.md S1 备注）。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -28,6 +30,8 @@ import { formatCent, yuanToFen } from '@/utils/money'
 
 import {
   BULK_PRICE_MODE_OPTIONS,
+  PRICE_SOURCE_FILTER_OPTIONS,
+  PRICE_STATE_FILTER_OPTIONS,
   bulkPriceFormIssues,
   bulkPriceModeHint,
   bulkPriceRequest,
@@ -35,8 +39,15 @@ import {
   couponAllowedText,
   customerPriceSourceTagType,
   customerPriceSourceText,
+  customerPriceUnits,
+  emptyPriceFilters,
+  filterCustomerPrices,
+  hasActivePriceFilters,
+  paginatePriceRows,
 } from './customerPrices'
 import { fieldErrorsOf } from './customers'
+
+const PAGE_SIZE = 10
 
 const props = defineProps<{
   customerId: number
@@ -47,17 +58,22 @@ const emit = defineEmits<{
   (e: 'changed', count: number): void
 }>()
 
-const skeletonColumns = [
-  { span: 130, bar: 68 },
-  { span: 80, bar: 50 },
-  { span: 110, bar: 58 },
-  { span: 110, bar: 58 },
-  { span: 80, bar: 46 },
-  { span: 140, bar: 52 },
-]
-
 const canView = () => hasPermission('price.view')
 const canEdit = () => hasPermission('price.edit')
+
+// 骨架列数与真实表列数对齐（规格/单位/生效价/来源/用券/专属价 + 可选操作列）。
+const skeletonColumns = computed(() => {
+  const columns = [
+    { span: 130, bar: 68 },
+    { span: 80, bar: 50 },
+    { span: 120, bar: 58 },
+    { span: 100, bar: 58 },
+    { span: 80, bar: 46 },
+    { span: 110, bar: 58 },
+  ]
+  if (canEdit()) columns.push({ span: 130, bar: 52 })
+  return columns
+})
 
 const overview = ref<CustomerPriceOverview | null>(null)
 const loading = ref(false)
@@ -72,18 +88,48 @@ const customerPriceMap = computed(() => {
   }
   return map
 })
+const customerPriceIds = computed(() => new Set(customerPriceMap.value.keys()))
 
 function hasCustomerPrice(row: CustomerEffectivePrice): boolean {
   return row.has_customer_price || customerPriceMap.value.has(row.sku_unit_id)
 }
 
+const exclusiveCount = computed(() => items.value.filter(hasCustomerPrice).length)
+const zeroExclusive = computed(() => items.value.length > 0 && exclusiveCount.value === 0)
+const firstItem = computed(() => items.value[0] ?? null)
+
+// 客户端筛选 / 分页
+const filters = reactive(emptyPriceFilters())
+const page = ref(1)
+const unitOptions = computed(() => customerPriceUnits(items.value))
+const hasFilters = computed(() => hasActivePriceFilters(filters))
+const filteredItems = computed(() =>
+  filterCustomerPrices(items.value, filters, customerPriceIds.value),
+)
+const pagedResult = computed(() => paginatePriceRows(filteredItems.value, page.value, PAGE_SIZE))
+const pagedItems = computed(() => pagedResult.value.rows)
+
+watch(
+  () => [filters.keyword, filters.source, filters.unit, filters.status],
+  () => {
+    page.value = 1
+  },
+)
+
+function resetPriceFilters(): void {
+  Object.assign(filters, emptyPriceFilters())
+  page.value = 1
+}
+
 function describeError(caught: unknown): string {
   if (caught instanceof ApiError) {
-    if (caught.status === 404) return '客户不存在或已不在你的范围（可刷新列表确认）'
-    if (caught.status === 403) return '无权操作一客一价（缺少所需授权项）'
-    return `${caught.message}（${caught.code}）`
+    if (caught.status === 404) return '客户不存在或已不在当前范围，请刷新列表后重试'
+    if (caught.status === 403) return '暂无操作权限，请联系管理员确认价格维护权限'
+    if (caught.status === 409) return '数据已变更，请刷新后重试'
+    if (caught.status === 422) return '提交内容不符合要求，请检查后重试'
+    return '操作失败，请稍后重试'
   }
-  return caught instanceof Error ? caught.message : '请求失败，请稍后重试'
+  return '操作失败，请稍后重试'
 }
 
 async function load(): Promise<void> {
@@ -100,12 +146,12 @@ async function load(): Promise<void> {
     emit('changed', result.customer_prices.length)
   } catch (caught) {
     overview.value = null
-    if (caught instanceof ApiError) {
-      if (caught.status === 403) forbidden.value = true
-      else error.value = caught
-      return
+    if (caught instanceof ApiError && caught.status === 403) {
+      forbidden.value = true
+    } else {
+      error.value = caught instanceof ApiError ? caught : null
+      if (!error.value) throw caught
     }
-    throw caught
   } finally {
     loading.value = false
   }
@@ -114,6 +160,7 @@ async function load(): Promise<void> {
 watch(
   () => [props.customerId, canView()] as const,
   () => {
+    resetPriceFilters()
     void load()
   },
   { immediate: true },
@@ -305,229 +352,397 @@ async function applyBulk(): Promise<void> {
   <div class="price-panel" data-test="customer-price-panel">
     <el-alert
       v-if="!canView()"
-      type="warning"
+      type="info"
       :closable="false"
       show-icon
-      title="无 price.view 授权，无法查看一客一价"
+      title="当前账号无权查看客户专属价"
+      description="请联系管理员开通价格查看权限后重新打开客户详情"
       data-test="customer-price-no-view"
     />
     <template v-else>
+      <div class="price-head">
+        <div>
+          <h4 class="price-title">当前生效价与来源</h4>
+          <p class="muted">
+            {{ customerName }}：取价顺序为专属价 → 等级价/折扣；设置后商城取价即时生效。
+            商品名/规格暂未随价格接口返回，当前以规格编码识别。
+          </p>
+        </div>
+        <el-button
+          size="small"
+          :loading="loading"
+          data-test="customer-price-refresh"
+          @click="load"
+        >
+          刷新
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="!canEdit()"
+        type="info"
+        :closable="false"
+        show-icon
+        title="只读模式：当前账号仅可查看客户专属价"
+        description="改价、清除与批量应用需联系有改价权限的同事操作"
+        data-test="customer-price-readonly"
+      />
+
       <el-alert
         v-if="forbidden"
         type="error"
         :closable="false"
         show-icon
-        title="无权限查看一客一价（需要 price.view 授权项）"
+        title="暂无权限查看该客户价格"
         data-test="customer-price-forbidden"
-      />
+      >
+        <div class="alert-actions">
+          <span>请确认客户是否在当前范围，或联系管理员确认权限后重试。</span>
+          <el-button
+            size="small"
+            :loading="loading"
+            data-test="customer-price-retry"
+            @click="load"
+          >
+            重试
+          </el-button>
+        </div>
+      </el-alert>
       <el-alert
         v-else-if="error"
         type="error"
         :closable="false"
         show-icon
-        :title="`${error.message}（${error.code}）`"
+        title="价格加载失败"
         data-test="customer-price-error"
-      />
-      <template v-else>
-        <div class="price-head">
-          <div>
-            <h4 class="price-title">当前生效价与来源</h4>
-            <p class="muted">
-              {{ customerName }}：取价顺序为专属价 → 等级价/折扣；设置后商城取价即时生效。
-              <template v-if="!canEdit()">当前账号无 price.edit 授权，仅可查看。</template>
-            </p>
-          </div>
+      >
+        <div class="alert-actions">
+          <span>请稍后重试；若持续失败请联系管理员。</span>
           <el-button
             size="small"
             :loading="loading"
-            data-test="customer-price-refresh"
+            data-test="customer-price-retry"
             @click="load"
           >
-            刷新
+            重试
           </el-button>
         </div>
+      </el-alert>
 
+      <template v-else>
         <TableSkeleton v-if="loading && !overview" :rows="5" :columns="skeletonColumns" />
-        <el-empty
-          v-else-if="!loading && items.length === 0"
-          description="暂无可售规格的生效价"
-          data-test="customer-price-empty"
-        />
-        <el-table
-          v-else
-          v-loading="loading"
-          :data="items"
-          size="small"
-          row-key="sku_unit_id"
-          data-test="customer-price-table"
-        >
-          <el-table-column prop="sku_code" label="规格编码" min-width="110" />
-          <el-table-column prop="unit_name" label="单位" min-width="80" />
-          <el-table-column label="当前生效价（元）" min-width="120" align="right">
-            <template #default="{ row }">
-              <span class="num">{{ formatCent(row.amount_cent) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="来源" min-width="100">
-            <template #default="{ row }">
-              <el-tag
-                size="small"
-                :type="customerPriceSourceTagType(row.price_source)"
-                data-test="customer-price-source"
-              >
-                {{ customerPriceSourceText(row.price_source) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="用券" min-width="80">
-            <template #default="{ row }">{{ couponAllowedText(row.coupon_allowed) }}</template>
-          </el-table-column>
-          <el-table-column label="专属价" min-width="110">
-            <template #default="{ row }">
-              <template v-if="hasCustomerPrice(row)">
-                <span class="num" data-test="customer-price-exclusive">
-                  {{ formatCent(customerPriceMap.get(row.sku_unit_id)?.amount_cent ?? row.amount_cent) }}
-                </span>
+        <template v-else-if="items.length === 0">
+          <div class="card-pad">
+            <el-empty data-test="customer-price-empty">
+              <template #description>
+                <p>暂无可售规格的生效价</p>
+                <p class="el-empty__desc">
+                  该客户暂未关联可售商品，或商品尚未配置等级价；配置后可刷新重试
+                </p>
               </template>
-              <span v-else class="muted">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="canEdit()" label="操作" width="130" fixed="right">
-            <template #default="{ row }">
-              <div class="nowrap">
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  data-test="customer-price-edit"
-                  @click="openEdit(row)"
-                >
-                  改价
-                </el-button>
-                <el-button
-                  v-if="hasCustomerPrice(row)"
-                  link
-                  type="danger"
-                  size="small"
-                  data-test="customer-price-clear"
-                  @click="clearPrice(row)"
-                >
-                  清除
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="bulk-section" data-test="customer-price-bulk">
-          <div class="price-head">
-            <div>
-              <h4 class="price-title">批量改价（预览 → 应用）</h4>
-              <p class="muted">
-                基数为当前生效的等级价；已有专属价默认跳过，勾选「覆盖已有专属价」才重写；应用后逐条留审计。
-              </p>
-            </div>
+              <el-button
+                type="primary"
+                :loading="loading"
+                data-test="customer-price-empty-refresh"
+                @click="load"
+              >
+                刷新
+              </el-button>
+            </el-empty>
           </div>
-          <el-form class="bulk-form" inline @submit.prevent="previewBulk">
-            <el-form-item label="方式">
-              <el-select v-model="bulkForm.mode" style="width: 150px" data-test="customer-price-bulk-mode">
-                <el-option
-                  v-for="option in BULK_PRICE_MODE_OPTIONS"
-                  :key="option.value"
-                  :label="option.label"
-                  :value="option.value"
-                />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="数值">
-              <el-input
-                v-model="bulkForm.value"
-                :placeholder="bulkPriceModeHint(bulkForm.mode)"
-                style="width: 190px"
-                data-test="customer-price-bulk-value"
-              />
-            </el-form-item>
-            <el-form-item>
-              <el-checkbox v-model="bulkForm.includeExisting" data-test="customer-price-bulk-include">
-                覆盖已有专属价
-              </el-checkbox>
-            </el-form-item>
-            <el-form-item>
-              <el-button
-                type="primary"
-                :loading="bulkPreviewing"
-                data-test="customer-price-bulk-preview"
-                @click="previewBulk"
-              >
-                预览
-              </el-button>
-              <el-button
-                v-if="canEdit()"
-                type="primary"
-                plain
-                :loading="bulkApplying"
-                :disabled="!preview || preview.changed_count === 0 || appliedCount !== null"
-                data-test="customer-price-bulk-apply"
-                @click="applyBulk"
-              >
-                批量应用
-              </el-button>
-            </el-form-item>
-          </el-form>
-          <el-alert
-            v-if="bulkError"
-            type="error"
-            :closable="false"
-            :title="bulkError"
-            data-test="customer-price-bulk-error"
-          />
-          <el-alert
-            v-if="appliedCount !== null"
-            type="success"
-            :closable="false"
-            :title="`批量改价已应用，写入 ${appliedCount} 条专属价`"
-            data-test="customer-price-bulk-applied"
-          />
+        </template>
+        <template v-else>
+          <div class="price-overview" data-test="customer-price-overview">
+            <span>已设 <strong class="num">{{ exclusiveCount }}</strong>/{{ items.length }} 项专属价</span>
+            <span class="muted">专属价优先于等级价/折扣；未设时按等级价/折扣取价</span>
+          </div>
 
-          <template v-if="preview">
-            <div class="preview-summary" data-test="customer-price-preview-summary">
-              <span>变更 <strong class="num">{{ preview.changed_count }}</strong> 条</span>
-              <span>跳过 <strong class="num">{{ preview.skipped_count }}</strong> 条</span>
-              <span class="muted">
-                {{ preview.include_existing ? '已包含覆盖已有专属价' : '已有专属价默认跳过' }}
-              </span>
+          <el-alert
+            v-if="zeroExclusive"
+            type="info"
+            :closable="false"
+            show-icon
+            data-test="customer-price-zero-guide"
+          >
+            <template #title>
+              该客户尚未设置专属价（已设 0/{{ items.length }} 项），当前全部按等级价/折扣取价
+            </template>
+            <div class="alert-actions">
+              <span>可从列表中选择规格改价，或使用批量改价一次设置。</span>
+              <el-button
+                v-if="canEdit() && firstItem"
+                size="small"
+                type="primary"
+                data-test="customer-price-first-edit"
+                @click="openEdit(firstItem)"
+              >
+                设置第一条专属价
+              </el-button>
+              <span v-else class="muted">当前为只读模式，请联系有改价权限的同事设置。</span>
             </div>
-            <el-table :data="preview.rows" size="small" data-test="customer-price-preview-table">
+          </el-alert>
+
+          <div class="price-filters" data-test="customer-price-filters">
+            <el-input
+              v-model="filters.keyword"
+              placeholder="搜索规格编码/单位"
+              clearable
+              style="width: 200px"
+              data-test="customer-price-filter-keyword"
+            />
+            <el-select
+              v-model="filters.source"
+              style="width: 140px"
+              data-test="customer-price-filter-source"
+            >
+              <el-option
+                v-for="option in PRICE_SOURCE_FILTER_OPTIONS"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <el-select
+              v-model="filters.unit"
+              style="width: 120px"
+              data-test="customer-price-filter-unit"
+            >
+              <el-option label="全部单位" value="" />
+              <el-option v-for="unit in unitOptions" :key="unit" :label="unit" :value="unit" />
+            </el-select>
+            <el-select
+              v-model="filters.status"
+              style="width: 140px"
+              data-test="customer-price-filter-status"
+            >
+              <el-option
+                v-for="option in PRICE_STATE_FILTER_OPTIONS"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <el-button
+              v-if="hasFilters"
+              link
+              type="primary"
+              data-test="customer-price-filter-reset"
+              @click="resetPriceFilters"
+            >
+              清空筛选
+            </el-button>
+          </div>
+
+          <TableSkeleton v-if="loading" :rows="5" :columns="skeletonColumns" />
+          <template v-else-if="filteredItems.length === 0">
+            <div class="card-pad">
+              <el-empty data-test="customer-price-filter-empty">
+                <template #description>
+                  <p>没有符合条件的规格</p>
+                  <p class="el-empty__desc">试试调整关键字、来源分类、单位或价格状态</p>
+                </template>
+                <el-button type="primary" @click="resetPriceFilters">清空筛选</el-button>
+              </el-empty>
+            </div>
+          </template>
+          <template v-else>
+            <el-table
+              :data="pagedItems"
+              size="small"
+              row-key="sku_unit_id"
+              data-test="customer-price-table"
+            >
               <el-table-column prop="sku_code" label="规格编码" min-width="110" />
               <el-table-column prop="unit_name" label="单位" min-width="80" />
-              <el-table-column label="原值（元）" min-width="110" align="right">
+              <el-table-column label="当前生效价（元）" min-width="120" align="right">
                 <template #default="{ row }">
-                  <span class="num">{{ formatCent(row.original_amount_cent) }}</span>
+                  <span class="num">{{ formatCent(row.amount_cent) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="原来源" min-width="100">
-                <template #default="{ row }">{{ customerPriceSourceText(row.original_source) }}</template>
-              </el-table-column>
-              <el-table-column label="新值（元）" min-width="110" align="right">
+              <el-table-column label="来源" min-width="100">
                 <template #default="{ row }">
-                  <span v-if="row.new_amount_cent !== null" class="num">
-                    {{ formatCent(row.new_amount_cent) }}
-                  </span>
-                  <span v-else class="muted">—</span>
+                  <el-tag
+                    size="small"
+                    :type="customerPriceSourceTagType(row.price_source)"
+                    data-test="customer-price-source"
+                  >
+                    {{ customerPriceSourceText(row.price_source) }}
+                  </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="结果" min-width="130">
+              <el-table-column label="用券" min-width="80">
+                <template #default="{ row }">{{ couponAllowedText(row.coupon_allowed) }}</template>
+              </el-table-column>
+              <el-table-column label="专属价" min-width="110" align="right">
                 <template #default="{ row }">
-                  <el-tag v-if="row.skipped" size="small" type="info">跳过</el-tag>
-                  <el-tag v-else size="small" type="warning">将写入专属价</el-tag>
-                  <span v-if="row.skipped && row.skip_reason" class="muted skip-reason">
-                    {{ row.skip_reason }}
-                  </span>
+                  <template v-if="hasCustomerPrice(row)">
+                    <span class="num" data-test="customer-price-exclusive">
+                      {{
+                        formatCent(
+                          customerPriceMap.get(row.sku_unit_id)?.amount_cent ?? row.amount_cent,
+                        )
+                      }}
+                    </span>
+                  </template>
+                  <span v-else class="muted" data-test="customer-price-unset">未设</span>
+                </template>
+              </el-table-column>
+              <el-table-column v-if="canEdit()" label="操作" width="130" fixed="right">
+                <template #default="{ row }">
+                  <div class="nowrap">
+                    <el-button
+                      link
+                      type="primary"
+                      size="small"
+                      data-test="customer-price-edit"
+                      @click="openEdit(row)"
+                    >
+                      改价
+                    </el-button>
+                    <el-button
+                      v-if="hasCustomerPrice(row)"
+                      link
+                      type="danger"
+                      size="small"
+                      data-test="customer-price-clear"
+                      @click="clearPrice(row)"
+                    >
+                      清除
+                    </el-button>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
+            <div class="list-pager price-pager" data-test="customer-price-pager">
+              <el-pagination
+                :current-page="pagedResult.page"
+                :page-size="PAGE_SIZE"
+                :total="filteredItems.length"
+                layout="total, prev, pager, next"
+                size="small"
+                @current-change="page = $event"
+              />
+            </div>
           </template>
-        </div>
+
+          <div v-if="canEdit()" class="bulk-section" data-test="customer-price-bulk">
+            <div class="price-head">
+              <div>
+                <h4 class="price-title">批量改价（预览 → 应用）</h4>
+                <p class="muted">
+                  基数为当前生效的等级价；已有专属价默认跳过，勾选「覆盖已有专属价」才重写；应用后逐条留审计。
+                </p>
+              </div>
+            </div>
+            <el-form class="bulk-form" inline @submit.prevent="previewBulk">
+              <el-form-item label="方式">
+                <el-select
+                  v-model="bulkForm.mode"
+                  style="width: 150px"
+                  data-test="customer-price-bulk-mode"
+                >
+                  <el-option
+                    v-for="option in BULK_PRICE_MODE_OPTIONS"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="数值">
+                <el-input
+                  v-model="bulkForm.value"
+                  :placeholder="bulkPriceModeHint(bulkForm.mode)"
+                  style="width: 240px"
+                  data-test="customer-price-bulk-value"
+                />
+              </el-form-item>
+              <el-form-item>
+                <el-checkbox
+                  v-model="bulkForm.includeExisting"
+                  data-test="customer-price-bulk-include"
+                >
+                  覆盖已有专属价
+                </el-checkbox>
+              </el-form-item>
+              <el-form-item>
+                <el-button
+                  type="primary"
+                  :loading="bulkPreviewing"
+                  data-test="customer-price-bulk-preview"
+                  @click="previewBulk"
+                >
+                  预览
+                </el-button>
+                <el-button
+                  type="primary"
+                  plain
+                  :loading="bulkApplying"
+                  :disabled="!preview || preview.changed_count === 0 || appliedCount !== null"
+                  data-test="customer-price-bulk-apply"
+                  @click="applyBulk"
+                >
+                  批量应用
+                </el-button>
+              </el-form-item>
+            </el-form>
+            <el-alert
+              v-if="bulkError"
+              type="error"
+              :closable="false"
+              :title="bulkError"
+              data-test="customer-price-bulk-error"
+            />
+            <el-alert
+              v-if="appliedCount !== null"
+              type="success"
+              :closable="false"
+              :title="`批量改价已应用，写入 ${appliedCount} 条专属价`"
+              data-test="customer-price-bulk-applied"
+            />
+
+            <template v-if="preview">
+              <div class="preview-summary" data-test="customer-price-preview-summary">
+                <span>变更 <strong class="num">{{ preview.changed_count }}</strong> 条</span>
+                <span>跳过 <strong class="num">{{ preview.skipped_count }}</strong> 条</span>
+                <span class="muted">
+                  {{ preview.include_existing ? '已包含覆盖已有专属价' : '已有专属价默认跳过' }}
+                </span>
+              </div>
+              <el-table :data="preview.rows" size="small" data-test="customer-price-preview-table">
+                <el-table-column prop="sku_code" label="规格编码" min-width="110" />
+                <el-table-column prop="unit_name" label="单位" min-width="80" />
+                <el-table-column label="原值（元）" min-width="110" align="right">
+                  <template #default="{ row }">
+                    <span class="num">{{ formatCent(row.original_amount_cent) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="原来源" min-width="100">
+                  <template #default="{ row }">
+                    {{ customerPriceSourceText(row.original_source) }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="新值（元）" min-width="110" align="right">
+                  <template #default="{ row }">
+                    <span v-if="row.new_amount_cent !== null" class="num">
+                      {{ formatCent(row.new_amount_cent) }}
+                    </span>
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="结果" min-width="130">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.skipped" size="small" type="info">跳过</el-tag>
+                    <el-tag v-else size="small" type="warning">将写入专属价</el-tag>
+                    <span v-if="row.skipped && row.skip_reason" class="muted skip-reason">
+                      {{ row.skip_reason }}
+                    </span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </template>
+          </div>
+        </template>
       </template>
     </template>
 
@@ -537,7 +752,7 @@ async function applyBulk(): Promise<void> {
         <div class="dialog-target">
           {{ customerName }} · {{ editTarget?.sku_code }} / {{ editTarget?.unit_name }}
         </div>
-        <el-form label-width="96px" @submit.prevent="submitEdit">
+        <el-form label-width="120px" @submit.prevent="submitEdit">
           <el-form-item label="专属价（元）" required :error="editErrors.amount_cent">
             <el-input
               v-model="editForm.amountYuan"
@@ -581,7 +796,7 @@ async function applyBulk(): Promise<void> {
 }
 
 .price-title {
-  margin: 0 0 4px;
+  margin: 0 0 8px;
   color: var(--color-text-primary);
   font-size: var(--font-body-strong-size);
   font-weight: var(--font-body-strong-weight);
@@ -599,10 +814,42 @@ async function applyBulk(): Promise<void> {
   white-space: nowrap;
 }
 
+.price-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.price-overview strong {
+  color: var(--color-text-primary);
+}
+
+.price-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.price-pager {
+  padding: 0;
+}
+
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .bulk-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -630,7 +877,7 @@ async function applyBulk(): Promise<void> {
 }
 
 .skip-reason {
-  margin-left: 6px;
+  margin-left: 8px;
 }
 
 .dialog-stack {
@@ -641,6 +888,6 @@ async function applyBulk(): Promise<void> {
 
 .dialog-target {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 </style>

@@ -388,14 +388,57 @@ describe('CustomerListView 客户管理', () => {
     expect(api.fetchCustomerPrices).toHaveBeenCalledWith(11)
   })
 
-  it('专属价列：无 price.view 不请求价格接口，单元格显示「—」', async () => {
+  it('专属价列：无 price.view 时列不渲染且不请求价格接口', async () => {
     const wrapper = await mountView(CustomerListView)
     expect(api.fetchCustomerPrices).not.toHaveBeenCalled()
     expect(wrapper.find('[data-test="customer-price-badge"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="customer-price-none"]').text()).toBe('—')
+    expect(wrapper.find('[data-test="customer-price-none"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="customers-table"]').text()).not.toContain('专属价')
   })
 
-  it('客户详情切到「一客一价」页签：无 price.view 给出提示', async () => {
+  it('专属价列 N+1 读取：按客户 id 缓存、并发上限 4、筛选时清缓存', async () => {
+    session.permissions = ['customer.view', 'price.view']
+    const rows = Array.from({ length: 8 }, (_, index) =>
+      customer({ customer_id: 100 + index, company_name: `客户${index + 1}` }),
+    )
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: rows,
+      page: { page: 1, page_size: 20, total: 8 },
+    })
+    let active = 0
+    let maxActive = 0
+    api.fetchCustomerPrices.mockImplementation(async (id: number) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active -= 1
+      return {
+        items: [],
+        customer_prices:
+          id === 100 ? [{ sku_unit_id: 1, amount_cent: 100, coupon_allowed: true }] : [],
+      }
+    })
+    const wrapper = await mountView(CustomerListView)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await flushPromises()
+    expect(maxActive).toBeLessThanOrEqual(4)
+    expect(api.fetchCustomerPrices).toHaveBeenCalledTimes(8)
+    expect(wrapper.find('[data-test="customer-price-badge"]').text()).toBe('1')
+
+    // 同页刷新命中缓存，不重复请求
+    await wrapper.find('[data-test="customers-refresh"]').trigger('click')
+    await flushPromises()
+    expect(api.fetchCustomerPrices).toHaveBeenCalledTimes(8)
+
+    // 筛选/翻页清理缓存后重新读取
+    await wrapper.find('[data-test="customers-keyword"]').setValue('客户')
+    await wrapper.find('[data-test="customers-search"]').trigger('click')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await flushPromises()
+    expect(api.fetchCustomerPrices).toHaveBeenCalledTimes(16)
+  })
+
+  it('客户详情切到「一客一价」页签：无 price.view 给出可操作提示且不暴露内部码', async () => {
     const wrapper = await mountView(CustomerListView)
     await wrapper.find('[data-test="customer-detail"]').trigger('click')
     await flushPromises()
@@ -403,7 +446,9 @@ describe('CustomerListView 客户管理', () => {
     expect(tabs.map((node) => node.text())).toEqual(['客户档案', '一客一价'])
     await tabs[1]!.trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="customer-price-no-view"]').text()).toContain('price.view')
+    const text = wrapper.find('[data-test="customer-price-no-view"]').text()
+    expect(text).toContain('无权查看客户专属价')
+    expect(text).not.toContain('price.view')
   })
 
   it('403 展示无权限提示；空态隐藏分页器', async () => {

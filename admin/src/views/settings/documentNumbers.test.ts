@@ -41,15 +41,15 @@ describe('单据编号规则常量表', () => {
     expect(DOCUMENT_NUMBER_RULES).toHaveLength(26)
   })
 
-  it('每条规则：示例号与前缀一致、默认 4 位、创建同事务取号', () => {
+  it('每条规则：示例号与前缀一致、默认 4 位、创建同事务取号、含中文说明', () => {
     for (const rule of DOCUMENT_NUMBER_RULES) {
       expect(rule.prefix).toMatch(/^[A-Z]{2}$/)
+      expect(rule.prefixMeaning.trim().length).toBeGreaterThan(0)
       expect(rule.digits).toBe(DOCUMENT_NUMBER_DEFAULT_DIGITS)
       expect(rule.timing).toBe(DOCUMENT_NUMBER_TIMING)
       expect(rule.example).toBe(documentNumberExample(rule.prefix))
       expect(rule.example).toMatch(/^[A-Z]{2}\d{12}$/)
       expect(rule.example.startsWith(rule.prefix)).toBe(true)
-      expect(rule.source).toContain('crates/workflows/src/')
     }
   })
 

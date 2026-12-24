@@ -55,18 +55,6 @@ const PAGE_SIZE = 20
 // 默认只列已通过客户：待审核/已驳回只在注册审核页处理，避免误出现启停/调等级操作。
 const DEFAULT_STATUS = 'approved'
 
-const skeletonColumns = [
-  { span: 220, bar: 70 },
-  { span: 110, bar: 60 },
-  { span: 140, bar: 75 },
-  { span: 110, bar: 55 },
-  { span: 100, bar: 50 },
-  { span: 140, bar: 70 },
-  { span: 90, bar: 46 },
-  { span: 100, bar: 50 },
-  { span: 220, bar: 65 },
-]
-
 const filters = reactive({ keyword: '', status: DEFAULT_STATUS, levelId: '' as number | '' })
 const page = ref(1)
 const pageSize = ref(PAGE_SIZE)
@@ -81,36 +69,80 @@ const canEdit = () => hasPermission('customer.edit')
 const canViewFollowUps = () => hasPermission('sales.edit')
 const canViewPrices = () => hasPermission('price.view')
 
-// 专属价条数（按当前页客户并发读取既有 GET /prices；无 price.view 不请求）
+// 骨架列数与真实表列数对齐：勾选列/专属价列随权限显隐。
+const skeletonColumns = computed(() => {
+  const columns: { span: number; bar: number }[] = []
+  if (canEdit()) columns.push({ span: 46, bar: 16 })
+  columns.push(
+    { span: 220, bar: 70 },
+    { span: 110, bar: 60 },
+    { span: 140, bar: 75 },
+    { span: 110, bar: 55 },
+  )
+  if (canViewPrices()) columns.push({ span: 90, bar: 46 })
+  columns.push(
+    { span: 100, bar: 50 },
+    { span: 140, bar: 70 },
+    { span: 100, bar: 50 },
+    { span: 220, bar: 65 },
+  )
+  return columns
+})
+
+// 专属价条数：既有 GET /prices 无列表批量端点，按客户 id 缓存 + 并发上限 4；
+// 翻页/筛选时清空缓存；无 price.view 或列不可见时不发请求（已知限制登记在文档）。
+const PRICE_COUNT_CONCURRENCY = 4
 const priceCounts = ref<Record<number, number>>({})
+const priceCountLoaded = ref<Set<number>>(new Set())
 let priceCountSeq = 0
 
 function priceCountOf(customerId: number): number {
   return priceCounts.value[customerId] ?? 0
 }
 
+function clearPriceCountCache(): void {
+  priceCountSeq += 1
+  priceCounts.value = {}
+  priceCountLoaded.value = new Set()
+}
+
+function setPriceCount(customerId: number, count: number): void {
+  priceCounts.value = { ...priceCounts.value, [customerId]: count }
+  const next = new Set(priceCountLoaded.value)
+  next.add(customerId)
+  priceCountLoaded.value = next
+}
+
 async function loadPriceCounts(rows: CustomerSummary[]): Promise<void> {
   if (!canViewPrices()) {
-    priceCounts.value = {}
+    clearPriceCountCache()
     return
   }
-  const seq = ++priceCountSeq
-  const next: Record<number, number> = {}
-  await Promise.all(
-    rows.map(async (row) => {
+  const pending = rows.filter((row) => !priceCountLoaded.value.has(row.customer_id))
+  if (pending.length === 0) return
+  const seq = priceCountSeq
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < pending.length) {
+      const row = pending[cursor]!
+      cursor += 1
       try {
         const res = await fetchCustomerPrices(row.customer_id)
-        next[row.customer_id] = res.customer_prices.length
+        if (seq !== priceCountSeq) return
+        setPriceCount(row.customer_id, res.customer_prices.length)
       } catch {
-        next[row.customer_id] = 0
+        if (seq !== priceCountSeq) return
+        setPriceCount(row.customer_id, 0)
       }
-    }),
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(PRICE_COUNT_CONCURRENCY, pending.length) }, () => worker()),
   )
-  if (seq === priceCountSeq) priceCounts.value = next
 }
 
 function onPriceCountChanged(customerId: number, count: number): void {
-  priceCounts.value = { ...priceCounts.value, [customerId]: count }
+  setPriceCount(customerId, count)
 }
 
 const selectedRows = ref<CustomerSummary[]>([])
@@ -250,7 +282,6 @@ async function load(): Promise<void> {
     const res = await fetchAdminCustomers(query)
     items.value = res.items
     total.value = res.page.total
-    priceCounts.value = {}
     void loadPriceCounts(res.items)
   } catch (caught) {
     if (caught instanceof ApiError) {
@@ -268,6 +299,7 @@ async function load(): Promise<void> {
 
 async function search(): Promise<void> {
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
@@ -276,17 +308,20 @@ async function reset(): Promise<void> {
   filters.status = DEFAULT_STATUS
   filters.levelId = ''
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
 async function changePage(next: number): Promise<void> {
   page.value = next
+  clearPriceCountCache()
   await load()
 }
 
 async function changePageSize(next: number): Promise<void> {
   pageSize.value = next
   page.value = 1
+  clearPriceCountCache()
   await load()
 }
 
@@ -653,7 +688,12 @@ onMounted(async () => {
     <el-card shadow="never" class="list-card">
       <div class="blockhead">
         <span class="blockhead__title">客户列表</span>
-        <span class="blockhead__hint">数据范围由后端注入，条数见分页器</span>
+        <span class="blockhead__hint">
+          数据范围由后端注入，条数见分页器
+          <template v-if="canViewPrices()">
+            ；专属价列按当前页逐客户读取（并发上限 4，仅作条数提示）
+          </template>
+        </span>
       </div>
 
       <el-form class="card-toolbar" inline @submit.prevent="search">
@@ -810,7 +850,7 @@ onMounted(async () => {
               <span v-else class="muted">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="专属价" min-width="90">
+          <el-table-column v-if="canViewPrices()" label="专属价" min-width="90" align="right">
             <template #default="{ row }">
               <el-button
                 v-if="priceCountOf(row.customer_id) > 0"
@@ -1166,14 +1206,14 @@ onMounted(async () => {
 .customer-name {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   white-space: nowrap;
 }
 
 .customer-company {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1210,7 +1250,7 @@ onMounted(async () => {
   justify-content: center;
   min-width: 22px;
   height: 20px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--radius-pill);
   background: var(--color-brand-50);
   color: var(--color-text-link);
@@ -1220,7 +1260,7 @@ onMounted(async () => {
 }
 
 .detail-tabs {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .detail-tabs :deep(.el-tabs__header) {
@@ -1248,7 +1288,7 @@ onMounted(async () => {
   margin: 8px 0 0;
   color: var(--color-text-primary);
   font-size: var(--font-body-strong-size);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 
 .dialog-stack {
@@ -1259,6 +1299,6 @@ onMounted(async () => {
 
 .dialog-target {
   color: var(--color-text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 </style>

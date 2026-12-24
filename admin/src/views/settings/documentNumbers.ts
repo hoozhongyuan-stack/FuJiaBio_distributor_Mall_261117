@@ -16,6 +16,8 @@ export const DOCUMENT_NUMBER_EXAMPLE_DATE = '20261215'
 export interface DocumentNumberRule {
   /** 两位大写前缀（库层 CHECK `^[A-Z]{2}$`）。 */
   prefix: string
+  /** 前缀中文说明（便于业务识别两位字母含义）。 */
+  prefixMeaning: string
   /** 单据名称。 */
   document: string
   /** 示例单号（按 2026-12-15 第 1 笔生成）。 */
@@ -24,8 +26,6 @@ export interface DocumentNumberRule {
   digits: number
   /** 取号时机。 */
   timing: string
-  /** 代码中取号位置，便于核对。 */
-  source: string
 }
 
 /** 生成示例单号：前缀 + YYYYMMDD + 补零流水。 */
@@ -38,14 +38,14 @@ export function documentNumberExample(
   return `${prefix}${businessDate}${String(serial).padStart(digits, '0')}`
 }
 
-function rule(prefix: string, document: string, source: string): DocumentNumberRule {
+function rule(prefix: string, prefixMeaning: string, document: string): DocumentNumberRule {
   return {
     prefix,
+    prefixMeaning,
     document,
     example: documentNumberExample(prefix),
     digits: DOCUMENT_NUMBER_DEFAULT_DIGITS,
     timing: DOCUMENT_NUMBER_TIMING,
-    source,
   }
 }
 
@@ -54,32 +54,32 @@ function rule(prefix: string, document: string, source: string): DocumentNumberR
  * `RT` 为退货/拒收/少货三类入库单共用前缀，分列展示便于业务核对。
  */
 export const DOCUMENT_NUMBER_RULES: DocumentNumberRule[] = [
-  rule('XS', '销售订单', 'crates/workflows/src/submit_order.rs'),
-  rule('ZF', '支付单', 'crates/workflows/src/payment.rs'),
-  rule('AS', '售后单', 'crates/workflows/src/after_sale.rs'),
-  rule('SH', '送货单', 'crates/workflows/src/delivery_note.rs'),
-  rule('CK', '出库单', 'crates/workflows/src/confirm_outbound.rs'),
-  rule('PS', '配送任务单', 'crates/workflows/src/confirm_outbound.rs'),
-  rule('QX', '取消单', 'crates/workflows/src/cancellation.rs'),
-  rule('RT', '退货入库单（取消随单）', 'crates/workflows/src/cancellation.rs'),
-  rule('RT', '拒收退回单', 'crates/workflows/src/delivery_reject.rs'),
-  rule('RT', '少货退货入库单', 'crates/workflows/src/sign.rs'),
-  rule('TK', '退款单', 'crates/workflows/src/return_accept.rs'),
-  rule('PD', '盘点单', 'crates/workflows/src/stock_ops.rs'),
-  rule('DB', '调拨单', 'crates/workflows/src/stock_ops.rs'),
-  rule('BS', '报损/其他出库单', 'crates/workflows/src/stock_ops.rs'),
-  rule('CG', '采购单', 'crates/workflows/src/purchase.rs'),
-  rule('RK', '采购入库单', 'crates/workflows/src/purchase.rs'),
-  rule('TH', '采购退货单', 'crates/workflows/src/purchase.rs'),
-  rule('FK', '供应商付款单', 'crates/workflows/src/purchase.rs'),
-  rule('JF', '结算付款单', 'crates/workflows/src/funds.rs'),
-  rule('JS', '提成结算单', 'crates/workflows/src/settlement.rs'),
-  rule('JZ', '配送费结算单', 'crates/workflows/src/settlement.rs'),
-  rule('FP', '发票', 'crates/workflows/src/invoice.rs'),
-  rule('AR', '归档批次', 'crates/workflows/src/archive_center.rs'),
-  rule('FF', '定向发券批次', 'crates/workflows/src/marketing.rs'),
-  rule('EX', '导出任务', 'crates/workflows/src/reports.rs'),
-  rule('IM', '期初导入批次', 'crates/workflows/src/opening_import.rs'),
+  rule('XS', '销售', '销售订单'),
+  rule('ZF', '支付', '支付单'),
+  rule('AS', '售后', '售后单'),
+  rule('SH', '送货', '送货单'),
+  rule('CK', '出库', '出库单'),
+  rule('PS', '配送', '配送任务单'),
+  rule('QX', '取消', '取消单'),
+  rule('RT', '退货入库', '退货入库单（取消随单）'),
+  rule('RT', '退货入库', '拒收退回单'),
+  rule('RT', '退货入库', '少货退货入库单'),
+  rule('TK', '退款', '退款单'),
+  rule('PD', '盘点', '盘点单'),
+  rule('DB', '调拨', '调拨单'),
+  rule('BS', '报损', '报损/其他出库单'),
+  rule('CG', '采购', '采购单'),
+  rule('RK', '入库', '采购入库单'),
+  rule('TH', '退货', '采购退货单'),
+  rule('FK', '付款', '供应商付款单'),
+  rule('JF', '结算付款', '结算付款单'),
+  rule('JS', '提成结算', '提成结算单'),
+  rule('JZ', '配送费结算', '配送费结算单'),
+  rule('FP', '发票', '发票'),
+  rule('AR', '归档', '归档批次'),
+  rule('FF', '发券', '定向发券批次'),
+  rule('EX', '导出', '导出任务'),
+  rule('IM', '期初导入', '期初导入批次'),
 ]
 
 /** 页面展示的前缀集合（去重排序，供单测与代码常量表对照）。 */

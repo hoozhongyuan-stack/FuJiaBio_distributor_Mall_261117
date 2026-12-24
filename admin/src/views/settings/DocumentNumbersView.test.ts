@@ -18,12 +18,19 @@ describe('DocumentNumbersView 单据编号规则只读页', () => {
     expect(meta).toContain('取号失败不回收复用')
     expect(meta).toContain('单据创建同事务')
 
+    // 客户端分页：默认每页 10 条，第一页展示前 10 条并含中文说明
     const text = wrapper.find('[data-test="doc-no-table"]').text()
-    for (const rule of DOCUMENT_NUMBER_RULES) {
-      expect(text).toContain(rule.prefix)
+    for (const rule of DOCUMENT_NUMBER_RULES.slice(0, 10)) {
       expect(text).toContain(rule.example)
+      expect(text).toContain(rule.prefixMeaning)
     }
     expect(text).toContain('XS202612150001')
+    expect(text).not.toContain('crates/workflows')
+    expect(text).not.toContain(DOCUMENT_NUMBER_RULES[DOCUMENT_NUMBER_RULES.length - 1]!.example)
+
+    const pager = wrapper.find('[data-test="doc-no-pager"]')
+    expect(pager.exists()).toBe(true)
+    expect(pager.text()).toContain('26')
     expect(wrapper.findAll('button').some((button) => button.text().includes('保存'))).toBe(false)
   })
 })
