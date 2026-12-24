@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::{customer_target, deny_customer_scope, require_permission};
+use crate::routes::admin::{
+    customer_target, deny_customer_policy, deny_customer_scope, require_permission,
+};
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -465,6 +467,7 @@ pub async fn set_customer_level(
             CustomerLevelId::new(body.level_id),
             &actor,
             Some(request_id.as_str()),
+            scope_owner(&view),
         )
         .await
         .map_err(ApiError)?;
@@ -493,7 +496,7 @@ pub async fn review_customer(
             let salesperson_id = match view.group.data.customer_scope {
                 CustomerScope::Own => match requested_salesperson {
                     Some(target) if target.get() != view.session.identity_id.get() => {
-                        return Err(deny_customer_scope(
+                        return Err(deny_customer_policy(
                             &state,
                             &view,
                             "customer.approve",
@@ -568,7 +571,7 @@ pub async fn transfer_customer(
     if view.group.data.customer_scope == CustomerScope::Own
         && body.to_salesperson_id != view.session.identity_id.get()
     {
-        return Err(deny_customer_scope(&state, &view, "customer.edit", customer_id).await);
+        return Err(deny_customer_policy(&state, &view, "customer.edit", customer_id).await);
     }
 
     let actor = actor_of(&view);
@@ -581,6 +584,7 @@ pub async fn transfer_customer(
             &body.reason,
             &actor,
             Some(request_id.as_str()),
+            scope_owner(&view),
         )
         .await
         .map_err(ApiError)?;
@@ -627,6 +631,15 @@ pub async fn replace_payment_methods(
     Json(body): Json<PaymentMethodsBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "customer.edit", &customer_target(&view)).await?;
+    const MAX_PAYMENT_METHODS_CUSTOMERS: usize = 200;
+    if body.customer_ids.len() > MAX_PAYMENT_METHODS_CUSTOMERS {
+        return Err(ApiError(AppError::Validation(vec![
+            b2b_core::FieldError::new(
+                "customer_ids",
+                format!("单次最多设置 {MAX_PAYMENT_METHODS_CUSTOMERS} 个客户"),
+            ),
+        ])));
+    }
     let mut seen = std::collections::HashSet::new();
     let ids: Vec<CustomerId> = body
         .customer_ids
@@ -662,7 +675,13 @@ pub async fn replace_payment_methods(
     let request_id = request_id::current_or_unknown();
     let affected = state
         .customer_admin_workflow()
-        .replace_payment_methods(&ids, payment, &actor, Some(request_id.as_str()))
+        .replace_payment_methods(
+            &ids,
+            payment,
+            &actor,
+            Some(request_id.as_str()),
+            scope_owner(&view),
+        )
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({
@@ -1012,6 +1031,10 @@ pub async fn stock_report(
         "on_hand_total": report.on_hand_total(),
         "cost_value_cent_total": cost_visible.then(|| report.cost_value_cent_total()),
         "sales_order_count": report.sales_order_count,
+        "sales_order_counts": report.sales_order_counts.iter().map(|(warehouse_id, count)| json!({
+            "warehouse_id": warehouse_id,
+            "count": count,
+        })).collect::<Vec<_>>(),
         "balances": report.balance.iter().map(|row| json!({
             "warehouse_id": row.warehouse_id.get(),
             "warehouse_name": row.warehouse_name,
@@ -1324,5 +1347,13 @@ fn actor_of(view: &b2b_modules::SessionView) -> AuditActor {
             view.session.identity_kind.as_str(),
             view.session.identity_code
         )),
+    }
+}
+
+/// 写事务内的归属复核条件：受限组固定为本人，全部范围不做归属限制。
+fn scope_owner(view: &b2b_modules::SessionView) -> Option<IdentityId> {
+    match view.group.data.customer_scope {
+        CustomerScope::Own => Some(view.session.identity_id),
+        CustomerScope::All => None,
     }
 }

@@ -6,7 +6,7 @@ import { ElMessage } from 'element-plus'
 import ModuleTabs from '@/components/layout/ModuleTabs.vue'
 import NavIcon from '@/components/nav/NavIcon.vue'
 import { ADMIN_MODULES, firstVisibleTab, resolveActiveNav } from '@/layouts/adminNav'
-import type { AdminModule } from '@/layouts/adminNav'
+import type { AdminModule, AdminTab } from '@/layouts/adminNav'
 import { hasPermission, signOut, useSession } from '@/stores/session'
 
 const route = useRoute()
@@ -21,6 +21,11 @@ function navVisible(permission: string | string[]): boolean {
   return hasPermission(permission)
 }
 
+function tabVisible(tab: AdminTab): boolean {
+  if (!navVisible(tab.permission)) return false
+  return (tab.permissionsAll ?? []).every((code) => hasPermission(code))
+}
+
 /**
  * 设计稿 14 模块（工作台 / 商品 / 客户 / 业务员 / 采购 / 仓库 / 订单 / 配送员 / 财务 / 数据 / 店铺 / 营销 / 素材 / 设置）。
  * 有页签的模块按权限过滤页签；整模块无可见页签时隐藏。
@@ -28,7 +33,7 @@ function navVisible(permission: string | string[]): boolean {
 const visibleModules = computed<AdminModule[]>(() =>
   ADMIN_MODULES.map((module) => ({
     ...module,
-    tabs: module.tabs.filter((tab) => navVisible(tab.permission)),
+    tabs: module.tabs.filter((tab) => tabVisible(tab)),
   })).filter(
     (module, index) => module.tabs.length > 0 || ADMIN_MODULES[index]?.tabs.length === 0,
   ),
@@ -47,7 +52,7 @@ const activeNav = computed(() => resolveActiveNav(route))
 const avatarText = computed(() => (groupName.value || state.me?.identity_code || '青').slice(0, 1))
 
 function onSelectModule(module: AdminModule): void {
-  const tab = firstVisibleTab(module.tabs, navVisible)
+  const tab = firstVisibleTab(module.tabs, tabVisible)
   if (!tab) return
   const target = tab.query ? { path: tab.path, query: tab.query } : { path: tab.path }
   if (route.fullPath === router.resolve(target).fullPath) return

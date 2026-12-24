@@ -199,6 +199,11 @@ export function accountActionable(status: string | null | undefined): boolean {
   return status === 'approved' || status === 'disabled'
 }
 
+/** 批量操作勾选：仅已通过客户可勾选（停用客户批量变更归属必败，不得被勾进批量）。 */
+export function selectableForBulk(status: string | null | undefined): boolean {
+  return status === 'approved'
+}
+
 /** 支付方式可选项（与后端闭集 cod/online 对齐）。 */
 export const PAYMENT_METHOD_OPTIONS = [
   { value: 'cod', label: '货到付款' },

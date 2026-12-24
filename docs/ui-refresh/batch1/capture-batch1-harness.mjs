@@ -170,9 +170,15 @@ const SCENARIOS = [
   { key: 'followups', page: 'followups', state: 'content', shots: ['1366x900', '1920x1080'] },
   { key: 'followups-empty', page: 'followups', state: 'empty', shots: ['1366x900'] },
   { key: 'stock', page: 'stock', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'stock-mapping', page: 'stock', state: 'content', shots: ['1366x900'] },
+  { key: 'stock-empty', page: 'stock', state: 'empty', shots: ['1366x900'] },
   { key: 'stock-initial', page: 'stock', state: 'initial', shots: ['1366x900'] },
   { key: 'stock-loading', page: 'stock', state: 'loading', shots: ['1366x900'] },
   { key: 'stock-cost-hidden', page: 'stock', state: 'cost-hidden', shots: ['1366x900'] },
+  { key: 'dashboard', page: 'dashboard', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'customers', page: 'customers', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'settlement', page: 'settlement', state: 'content', shots: ['1366x900', '1920x1080'] },
+  { key: 'popup-preview', page: 'popup-preview', state: 'content', shots: ['1366x900', '1920x1080'] },
 ]
 
 const VIEWPORTS = [

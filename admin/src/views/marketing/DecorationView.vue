@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import {
@@ -440,22 +440,57 @@ const popupPreviewSlot = ref<DecorationSlot | null>(null)
 const popupPreviewUrl = ref('')
 const popupPreviewLoading = ref(false)
 const popupPreviewError = ref('')
+let popupPreviewSeq = 0
+
+function revokeObjectUrl(url: string): void {
+  if (!url) return
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function clearPopupPreviewUrl(): void {
+  revokeObjectUrl(popupPreviewUrl.value)
+  popupPreviewUrl.value = ''
+}
 
 async function openPopupPreview(slot: DecorationSlot): Promise<void> {
+  const seq = ++popupPreviewSeq
+  clearPopupPreviewUrl()
   popupPreviewSlot.value = slot
-  popupPreviewUrl.value = ''
   popupPreviewError.value = ''
   popupPreviewVisible.value = true
+  popupPreviewLoading.value = false
   if (slot.image_file_id === null) return
   popupPreviewLoading.value = true
   try {
-    popupPreviewUrl.value = await fetchMaterialPreview(slot.image_file_id)
+    const url = await fetchMaterialPreview(slot.image_file_id)
+    if (seq !== popupPreviewSeq || !popupPreviewVisible.value) {
+      revokeObjectUrl(url)
+      return
+    }
+    popupPreviewUrl.value = url
   } catch {
-    popupPreviewError.value = '图片预览加载失败（需公开素材或具备读取权限）'
+    if (seq === popupPreviewSeq) {
+      popupPreviewError.value = '图片预览加载失败（需公开素材或具备读取权限）'
+    }
   } finally {
-    popupPreviewLoading.value = false
+    if (seq === popupPreviewSeq) popupPreviewLoading.value = false
   }
 }
+
+watch(popupPreviewVisible, (visible) => {
+  if (!visible) {
+    popupPreviewSeq += 1
+    popupPreviewLoading.value = false
+    clearPopupPreviewUrl()
+  }
+})
+
+onBeforeUnmount(() => {
+  popupPreviewSeq += 1
+  clearPopupPreviewUrl()
+})
 
 // 素材选择器（按类型筛选 image + 缩略预览 + 选中回填）
 const pickerVisible = ref(false)

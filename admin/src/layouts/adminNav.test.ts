@@ -172,6 +172,11 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     expect(labels).toContain('拜访打卡')
     expect(labels).toContain('跟进记录')
     expect(labels).toContain('库存查询')
+    const stockTab = ADMIN_MODULES.flatMap((item) => item.tabs).find(
+      (tab) => tab.key === 'warehouse-stock',
+    )
+    expect(stockTab?.permission).toEqual(['cost.view', 'price.view'])
+    expect(stockTab?.permissionsAll).toEqual(['cost.view', 'price.view'])
   })
 
   it('详情页与 403 不解析出页签', () => {

@@ -45,6 +45,7 @@ import {
   positiveIdText,
   profileFormIssues,
   salespersonText,
+  selectableForBulk,
 } from './customers'
 
 const PAGE_SIZE = 20
@@ -83,7 +84,7 @@ function onSelectionChange(rows: CustomerSummary[]): void {
 }
 
 function selectableCustomer(row: CustomerSummary): boolean {
-  return accountActionable(row.status)
+  return selectableForBulk(row.status)
 }
 
 /** 空态主操作按有无筛选切换：有筛选给「清空筛选」，无筛选给「刷新」。 */
@@ -369,7 +370,10 @@ async function submitLevel(): Promise<void> {
           ElMessage.error(`${caught.message}（${caught.code}）`)
           return
         }
-        throw caught
+        levelError.value = caught instanceof Error ? caught.message : '请求失败，请稍后重试'
+        ElMessage.error(levelError.value)
+        await load()
+        return
       }
       return
     }
@@ -391,7 +395,11 @@ async function submitLevel(): Promise<void> {
             message: field ?? `${caught.message}（${caught.code}）`,
           })
         } else {
-          throw caught
+          outcomes.push({
+            label: target.company_name,
+            ok: false,
+            message: caught instanceof Error ? caught.message : '请求失败，请稍后重试',
+          })
         }
       }
     }
@@ -430,7 +438,17 @@ function openTransfer(row: CustomerSummary): void {
 function openBatchTransfer(): void {
   const targets = requireSelection()
   if (!targets) return
-  openTransferFor(targets)
+  const actionable = targets.filter((row) => selectableForBulk(row.status))
+  if (actionable.length === 0) {
+    ElMessage.warning('停用客户不支持批量变更归属，请先启用或改选已通过客户')
+    return
+  }
+  if (actionable.length < targets.length) {
+    ElMessage.warning(
+      `已忽略 ${targets.length - actionable.length} 个停用客户（批量变更归属仅支持已通过客户）`,
+    )
+  }
+  openTransferFor(actionable)
 }
 
 async function submitTransfer(): Promise<void> {
@@ -463,7 +481,11 @@ async function submitTransfer(): Promise<void> {
             message: field ?? `${caught.message}（${caught.code}）`,
           })
         } else {
-          throw caught
+          outcomes.push({
+            label: target.company_name,
+            ok: false,
+            message: caught instanceof Error ? caught.message : '请求失败，请稍后重试',
+          })
         }
       }
     }
@@ -906,7 +928,7 @@ onMounted(async () => {
             <el-table-column label="业务员" min-width="100">
               <template #default="{ row }">#{{ row.salesperson_id }}</template>
             </el-table-column>
-            <el-table-column prop="content" label="跟进内容" min-width="260" />
+            <el-table-column prop="content" label="跟进内容" min-width="260" show-overflow-tooltip />
           </el-table>
         </template>
         <el-empty v-else-if="!detailLoading" description="暂无客户详情" />

@@ -36,13 +36,13 @@ use b2b_modules::{
     PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
     PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
     ProductView, PurchaseInLine, PurchaseReturnOutCost, PurchaseReturnOutLine, QuoteDraft,
-    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecoveryProductRecord,
+    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecordScope, RecoveryProductRecord,
     RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
     RefundNotificationRecord, RefundRecord, RefundRepository, ReservationLine,
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
     ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
     SignOrderLine, SignProofFile, SignRecord, SignRepository, StaffLogin, StockBalanceView,
-    StockMovementView, StockOpsRepository, SubmitOrderInput, TransferRequestRecord,
+    StockMovementView, StockOpsRepository, SubmitOrderInput, TransferGuard, TransferRequestRecord,
     TransferRequestRepository, UnitPriceFacts, VisitInput, VisitRecord,
 };
 
@@ -399,12 +399,13 @@ impl OrderRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("trade::due_payment_order_ids")) })
     }
 
-    fn count_historical_orders<'a>(
+    fn historical_order_counts<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _sku_code: &'a str,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async { Err(AppError::NotImplemented("trade::count_historical_orders")) })
+        _warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::historical_order_counts")) })
     }
 
     fn set_order_warehouse<'a>(
@@ -2131,6 +2132,7 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _customer_ids: &'a [CustomerId],
         _payment: PaymentMethodSet,
+        _scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
@@ -2143,7 +2145,7 @@ impl CustomerRepository for StubRepositories {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
-        _expected_owner: Option<IdentityId>,
+        _guard: TransferGuard,
         _to_salesperson_id: IdentityId,
         _reason: &'a str,
         _actor_user_id: Option<UserId>,
@@ -2199,6 +2201,7 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
         _level_id: CustomerLevelId,
+        _scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::assign_level")) })
     }
@@ -2270,9 +2273,7 @@ impl CustomerRepository for StubRepositories {
     fn visits<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
-        _customer_id: Option<CustomerId>,
-        _salesperson_id: Option<IdentityId>,
-        _limit: i64,
+        _scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<VisitRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::visits")) })
     }
@@ -2288,9 +2289,7 @@ impl CustomerRepository for StubRepositories {
     fn follow_ups<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
-        _customer_id: Option<CustomerId>,
-        _salesperson_id: Option<IdentityId>,
-        _limit: i64,
+        _scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<FollowUpRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::follow_ups")) })
     }

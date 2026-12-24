@@ -134,15 +134,23 @@ const followUps = [
   },
 ]
 
-function stockReport(costHidden = false) {
+function stockReport(costHidden = false, empty = false) {
   const cost1 = costHidden ? null : 3000
   const cost2 = costHidden ? null : 6000
   return {
     sku_code: 'SKU-001',
-    on_hand_total: 30,
-    cost_value_cent_total: costHidden ? null : 9000,
-    sales_order_count: 2,
-    balances: [
+    on_hand_total: empty ? 0 : 30,
+    cost_value_cent_total: empty ? 0 : costHidden ? null : 9000,
+    sales_order_count: empty ? 0 : 2,
+    sales_order_counts: empty
+      ? []
+      : [
+          { warehouse_id: 1, count: 1 },
+          { warehouse_id: 2, count: 1 },
+        ],
+    balances: empty
+      ? []
+      : [
       {
         warehouse_id: 1,
         warehouse_name: '总仓',
@@ -150,35 +158,229 @@ function stockReport(costHidden = false) {
         reserved: 2,
         cost_value_cent: cost1,
       },
-      {
-        warehouse_id: 2,
-        warehouse_name: '分仓',
-        on_hand: 20,
-        reserved: 5,
-        cost_value_cent: cost2,
-      },
-    ],
-    movements: [
-      {
-        movement_id: 501,
-        warehouse_id: 1,
-        kind: 'opening',
-        qty_delta: 10,
-        amount_cent: costHidden ? null : 3000,
-        ref_type: null,
-        ref_no: null,
-      },
-      {
-        movement_id: 502,
-        warehouse_id: 2,
-        kind: 'outbound',
-        qty_delta: -3,
-        amount_cent: costHidden ? null : 900,
-        ref_type: 'order',
-        ref_no: 'XS202612210001',
-      },
-    ],
+        {
+          warehouse_id: 2,
+          warehouse_name: '分仓',
+          on_hand: 20,
+          reserved: 5,
+          cost_value_cent: cost2,
+        },
+      ],
+    movements: empty
+      ? []
+      : [
+          {
+            movement_id: 501,
+            warehouse_id: 1,
+            kind: 'opening',
+            qty_delta: 10,
+            amount_cent: costHidden ? null : 3000,
+            ref_type: null,
+            ref_no: null,
+          },
+          {
+            movement_id: 502,
+            warehouse_id: 2,
+            kind: 'outbound',
+            qty_delta: -3,
+            amount_cent: costHidden ? null : 900,
+            ref_type: 'order',
+            ref_no: 'XS202612210001',
+          },
+          {
+            movement_id: 503,
+            warehouse_id: 1,
+            kind: 'transfer_in',
+            qty_delta: 5,
+            amount_cent: costHidden ? null : 1500,
+            ref_type: 'transfer_item',
+            ref_no: 'DB202612200001',
+          },
+        ],
   }
+}
+
+const dashboardSummary = {
+  as_of: '2026-12-21',
+  scope: { warehouse_ids: null, owner_salesperson: null, months_limit: null },
+  cost_visible: true,
+  cards: [
+    { key: 'pending_print', label: '待打印订单', count: 2 },
+    { key: 'pending_outbound', label: '待出库订单', count: 1 },
+    { key: 'pending_delivery', label: '待配送订单', count: 1 },
+    { key: 'after_sale_pending_review', label: '待审核售后', count: 1 },
+    { key: 'refund_pending', label: '待处理退款', count: 1 },
+  ],
+  metrics: {
+    today_order_count: 3,
+    today_net_received_cent: 68400,
+    today_sale_cost: '312.00000000',
+    today_gross_profit: '372.00000000',
+  },
+}
+
+const latestOrders = [
+  {
+    order_no: 'XS202612210001',
+    placed_at: '2026-12-21T02:15:00Z',
+    company_name: '甲便利店',
+    status: 'pending_outbound',
+    cod_overdue: false,
+    payable_cent: 68400,
+  },
+  {
+    order_no: 'XS202612210002',
+    placed_at: '2026-12-21T01:40:00Z',
+    company_name: '乙便利店',
+    status: 'pending_delivery',
+    cod_overdue: false,
+    payable_cent: 12600,
+  },
+  {
+    order_no: 'XS202612200009',
+    placed_at: '2026-12-20T09:05:00Z',
+    company_name: '丙便利店',
+    status: 'completed',
+    cod_overdue: false,
+    payable_cent: 32200,
+  },
+]
+
+const customerLevels = [
+  { level_id: 1, name: '金牌', discount_bps: 900, sort_no: 1, active: true },
+  { level_id: 2, name: '银牌', discount_bps: 950, sort_no: 2, active: true },
+]
+
+const customerList = [
+  {
+    customer_id: 11,
+    identity_code: 'KH00011',
+    company_name: '甲便利店',
+    store_short_name: '一号店',
+    group_name: '甲组',
+    contact_name: '张三',
+    phone: '13700000001',
+    status: 'approved',
+    level_id: 1,
+    level_name: '金牌',
+    salesperson_id: 7,
+    payment_methods: ['cod', 'online'],
+    reject_reason: null,
+    first_approved_at: '2026-12-20T02:00:00Z',
+    reviewed_by: 1,
+    reviewed_by_name: 'admin',
+    reviewed_at: '2026-12-20T02:00:00Z',
+    created_at: '2026-12-19T02:00:00Z',
+  },
+  {
+    customer_id: 12,
+    identity_code: 'KH00012',
+    company_name: '乙便利店',
+    store_short_name: '二号店',
+    group_name: '乙组',
+    contact_name: '李四',
+    phone: '13700000002',
+    status: 'approved',
+    level_id: 2,
+    level_name: '银牌',
+    salesperson_id: 8,
+    payment_methods: ['cod'],
+    reject_reason: null,
+    first_approved_at: '2026-12-20T03:00:00Z',
+    reviewed_by: 1,
+    reviewed_by_name: 'admin',
+    reviewed_at: '2026-12-20T03:00:00Z',
+    created_at: '2026-12-19T03:00:00Z',
+  },
+  {
+    customer_id: 13,
+    identity_code: 'KH00013',
+    company_name: '丙便利店',
+    store_short_name: '三号店',
+    group_name: '丙组',
+    contact_name: '王五',
+    phone: '13700000003',
+    status: 'disabled',
+    level_id: 1,
+    level_name: '金牌',
+    salesperson_id: 7,
+    payment_methods: ['online'],
+    reject_reason: null,
+    first_approved_at: '2026-12-18T03:00:00Z',
+    reviewed_by: 1,
+    reviewed_by_name: 'admin',
+    reviewed_at: '2026-12-18T03:00:00Z',
+    created_at: '2026-12-17T03:00:00Z',
+  },
+]
+
+const commissionItems = [
+  {
+    order_no: 'XS202612210001',
+    order_item_id: 11,
+    salesperson_id: 7,
+    commission_kind: 'rate',
+    commission_cent: 12000,
+    settled: false,
+    signed_at: '2026-12-20T04:00:00Z',
+  },
+  {
+    order_no: 'XS202612210002',
+    order_item_id: 12,
+    salesperson_id: 7,
+    commission_kind: 'fixed',
+    commission_cent: 8000,
+    settled: true,
+    signed_at: '2026-12-19T06:30:00Z',
+  },
+  {
+    order_no: 'XS202612200009',
+    order_item_id: 13,
+    salesperson_id: 8,
+    commission_kind: 'rate',
+    commission_cent: 6000,
+    settled: false,
+    signed_at: '2026-12-18T08:10:00Z',
+  },
+]
+
+const popupSlots = [
+  {
+    id: 5,
+    title: '双旦满减活动',
+    image_file_id: 77,
+    link_type: 'page',
+    link_ref: 'member-day',
+    sort_no: 1,
+    status: 'enabled',
+    start_at: null,
+    end_at: null,
+    created_at: '2026-12-21T00:00:00Z',
+    updated_at: '2026-12-21T00:00:00Z',
+  },
+  {
+    id: 6,
+    title: '新客首单立减',
+    image_file_id: null,
+    link_type: 'none',
+    link_ref: '',
+    sort_no: 2,
+    status: 'disabled',
+    start_at: null,
+    end_at: null,
+    created_at: '2026-12-21T00:00:00Z',
+    updated_at: '2026-12-21T00:00:00Z',
+  },
+]
+
+function pngResponse(): Response {
+  const binary = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2S8AAAAASUVORK5CYII=')
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return new Response(bytes, {
+    status: 200,
+    headers: { 'Content-Type': 'image/png', 'x-request-id': 'req-harness' },
+  })
 }
 
 window.fetch = (async (input: RequestInfo | URL) => {
@@ -195,8 +397,41 @@ window.fetch = (async (input: RequestInfo | URL) => {
     return jsonResponse({ items: state === 'empty' ? [] : followUps })
   }
   if (apiPath === '/admin/inventory/stock') {
-    return jsonResponse(stockReport(state === 'cost-hidden'))
+    return jsonResponse(stockReport(state === 'cost-hidden', state === 'empty'))
   }
+  if (apiPath === '/admin/dashboard') return jsonResponse(dashboardSummary)
+  if (apiPath === '/admin/orders') {
+    return jsonResponse({
+      items: latestOrders,
+      page: { page: 1, page_size: 5, total: latestOrders.length },
+    })
+  }
+  if (apiPath === '/admin/reports/daily-orders') {
+    return jsonResponse({ items: [], page: { page: 1, page_size: 200, total: 0 }, cost_visible: true })
+  }
+  if (apiPath === '/admin/customers') {
+    return jsonResponse({
+      items: customerList,
+      page: { page: 1, page_size: 20, total: customerList.length },
+    })
+  }
+  if (apiPath === '/admin/customer-levels') return jsonResponse({ items: customerLevels })
+  if (apiPath === '/admin/commission/items') {
+    const pageNo = Number(url.searchParams.get('page') ?? '1')
+    const pageSize = Number(url.searchParams.get('page_size') ?? '20')
+    const start = (pageNo - 1) * pageSize
+    return jsonResponse({
+      items: commissionItems.slice(start, start + pageSize),
+      page: { page: pageNo, page_size: pageSize, total: commissionItems.length },
+    })
+  }
+  if (apiPath === '/admin/popup-ads') {
+    return jsonResponse({
+      items: popupSlots,
+      page: { page: 1, page_size: 50, total: popupSlots.length },
+    })
+  }
+  if (apiPath === '/files/77') return pngResponse()
   if (apiPath.startsWith('/admin/')) return jsonResponse(paged([]))
   return jsonResponse({ code: 'NOT_FOUND', message: 'not found', request_id: 'req-harness' }, 404)
 }) as typeof window.fetch
@@ -214,6 +449,10 @@ const pathMap: Record<string, { path: string; query?: Record<string, string> }> 
   visits: { path: '/sales', query: { tab: 'visits' } },
   followups: { path: '/sales', query: { tab: 'follow-ups' } },
   stock: { path: '/inventory/stock' },
+  dashboard: { path: '/dashboard' },
+  customers: { path: '/customers', query: { tab: 'list' } },
+  settlement: { path: '/settlement', query: { tab: 'commission-items' } },
+  'popup-preview': { path: '/marketing/decoration', query: { tab: 'popup-ads' } },
 }
 const target = pathMap[page] ?? pathMap.visits!
 
@@ -356,16 +595,37 @@ function collect(): void {
   }
 
   const empties = (Array.from(document.querySelectorAll('.el-empty')) as HTMLElement[]).filter(visible)
-  const emptyEl = empties[0]
-  if (emptyEl) {
+  const emptyInfo = empties.map((emptyEl) => {
     const paragraphs = emptyEl.querySelectorAll('.el-empty__description p')
-    out.empty = {
+    return {
       minHeight: css(emptyEl).minHeight,
       title: paragraphs[0]?.innerText.trim() ?? null,
       desc: paragraphs[1]?.innerText.trim() ?? null,
       primaryAction:
         (emptyEl.querySelector('button') as HTMLElement | null)?.innerText.trim() ?? null,
       insideCard: Boolean(emptyEl.closest('.el-card.list-card')),
+    }
+  })
+  const emptyEl = empties[0]
+  if (emptyEl) out.empty = emptyInfo[0]
+  if (emptyInfo.length > 0) out.empties = emptyInfo
+
+  const itemsSummaryEl = document.querySelector('[data-test="items-summary"]') as HTMLElement | null
+  if (itemsSummaryEl) {
+    out.itemsSummary = {
+      text: itemsSummaryEl.innerText.replace(/\s+/g, ' ').trim(),
+      truncated: Boolean(itemsSummaryEl.querySelector('[data-test="items-summary-truncated"]')),
+    }
+  }
+
+  const dialogEl = (Array.from(document.querySelectorAll('.el-dialog')) as HTMLElement[]).find(visible)
+  if (dialogEl) {
+    const img = dialogEl.querySelector('img') as HTMLImageElement | null
+    out.dialog = {
+      title: (dialogEl.querySelector('.el-dialog__title') as HTMLElement | null)?.innerText.trim() ?? null,
+      width: rect(dialogEl).width,
+      imageSrcPrefix: img?.getAttribute('src')?.slice(0, 16) ?? null,
+      text: dialogEl.innerText.replace(/\s+/g, ' ').trim().slice(0, 120),
     }
   }
 
@@ -422,11 +682,29 @@ async function runWhenReady(): Promise<void> {
       await triggerStockSearch()
       if (state === 'loading') {
         await waitFor(() => Boolean(document.querySelector('.table-skeleton')))
+      } else if (state === 'empty') {
+        await waitFor(
+          () =>
+            Boolean(document.querySelector('[data-test="stock-balances-empty"]')) &&
+            Boolean(document.querySelector('[data-test="stock-movements-empty"]')),
+        )
       } else {
         await waitFor(() => Boolean(document.querySelector('[data-test="stock-summary"]')))
         await waitFor(() => Boolean(document.querySelector('[data-test="stock-balances-table"] tbody tr')))
       }
     }
+  } else if (page === 'dashboard') {
+    await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-summary"]')))
+    await waitFor(() => Boolean(document.querySelector('[data-test="dashboard-orders-table"] tbody tr')))
+  } else if (page === 'customers') {
+    await waitFor(() => Boolean(document.querySelector('[data-test="customers-table"] tbody tr')))
+  } else if (page === 'settlement') {
+    await waitFor(() => Boolean(document.querySelector('[data-test="items-summary"]')))
+    await waitFor(() => Boolean(document.querySelector('[data-test="commission-items-table"] tbody tr')))
+  } else if (page === 'popup-preview') {
+    await waitFor(() => Boolean(document.querySelector('[data-test="popup-ad-preview"]')))
+    ;(document.querySelector('[data-test="popup-ad-preview"]') as HTMLElement | null)?.click()
+    await waitFor(() => Boolean(document.querySelector('[data-test="popup-preview-dialog"] img')))
   } else if (state === 'loading') {
     await waitFor(() => Boolean(document.querySelector('.table-skeleton')))
   } else if (state === 'empty') {
@@ -436,7 +714,7 @@ async function runWhenReady(): Promise<void> {
   }
 
   await nextTick()
-  await new Promise((resolve) => setTimeout(resolve, 120))
+  await new Promise((resolve) => setTimeout(resolve, 200))
   collect()
   document.documentElement.dataset.harnessReady = '1'
 }

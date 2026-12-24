@@ -4,6 +4,9 @@ import type { InventoryStockReport } from '@/api/types'
 import {
   filterStockBalances,
   filterStockMovements,
+  movementKindLabel,
+  movementRefTypeLabel,
+  movementSourceText,
   signedQtyText,
   summarizeStock,
   warehouseDisplayName,
@@ -81,5 +84,35 @@ describe('库存查询纯逻辑', () => {
     expect(warehouseDisplayName(hidden, undefined)).toBe('—')
     expect(signedQtyText(5)).toBe('+5')
     expect(signedQtyText(-3)).toBe('-3')
+  })
+
+  it('库存流水类型与来源单据中文映射，未知值用 — 兜底', () => {
+    expect(movementKindLabel('opening')).toBe('期初导入')
+    expect(movementKindLabel('sale_out')).toBe('销售出库')
+    expect(movementKindLabel('unknown_kind')).toBe('—')
+    expect(movementKindLabel(null)).toBe('—')
+    expect(movementRefTypeLabel('order')).toBe('销售订单')
+    expect(movementRefTypeLabel('unknown_ref')).toBe('—')
+    expect(movementRefTypeLabel(undefined)).toBe('—')
+    const data = report()
+    expect(movementSourceText(data.movements[0]!)).toBe('—')
+    expect(movementSourceText(data.movements[1]!)).toBe('销售订单 / XS001')
+    expect(movementSourceText({ ...data.movements[1]!, ref_type: 'unknown_ref' })).toBe(
+      '— / XS001',
+    )
+  })
+
+  it('历史订单数按所选仓库过滤', () => {
+    const data = report({
+      sales_order_count: 5,
+      sales_order_counts: [
+        { warehouse_id: 1, count: 4 },
+        { warehouse_id: 2, count: 1 },
+      ],
+    })
+    expect(summarizeStock(data, null).salesOrderCount).toBe(5)
+    expect(summarizeStock(data, 1).salesOrderCount).toBe(4)
+    expect(summarizeStock(data, 2).salesOrderCount).toBe(1)
+    expect(summarizeStock(data, 9).salesOrderCount).toBe(0)
   })
 })

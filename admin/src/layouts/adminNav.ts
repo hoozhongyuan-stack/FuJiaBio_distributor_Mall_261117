@@ -25,6 +25,8 @@ export interface AdminTab {
   query?: Record<string, string>
   /** 进入该页面所需的授权项；数组表示「任一满足即可」，空数组 = 不设页面授权项。 */
   permission: string | string[]
+  /** 需同时满足的授权项（在 permission 之上追加「全部满足」约束）。 */
+  permissionsAll?: string[]
   /** 面包屑末段；默认取 label。共享路由页（装修）固定页面名，切子页签不跳变。 */
   pageTitle?: string
 }
@@ -182,7 +184,8 @@ export const ADMIN_MODULES: AdminModule[] = [
         key: 'warehouse-stock',
         label: '库存查询',
         path: '/inventory/stock',
-        permission: 'price.view',
+        permission: ['cost.view', 'price.view'],
+        permissionsAll: ['cost.view', 'price.view'],
       },
       {
         key: 'stock-ops-counts',
@@ -629,7 +632,7 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
 /** 模块点击目标：取该模块下第一个可见页签；没有已上线页面时返回 null。 */
 export function firstVisibleTab(
   tabs: AdminTab[],
-  visible: (permission: string | string[]) => boolean,
+  visible: (tab: AdminTab) => boolean,
 ): AdminTab | null {
-  return tabs.find((tab) => visible(tab.permission)) ?? null
+  return tabs.find((tab) => visible(tab)) ?? null
 }

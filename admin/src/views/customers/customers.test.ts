@@ -5,6 +5,7 @@ import type { CustomerLevel } from '@/api/types'
 
 import {
   accountActionable,
+  selectableForBulk,
   accountStatusText,
   assignableLevels,
   batchOutcomeSummary,
@@ -93,6 +94,10 @@ describe('客户模块纯逻辑', () => {
     expect(accountActionable('pending')).toBe(false)
     expect(accountActionable('rejected')).toBe(false)
     expect(accountActionable(null)).toBe(false)
+    expect(selectableForBulk('approved')).toBe(true)
+    expect(selectableForBulk('disabled')).toBe(false)
+    expect(selectableForBulk('pending')).toBe(false)
+    expect(selectableForBulk(null)).toBe(false)
   })
 
   it('等级表单校验与 payload：名称必填、折扣 0<折≤10、排序 0..99999', () => {

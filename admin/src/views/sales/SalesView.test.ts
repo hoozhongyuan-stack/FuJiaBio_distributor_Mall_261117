@@ -76,7 +76,7 @@ beforeEach(() => {
 describe('拜访打卡列表（组件）', () => {
   it('展示打卡记录并按客户 / 业务员 / 地点前端筛选', async () => {
     const wrapper = await mountView('visits')
-    expect(api.fetchSalesVisits).toHaveBeenCalledWith({ limit: 500 })
+    expect(api.fetchSalesVisits).toHaveBeenCalledWith({ limit: 200 })
     const table = wrapper.find('[data-test="sales-visits-table"]')
     expect(table.exists()).toBe(true)
     expect(table.text()).toContain('厦门市思明区软件园')
@@ -84,15 +84,23 @@ describe('拜访打卡列表（组件）', () => {
     expect(table.text()).toContain('文件 #99')
 
     await wrapper.find('[data-test="sales-visits-customer"]').setValue('11')
+    await wrapper.find('[data-test="sales-visits-salesperson"]').setValue('7')
     await wrapper.find('[data-test="sales-visits-search"]').trigger('click')
     await flushPromises()
+    expect(api.fetchSalesVisits).toHaveBeenLastCalledWith({
+      limit: 200,
+      customer_id: 11,
+      salesperson_id: 7,
+    })
     expect(wrapper.findAll('[data-test="sales-visits-table"] tbody tr')).toHaveLength(1)
     expect(wrapper.find('[data-test="sales-visits-table"]').text()).toContain('软件园')
     expect(wrapper.find('[data-test="sales-visits-table"]').text()).not.toContain('枋湖路')
 
     await wrapper.find('[data-test="sales-visits-reset"]').trigger('click')
     await flushPromises()
+    expect(api.fetchSalesVisits).toHaveBeenLastCalledWith({ limit: 200 })
     expect(wrapper.findAll('[data-test="sales-visits-table"] tbody tr')).toHaveLength(2)
+    expect(wrapper.find('.list-pager').text()).toContain('后端返回 2 条，地点关键词本地筛选')
   })
 
   it('轻页头 / 列表卡 / 块头 / 卡内工具栏 / 卡底计数', async () => {
@@ -124,17 +132,25 @@ describe('拜访打卡列表（组件）', () => {
 describe('跟进记录列表（组件）', () => {
   it('展示跟进记录并按内容关键词前端筛选', async () => {
     const wrapper = await mountView('follow-ups')
-    expect(api.fetchSalesFollowUps).toHaveBeenCalledWith({ limit: 500 })
+    expect(api.fetchSalesFollowUps).toHaveBeenCalledWith({ limit: 200 })
     const table = wrapper.find('[data-test="sales-followups-table"]')
     expect(table.text()).toContain('客户反馈需要追加陈列')
     expect(table.text()).toContain('#8')
 
+    await wrapper.find('[data-test="sales-followups-customer"]').setValue('11')
+    await wrapper.find('[data-test="sales-followups-salesperson"]').setValue('7')
     await wrapper.find('[data-test="sales-followups-keyword"]').setValue('陈列')
     await wrapper.find('[data-test="sales-followups-search"]').trigger('click')
     await flushPromises()
+    expect(api.fetchSalesFollowUps).toHaveBeenLastCalledWith({
+      limit: 200,
+      customer_id: 11,
+      salesperson_id: 7,
+    })
     expect(wrapper.findAll('[data-test="sales-followups-table"] tbody tr')).toHaveLength(1)
     expect(wrapper.find('[data-test="sales-followups-table"]').text()).toContain('陈列')
     expect(wrapper.find('[data-test="sales-followups-table"]').text()).not.toContain('周五回访')
+    expect(wrapper.find('.list-pager').text()).toContain('后端返回 2 条，内容关键词本地筛选')
   })
 
   it('空态展示提示；403 展示无权限', async () => {

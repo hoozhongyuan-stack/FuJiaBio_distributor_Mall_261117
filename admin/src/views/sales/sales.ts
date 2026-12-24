@@ -25,6 +25,29 @@ export function emptyFollowUpFilters(): FollowUpFilters {
   return { customerId: '', salespersonId: '', keyword: '' }
 }
 
+/** 后端拜访/跟进列表单次返回上限（与模块层 clamp 200 对齐）。 */
+export const SALES_RECORD_LIMIT = 200
+
+function positiveId(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!/^[1-9]\d*$/.test(trimmed)) return undefined
+  return Number(trimmed)
+}
+
+/** 客户 / 业务员下推给后端筛选（接口已支持）；关键词/地点仍由前端在返回结果内过滤。 */
+export function buildRecordQuery(filters: {
+  customerId: string
+  salespersonId: string
+}): { limit: number; customer_id?: number; salesperson_id?: number } {
+  const customerId = positiveId(filters.customerId)
+  const salespersonId = positiveId(filters.salespersonId)
+  return {
+    limit: SALES_RECORD_LIMIT,
+    ...(customerId !== undefined ? { customer_id: customerId } : {}),
+    ...(salespersonId !== undefined ? { salesperson_id: salespersonId } : {}),
+  }
+}
+
 export function formatSalesDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
@@ -40,7 +63,7 @@ export function visitCoordinateText(visit: SalesVisit): string {
   return `${visit.latitude.toFixed(6)}, ${visit.longitude.toFixed(6)}`
 }
 
-/** 按客户 / 业务员 / 地点筛选打卡记录（接口无分页与地点检索参数，前端本地筛）。 */
+/** 按客户 / 业务员 / 地点筛选打卡记录（客户/业务员已下推后端，地点关键词在返回结果内本地筛）。 */
 export function filterVisits(items: SalesVisit[], filters: VisitFilters): SalesVisit[] {
   const customerId = filters.customerId.trim()
   const salespersonId = filters.salespersonId.trim()
@@ -56,7 +79,7 @@ export function filterVisits(items: SalesVisit[], filters: VisitFilters): SalesV
   })
 }
 
-/** 按客户 / 业务员 / 内容筛选跟进记录（接口无内容检索参数，前端本地筛）。 */
+/** 按客户 / 业务员 / 内容筛选跟进记录（客户/业务员已下推后端，内容关键词在返回结果内本地筛）。 */
 export function filterFollowUps(
   items: SalesFollowUp[],
   filters: FollowUpFilters,

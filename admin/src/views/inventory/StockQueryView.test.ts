@@ -88,6 +88,8 @@ describe('库存查询页（组件）', () => {
     expect(wrapper.find('[data-test="stock-order-count"]').text()).toBe('2')
     expect(wrapper.find('[data-test="stock-balances-table"]').text()).toContain('总仓（#1）')
     expect(wrapper.find('[data-test="stock-movements-table"]').text()).toContain('XS001')
+    expect(wrapper.find('[data-test="stock-movements-table"]').text()).toContain('期初导入')
+    expect(wrapper.find('[data-test="stock-movements-table"]').text()).toContain('销售订单 / XS001')
     expect(wrapper.find('.list-pager').exists()).toBe(true)
   })
 
@@ -105,7 +107,52 @@ describe('库存查询页（组件）', () => {
     expect(wrapper.find('[data-test="stock-balances-table"]').text()).toContain('分仓（#2）')
     expect(wrapper.find('[data-test="stock-balances-table"]').text()).not.toContain('总仓')
     expect(wrapper.find('[data-test="stock-movements-table"]').text()).toContain('XS001')
-    expect(wrapper.find('[data-test="stock-movements-table"]').text()).not.toContain('opening')
+    expect(wrapper.find('[data-test="stock-movements-table"]').text()).not.toContain('期初导入')
+  })
+
+  it('历史订单数按所选仓库过滤', async () => {
+    api.fetchInventoryStock.mockResolvedValueOnce(
+      report({
+        sales_order_count: 5,
+        sales_order_counts: [
+          { warehouse_id: 1, count: 4 },
+          { warehouse_id: 2, count: 1 },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="stock-sku-code"]').setValue('SKU-001')
+    await wrapper.find('[data-test="stock-search"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="stock-order-count"]').text()).toBe('5')
+    await selectStubValue(wrapper, 'stock-warehouse', 2)
+    expect(wrapper.find('[data-test="stock-order-count"]').text()).toBe('1')
+  })
+
+  it('余额与流水空态：两行文案 + 有效主操作，空态不渲染分页条', async () => {
+    api.fetchInventoryStock.mockResolvedValueOnce(
+      report({ balances: [], movements: [] }),
+    )
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="stock-sku-code"]').setValue('SKU-001')
+    await wrapper.find('[data-test="stock-search"]').trigger('click')
+    await flushPromises()
+
+    const balancesEmpty = wrapper.find('[data-test="stock-balances-empty"]')
+    const movementsEmpty = wrapper.find('[data-test="stock-movements-empty"]')
+    expect(balancesEmpty.exists()).toBe(true)
+    expect(movementsEmpty.exists()).toBe(true)
+    expect(balancesEmpty.findAll('p')).toHaveLength(2)
+    expect(movementsEmpty.findAll('p')).toHaveLength(2)
+    expect(balancesEmpty.find('button').text()).toContain('刷新')
+    expect(movementsEmpty.find('button').text()).toContain('刷新')
+    expect(wrapper.find('[data-test="stock-balances-table"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="stock-movements-table"]').exists()).toBe(false)
+    expect(wrapper.find('.list-pager').exists()).toBe(false)
+
+    await balancesEmpty.find('button').trigger('click')
+    await flushPromises()
+    expect(api.fetchInventoryStock).toHaveBeenCalledTimes(2)
   })
 
   it('成本字段隐藏时显示 — 与提示；空规格不请求', async () => {

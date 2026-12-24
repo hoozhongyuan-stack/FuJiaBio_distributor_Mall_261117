@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 跟进记录列表（业务员模块 · 第一批接线）：
- * 只读展示 `GET /sales/follow-ups`，按客户 / 业务员 / 内容前端筛选。
+ * 只读展示 `GET /sales/follow-ups`；客户 / 业务员下推后端，内容关键词在返回结果内本地筛选。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 
@@ -11,12 +11,12 @@ import type { SalesFollowUp } from '@/api/types'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import {
+  buildRecordQuery,
   emptyFollowUpFilters,
   filterFollowUps,
   formatSalesDateTime,
 } from './sales'
 
-const LIMIT = 500
 const skeletonColumns = [
   { span: 160, bar: 74 },
   { span: 100, bar: 52 },
@@ -44,7 +44,7 @@ async function load(): Promise<void> {
   forbidden.value = false
   errorText.value = ''
   try {
-    const res = await fetchSalesFollowUps({ limit: LIMIT })
+    const res = await fetchSalesFollowUps(buildRecordQuery(applied))
     items.value = res.items
   } catch (caught) {
     items.value = []
@@ -62,12 +62,13 @@ async function load(): Promise<void> {
   }
 }
 
-function search(): void {
+async function search(): Promise<void> {
   Object.assign(applied, {
     customerId: filters.customerId.trim(),
     salespersonId: filters.salespersonId.trim(),
     keyword: filters.keyword.trim(),
   })
+  await load()
 }
 
 async function reset(): Promise<void> {
@@ -83,7 +84,7 @@ onMounted(load)
   <div class="sales-view">
     <PageHeader
       title="跟进记录"
-      description="业务员文字跟进记录；按客户 / 业务员 / 内容前端筛选（最近 500 条）"
+      description="业务员文字跟进记录；客户 / 业务员下推后端筛选，内容关键词在返回结果内本地筛选（最近 200 条）"
     >
       <template #actions>
         <el-button :loading="loading" data-test="sales-followups-refresh" @click="load">刷新</el-button>
@@ -93,7 +94,7 @@ onMounted(load)
     <el-card shadow="never" class="list-card">
       <div class="blockhead">
         <span class="blockhead__title">跟进记录</span>
-        <span class="blockhead__hint">按创建时间倒序；数据范围由后端注入</span>
+        <span class="blockhead__hint">按创建时间倒序；客户/业务员下推后端，内容关键词本地筛选，数据范围由后端注入</span>
       </div>
 
       <el-form class="card-toolbar" inline @submit.prevent="search">
@@ -192,7 +193,9 @@ onMounted(load)
         </el-table>
 
         <div class="list-pager">
-          <span class="pager-note">共 {{ filtered.length }} 条跟进记录</span>
+          <span class="pager-note">
+            共 {{ filtered.length }} 条跟进记录（后端返回 {{ items.length }} 条，内容关键词本地筛选）
+          </span>
         </div>
       </template>
     </el-card>

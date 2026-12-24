@@ -1012,6 +1012,8 @@ export interface InventoryStockReport {
   on_hand_total: number
   cost_value_cent_total: number | null
   sales_order_count: number
+  /** 历史销售订单数按仓库分组（按数据范围仓库过滤）。 */
+  sales_order_counts?: Array<{ warehouse_id: number; count: number }>
   balances: InventoryStockBalance[]
   movements: InventoryStockMovement[]
 }

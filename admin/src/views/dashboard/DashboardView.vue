@@ -40,6 +40,7 @@ const periodLoading = ref(false)
 const periodError = ref('')
 const periodMetrics = ref<DashboardPeriodMetrics | null>(null)
 const periodCostVisible = ref(false)
+let periodRequestSeq = 0
 
 const canViewOrders = hasPermission('order.view')
 const latestOrders = ref<OrderSummary[]>([])
@@ -93,6 +94,7 @@ async function load(): Promise<void> {
 
 async function loadPeriodMetrics(target: DashboardPeriod): Promise<void> {
   if (!summary.value || target === 'today') return
+  const seq = ++periodRequestSeq
   periodLoading.value = true
   periodError.value = ''
   periodMetrics.value = null
@@ -108,20 +110,23 @@ async function loadPeriodMetrics(target: DashboardPeriod): Promise<void> {
         page,
         page_size: 200,
       })
+      if (seq !== periodRequestSeq) return
       rows.push(...res.items)
       costVisible = res.cost_visible
       if (rows.length >= res.page.total || res.items.length === 0) break
       page += 1
     }
+    if (seq !== periodRequestSeq || period.value !== target) return
     periodCostVisible.value = costVisible
     periodMetrics.value = aggregateDailyOrders(rows, costVisible)
   } catch (caught) {
+    if (seq !== periodRequestSeq || period.value !== target) return
     const text = describeDashboardPeriodError(caught)
     periodError.value = text
     periodMetrics.value = null
     ElMessage.error(text)
   } finally {
-    periodLoading.value = false
+    if (seq === periodRequestSeq) periodLoading.value = false
   }
 }
 
@@ -163,6 +168,8 @@ function formatTime(value: string | null | undefined): string {
 
 watch(period, (next) => {
   if (next === 'today') {
+    periodRequestSeq += 1
+    periodLoading.value = false
     periodError.value = ''
     periodMetrics.value = null
     return
@@ -325,14 +332,22 @@ onMounted(() => {
         </div>
         <TableSkeleton
           v-if="ordersLoading && latestOrders.length === 0"
-          :rows="5"
+          :rows="6"
           :columns="orderSkeletonColumns"
         />
         <div v-else-if="ordersError" class="card-pad">
           <el-alert type="error" :closable="false" show-icon :title="ordersError" />
         </div>
         <div v-else-if="latestOrders.length === 0" class="card-pad">
-          <el-empty description="暂无最新订单" />
+          <el-empty data-test="dashboard-orders-empty">
+            <template #description>
+              <p>暂无最新订单</p>
+              <p class="el-empty__desc">有新订单时会显示在这里，可刷新查看</p>
+            </template>
+            <el-button type="primary" :loading="ordersLoading" @click="loadLatestOrders">
+              刷新
+            </el-button>
+          </el-empty>
         </div>
         <template v-else>
           <el-table :data="latestOrders" row-key="order_no" data-test="dashboard-orders-table">

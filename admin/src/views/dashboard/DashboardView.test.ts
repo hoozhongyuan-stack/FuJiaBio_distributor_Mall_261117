@@ -280,4 +280,69 @@ describe('DashboardView 工作台（M5-05）', () => {
     expect(api.fetchAdminOrders).not.toHaveBeenCalled()
     expect(wrapper.find('[data-test="dashboard-latest-orders"]').exists()).toBe(false)
   })
+
+  it('最新订单空态：两行文案 + 主操作刷新', async () => {
+    session.permissions = ['order.view']
+    const wrapper = await mountView()
+    const empty = wrapper.find('[data-test="dashboard-orders-empty"]')
+    expect(empty.exists()).toBe(true)
+    expect(empty.findAll('p')).toHaveLength(2)
+    const refresh = empty.find('button')
+    expect(refresh.text()).toContain('刷新')
+    expect(api.fetchAdminOrders).toHaveBeenCalledTimes(1)
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(api.fetchAdminOrders).toHaveBeenCalledTimes(2)
+  })
+
+  it('统计周期切换按请求序号丢弃过期响应', async () => {
+    session.permissions = ['order.view', 'report.view']
+    let resolveYesterday!: (value: unknown) => void
+    let resolveMonth!: (value: unknown) => void
+    const yesterday = new Promise((resolve) => {
+      resolveYesterday = resolve
+    })
+    const month = new Promise((resolve) => {
+      resolveMonth = resolve
+    })
+    const report = (count: number) => ({
+      items: [
+        {
+          business_date: '2026-12-20',
+          warehouse_id: 1,
+          warehouse_code: 'W01',
+          warehouse_name: '总仓',
+          order_count: count,
+          gross_amount_cent: 100_000,
+          discount_cent: 0,
+          net_received_cent: 100_000,
+          refund_cent: 0,
+          sale_cost: '100.00000000',
+          gross_profit: '900.00000000',
+          rebuilt_at: '2026-12-21T00:00:00Z',
+        },
+      ],
+      page: { page: 1, page_size: 200, total: 1 },
+      cost_visible: true,
+    })
+    api.fetchDailyOrders
+      .mockImplementationOnce(() => yesterday)
+      .mockImplementationOnce(() => month)
+    const wrapper = await mountView()
+    const periodGroup = wrapper.findComponent({ name: 'ElRadioGroup' })
+    periodGroup.vm.$emit('update:modelValue', 'yesterday')
+    await flushPromises()
+    periodGroup.vm.$emit('update:modelValue', 'month')
+    await flushPromises()
+
+    resolveMonth(report(9))
+    await flushPromises()
+    expect(wrapper.find('[data-test="dashboard-metrics"]').text()).toContain('本月订单数：9')
+
+    resolveYesterday(report(4))
+    await flushPromises()
+    const metrics = wrapper.find('[data-test="dashboard-metrics"]').text()
+    expect(metrics).toContain('本月订单数：9')
+    expect(metrics).not.toContain('昨日订单数：4')
+  })
 })

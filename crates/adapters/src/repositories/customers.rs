@@ -14,7 +14,8 @@ use b2b_modules::{
     AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
     CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
     FollowUpInput, FollowUpRecord, IdentityProfile, InviteResolution, OpeningBalanceInput,
-    OwnershipChange, PaymentMethodSet, ReviewDecision, SalespersonInvite, VisitInput, VisitRecord,
+    OwnershipChange, PaymentMethodSet, RecordScope, ReviewDecision, SalespersonInvite,
+    TransferGuard, VisitInput, VisitRecord,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -514,10 +515,16 @@ impl CustomerRepository for PgCustomers {
         tx: &'a mut dyn TransactionHandle,
         customer_ids: &'a [CustomerId],
         payment: PaymentMethodSet,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<u64, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let ids: Vec<i64> = customer_ids.iter().map(|id| id.get()).collect();
+            let ids: Vec<i64> = customer_ids
+                .iter()
+                .map(|id| id.get())
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
             let affected = sqlx::query(
                 r#"
                 UPDATE customers
@@ -525,15 +532,20 @@ impl CustomerRepository for PgCustomers {
                        online_pay_enabled = $3,
                        version = version + 1
                  WHERE id = ANY($1)
+                   AND ($4::bigint IS NULL OR salesperson_id = $4)
                 "#,
             )
             .bind(&ids)
             .bind(payment.cod)
             .bind(payment.online)
+            .bind(scope_owner.map(IdentityId::get))
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
             .rows_affected();
+            if affected != ids.len() as u64 {
+                return Err(AppError::NotFound);
+            }
             Ok(affected)
         })
     }
@@ -542,13 +554,15 @@ impl CustomerRepository for PgCustomers {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
-        expected_owner: Option<IdentityId>,
+        guard: TransferGuard,
         to_salesperson_id: IdentityId,
         reason: &'a str,
         actor_user_id: Option<UserId>,
     ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            let expected_owner = guard.expected_owner;
+            let scope_owner = guard.scope_owner;
             let affected = sqlx::query(
                 r#"
                 UPDATE customers
@@ -557,11 +571,13 @@ impl CustomerRepository for PgCustomers {
                  WHERE id = $1
                    AND salesperson_id IS NOT DISTINCT FROM $2
                    AND salesperson_id IS DISTINCT FROM $3
+                   AND ($4::bigint IS NULL OR salesperson_id = $4)
                 "#,
             )
             .bind(customer_id.get())
             .bind(expected_owner.map(IdentityId::get))
             .bind(to_salesperson_id.get())
+            .bind(scope_owner.map(IdentityId::get))
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -571,6 +587,9 @@ impl CustomerRepository for PgCustomers {
                 let current = load_profile(tx, customer_id)
                     .await?
                     .ok_or(AppError::NotFound)?;
+                if scope_owner.is_some() && current.salesperson_id != scope_owner {
+                    return Err(AppError::NotFound);
+                }
                 // 归属已被他人改动：按状态冲突返回，前端刷新后重试。
                 return Err(AppError::StateConflict {
                     current_status: current.status.as_str().to_owned(),
@@ -819,6 +838,7 @@ impl CustomerRepository for PgCustomers {
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         level_id: CustomerLevelId,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -830,10 +850,12 @@ impl CustomerRepository for PgCustomers {
                  WHERE id = $1
                    AND status IN ('approved', 'disabled')
                    AND level_id IS DISTINCT FROM $2
+                   AND ($3::bigint IS NULL OR salesperson_id = $3)
                 "#,
             )
             .bind(customer_id.get())
             .bind(level_id.get())
+            .bind(scope_owner.map(IdentityId::get))
             .execute(&mut **tx)
             .await
             .map_err(map_sqlx_error)?
@@ -843,6 +865,9 @@ impl CustomerRepository for PgCustomers {
                 let current = load_profile(tx, customer_id)
                     .await?
                     .ok_or(AppError::NotFound)?;
+                if scope_owner.is_some() && current.salesperson_id != scope_owner {
+                    return Err(AppError::NotFound);
+                }
                 // 同等级重复提交视为状态冲突，前端刷新后重试。
                 return Ok(Err(current.status));
             }
@@ -1166,27 +1191,30 @@ impl CustomerRepository for PgCustomers {
     fn visits<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<VisitRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT id, customer_id, salesperson_id,
-                       latitude::float8 AS latitude, longitude::float8 AS longitude,
-                       address_text, photo_file_id, checked_in_at
-                  FROM customer_visit_checkins
-                 WHERE ($1::bigint IS NULL OR customer_id = $1)
-                   AND ($2::bigint IS NULL OR salesperson_id = $2)
-                 ORDER BY checked_in_at DESC, id DESC
-                 LIMIT $3
+                SELECT v.id, v.customer_id, v.salesperson_id,
+                       v.latitude::float8 AS latitude, v.longitude::float8 AS longitude,
+                       v.address_text, v.photo_file_id, v.checked_in_at
+                  FROM customer_visit_checkins v
+                  JOIN customers c ON c.id = v.customer_id
+                 WHERE ($1::bigint IS NULL OR v.customer_id = $1)
+                   AND ($2::bigint IS NULL OR v.salesperson_id = $2)
+                   AND ($3::bigint IS NULL OR c.salesperson_id = $3)
+                   AND ($4::timestamptz IS NULL OR v.checked_in_at >= $4)
+                 ORDER BY v.checked_in_at DESC, v.id DESC
+                 LIMIT $5
                 "#,
             )
-            .bind(customer_id.map(CustomerId::get))
-            .bind(salesperson_id.map(IdentityId::get))
-            .bind(limit)
+            .bind(scope.customer_id.map(CustomerId::get))
+            .bind(scope.salesperson_id.map(IdentityId::get))
+            .bind(scope.customer_owner_id.map(IdentityId::get))
+            .bind(scope.since)
+            .bind(scope.limit)
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -1248,25 +1276,28 @@ impl CustomerRepository for PgCustomers {
     fn follow_ups<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<FollowUpRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT id, customer_id, salesperson_id, content, created_at
-                  FROM customer_follow_ups
-                 WHERE ($1::bigint IS NULL OR customer_id = $1)
-                   AND ($2::bigint IS NULL OR salesperson_id = $2)
-                 ORDER BY created_at DESC, id DESC
-                 LIMIT $3
+                SELECT f.id, f.customer_id, f.salesperson_id, f.content, f.created_at
+                  FROM customer_follow_ups f
+                  JOIN customers c ON c.id = f.customer_id
+                 WHERE ($1::bigint IS NULL OR f.customer_id = $1)
+                   AND ($2::bigint IS NULL OR f.salesperson_id = $2)
+                   AND ($3::bigint IS NULL OR c.salesperson_id = $3)
+                   AND ($4::timestamptz IS NULL OR f.created_at >= $4)
+                 ORDER BY f.created_at DESC, f.id DESC
+                 LIMIT $5
                 "#,
             )
-            .bind(customer_id.map(CustomerId::get))
-            .bind(salesperson_id.map(IdentityId::get))
-            .bind(limit)
+            .bind(scope.customer_id.map(CustomerId::get))
+            .bind(scope.salesperson_id.map(IdentityId::get))
+            .bind(scope.customer_owner_id.map(IdentityId::get))
+            .bind(scope.since)
+            .bind(scope.limit)
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

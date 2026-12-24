@@ -723,5 +723,18 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(dialog.text()).toContain('元旦满减活动')
     expect(dialog.text()).toContain('page / member-day')
     expect(dialog.find('img').attributes('src')).toBe('blob:preview-77')
+
+    const revoke = vi.fn()
+    const originalRevoke = URL.revokeObjectURL
+    URL.revokeObjectURL = revoke
+    try {
+      const closeButton = wrapper.findAll('button').find((node) => node.text() === '关闭')
+      expect(closeButton).toBeDefined()
+      await closeButton!.trigger('click')
+      await flushPromises()
+      expect(revoke).toHaveBeenCalledWith('blob:preview-77')
+    } finally {
+      URL.revokeObjectURL = originalRevoke
+    }
   })
 })

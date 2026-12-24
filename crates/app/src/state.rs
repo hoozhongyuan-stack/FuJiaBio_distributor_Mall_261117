@@ -501,6 +501,12 @@ impl AppState {
         &self.outbox_owner
     }
 
+    /// 当前时间（用于查询时间窗口等接口层计算）。
+    #[must_use]
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.now()
+    }
+
     /// 组装商品浏览用例（列表/搜索/详情/分享共用）。
     #[must_use]
     pub fn catalog_query_workflow(&self) -> CatalogQueryWorkflow {

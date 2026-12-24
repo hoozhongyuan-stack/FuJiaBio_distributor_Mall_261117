@@ -15,6 +15,8 @@ import { formatCent } from '@/utils/money'
 import {
   filterStockBalances,
   filterStockMovements,
+  movementKindLabel,
+  movementSourceText,
   signedQtyText,
   summarizeStock,
   warehouseDisplayName,
@@ -216,37 +218,57 @@ function reset(): void {
           />
         </div>
 
-        <el-table
-          :data="balances"
-          v-loading="loading"
-          row-key="warehouse_id"
-          empty-text="该规格暂无库存余额"
-          data-test="stock-balances-table"
-        >
-          <el-table-column label="仓库" min-width="180">
-            <template #default="{ row }">{{ row.warehouse_name }}（#{{ row.warehouse_id }}）</template>
-          </el-table-column>
-          <el-table-column label="现存" min-width="90" align="right">
-            <template #default="{ row }"><span class="num">{{ row.on_hand }}</span></template>
-          </el-table-column>
-          <el-table-column label="预占" min-width="90" align="right">
-            <template #default="{ row }"><span class="num">{{ row.reserved }}</span></template>
-          </el-table-column>
-          <el-table-column label="可用" min-width="90" align="right">
-            <template #default="{ row }">
-              <span class="num">{{ row.on_hand - row.reserved }}</span>
+        <div v-if="balances.length === 0" class="card-pad">
+          <el-empty data-test="stock-balances-empty">
+            <template #description>
+              <p>该规格在所选范围内暂无库存余额</p>
+              <p class="el-empty__desc">当前仓库范围没有可用库存记录，可切换仓库或刷新重试</p>
             </template>
-          </el-table-column>
-          <el-table-column label="库存金额（元）" min-width="130" align="right">
-            <template #default="{ row }">
-              <span class="num">{{ row.cost_value_cent === null ? '—' : formatCent(row.cost_value_cent) }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="list-pager">
-          <span class="pager-note">共 {{ balances.length }} 个仓库 · 规格 {{ report.sku_code }}</span>
+            <el-button
+              v-if="warehouseId !== null"
+              type="primary"
+              @click="warehouse = 'all'"
+            >
+              查看全部仓库
+            </el-button>
+            <el-button v-else type="primary" :loading="loading" @click="load(appliedSkuCode)">
+              刷新
+            </el-button>
+          </el-empty>
         </div>
+
+        <template v-else>
+          <el-table
+            :data="balances"
+            v-loading="loading"
+            row-key="warehouse_id"
+            data-test="stock-balances-table"
+          >
+            <el-table-column label="仓库" min-width="180">
+              <template #default="{ row }">{{ row.warehouse_name }}（#{{ row.warehouse_id }}）</template>
+            </el-table-column>
+            <el-table-column label="现存" min-width="90" align="right">
+              <template #default="{ row }"><span class="num">{{ row.on_hand }}</span></template>
+            </el-table-column>
+            <el-table-column label="预占" min-width="90" align="right">
+              <template #default="{ row }"><span class="num">{{ row.reserved }}</span></template>
+            </el-table-column>
+            <el-table-column label="可用" min-width="90" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ row.on_hand - row.reserved }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="库存金额（元）" min-width="130" align="right">
+              <template #default="{ row }">
+                <span class="num">{{ row.cost_value_cent === null ? '—' : formatCent(row.cost_value_cent) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div class="list-pager">
+            <span class="pager-note">共 {{ balances.length }} 个仓库 · 规格 {{ report.sku_code }}</span>
+          </div>
+        </template>
       </template>
     </el-card>
 
@@ -256,36 +278,51 @@ function reset(): void {
         <span class="blockhead__hint">最近 50 条；按上方仓库切换筛选</span>
       </div>
 
-      <el-table
-        :data="movements"
-        row-key="movement_id"
-        empty-text="暂无库存流水"
-        data-test="stock-movements-table"
-      >
-        <el-table-column prop="movement_id" label="流水 id" min-width="90" />
-        <el-table-column label="仓库" min-width="180">
-          <template #default="{ row }">{{ warehouseDisplayName(report, row.warehouse_id) }}</template>
-        </el-table-column>
-        <el-table-column prop="kind" label="类型" min-width="130" />
-        <el-table-column label="数量变动" min-width="110" align="right">
-          <template #default="{ row }"><span class="num">{{ signedQtyText(row.qty_delta) }}</span></template>
-        </el-table-column>
-        <el-table-column label="金额（元）" min-width="120" align="right">
-          <template #default="{ row }">
-            <span class="num">{{ row.amount_cent === null ? '—' : formatCent(row.amount_cent) }}</span>
+      <div v-if="movements.length === 0" class="card-pad">
+        <el-empty data-test="stock-movements-empty">
+          <template #description>
+            <p>该规格在所选范围内暂无库存流水</p>
+            <p class="el-empty__desc">当前仓库范围没有出入库记录，可切换仓库或刷新重试</p>
           </template>
-        </el-table-column>
-        <el-table-column label="来源单据" min-width="200">
-          <template #default="{ row }">
-            <span v-if="row.ref_type || row.ref_no">{{ row.ref_type || '—' }} / {{ row.ref_no || '—' }}</span>
-            <span v-else>—</span>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="list-pager">
-        <span class="pager-note">共 {{ movements.length }} 条流水</span>
+          <el-button v-if="warehouseId !== null" type="primary" @click="warehouse = 'all'">
+            查看全部仓库
+          </el-button>
+          <el-button v-else type="primary" :loading="loading" @click="load(appliedSkuCode)">
+            刷新
+          </el-button>
+        </el-empty>
       </div>
+
+      <template v-else>
+        <el-table
+          :data="movements"
+          row-key="movement_id"
+          data-test="stock-movements-table"
+        >
+          <el-table-column prop="movement_id" label="流水 id" min-width="90" />
+          <el-table-column label="仓库" min-width="180">
+            <template #default="{ row }">{{ warehouseDisplayName(report, row.warehouse_id) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" min-width="130">
+            <template #default="{ row }">{{ movementKindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column label="数量变动" min-width="110" align="right">
+            <template #default="{ row }"><span class="num">{{ signedQtyText(row.qty_delta) }}</span></template>
+          </el-table-column>
+          <el-table-column label="金额（元）" min-width="120" align="right">
+            <template #default="{ row }">
+              <span class="num">{{ row.amount_cent === null ? '—' : formatCent(row.amount_cent) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源单据" min-width="200">
+            <template #default="{ row }">{{ movementSourceText(row) }}</template>
+          </el-table-column>
+        </el-table>
+
+        <div class="list-pager">
+          <span class="pager-note">共 {{ movements.length }} 条流水</span>
+        </div>
+      </template>
     </el-card>
   </div>
 </template>

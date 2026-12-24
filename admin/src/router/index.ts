@@ -10,6 +10,8 @@ declare module 'vue-router' {
     public?: boolean
     /** 进入该页面所需的授权项；未授权直接去 403 页，不隐藏后直达。 */
     permission?: string
+    /** 需同时满足的授权项；与 permission 同时生效（全部满足）。 */
+    permissionsAll?: string[]
     /** 所属一级模块（设计稿 14 模块）。 */
     module?: string
     /** 模块内页签键（与 layouts/adminNav.ts 的 AdminPage.key 对应）。 */
@@ -190,7 +192,8 @@ const routes = [
           name: 'inventory-stock',
           component: () => import('@/views/inventory/StockQueryView.vue'),
           meta: {
-            permission: 'price.view',
+            permission: 'cost.view',
+            permissionsAll: ['cost.view', 'price.view'],
             module: '仓库',
             pageKey: 'warehouse-stock',
             pageTitle: '库存查询',
@@ -330,6 +333,9 @@ export function createAdminRouter(history: RouterHistory = createWebHistory()) {
     // 待打印队列与订单管理同属 `/orders`：页面/列表按 `order.view` 守卫；
     // 打印动作（批量打印/建任务/确认出纸/打印设置）另由 `print.execute` 控制。
     if (to.meta.permission && !hasPermission(to.meta.permission)) {
+      return { path: '/forbidden' }
+    }
+    if ((to.meta.permissionsAll ?? []).some((code) => !hasPermission(code))) {
       return { path: '/forbidden' }
     }
     return true

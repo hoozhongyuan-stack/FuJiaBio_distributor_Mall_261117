@@ -539,7 +539,7 @@ async fn customer_management_review_and_levels_end_to_end() {
         Some(sales_a_identity)
     );
 
-    // 本人客户范围：业务员 A 可看，业务员 B 403。
+    // 本人客户范围：业务员 A 可看，业务员 B 统一 404（与不存在同口径）。
     let (status, _) = get(
         &router,
         &format!("/api/v1/admin/customers/{customer_a}"),
@@ -553,7 +553,7 @@ async fn customer_management_review_and_levels_end_to_end() {
         Some(&sales_b),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "非归属业务员看详情应 403");
+    assert_eq!(status, StatusCode::NOT_FOUND, "非归属业务员看详情应 404");
 
     // 编辑基础资料。
     let (status, updated) = put(

@@ -10,8 +10,9 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use b2b_core::{AppError, CustomerId, FileId, IdentityId};
-use b2b_modules::{AccessTarget, CustomerScope, IdentityKind};
+use b2b_modules::{AccessTarget, IdentityKind, RecordScope, SalespersonScope};
 use b2b_workflows::NewVisit;
+use chrono::Months;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -180,14 +181,10 @@ pub async fn list_visits(
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "sales.edit", &salesperson_target(&view)).await?;
-    let salesperson_id = scope_salesperson(&view, query.salesperson_id);
+    let scope = record_scope(&state, &view, &query);
     let visits = state
         .visit_workflow()
-        .visits(
-            query.customer_id.map(CustomerId::new),
-            salesperson_id,
-            query.limit.unwrap_or(50),
-        )
+        .visits(scope)
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({
@@ -242,14 +239,10 @@ pub async fn list_follow_ups(
     Query(query): Query<RecordQuery>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&state, &view, "sales.edit", &salesperson_target(&view)).await?;
-    let salesperson_id = scope_salesperson(&view, query.salesperson_id);
+    let scope = record_scope(&state, &view, &query);
     let records = state
         .visit_workflow()
-        .follow_ups(
-            query.customer_id.map(CustomerId::new),
-            salesperson_id,
-            query.limit.unwrap_or(50),
-        )
+        .follow_ups(scope)
         .await
         .map_err(ApiError)?;
     Ok(Json(json!({
@@ -271,13 +264,34 @@ fn require_salesperson(view: &b2b_modules::SessionView) -> Result<IdentityId, Ap
     }
 }
 
-/// 「本人客户」范围时强制只看自己，忽略前端传入的 salesperson_id。
-fn scope_salesperson(
+/// 拜访/跟进查询范围：权限门禁与数据过滤统一按 `salesperson_scope`。
+///
+/// - `self` / `assigned`：记录业务员与客户当前归属都必须仍是本人；
+/// - `all`：按可选 `salesperson_id` 过滤，不限制客户当前归属；
+/// - 时间窗口：`months_limit` 为近 N 月，`None` 表示不限。
+fn record_scope(
+    state: &AppState,
     view: &b2b_modules::SessionView,
-    requested: Option<i64>,
-) -> Option<IdentityId> {
-    match view.group.data.customer_scope {
-        CustomerScope::Own => Some(view.session.identity_id),
-        CustomerScope::All => requested.map(IdentityId::new),
+    query: &RecordQuery,
+) -> RecordScope {
+    let since = view
+        .group
+        .data
+        .months_limit
+        .filter(|months| *months > 0)
+        .and_then(|months| state.now().checked_sub_months(Months::new(months as u32)));
+    let (salesperson_id, customer_owner_id) = match view.group.data.salesperson_scope {
+        SalespersonScope::SelfOnly | SalespersonScope::Assigned => (
+            Some(view.session.identity_id),
+            Some(view.session.identity_id),
+        ),
+        SalespersonScope::All => (query.salesperson_id.map(IdentityId::new), None),
+    };
+    RecordScope {
+        customer_id: query.customer_id.map(CustomerId::new),
+        salesperson_id,
+        customer_owner_id,
+        since,
+        limit: query.limit.unwrap_or(50),
     }
 }
