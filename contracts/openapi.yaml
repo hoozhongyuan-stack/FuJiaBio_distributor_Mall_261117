@@ -2103,6 +2103,11 @@ paths:
     post:
       tags: [delivery]
       summary: 后台派单
+      description: |
+        单条派单保留与批量内逐条一致的短事务保护（`lock_timeout=5s` / `statement_timeout=30s`，
+        由 `begin_batch` 按入口统一启用）：等锁超时 55P03 返回 503 `DB_LOCK_TIMEOUT`、
+        语句超时 57014 返回 503 `DB_STATEMENT_TIMEOUT`，均带 `Retry-After: 1` 与
+        `retry_after_seconds`，不带 `current_status`/`allowed_actions`。
       security:
         - pcSession: []
       parameters:
@@ -2133,6 +2138,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /delivery-tasks/{task_no}:
     get:
@@ -2571,6 +2577,11 @@ paths:
     post:
       tags: [finance]
       summary: 登记某一联次某一页已交回
+      description: |
+        单条回单保留与批量内逐条一致的短事务保护（`lock_timeout=5s` / `statement_timeout=30s`，
+        由 `begin_batch` 按入口统一启用）：等锁超时 55P03 返回 503 `DB_LOCK_TIMEOUT`、
+        语句超时 57014 返回 503 `DB_STATEMENT_TIMEOUT`，均带 `Retry-After: 1` 与
+        `retry_after_seconds`，不带 `current_status`/`allowed_actions`。
       security:
         - pcSession: []
       parameters:
@@ -2610,6 +2621,7 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ---------------------------------------------------------------------------
   # M1：客户与定价（PRD §3/§4/§5、U01/U02/U04/U18/U19/U20/U24/U32/U39）
@@ -10157,7 +10169,9 @@ paths:
         同键同参重放首次响应，同键不同参 409 `IDEMPOTENCY_KEY_REUSED`）。
         并发同键且首次请求仍在处理窗口内时返回 409 `STATE_CONFLICT`，
         顶层 `current_status="processing"`、`allowed_actions=["retry"]`，租约过期后同键重试可接管，
-        前端不得误判为幂等键复用。每条成功写 `catalog.product.status_changed` 审计。
+        前端不得误判为幂等键复用。续租仅 `affected==0` 才视为真丢租约（409 `processing`）；
+        取连接/SQL/commit 临时故障释放本次 owned 占位并返回 503 可重试。
+        每条成功写 `catalog.product.status_changed` 审计。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -10224,6 +10238,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /admin/permission-groups:
     get:
@@ -10555,6 +10570,9 @@ paths:
         同键同参仍在处理窗口内返回 409 `STATE_CONFLICT` + `current_status="processing"` + `allowed_actions=["retry"]`）。
         每条任务独立事务，单条状态冲突/配送员不可用
         进入 `failed[]`，不整批回滚；成功条目逐条写 `delivery.task.assigned` 审计并投递事件。
+        续租仅 `affected==0` 才视为真丢租约（409 `processing`）；取连接/SQL/commit 临时故障
+        释放本次 owned 占位并返回 503 可重试。逐条复用单条派单事务参数（lock_timeout=5s /
+        statement_timeout=30s）。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -10618,6 +10636,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /paper-receipts/batch-confirm:
     post:
@@ -10629,6 +10648,9 @@ paths:
         409 `STATE_CONFLICT` + `current_status="processing"` + `allowed_actions=["retry"]`）；
         每条独立事务，已登记回单重复核对按幂等成功返回；
         成功条目逐条写 `receipt.received` 审计。授权项 `receipt.confirm`。
+        续租仅 `affected==0` 才视为真丢租约（409 `processing`）；取连接/SQL/commit 临时故障
+        释放本次 owned 占位并返回 503 可重试。逐条复用单条回单事务参数（lock_timeout=5s /
+        statement_timeout=30s）。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -10693,6 +10715,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
 components:
   securitySchemes:
@@ -10793,6 +10816,21 @@ components:
       headers:
         Retry-After:
           schema: { type: integer }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: |
+        数据库瞬时超时（503）：`DB_LOCK_TIMEOUT`（55P03）或 `DB_STATEMENT_TIMEOUT`（57014）；
+        响应体带 `retry_after_seconds` 且响应头带 `Retry-After`，不带 `current_status`/`allowed_actions`。
+        批量端点遇此错误整批中止并释放幂等占位（已成功项不写 `failed[]`、不缓存失败响应）；
+        续租临时故障（取连接/SQL/commit）同样释放本次占位并按本响应返回，不谎报 409 `processing`；
+        同键重试由客户端按 `Retry-After` 进行。
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: 建议重试等待秒数（当前为 1）
       content:
         application/json:
           schema:

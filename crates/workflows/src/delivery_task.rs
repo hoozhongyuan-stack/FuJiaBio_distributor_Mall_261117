@@ -36,7 +36,7 @@ use tracing::warn;
 
 use crate::batch::{
     batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
-    release_batch_placeholder, renew_batch_placeholder,
+    release_batch_placeholder, renew_batch_placeholder_or_fail,
 };
 use crate::order::ensure_staff_scope;
 
@@ -366,6 +366,8 @@ impl DeliveryTaskWorkflow {
         }
         let now = self.clock.now();
 
+        // 单条派单与批量内逐条共用批量短事务保护（lock_timeout=5s / statement_timeout=30s），
+        // 撞锁或语句超时统一返回 503 DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT（带 Retry-After）。
         let mut tx = self.uow.begin_batch().await?;
         let result = async {
             let hash = quote_version_hash(&json!({
@@ -569,7 +571,8 @@ impl DeliveryTaskWorkflow {
             let single = AssignTaskRequest {
                 task_no: task_no.clone(),
                 courier_id: request.courier_id,
-                idempotency_key: format!("{}:{index}", request.idempotency_key),
+                // 内层键带本次外层占位 claim_id，避免跨代接管后同 index 撞旧键。
+                idempotency_key: format!("{}:{claim_id}:{index}", request.idempotency_key),
                 request_id: request.request_id.clone(),
             };
             match self.assign(Some(session), &single).await {
@@ -606,7 +609,7 @@ impl DeliveryTaskWorkflow {
             if index + 1 < request.task_nos.len()
                 && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
             {
-                let renewed = renew_batch_placeholder(
+                renew_batch_placeholder_or_fail(
                     self.uow.as_ref(),
                     self.platform.as_ref(),
                     actor,
@@ -616,10 +619,7 @@ impl DeliveryTaskWorkflow {
                     claim_id,
                     BATCH_LEASE_SECONDS,
                 )
-                .await;
-                if !renewed {
-                    return Err(lease_lost_error());
-                }
+                .await?;
                 last_renew = Instant::now();
             }
         }

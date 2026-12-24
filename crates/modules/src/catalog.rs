@@ -882,15 +882,94 @@ fn escape_html_attr(raw: &str) -> String {
     output
 }
 
+/// 找标签结束 `>`（按 HTML5 标签/属性状态机）：只有引号属性值内的 `>` 不算结束，
+/// 无引号属性值里的 `"`/`'` 只是普通字符，不会让标签“吞掉”后续属性。
 fn find_tag_end(rest: &str) -> Option<usize> {
-    let mut quote: Option<char> = None;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        TagName,
+        BeforeAttrName,
+        AttrName,
+        AfterAttrName,
+        BeforeAttrValue,
+        DoubleQuoted,
+        SingleQuoted,
+        UnquotedValue,
+    }
+
+    let mut state = State::TagName;
     for (index, ch) in rest.char_indices() {
-        match quote {
-            Some(q) if ch == q => quote = None,
-            Some(_) => {}
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch == '>' => return Some(index),
-            None => {}
+        match state {
+            State::TagName => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if ch.is_whitespace() || ch == '/' {
+                    state = State::BeforeAttrName;
+                }
+            }
+            State::BeforeAttrName => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if !ch.is_whitespace() && ch != '/' {
+                    state = State::AttrName;
+                }
+            }
+            State::AttrName => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if ch == '=' {
+                    state = State::BeforeAttrValue;
+                } else if ch.is_whitespace() {
+                    state = State::AfterAttrName;
+                } else if ch == '/' {
+                    state = State::BeforeAttrName;
+                }
+            }
+            State::AfterAttrName => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if ch == '=' {
+                    state = State::BeforeAttrValue;
+                } else if ch == '/' {
+                    state = State::BeforeAttrName;
+                } else if !ch.is_whitespace() {
+                    state = State::AttrName;
+                }
+            }
+            State::BeforeAttrValue => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if ch == '"' {
+                    state = State::DoubleQuoted;
+                } else if ch == '\'' {
+                    state = State::SingleQuoted;
+                } else if !ch.is_whitespace() {
+                    state = State::UnquotedValue;
+                }
+            }
+            State::DoubleQuoted => {
+                if ch == '"' {
+                    state = State::BeforeAttrName;
+                }
+            }
+            State::SingleQuoted => {
+                if ch == '\'' {
+                    state = State::BeforeAttrName;
+                }
+            }
+            State::UnquotedValue => {
+                if ch == '>' {
+                    return Some(index);
+                }
+                if ch.is_whitespace() {
+                    state = State::BeforeAttrName;
+                }
+            }
         }
     }
     None
@@ -1280,25 +1359,21 @@ fn is_dangerous_detail_attr(name: &str, value: Option<&str>) -> bool {
         || compact.starts_with("data:image/svg")
 }
 
-/// 去掉标签属性中的 `on*` 事件与危险 URL 协议，其余原文（含空白/引号）保持不变。
+/// 按 HTML5 属性解析语义清洗标签属性：`/` 只是属性分隔符（不终止解析，也不终止无引号值），
+/// 无引号属性值只在 ASCII 空白处结束；`on*` 事件与危险 URL 属性整项丢弃，
+/// 其余属性统一重序列化为 `name="escaped_value"`（值解码一轮后按双引号属性转义）。
 fn strip_dangerous_detail_attrs(attrs: &str) -> String {
     let bytes = attrs.as_bytes();
     let mut output = String::with_capacity(attrs.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        let ws_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        // 跳过空白与 `/` 分隔符：`<img/src=x>`、`<img/onerror=...>` 的 `/` 后仍是属性。
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
             i += 1;
         }
         if i >= bytes.len() {
-            output.push_str(&attrs[ws_start..]);
             break;
         }
-        if bytes[i] == b'/' {
-            output.push_str(&attrs[ws_start..]);
-            break;
-        }
-        let attr_start = ws_start;
         let name_start = i;
         while i < bytes.len()
             && !bytes[i].is_ascii_whitespace()
@@ -1308,6 +1383,11 @@ fn strip_dangerous_detail_attrs(attrs: &str) -> String {
             i += 1;
         }
         let name = &attrs[name_start..i];
+        if name.is_empty() {
+            // 游离 `=`：跳过一个字符继续，保证循环前进。
+            i += 1;
+            continue;
+        }
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
@@ -1330,17 +1410,24 @@ fn strip_dangerous_detail_attrs(attrs: &str) -> String {
                 }
             } else {
                 let value_start = i;
-                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' {
+                // HTML5：无引号属性值只在空白处结束，`/` 属于值本身。
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                     i += 1;
                 }
                 value = Some(&attrs[value_start..i]);
             }
         }
-        let attr_end = i;
         if is_dangerous_detail_attr(name, value) {
             continue;
         }
-        output.push_str(&attrs[attr_start..attr_end]);
+        let decoded = decode_html_entities_once(value.unwrap_or(""));
+        if !output.is_empty() {
+            output.push(' ');
+        }
+        output.push_str(name);
+        output.push_str("=\"");
+        output.push_str(&escape_html_attr(&decoded));
+        output.push('"');
     }
     output
 }
@@ -1390,6 +1477,11 @@ pub fn sanitize_detail_html_readonly(raw: &str) -> String {
             .find(|ch: char| ch.is_whitespace() || ch == '/')
             .unwrap_or(rest.len());
         let name = rest[..name_end].to_ascii_lowercase();
+        if name == "base" {
+            // `<base>` 会改写文档 baseURI，连带把站内相对链接解析到外站；读侧兜底直接剥掉。
+            cursor = gt + 1;
+            continue;
+        }
         if name == "script" || name == "style" {
             cursor = if closing {
                 gt + 1
@@ -1405,7 +1497,10 @@ pub fn sanitize_detail_html_readonly(raw: &str) -> String {
             output.push('/');
         }
         output.push_str(&rest[..name_end]);
-        output.push_str(&kept_attrs);
+        if !kept_attrs.is_empty() {
+            output.push(' ');
+            output.push_str(&kept_attrs);
+        }
         output.push('>');
         cursor = gt + 1;
     }
@@ -1610,5 +1705,39 @@ mod tests {
         assert!(!clean.to_ascii_lowercase().contains("javascript:"));
         assert!(clean.contains("<p>ok</p>"));
         assert!(clean.contains("href=\"/ok\""));
+    }
+
+    #[test]
+    fn detail_html_readonly_parses_attrs_per_html5_and_strips_base() {
+        let cases = [
+            (
+                r#"<img/src=x/onerror=alert(1)>"#,
+                r#"<img src="x/onerror=alert(1)">"#,
+            ),
+            (r#"<img src=x/ onerror=alert(1)>"#, r#"<img src="x/">"#),
+            (r#"<a/href="javascript:alert(1)">x</a>"#, "<a>x</a>"),
+            (r#"<svg/onload=alert(1)>"#, "<svg>"),
+            (
+                r#"<IMG/SRC=x/ONERROR=alert(1)>"#,
+                r#"<IMG SRC="x/ONERROR=alert(1)">"#,
+            ),
+            (r#"<IMG SRC=x/ ONERROR=alert(1)>"#, r#"<IMG SRC="x/">"#),
+            (r#"<A/HREF="javascript:alert(1)">x</A>"#, "<A>x</A>"),
+            (r#"<SVG/ONLOAD=alert(1)>"#, "<SVG>"),
+            (
+                r#"<base href="https://example.com/sub/"><a href="cart.html">去购物车</a>"#,
+                r#"<a href="cart.html">去购物车</a>"#,
+            ),
+            (
+                r#"<BASE HREF="https://example.com/sub/"><A HREF="cart.html">去购物车</A>"#,
+                r#"<A HREF="cart.html">去购物车</A>"#,
+            ),
+            // 无引号属性值里的 `"` 不进入引号态，标签仍在 `>` 处结束，后续 onerror 被剥掉。
+            (r#"<img src=x" onerror=alert(1)>"#, r#"<img src="x&quot;">"#),
+        ];
+        for (dirty, expected) in cases {
+            let clean = sanitize_detail_html_readonly(dirty);
+            assert_eq!(clean, expected, "输入：{dirty}");
+        }
     }
 }

@@ -122,8 +122,29 @@ pub async fn release_batch_placeholder(
     }
 }
 
+/// 批量幂等占位续租结果。
+pub enum RenewOutcome {
+    /// 续租成功（`affected > 0` 且提交成功）。
+    Renewed,
+    /// `affected == 0`：占位已被接管/不存在，是真丢租约。
+    LeaseLost,
+    /// 取连接/SQL/commit 临时故障：占位未必丢失，不能谎报 `processing`。
+    Transient(AppError),
+}
+
+/// 把续租临时故障归一为 503 可重试错误：DB 瞬时超时原样上抛，其余临时故障按
+/// `DB_LOCK_TIMEOUT`（503 + `Retry-After`）返回，绝不返回 409 `processing`。
+fn transient_renew_error(err: AppError) -> AppError {
+    match err {
+        AppError::DbLockTimeout | AppError::DbStatementTimeout => err,
+        other => {
+            tracing::warn!(error = %other, "续租批量幂等占位临时故障，按 503 可重试返回");
+            AppError::DbLockTimeout
+        }
+    }
+}
+
 /// 续租批量幂等占位：短事务内按 `claim_id + request_hash` fencing 顺延租约。
-/// 返回 `false` 表示占位已被接管/不存在（或续租事务失败），调用方必须立即停止后续写入。
 #[allow(clippy::too_many_arguments)]
 pub async fn renew_batch_placeholder(
     uow: &dyn UnitOfWork,
@@ -134,12 +155,12 @@ pub async fn renew_batch_placeholder(
     request_hash: &str,
     claim_id: i64,
     lease_seconds: i64,
-) -> bool {
+) -> RenewOutcome {
     let mut tx = match uow.begin_batch().await {
         Ok(tx) => tx,
         Err(err) => {
             tracing::warn!(error = %err, scope, "续租批量幂等占位时取连接失败");
-            return false;
+            return RenewOutcome::Transient(transient_renew_error(err));
         }
     };
     match platform
@@ -157,14 +178,53 @@ pub async fn renew_batch_placeholder(
         Ok(affected) => {
             if let Err(err) = tx.commit().await {
                 tracing::warn!(error = %err, scope, "续租批量幂等占位提交失败");
-                return false;
+                return RenewOutcome::Transient(transient_renew_error(err));
             }
-            affected > 0
+            if affected > 0 {
+                RenewOutcome::Renewed
+            } else {
+                RenewOutcome::LeaseLost
+            }
         }
         Err(err) => {
             tracing::warn!(error = %err, scope, "续租批量幂等占位失败");
             let _ = tx.rollback().await;
-            false
+            RenewOutcome::Transient(transient_renew_error(err))
+        }
+    }
+}
+
+/// 批量循环内的续租处理：真丢租约返回 409 `processing`；
+/// 临时故障先释放自己的 owned 占位，再返回 503 可重试错误。
+#[allow(clippy::too_many_arguments)]
+pub async fn renew_batch_placeholder_or_fail(
+    uow: &dyn UnitOfWork,
+    platform: &PlatformFacade,
+    actor: IdentityId,
+    scope: &str,
+    key: &str,
+    request_hash: &str,
+    claim_id: i64,
+    lease_seconds: i64,
+) -> Result<(), AppError> {
+    match renew_batch_placeholder(
+        uow,
+        platform,
+        actor,
+        scope,
+        key,
+        request_hash,
+        claim_id,
+        lease_seconds,
+    )
+    .await
+    {
+        RenewOutcome::Renewed => Ok(()),
+        RenewOutcome::LeaseLost => Err(lease_lost_error()),
+        RenewOutcome::Transient(err) => {
+            release_batch_placeholder(uow, platform, actor, scope, key, request_hash, claim_id)
+                .await;
+            Err(err)
         }
     }
 }

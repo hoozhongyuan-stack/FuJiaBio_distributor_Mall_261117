@@ -43,6 +43,38 @@ fn run_suffix() -> String {
         .unwrap_or_else(|_| "0".to_owned())
 }
 
+fn chrome_bin() -> String {
+    if let Ok(bin) = std::env::var("CHROME_BIN") {
+        if !bin.trim().is_empty() {
+            return bin;
+        }
+    }
+    for candidate in [
+        "/opt/google/chrome/chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/local/bin/chromium",
+    ] {
+        if std::path::Path::new(candidate).exists() {
+            return candidate.to_owned();
+        }
+    }
+    panic!("未找到 Chrome，可设置 CHROME_BIN 指向可执行文件");
+}
+
+fn dom_attr(dom: &str, name: &str) -> String {
+    let needle = format!("{name}=\"");
+    let start = dom
+        .find(&needle)
+        .map(|index| index + needle.len())
+        .unwrap_or_else(|| panic!("Chrome 输出缺少属性 {name}：{dom}"));
+    let end = dom[start..]
+        .find('"')
+        .map(|index| start + index)
+        .unwrap_or_else(|| panic!("Chrome 属性 {name} 未闭合：{dom}"));
+    dom[start..end].to_owned()
+}
+
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {
     let response = router.clone().oneshot(request).await.expect("路由可用");
     let status = response.status();
@@ -351,6 +383,10 @@ async fn cleanup(pool: &PgPool, suffix: &str) {
         "DELETE FROM order_items WHERE order_id IN
            (SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id
              WHERE c.phone LIKE $1 OR c.company_name LIKE $1)",
+        "DELETE FROM paper_receipts WHERE note_id IN
+           (SELECT id FROM delivery_notes WHERE note_no LIKE $1)",
+        "DELETE FROM delivery_notes WHERE note_no LIKE $1",
+        "DELETE FROM delivery_tasks WHERE task_no LIKE $1",
         "DELETE FROM orders WHERE order_no LIKE $1",
         "DELETE FROM quotes WHERE customer_id IN
            (SELECT id FROM customers WHERE phone LIKE $1 OR company_name LIKE $1)",
@@ -2372,6 +2408,327 @@ async fn b1_public_product_sku_count_excludes_soft_off_sku_true_db() {
         item["sku_count"], 1,
         "sku_count 只计在用 SKU，不得计入软停用 SKU：{item}"
     );
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn p1_detail_html_readonly_html5_vectors_and_chrome_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "rochrome", &suffix, &["catalog.edit"], false).await;
+    let token = staff_login(&router, &login).await;
+    let category_id = seed_category(&pool, &format!("B2-rocat-{suffix}"), None).await;
+
+    let (status, created) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&token),
+        None,
+        Some(json!({
+            "code": format!("B2-RO-{suffix}"),
+            "name": "读侧兜底 Chrome 验证",
+            "category_id": category_id,
+            "status": "on",
+            "detail_html": "<p>安全原文</p>",
+            "skus": [{
+                "code": format!("B2-ROSKU-{suffix}"),
+                "spec_text": "1L",
+                "base_unit": "瓶",
+                "weight_kg": 0.5,
+                "units": [{
+                    "unit_name": "瓶",
+                    "factor_to_base": 1,
+                    "base_price_cent": 1000,
+                    "min_order_qty": 1
+                }]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建商品失败：{created}");
+    let product_id = created["product_id"].as_i64().expect("product_id");
+
+    let payload = concat!(
+        r#"<img/src=x/onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
+        r#"<img/src=x/ onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
+        r#"<img src=x/ onerror="window.__b2_xss=(window.__b2_xss||0)+1">"#,
+        r#"<a/href="javascript:window.__b2_xss=(window.__b2_xss||0)+1">x</a>"#,
+        r#"<svg/onload="window.__b2_xss=(window.__b2_xss||0)+1"></svg>"#,
+        r#"<IMG/SRC=x/ ONERROR="window.__b2_xss=(window.__b2_xss||0)+1">"#,
+        r#"<SVG/ONLOAD="window.__b2_xss=(window.__b2_xss||0)+1"></SVG>"#,
+        r#"<base href="https://example.com/sub/">"#,
+        r#"<a id="cart-link" href="cart.html">去购物车</a>"#,
+    );
+    sqlx::query("UPDATE products SET detail_html = $2 WHERE id = $1")
+        .bind(product_id)
+        .bind(payload)
+        .execute(&pool)
+        .await
+        .expect("注入库内脏行");
+
+    let (status, public) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/products/{product_id}"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "匿名公开详情失败：{public}");
+    let rendered = public["detail_html"].as_str().unwrap_or("");
+    assert!(
+        !rendered.to_ascii_lowercase().contains("<base"),
+        "base 标签必须剥掉：{rendered}"
+    );
+    assert!(
+        !rendered.to_ascii_lowercase().contains("onload"),
+        "onload 必须剥掉：{rendered}"
+    );
+    assert!(
+        rendered.contains(r#"<a id="cart-link" href="cart.html">去购物车</a>"#),
+        "安全链接应保留：{rendered}"
+    );
+    let still: String = sqlx::query_scalar("SELECT detail_html FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&pool)
+        .await
+        .expect("直查原文");
+    assert_eq!(still, payload, "读侧兜底不得回写改写库内原文");
+
+    // 在真实 Chrome 中挂载匿名详情输出，断言事件不执行、document.baseURI 不被改。
+    let chrome = chrome_bin();
+    let dir = std::env::temp_dir().join(format!("b2-detail-chrome-{suffix}"));
+    std::fs::create_dir_all(&dir).expect("创建 Chrome 临时目录");
+    let harness_path = dir.join("harness.html");
+    let harness = format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div id="detail">{rendered}</div>
+<script>
+window.__b2_xss = window.__b2_xss || 0;
+window.addEventListener('load', function () {{
+  setTimeout(function () {{
+    var link = document.getElementById('cart-link');
+    document.body.setAttribute('data-b2-xss', String(window.__b2_xss || 0));
+    document.body.setAttribute('data-b2-base', document.baseURI);
+    document.body.setAttribute('data-b2-href', link ? link.href : '');
+  }}, 100);
+}});
+</script></body></html>"#
+    );
+    std::fs::write(&harness_path, harness).expect("写 Chrome harness");
+    let output = std::process::Command::new(&chrome)
+        .arg("--headless=new")
+        .arg("--no-sandbox")
+        .arg("--disable-gpu")
+        .arg(format!("--user-data-dir={}", dir.join("profile").display()))
+        .arg("--virtual-time-budget=3000")
+        .arg("--dump-dom")
+        .arg(format!("file://{}", harness_path.display()))
+        .output()
+        .expect("启动 Chrome");
+    assert!(
+        output.status.success(),
+        "Chrome 运行失败：{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let dom = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        dom.contains(r#"data-b2-xss="0""#),
+        "Chrome 中 onerror/onload 被执行：{dom}"
+    );
+    let base = dom_attr(&dom, "data-b2-base");
+    assert!(
+        base.starts_with("file://"),
+        "document.baseURI 被改写：{base}"
+    );
+    assert!(
+        !base.contains("example.com"),
+        "document.baseURI 不得指向 base 标签目标：{base}"
+    );
+    let href = dom_attr(&dom, "data-b2-href");
+    assert!(
+        href.starts_with("file://") && href.ends_with("/cart.html"),
+        "站内链接解析基准被改写：{href}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn b2_batch_assign_rejects_duplicate_task_nos_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "dupassign", &suffix, &["delivery.manage"], false).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-DUPW-{suffix}")).await;
+    let (_customer_id, order_id) = seed_customer_with_order(&pool, &suffix, warehouse_id).await;
+    let task_no = format!("B2-DUPTASK-{suffix}");
+    sqlx::query(
+        "INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status)
+         VALUES ($1, $2, $3, 'pending_assign')",
+    )
+    .bind(&task_no)
+    .bind(order_id)
+    .bind(warehouse_id)
+    .execute(&pool)
+    .await
+    .expect("种配送任务");
+
+    let key = format!("b2-dup-assign-{suffix}");
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/delivery-tasks/batch-assign",
+        Some(&token),
+        Some(&key),
+        Some(json!({"task_nos": [task_no, task_no], "courier_id": 1})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "同批重复任务号应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    let details = body["details"].as_array().expect("details 数组");
+    assert!(
+        details.iter().any(|detail| {
+            detail["field"] == "task_nos"
+                && detail["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("重复"))
+        }),
+        "重复任务号原因缺失：{body}"
+    );
+
+    let (stored_status, stored_courier): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, courier_id FROM delivery_tasks WHERE task_no = $1")
+            .bind(&task_no)
+            .fetch_one(&pool)
+            .await
+            .expect("直查任务");
+    assert_eq!(stored_status, "pending_assign");
+    assert_eq!(stored_courier, None, "重复拒收不得派单");
+    let idem_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key LIKE $1")
+            .bind(format!("{key}%"))
+            .fetch_one(&pool)
+            .await
+            .expect("直查幂等键");
+    assert_eq!(idem_rows, 0, "校验失败不得落幂等占位");
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'delivery.task.batch_assign' AND after_data::text LIKE $1",
+    )
+    .bind(format!("%{suffix}%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查整批审计");
+    assert_eq!(audits, 0);
+
+    cleanup(&pool, &suffix).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn b2_batch_confirm_rejects_duplicate_receipt_ids_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "dupreceipt", &suffix, &["receipt.confirm"], false).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-DUPW-{suffix}")).await;
+    let (_customer_id, order_id) = seed_customer_with_order(&pool, &suffix, warehouse_id).await;
+    let note_no = format!("B2-DUPNOTE-{suffix}");
+    let note_id: i64 = sqlx::query_scalar(
+        "INSERT INTO delivery_notes (note_no, order_id, status)
+         VALUES ($1, $2, 'active') RETURNING id",
+    )
+    .bind(&note_no)
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种送货单");
+    let receipt_id: i64 = sqlx::query_scalar(
+        "INSERT INTO paper_receipts (note_id, copy_kind, page_no, status)
+         VALUES ($1, 'finance', 1, 'pending') RETURNING id",
+    )
+    .bind(note_id)
+    .fetch_one(&pool)
+    .await
+    .expect("种回单");
+
+    let key = format!("b2-dup-receipt-{suffix}");
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/paper-receipts/batch-confirm",
+        Some(&token),
+        Some(&key),
+        Some(json!({"receipt_ids": [receipt_id, receipt_id]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "同批重复回单 id 应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    let details = body["details"].as_array().expect("details 数组");
+    assert!(
+        details.iter().any(|detail| {
+            detail["field"] == "receipt_ids"
+                && detail["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("重复"))
+        }),
+        "重复回单 id 原因缺失：{body}"
+    );
+
+    let (stored_status, received_is_null): (String, bool) =
+        sqlx::query_as("SELECT status, received_at IS NULL FROM paper_receipts WHERE id = $1")
+            .bind(receipt_id)
+            .fetch_one(&pool)
+            .await
+            .expect("直查回单");
+    assert_eq!(stored_status, "pending");
+    assert!(received_is_null, "重复拒收不得登记回单");
+    let idem_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key LIKE $1")
+            .bind(format!("{key}%"))
+            .fetch_one(&pool)
+            .await
+            .expect("直查幂等键");
+    assert_eq!(idem_rows, 0, "校验失败不得落幂等占位");
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'receipt.batch_confirm' AND after_data::text LIKE $1",
+    )
+    .bind(format!("%{suffix}%"))
+    .fetch_one(&pool)
+    .await
+    .expect("直查整批审计");
+    assert_eq!(audits, 0);
 
     cleanup(&pool, &suffix).await;
 }

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::batch::{
     batch_audit_entry, batch_failure_reason, is_server_failure, lease_lost_error,
-    release_batch_placeholder, renew_batch_placeholder,
+    release_batch_placeholder, renew_batch_placeholder_or_fail,
 };
 
 /// 批量上下架幂等作用域（与契约一致）。
@@ -456,6 +456,7 @@ impl CatalogAdminWorkflow {
                     *product_id,
                     status_label,
                     idempotency_key,
+                    claim_id,
                     index,
                     request_id,
                 )
@@ -489,7 +490,7 @@ impl CatalogAdminWorkflow {
             if index + 1 < items.len()
                 && last_renew.elapsed() >= Duration::from_secs(BATCH_RENEW_INTERVAL_SECONDS as u64)
             {
-                let renewed = renew_batch_placeholder(
+                renew_batch_placeholder_or_fail(
                     self.uow.as_ref(),
                     self.platform.as_ref(),
                     actor,
@@ -499,10 +500,7 @@ impl CatalogAdminWorkflow {
                     claim_id,
                     BATCH_LEASE_SECONDS,
                 )
-                .await;
-                if !renewed {
-                    return Err(lease_lost_error());
-                }
+                .await?;
                 last_renew = Instant::now();
             }
         }
@@ -600,17 +598,20 @@ impl CatalogAdminWorkflow {
     }
 
     /// 单条上下架：独立短事务 + 内层幂等键；状态未变化时不写库、不写审计。
+    #[allow(clippy::too_many_arguments)]
     async fn set_product_status_batch_item(
         &self,
         session: &SessionView,
         product_id: i64,
         status_label: &str,
         batch_key: &str,
+        claim_id: i64,
         index: usize,
         request_id: Option<&str>,
     ) -> Result<Value, AppError> {
         let status = parse_product_status(status_label)?;
-        let item_key = format!("{batch_key}:{index}");
+        // 内层键带本次外层占位 claim_id：租约过期被新代接管后，同 index 不同商品不会撞旧键。
+        let item_key = format!("{batch_key}:{claim_id}:{index}");
         let item_hash = quote_version_hash(&json!({
             "product_id": product_id,
             "status": status.as_str(),

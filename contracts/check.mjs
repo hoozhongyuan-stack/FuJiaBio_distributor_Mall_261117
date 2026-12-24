@@ -1393,6 +1393,28 @@ for (const path of M5_05_PATHS) {
         `B2 批量端点 ${path} 200 响应缺少字段 ${field}`,
       )
     }
+    check(
+      Boolean(op.responses?.['503']),
+      `B2 批量端点 ${path} 未声明 503（DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT + Retry-After）`,
+    )
+  }
+  // 单条派单/回单保留 5s 锁超时口径：同样声明 503 并在契约注释写明。
+  for (const [path, method] of [
+    ['/delivery-tasks/{task_no}/assign', 'post'],
+    ['/paper-receipts/{receipt_id}/receive', 'post'],
+  ]) {
+    const op = doc?.paths?.[path]?.[method]
+    check(Boolean(op), `B2 单条端点缺失：${method.toUpperCase()} ${path}`)
+    if (!op) continue
+    check(
+      Boolean(op.responses?.['503']),
+      `B2 单条端点 ${path} 未声明 503（DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT + Retry-After）`,
+    )
+    const desc = String(op.description ?? '')
+    check(
+      desc.includes('lock_timeout=5s') && desc.includes('Retry-After'),
+      `B2 单条端点 ${path} 契约注释未写明 5s 锁超时与 Retry-After 口径`,
+    )
   }
 
   // 分类删除 409 双分支口径与 audit-logs 未传 from 的 30 天默认窗口。
