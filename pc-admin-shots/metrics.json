@@ -1,0 +1,1900 @@
+{
+  "customer-list-1366x900": {
+    "page": "customer-list",
+    "dialog": null,
+    "route": "/customers?tab=list",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "breadcrumb": "青屿订货 / 客户 客户管理",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-list-1920x1080": {
+    "page": "customer-list",
+    "dialog": null,
+    "route": "/customers?tab=list",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "breadcrumb": "青屿订货 / 客户 客户管理",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-list-dialog-detail-1366x900": {
+    "page": "customer-list",
+    "dialog": "detail",
+    "route": "/customers?tab=list",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "breadcrumb": "青屿订货 / 客户 客户管理",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 3,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "客户详情",
+      "width": 760,
+      "height": 654.73,
+      "top": 135,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": true,
+      "tableRowCount": 4,
+      "formItemCount": 0
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-list-dialog-detail-1920x1080": {
+    "page": "customer-list",
+    "dialog": "detail",
+    "route": "/customers?tab=list",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "breadcrumb": "青屿订货 / 客户 客户管理",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 3,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "客户详情",
+      "width": 760,
+      "height": 654.73,
+      "top": 162,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": true,
+      "tableRowCount": 4,
+      "formItemCount": 0
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-review-1366x900": {
+    "page": "customer-review",
+    "dialog": null,
+    "route": "/customers?tab=review",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "breadcrumb": "青屿订货 / 客户 注册审核",
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-review-1920x1080": {
+    "page": "customer-review",
+    "dialog": null,
+    "route": "/customers?tab=review",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "breadcrumb": "青屿订货 / 客户 注册审核",
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-review-dialog-1366x900": {
+    "page": "customer-review",
+    "dialog": "review",
+    "route": "/customers?tab=review",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "breadcrumb": "青屿订货 / 客户 注册审核",
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "注册审核",
+      "width": 560,
+      "height": 386,
+      "top": 135,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": false,
+      "tableRowCount": 0,
+      "formItemCount": 2
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-review-dialog-1920x1080": {
+    "page": "customer-review",
+    "dialog": "review",
+    "route": "/customers?tab=review",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "breadcrumb": "青屿订货 / 客户 注册审核",
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "注册审核",
+      "width": 560,
+      "height": 386,
+      "top": 162,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": false,
+      "tableRowCount": 0,
+      "formItemCount": 2
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-levels-1366x900": {
+    "page": "customer-levels",
+    "dialog": null,
+    "route": "/customers?tab=levels",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "breadcrumb": "青屿订货 / 客户 客户等级",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 2
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": null,
+      "paginationFontSize": null,
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-levels-1920x1080": {
+    "page": "customer-levels",
+    "dialog": null,
+    "route": "/customers?tab=levels",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "breadcrumb": "青屿订货 / 客户 客户等级",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 2
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": null,
+      "paginationFontSize": null,
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-levels-dialog-create-1366x900": {
+    "page": "customer-levels",
+    "dialog": "create",
+    "route": "/customers?tab=levels",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "breadcrumb": "青屿订货 / 客户 客户等级",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 2
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": null,
+      "paginationFontSize": null,
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "新增客户等级",
+      "width": 480,
+      "height": 324,
+      "top": 135,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": false,
+      "tableRowCount": 0,
+      "formItemCount": 3
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "customer-levels-dialog-create-1920x1080": {
+    "page": "customer-levels",
+    "dialog": "create",
+    "route": "/customers?tab=levels",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "客户",
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "breadcrumb": "青屿订货 / 客户 客户等级",
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 2
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 4,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1668,
+      "cardBodyWidth": 1668,
+      "columnsTotal": 1668,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": null,
+      "paginationFontSize": null,
+      "insideCard": true
+    },
+    "dialogInfo": {
+      "title": "新增客户等级",
+      "width": 480,
+      "height": 324,
+      "top": 162,
+      "opacity": "1",
+      "overlayOpacity": "1",
+      "hasTable": false,
+      "tableRowCount": 0,
+      "formItemCount": 3
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-dashboard-1366x900": {
+    "page": "dashboard",
+    "dialog": null,
+    "route": "/dashboard",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "工作台",
+    "moduleTabs": [
+      "经营概览"
+    ],
+    "activeModuleTab": "经营概览",
+    "breadcrumb": "青屿订货 / 工作台 经营概览",
+    "pageHeader": {
+      "height": 56,
+      "title": "工作台",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "pager": {
+      "present": false
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-orders-1366x900": {
+    "page": "orders",
+    "dialog": null,
+    "route": "/orders",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "订单",
+    "moduleTabs": [
+      "订单管理",
+      "待打印队列",
+      "打印工作台",
+      "配送任务",
+      "售后与退款",
+      "退款单",
+      "发票管理",
+      "发票"
+    ],
+    "activeModuleTab": "订单管理",
+    "breadcrumb": "青屿订货 / 订单 订单管理",
+    "pageHeader": {
+      "height": 56,
+      "title": "订单管理",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "订单列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 13,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 3,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1700,
+      "columnDelta": 586
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 36,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-products-1366x900": {
+    "page": "products",
+    "dialog": null,
+    "route": "/products/recovery",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "商品",
+    "moduleTabs": [
+      "回收商品"
+    ],
+    "activeModuleTab": "回收商品",
+    "breadcrumb": "青屿订货 / 商品 回收商品",
+    "pageHeader": {
+      "height": 56,
+      "title": "回收商品维护",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 1
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 5,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 3,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": false
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-stock-ops-1366x900": {
+    "page": "stock-ops",
+    "dialog": null,
+    "route": "/stock-ops?tab=counts",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "仓库",
+    "moduleTabs": [
+      "库存作业",
+      "缺货工单",
+      "调拨单",
+      "报损/其他出库",
+      "在途",
+      "损耗指标"
+    ],
+    "activeModuleTab": "库存作业",
+    "breadcrumb": "青屿订货 / 仓库 库存作业",
+    "pageHeader": {
+      "height": 56,
+      "title": "库存作业",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "库存盘点",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 6,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 3,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-delivery-tasks-1366x900": {
+    "page": "delivery-tasks",
+    "dialog": null,
+    "route": "/delivery/tasks",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "订单",
+    "moduleTabs": [
+      "订单管理",
+      "待打印队列",
+      "打印工作台",
+      "配送任务",
+      "售后与退款",
+      "退款单",
+      "发票管理",
+      "发票"
+    ],
+    "activeModuleTab": "配送任务",
+    "breadcrumb": "青屿订货 / 订单 配送任务",
+    "pageHeader": {
+      "height": 56,
+      "title": "配送任务",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "配送任务列表",
+      "hint": "范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 14,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 2,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1840,
+      "columnDelta": 726
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 36,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-settlement-commission-1366x900": {
+    "page": "settlement-commission",
+    "dialog": null,
+    "route": "/settlement?tab=commission",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "业务员",
+    "moduleTabs": [
+      "提成结算",
+      "提成明细"
+    ],
+    "activeModuleTab": "提成结算",
+    "breadcrumb": "青屿订货 / 业务员 提成结算",
+    "pageHeader": {
+      "height": 56,
+      "title": "结算与对账",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "提成结算",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 3,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1410,
+      "columnDelta": 296
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-settlement-delivery-fee-1366x900": {
+    "page": "settlement-delivery-fee",
+    "dialog": null,
+    "route": "/settlement?tab=delivery-fee",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "配送员",
+    "moduleTabs": [
+      "配送员档案",
+      "配送费结算",
+      "配送费明细"
+    ],
+    "activeModuleTab": "配送费结算",
+    "breadcrumb": "青屿订货 / 配送员 配送费结算",
+    "pageHeader": {
+      "height": 56,
+      "title": "结算与对账",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "配送费结算",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 3,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1410,
+      "columnDelta": 296
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-reports-1366x900": {
+    "page": "reports",
+    "dialog": null,
+    "route": "/reports?tab=reports",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "数据",
+    "moduleTabs": [
+      "经营报表",
+      "报表快照",
+      "导出任务"
+    ],
+    "activeModuleTab": "经营报表",
+    "breadcrumb": "青屿订货 / 数据 经营报表",
+    "pageHeader": {
+      "height": 56,
+      "title": "经营报表",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "经营报表",
+      "hint": "按店铺时区业务日 + 仓库聚合；金额单位：元",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 2,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1250,
+      "columnDelta": 136
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": 32,
+      "paginationFontSize": "12px",
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-decoration-1366x900": {
+    "page": "decoration",
+    "dialog": null,
+    "route": "/marketing/decoration?tab=pages",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "店铺",
+    "moduleTabs": [
+      "营销装修",
+      "Banner",
+      "导航",
+      "弹窗广告"
+    ],
+    "activeModuleTab": "营销装修",
+    "breadcrumb": "青屿订货 / 店铺 营销装修",
+    "pageHeader": {
+      "height": 56,
+      "title": "装修配置",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "微页面",
+      "hint": "新建微页面并编辑组件草稿，发布后可在小程序访问",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 6,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 1,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": true,
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "paginationHeight": null,
+      "paginationFontSize": null,
+      "insideCard": true
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  },
+  "ref-notification-settings-1366x900": {
+    "page": "notification-settings",
+    "dialog": null,
+    "route": "/notifications/config",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "sidebar": [
+      "工作台",
+      "商品",
+      "客户",
+      "业务员",
+      "采购",
+      "仓库",
+      "订单",
+      "配送员",
+      "财务",
+      "数据",
+      "店铺",
+      "营销",
+      "素材",
+      "设置"
+    ],
+    "sidebarDisabled": [],
+    "activeNav": "设置",
+    "moduleTabs": [
+      "打印设置",
+      "通知设置",
+      "归档中心",
+      "订单冷表",
+      "库存流水冷表"
+    ],
+    "activeModuleTab": "通知设置",
+    "breadcrumb": "青屿订货 / 设置 通知设置",
+    "pageHeader": {
+      "height": 56,
+      "title": "通知设置",
+      "titleFontSize": "20px",
+      "titleLineHeight": "28px",
+      "descFontSize": "12px",
+      "descLineHeight": "18px",
+      "actionCount": 0
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "通知模板（9 节点；{{字段}} 取事件 payload）",
+      "hint": "共 9 条",
+      "borderBottomWidth": "0px"
+    },
+    "table": {
+      "count": 1,
+      "columnCount": 5,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "rowCount": 9,
+      "striped": false,
+      "bordered": false,
+      "tableWidth": 1114,
+      "cardBodyWidth": 1114,
+      "columnsTotal": 1114,
+      "columnDelta": 0
+    },
+    "pager": {
+      "present": false
+    },
+    "shell": {
+      "topbarHeight": 64,
+      "sidebarWidth": 198,
+      "mainPadding": "23px 26px 40px"
+    }
+  }
+}
