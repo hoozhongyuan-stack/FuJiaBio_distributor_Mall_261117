@@ -438,6 +438,18 @@ pub fn build_router(state: AppState) -> Router {
             get(admin_m1::list_levels).post(admin_m1::upsert_level),
         )
         .route("/admin/customers", get(admin_m1::list_customers))
+        .route(
+            "/admin/customers/{customer_id}",
+            get(admin_m1::customer_detail).put(admin_m1::update_customer),
+        )
+        .route(
+            "/admin/customers/{customer_id}/status",
+            post(admin_m1::set_customer_status),
+        )
+        .route(
+            "/admin/customers/{customer_id}/level",
+            put(admin_m1::set_customer_level),
+        )
         .route("/admin/customers/stats", get(admin_m1::customer_stats))
         .route(
             "/admin/customers/payment-methods",

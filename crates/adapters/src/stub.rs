@@ -18,25 +18,26 @@ use b2b_modules::{
     CashCollectionRepository, CatalogRepository, CategoryNode, ConsumedOutboundLine,
     CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,
     CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
-    CustomerLevelInput, CustomerProfile, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
-    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
-    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile,
-    FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository,
-    IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView,
-    IncomingTransferRecord, InviteResolution, NewAfterSale, NewCancellation,
-    NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent, NewPayment,
-    NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound, NewSaleOutbound,
-    NewSession, NewShortageInbound, NewSignRecord, NotificationDraft, NotificationRepository,
-    NotificationResult, NotificationView, OccupiedAfterSale, OpeningBalanceInput, OpeningStockLine,
-    OpeningStockRepository, OrderDetailView, OrderListFilter, OrderRepository, OrderSnapshot,
-    OrderSummaryView, OutboundCostPlan, OutboundRepository, OutboxEvent, OutboxRepository,
-    OwnershipChange, PaperReceiptDetail, PaperReceiptFilter, PaperReceiptList,
-    PaperReceiptPageRecord, PaperReceiptRepository, PaperReceiptSummaryRecord, PaymentMethodSet,
-    PaymentRecord, PaymentRepository, PermissionGroupView, PricingRepository, PrintContext,
-    PrintJobFilter, PrintJobRecord, PrintJobRepository, PrintSettingsRecord, ProductFilter,
-    ProductInput, ProductStatus, ProductView, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, QuoteDraft, QuoteRepository, RateLimitOutcome, RateLimitRepository,
-    RecoveryProductRecord, RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
+    CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
+    DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter,
+    DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository,
+    FinanceFile, FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
+    IdempotencyRepository, IdentityProfile, IdentityStatus, ImportBatchView, ImportKind,
+    ImportRepository, ImportRowView, IncomingTransferRecord, InviteResolution, NewAfterSale,
+    NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent,
+    NewPayment, NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound,
+    NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord, NotificationDraft,
+    NotificationRepository, NotificationResult, NotificationView, OccupiedAfterSale,
+    OpeningBalanceInput, OpeningStockLine, OpeningStockRepository, OrderDetailView,
+    OrderListFilter, OrderRepository, OrderSnapshot, OrderSummaryView, OutboundCostPlan,
+    OutboundRepository, OutboxEvent, OutboxRepository, OwnershipChange, PaperReceiptDetail,
+    PaperReceiptFilter, PaperReceiptList, PaperReceiptPageRecord, PaperReceiptRepository,
+    PaperReceiptSummaryRecord, PaymentMethodSet, PaymentRecord, PaymentRepository,
+    PermissionGroupView, PricingRepository, PrintContext, PrintJobFilter, PrintJobRecord,
+    PrintJobRepository, PrintSettingsRecord, ProductFilter, ProductInput, ProductStatus,
+    ProductView, PurchaseInLine, PurchaseReturnOutCost, PurchaseReturnOutLine, QuoteDraft,
+    QuoteRepository, RateLimitOutcome, RateLimitRepository, RecoveryProductRecord,
+    RecoveryProductRepository, RefundExecutionRepository, RefundListFilter,
     RefundNotificationRecord, RefundRecord, RefundRepository, ReservationLine,
     ReservationRepository, ReturnInboundRecord, ReturnInboundRepository, ReturnRestockLine,
     ReviewDecision, SaleOutboundCost, SalespersonInvite, SessionRepository, SessionView,
@@ -2082,6 +2083,22 @@ impl CustomerRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("customer::find_by_phone")) })
     }
 
+    fn find_by_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_ids: &'a [CustomerId],
+    ) -> BoxFuture<'a, Result<Vec<CustomerProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::find_by_ids")) })
+    }
+
+    fn identity_profile<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<IdentityProfile>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::identity_profile")) })
+    }
+
     fn submit_application<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -2157,6 +2174,33 @@ impl CustomerRepository for StubRepositories {
         _input: &'a CustomerLevelInput,
     ) -> BoxFuture<'a, Result<CustomerLevel, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::upsert_level")) })
+    }
+
+    fn update_profile<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _input: &'a CustomerProfileUpdate,
+    ) -> BoxFuture<'a, Result<CustomerProfile, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::update_profile")) })
+    }
+
+    fn set_status<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _target: CustomerStatus,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::set_status")) })
+    }
+
+    fn assign_level<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _level_id: CustomerLevelId,
+    ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::assign_level")) })
     }
 
     fn addresses<'a>(

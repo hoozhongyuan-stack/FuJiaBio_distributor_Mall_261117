@@ -38,7 +38,7 @@ export interface AdminModule {
 
 /**
  * 现有全部功能入口 / 页签按设计稿 14 模块归组；单行页签由本配置统一驱动。
- * 设计稿有、现无的页面不建占位路由：客户模块暂无已上线页面（侧栏置灰展示）。
+ * 客户模块第一阶段只暴露客户管理 / 注册审核 / 客户等级三页；「一客一价」后置，不建占位入口。
  */
 export const ADMIN_MODULES: AdminModule[] = [
   {
@@ -58,7 +58,33 @@ export const ADMIN_MODULES: AdminModule[] = [
       },
     ],
   },
-  { key: '客户', segment: 2, tabs: [] },
+  {
+    key: '客户',
+    segment: 2,
+    tabs: [
+      {
+        key: 'customers-list',
+        label: '客户管理',
+        path: '/customers',
+        query: { tab: 'list' },
+        permission: 'customer.view',
+      },
+      {
+        key: 'customers-review',
+        label: '注册审核',
+        path: '/customers',
+        query: { tab: 'review' },
+        permission: 'customer.view',
+      },
+      {
+        key: 'customers-levels',
+        label: '客户等级',
+        path: '/customers',
+        query: { tab: 'levels' },
+        permission: 'customer.view',
+      },
+    ],
+  },
   {
     key: '业务员',
     segment: 2,
@@ -478,6 +504,12 @@ const ARCHIVE_TABS: Record<string, { key: string; label: string }> = {
   stock: { key: 'archive-stock', label: '库存流水冷表' },
 }
 
+const CUSTOMER_TABS: Record<string, { key: string; label: string }> = {
+  list: { key: 'customers-list', label: '客户管理' },
+  review: { key: 'customers-review', label: '注册审核' },
+  levels: { key: 'customers-levels', label: '客户等级' },
+}
+
 const AFTERSALE_TABS: Record<string, { key: string; label: string }> = {
   'after-sales': { key: 'aftersales', label: '售后与退款' },
   refunds: { key: 'aftersales-refunds', label: '退款单' },
@@ -528,6 +560,10 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
   if (path === '/archive') {
     const tab = ARCHIVE_TABS[queryTab(route, 'batches')] ?? ARCHIVE_TABS.batches!
     return { moduleKey: '设置', tabKey: tab.key, pageTitle: tab.label }
+  }
+  if (path === '/customers') {
+    const tab = CUSTOMER_TABS[queryTab(route, 'list')] ?? CUSTOMER_TABS.list!
+    return { moduleKey: '客户', tabKey: tab.key, pageTitle: tab.label }
   }
   if (path === '/aftersales') {
     const tab = AFTERSALE_TABS[queryTab(route, 'after-sales')] ?? AFTERSALE_TABS['after-sales']!

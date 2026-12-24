@@ -14,6 +14,7 @@ import type {
   CouponBatch,
   CouponBatchPreview,
   CouponConfig,
+  CustomerDetail,
   CustomerLevel,
   CustomerSummary,
   DailyOrderReportList,
@@ -203,16 +204,88 @@ export function withdrawCouponBatch(
   })
 }
 
-/** 客户等级（券配置表单的适用等级）。 */
-export function fetchLevels(): Promise<{ items: CustomerLevel[] }> {
+/** 客户等级（券配置表单默认取适用等级；客户等级页传 activeOnly=false 取全部）。 */
+export function fetchLevels(activeOnly = true): Promise<{ items: CustomerLevel[] }> {
   return request<{ items: CustomerLevel[] }>('GET', '/admin/customer-levels', {
-    query: { active_only: true },
+    query: { active_only: activeOnly },
   })
+}
+
+/** 新建/编辑客户等级（`customer.edit`；level_id 为空即新建）。 */
+export function upsertCustomerLevel(body: {
+  level_id?: number
+  name: string
+  discount_bps: number
+  sort_no: number
+  active: boolean
+}): Promise<CustomerLevel> {
+  return request<CustomerLevel>('POST', '/admin/customer-levels', { body })
 }
 
 /** 后台客户列表（`customer.view`；按本人客户范围自动收窄）。 */
 export function fetchAdminCustomers(query: AdminCustomerQuery): Promise<Paged<CustomerSummary>> {
   return request<Paged<CustomerSummary>>('GET', '/admin/customers', { query: { ...query } })
+}
+
+/** 客户详情（档案 + 地址 + 归属变更记录）。 */
+export function fetchAdminCustomerDetail(customerId: number): Promise<CustomerDetail> {
+  return request<CustomerDetail>('GET', `/admin/customers/${customerId}`)
+}
+
+/** 编辑客户基础资料（`customer.edit`）。 */
+export function updateAdminCustomer(
+  customerId: number,
+  body: {
+    company_name: string
+    store_short_name: string
+    group_name: string
+    contact_name: string
+    phone: string
+  },
+): Promise<CustomerSummary> {
+  return request<CustomerSummary>('PUT', `/admin/customers/${customerId}`, { body })
+}
+
+/** 启用/停用客户（`customer.edit`；approved ↔ disabled，冲突 409 平铺）。 */
+export function setAdminCustomerStatus(
+  customerId: number,
+  status: 'approved' | 'disabled',
+): Promise<CustomerSummary> {
+  return request<CustomerSummary>('POST', `/admin/customers/${customerId}/status`, {
+    body: { status },
+  })
+}
+
+/** 调整客户等级（`customer.edit`；仅启用等级可分配）。 */
+export function setAdminCustomerLevel(
+  customerId: number,
+  levelId: number,
+): Promise<CustomerSummary> {
+  return request<CustomerSummary>('PUT', `/admin/customers/${customerId}/level`, {
+    body: { level_id: levelId },
+  })
+}
+
+/** 注册审核（`customer.approve`；通过需等级与支付方式，驳回需原因）。 */
+export function reviewAdminCustomer(
+  customerId: number,
+  body: {
+    decision: 'approve' | 'reject'
+    level_id?: number
+    payment_methods?: string[]
+    salesperson_id?: number
+    reject_reason?: string
+  },
+): Promise<{
+  customer_id: number
+  status: string
+  ownership_changed: boolean
+  before_status: string
+  reviewed_by: number | null
+  reviewed_by_name: string | null
+  reviewed_at: string | null
+}> {
+  return request('POST', `/admin/customers/${customerId}/review`, { body })
 }
 
 /** 微页面列表（`marketing.decorate`）。 */

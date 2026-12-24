@@ -102,6 +102,22 @@ describe('后台路由守卫', () => {
     expect(router.currentRoute.value.path).toBe('/reports')
   })
 
+  it('客户模块三页需 customer.view：缺权限去 403，有权限进入 /customers', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+    const denied = newRouter()
+    await denied.push('/customers')
+    await denied.isReady()
+    expect(denied.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['customer.view']
+    const allowed = newRouter()
+    await allowed.push('/customers?tab=review')
+    await allowed.isReady()
+    expect(allowed.currentRoute.value.path).toBe('/customers')
+    expect(allowed.currentRoute.value.query.tab).toBe('review')
+  })
+
   it('工作台与归档页不设单一授权项（按模块权限裁剪 / 逐页签后端 403）', async () => {
     setToken('token-1')
     session.permissions = ['archive.view']

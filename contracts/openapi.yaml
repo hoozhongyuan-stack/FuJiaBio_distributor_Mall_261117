@@ -2930,6 +2930,152 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /admin/customers/{customer_id}:
+    get:
+      tags: [admin, customer]
+      summary: 客户详情（档案 + 地址 + 归属变更记录；本人客户范围只能看自己名下）
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerDetail'
+        '403':
+          description: 缺少 `customer.view` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [admin, customer]
+      summary: 编辑客户基础资料（公司名称 / 门店简称 / 分组名 / 联系人 / 手机号）
+      description: 只改基础资料，不改等级、归属与支付方式；写审计 `customer.updated`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_name, contact_name, phone]
+              properties:
+                company_name: { type: string }
+                store_short_name: { type: string }
+                group_name: { type: string }
+                contact_name: { type: string }
+                phone: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/status:
+    post:
+      tags: [admin, customer]
+      summary: 启用/停用客户（approved ↔ disabled 条件更新）
+      description: |
+        只允许 `approved → disabled`（停用）与 `disabled → approved`（启用），其他迁移或同状态重复提交
+        返回 409 平铺 `current_status` 与 `allowed_actions`；写审计 `customer.status_changed`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, disabled] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/customers/{customer_id}/level:
+    put:
+      tags: [admin, customer]
+      summary: 调整客户等级（与商品等级价引用同一 customer_levels）
+      description: |
+        仅 `approved` / `disabled` 客户可调整；目标等级必须存在且启用（停用等级不得再分配，0003 口径），
+        不新增「一客一价」字段；写审计 `customer.level_changed`。
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level_id]
+              properties:
+                level_id: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerSummary'
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /admin/customers/stats:
     get:
       tags: [admin, customer]
@@ -2954,6 +3100,9 @@ paths:
     put:
       tags: [admin, customer]
       summary: 批量替换客户可用支付方式（覆盖式）
+      description: |
+        写审计 `customer.payment_methods_changed`（记录操作人、客户列表、前后值）；
+        `customer_scope=own` 时任一客户不在本人范围即整体 403，并写 `access.denied`（带 `object_id`）。
       requestBody:
         required: true
         content:
@@ -2980,6 +3129,14 @@ paths:
                   payment_methods:
                     type: array
                     items: { type: string, enum: [cod, online] }
+        '403':
+          description: 缺少 `customer.edit` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -3011,10 +3168,13 @@ paths:
                 salesperson_id:
                   type: integer
                   format: int64
-                  description: 通过时分配业务员，同事务写一条归属变更记录
+                  description: |
+                    通过时分配业务员，同事务写一条归属变更记录；必须存在、kind=salesperson 且启用（否则 422）。
+                    `customer_scope=own` 缺省归属审核人自己、不得指派他人；`all` 范围缺省保持未分配。
                 reject_reason:
                   type: string
-                  description: reject 必填
+                  maxLength: 200
+                  description: reject 必填，最长 200 字（写入审计 `customer.reject`）
       responses:
         '200':
           description: OK
@@ -3027,12 +3187,17 @@ paths:
                   status: { type: string }
                   ownership_changed: { type: boolean }
                   before_status: { type: string }
+                  reviewed_by: { type: integer, format: int64, nullable: true }
+                  reviewed_by_name: { type: string, nullable: true }
+                  reviewed_at: { type: string, format: date-time, nullable: true }
         '403':
-          description: 缺少 `customer.approve`（`FORBIDDEN`）
+          description: 缺少 `customer.approve`、客户不在本人范围或审核人自审（`FORBIDDEN`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
         '422':
@@ -3068,13 +3233,17 @@ paths:
                   customer_id: { type: integer, format: int64 }
                   salesperson_id: { type: integer, format: int64 }
         '403':
-          description: 缺少 `customer.edit`（`FORBIDDEN`）
+          description: 缺少 `customer.edit`、客户/目标业务员不在本人范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
 
   /admin/customers/{customer_id}/ownership-changes:
     get:
@@ -3105,6 +3274,14 @@ paths:
                         to_salesperson_id: { type: integer, format: int64 }
                         reason: { type: string }
                         created_at: { type: string, format: date-time }
+        '403':
+          description: 缺少 `customer.view` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /admin/customers/{customer_id}/payment-methods:
     get:
@@ -3126,6 +3303,14 @@ paths:
                   payment_methods:
                     type: array
                     items: { type: string, enum: [cod, online] }
+        '403':
+          description: 缺少 `customer.view` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /admin/customers/{customer_id}/prices:
     get:
@@ -3157,11 +3342,13 @@ paths:
                         amount_cent: { type: integer, format: int64 }
                         coupon_allowed: { type: boolean }
         '403':
-          description: 缺少 `price.view`（`FORBIDDEN`）
+          description: 缺少 `price.view` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
     put:
       tags: [admin, customer]
       summary: 设置客户专属价（一客一价；清空用 DELETE）
@@ -3194,11 +3381,13 @@ paths:
                   amount_cent: { type: integer, format: int64 }
                   price_source: { type: string, enum: [customer] }
         '403':
-          description: 缺少 `price.edit`（`FORBIDDEN`）
+          description: 缺少 `price.edit` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -3224,6 +3413,14 @@ paths:
                 type: object
                 properties:
                   removed: { type: boolean }
+        '403':
+          description: 缺少 `price.edit` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /admin/customers/{customer_id}/prices/bulk-preview:
     post:
@@ -3250,11 +3447,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/BulkPricePreview'
         '403':
-          description: 缺少 `price.view`（`FORBIDDEN`）
+          description: 缺少 `price.view` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -3285,11 +3484,13 @@ paths:
                     properties:
                       written_count: { type: integer }
         '403':
-          description: 缺少 `price.edit`（`FORBIDDEN`）
+          description: 缺少 `price.edit` 或客户不在本人范围（`FORBIDDEN`，写 `access.denied`）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -11836,6 +12037,7 @@ components:
       type: object
       properties:
         customer_id: { type: integer, format: int64 }
+        identity_code: { type: string }
         company_name: { type: string }
         store_short_name: { type: string }
         group_name: { type: string }
@@ -11849,6 +12051,51 @@ components:
           type: array
           items: { type: string, enum: [cod, online] }
         reject_reason: { type: string, nullable: true }
+        first_approved_at: { type: string, format: date-time, nullable: true }
+        reviewed_by: { type: integer, format: int64, nullable: true }
+        reviewed_by_name: { type: string, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    CustomerOwnershipChange:
+      type: object
+      properties:
+        from_salesperson_id: { type: integer, format: int64, nullable: true }
+        to_salesperson_id: { type: integer, format: int64 }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+
+    CustomerDetail:
+      type: object
+      properties:
+        customer_id: { type: integer, format: int64 }
+        identity_code: { type: string }
+        company_name: { type: string }
+        store_short_name: { type: string }
+        group_name: { type: string }
+        contact_name: { type: string }
+        phone: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, disabled] }
+        level_id: { type: integer, format: int64, nullable: true }
+        level_name: { type: string, nullable: true }
+        salesperson_id: { type: integer, format: int64, nullable: true }
+        payment_methods:
+          type: array
+          items: { type: string, enum: [cod, online] }
+        reject_reason: { type: string, nullable: true }
+        first_approved_at: { type: string, format: date-time, nullable: true }
+        reviewed_by: { type: integer, format: int64, nullable: true }
+        reviewed_by_name: { type: string, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerAddress'
+        ownership_changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerOwnershipChange'
 
     CustomerLevel:
       type: object
@@ -11858,6 +12105,14 @@ components:
         discount_bps: { type: integer, minimum: 1, maximum: 1000 }
         sort_no: { type: integer }
         active: { type: boolean }
+        customer_count:
+          type: integer
+          format: int64
+          description: 归属该等级的已通过客户数
+        level_price_count:
+          type: integer
+          format: int64
+          description: 引用该等级的商品等级价条数（sku_level_prices）
 
     CustomerAddress:
       type: object

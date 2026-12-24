@@ -1,0 +1,925 @@
+{
+  "list-1366x900": {
+    "page": "list",
+    "state": "content",
+    "tab": "list",
+    "dialog": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 19,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "list-1920x1080": {
+    "page": "list",
+    "state": "content",
+    "tab": "list",
+    "dialog": null,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 19,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1668,
+        "hostClientWidth": 1668,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1668,
+        "cardBodyWidth": 1668,
+        "columnsTotal": 1668,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "list-empty-1366x900": {
+    "page": "list",
+    "state": "empty",
+    "tab": "list",
+    "dialog": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "cardPad": {
+      "padding": "12px 20px",
+      "gap": "12px",
+      "alertCount": 0,
+      "alertTitles": []
+    },
+    "empty": {
+      "minHeight": "320px",
+      "title": "还没有符合条件的客户",
+      "desc": "调整筛选条件或重置后重新查询",
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "list-loading-1366x900": {
+    "page": "list",
+    "state": "loading",
+    "tab": "list",
+    "dialog": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 6,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "skeleton": {
+      "blockCount": 1,
+      "rows": 8,
+      "width": 1114,
+      "insideCard": true
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "list-detail-1366x900": {
+    "page": "list",
+    "state": "content",
+    "tab": "list",
+    "dialog": "detail",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 22,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户管理",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "客户列表",
+      "hint": "数据范围由后端注入，条数见分页器",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 4
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 3,
+      "businessTableCount": 3,
+      "columnCount": 8,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "dialogInfo": {
+      "title": "客户详情",
+      "width": 760,
+      "hasTable": true,
+      "tableRowCount": 2
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户管理",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "review-1366x900": {
+    "page": "review",
+    "state": "content",
+    "tab": "review",
+    "dialog": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "review-1920x1080": {
+    "page": "review",
+    "state": "content",
+    "tab": "review",
+    "dialog": null,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 7,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1668,
+        "hostClientWidth": 1668,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1668,
+        "cardBodyWidth": 1668,
+        "columnsTotal": 1668,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "review-dialog-1366x900": {
+    "page": "review",
+    "state": "content",
+    "tab": "review",
+    "dialog": "review",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 13,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "注册审核",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "注册申请",
+      "hint": "默认展示待审核；审核通过需等级与支付方式，驳回需原因",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": {
+      "padding": "18px 20px",
+      "gap": "8px 12px",
+      "insideCard": true,
+      "itemCount": 3
+    },
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "12px",
+      "paginationMinHeight": "0px",
+      "insideCard": true,
+      "note": null
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 10,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 66,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "dialogInfo": {
+      "title": "注册审核",
+      "width": 560,
+      "hasTable": false,
+      "tableRowCount": 0
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "注册审核",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "levels-1366x900": {
+    "page": "levels",
+    "state": "content",
+    "tab": "levels",
+    "dialog": null,
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 11,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": null,
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "14px",
+      "paginationMinHeight": null,
+      "insideCard": true,
+      "note": "共 4 个客户等级"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "levels-1920x1080": {
+    "page": "levels",
+    "state": "content",
+    "tab": "levels",
+    "dialog": null,
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "dataTestCount": 11,
+    "overflow": {
+      "docScrollWidth": 1920,
+      "innerWidth": 1920,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1670,
+      "bodyWidth": 1668,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": null,
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "14px",
+      "paginationMinHeight": null,
+      "insideCard": true,
+      "note": "共 4 个客户等级"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1668,
+        "hostClientWidth": 1668,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1668,
+        "cardBodyWidth": 1668,
+        "columnsTotal": 1668,
+        "rightGap": 0
+      }
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  },
+  "levels-dialog-1366x900": {
+    "page": "levels",
+    "state": "content",
+    "tab": "levels",
+    "dialog": "create",
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "dataTestCount": 15,
+    "overflow": {
+      "docScrollWidth": 1366,
+      "innerWidth": 1366,
+      "horizontalOverflow": false
+    },
+    "pageHeader": {
+      "height": 56,
+      "title": "客户等级",
+      "titleSize": "20px",
+      "titleWeight": "600",
+      "descSize": "12px",
+      "legacyHeadPresent": false
+    },
+    "card": {
+      "count": 1,
+      "borderRadius": "12px",
+      "boxShadow": "none",
+      "bodyPadding": "0px",
+      "cardWidth": 1116,
+      "bodyWidth": 1114,
+      "filterCardPresent": false
+    },
+    "blockhead": {
+      "height": 65,
+      "paddingLeft": "20px",
+      "paddingRight": "20px",
+      "title": "等级列表",
+      "hint": "停用等级不再分配给客户；历史订单与商品等级价引用保持不变",
+      "borderBottomWidth": "0px"
+    },
+    "toolbar": null,
+    "pager": {
+      "height": 56,
+      "padding": "0px 20px",
+      "borderTopWidth": "1px",
+      "fontSize": "14px",
+      "paginationMinHeight": null,
+      "insideCard": true,
+      "note": "共 4 个客户等级"
+    },
+    "table": {
+      "count": 1,
+      "businessTableCount": 1,
+      "columnCount": 7,
+      "thHeight": 40,
+      "thBackground": "rgb(250, 251, 253)",
+      "thFontSize": "13px",
+      "rowHeight": 44,
+      "stripedClass": false,
+      "borderClass": false,
+      "horizontal": {
+        "scrollWidth": 1114,
+        "hostClientWidth": 1114,
+        "scrollable": false
+      },
+      "layout": {
+        "tableWidth": 1114,
+        "cardBodyWidth": 1114,
+        "columnsTotal": 1114,
+        "rightGap": 0
+      }
+    },
+    "dialogInfo": {
+      "title": "新增客户等级",
+      "width": 480,
+      "hasTable": false,
+      "tableRowCount": 0
+    },
+    "moduleTabs": [
+      "客户管理",
+      "注册审核",
+      "客户等级"
+    ],
+    "activeModuleTab": "客户等级",
+    "sidebarCustomerDisabled": false,
+    "sidebarSoonBadges": 0
+  }
+}

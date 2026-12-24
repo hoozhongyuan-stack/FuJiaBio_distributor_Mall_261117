@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest'
+
+import { ApiError } from '@/api/http'
+import type { CustomerLevel } from '@/api/types'
+
+import {
+  accountStatusText,
+  assignableLevels,
+  customerStatusLabel,
+  customerStatusTagType,
+  discountInputValue,
+  discountText,
+  fieldErrorsOf,
+  formatDateTime,
+  levelFormIssues,
+  levelPayload,
+  parseDiscountBps,
+  paymentMethodsText,
+  profileFormIssues,
+  reviewFormIssues,
+  salespersonText,
+} from './customers'
+
+describe('客户模块纯逻辑', () => {
+  it('折扣折数与 bps 互转：9.5 折=950、10 折=1000，拒绝 0/超 10/三位小数', () => {
+    expect(parseDiscountBps('9.5')).toBe(950)
+    expect(parseDiscountBps('10')).toBe(1000)
+    expect(parseDiscountBps('8.85')).toBe(885)
+    expect(parseDiscountBps('0')).toBeNull()
+    expect(parseDiscountBps('10.01')).toBeNull()
+    expect(parseDiscountBps('9.555')).toBeNull()
+    expect(parseDiscountBps('abc')).toBeNull()
+    expect(discountText(1000)).toBe('不打折（10 折）')
+    expect(discountText(950)).toBe('9.5 折')
+    expect(discountText(900)).toBe('9 折')
+    expect(discountInputValue(950)).toBe('9.5')
+    expect(discountInputValue(1000)).toBe('10')
+  })
+
+  it('状态与支付方式文案：待审核/已通过/已驳回/已停用；空支付方式提示', () => {
+    expect(customerStatusLabel('pending')).toBe('待审核')
+    expect(customerStatusLabel('approved')).toBe('已通过')
+    expect(customerStatusLabel('rejected')).toBe('已驳回')
+    expect(customerStatusLabel('disabled')).toBe('已停用')
+    expect(customerStatusLabel(null)).toBe('—')
+    expect(accountStatusText('approved')).toBe('正常')
+    expect(accountStatusText('disabled')).toBe('已停用')
+    expect(accountStatusText('pending')).toBe('待审核')
+    expect(customerStatusTagType('approved')).toBe('success')
+    expect(customerStatusTagType('pending')).toBe('warning')
+    expect(customerStatusTagType('rejected')).toBe('danger')
+    expect(paymentMethodsText(['cod', 'online'])).toBe('货到付款、在线支付')
+    expect(paymentMethodsText([])).toBe('暂无可用方式')
+    expect(salespersonText({ salesperson_id: 7 })).toBe('#7')
+    expect(salespersonText({ salesperson_id: null })).toBe('未分配')
+    expect(formatDateTime(null)).toBe('—')
+  })
+
+  it('审核表单校验：通过需等级+支付方式，可选业务员须正整数；驳回需原因', () => {
+    expect(
+      reviewFormIssues({
+        decision: 'approve',
+        levelId: null,
+        salespersonId: '',
+        paymentMethods: [],
+        rejectReason: '',
+      }).map((item) => item.field),
+    ).toEqual(['level_id', 'payment_methods'])
+    expect(
+      reviewFormIssues({
+        decision: 'approve',
+        levelId: 2,
+        salespersonId: 'x',
+        paymentMethods: ['cod'],
+        rejectReason: '',
+      }).map((item) => item.field),
+    ).toEqual(['salesperson_id'])
+    expect(
+      reviewFormIssues({
+        decision: 'approve',
+        levelId: 2,
+        salespersonId: '9',
+        paymentMethods: ['cod'],
+        rejectReason: '',
+      }),
+    ).toEqual([])
+    expect(
+      reviewFormIssues({
+        decision: 'reject',
+        levelId: null,
+        salespersonId: '',
+        paymentMethods: [],
+        rejectReason: '   ',
+      }).map((item) => item.field),
+    ).toEqual(['reject_reason'])
+  })
+
+  it('等级表单校验与 payload：名称必填、折扣 0<折≤10、排序 0..99999', () => {
+    expect(
+      levelFormIssues({ name: ' ', discount: '0', sortNo: '-1' }).map((item) => item.field),
+    ).toEqual(['name', 'discount_bps', 'sort_no'])
+    expect(levelFormIssues({ name: 'VIP', discount: '9.5', sortNo: '1' })).toEqual([])
+    expect(levelPayload({ name: ' VIP ', discount: '9.5', sortNo: '2' }, true)).toEqual({
+      name: 'VIP',
+      discount_bps: 950,
+      sort_no: 2,
+      active: true,
+    })
+    expect(levelPayload({ name: 'VIP', discount: '10', sortNo: '2' }, false, 5)).toEqual({
+      level_id: 5,
+      name: 'VIP',
+      discount_bps: 1000,
+      sort_no: 2,
+      active: false,
+    })
+  })
+
+  it('客户资料校验与 422 字段错误映射；可分配等级仅启用项', () => {
+    expect(
+      profileFormIssues({ companyName: '', contactName: '', phone: 'abc' }).map(
+        (item) => item.field,
+      ),
+    ).toEqual(['company_name', 'contact_name', 'phone'])
+    expect(
+      profileFormIssues({ companyName: '甲公司', contactName: '张三', phone: '13700000000' }),
+    ).toEqual([])
+    const error = new ApiError({
+      status: 422,
+      code: 'VALIDATION_FAILED',
+      message: '校验失败',
+      requestId: 'req-1',
+      details: [{ field: 'name', reason: '等级名称不可重复' }],
+    })
+    expect(fieldErrorsOf(error)).toEqual({ name: '等级名称不可重复' })
+    expect(fieldErrorsOf(new Error('x'))).toEqual({})
+    const levels: CustomerLevel[] = [
+      {
+        level_id: 1,
+        name: 'A',
+        discount_bps: 900,
+        sort_no: 1,
+        active: true,
+        customer_count: 2,
+        level_price_count: 1,
+      },
+      {
+        level_id: 2,
+        name: 'B',
+        discount_bps: 950,
+        sort_no: 2,
+        active: false,
+        customer_count: 0,
+        level_price_count: 0,
+      },
+    ]
+    expect(assignableLevels(levels).map((level) => level.level_id)).toEqual([1])
+  })
+})

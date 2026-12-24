@@ -40,7 +40,9 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     ])
     const keys = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.key))
     expect(new Set(keys).size).toBe(keys.length)
-    expect(ADMIN_MODULES.find((item) => item.key === '客户')?.tabs).toEqual([])
+    expect(
+      ADMIN_MODULES.find((item) => item.key === '客户')?.tabs.map((tab) => tab.label),
+    ).toEqual(['客户管理', '注册审核', '客户等级'])
   })
 
   it('原 26 个页签标签全部保留（子页签并入单行后不丢入口）', () => {
@@ -122,6 +124,27 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     )
     expect(resolveActiveNav(route('/settlement', { tab: 'customers' })).moduleKey).toBe('财务')
     expect(resolveActiveNav(route('/settlement', { tab: 'couriers' })).moduleKey).toBe('财务')
+  })
+
+  it('客户 3 个 query 页签稳定归属客户模块，不暴露一客一价入口', () => {
+    for (const [tab, label] of [
+      ['list', '客户管理'],
+      ['review', '注册审核'],
+      ['levels', '客户等级'],
+    ] as const) {
+      expect(resolveActiveNav(route('/customers', { tab }))).toEqual({
+        moduleKey: '客户',
+        tabKey: `customers-${tab === 'list' ? 'list' : tab}`,
+        pageTitle: label,
+      })
+    }
+    expect(resolveActiveNav(route('/customers'))).toEqual({
+      moduleKey: '客户',
+      tabKey: 'customers-list',
+      pageTitle: '客户管理',
+    })
+    const labels = ADMIN_MODULES.find((item) => item.key === '客户')?.tabs.map((tab) => tab.label)
+    expect(labels).not.toContain('一客一价')
   })
 
   it('详情页与 403 不解析出页签', () => {

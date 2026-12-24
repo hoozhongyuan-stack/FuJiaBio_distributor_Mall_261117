@@ -23,7 +23,7 @@ function navVisible(permission: string | string[]): boolean {
 
 /**
  * 设计稿 14 模块（工作台 / 商品 / 客户 / 业务员 / 采购 / 仓库 / 订单 / 配送员 / 财务 / 数据 / 店铺 / 营销 / 素材 / 设置）。
- * 有页签的模块按权限过滤页签；整模块无可见页签时隐藏；设计稿有、现无页面的「客户」保留置灰入口。
+ * 有页签的模块按权限过滤页签；整模块无可见页签时隐藏。
  */
 const visibleModules = computed<AdminModule[]>(() =>
   ADMIN_MODULES.map((module) => ({
