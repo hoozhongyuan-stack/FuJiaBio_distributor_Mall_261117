@@ -9,6 +9,10 @@ import {
   describeReconciliationError,
   describeSettlementError,
   exportEnabled,
+  settlementRowActionEnabled,
+  settlementStatusLabel,
+  subjectIdOf,
+  summarizeItems,
   ledgerCoverageText,
   ledgerNoteText,
   payAmountError,
@@ -18,9 +22,6 @@ import {
   settlementEmptyText,
   settlementForbiddenText,
   settlementItemKindLabel,
-  settlementRowActionEnabled,
-  settlementStatusLabel,
-  subjectIdOf,
 } from './settlement'
 
 describe('结算与对账视图逻辑', () => {
@@ -169,5 +170,21 @@ describe('结算与对账视图逻辑', () => {
       ),
     ).toBe('参数校验失败（VALIDATION_FAILED）')
     expect(payValidationText(new Error('boom'))).toBe('请求失败，请稍后重试')
+  })
+
+  it('明细筛选合计：提成/配送费按已结、待结分组，null 费用按 0 计', () => {
+    expect(
+      summarizeItems('commission', [
+        { commission_cent: 1200, settled: false },
+        { commission_cent: 800, settled: true },
+      ]),
+    ).toEqual({ count: 2, totalCent: 2000, settledCent: 800, unsettledCent: 1200 })
+    expect(
+      summarizeItems('delivery-fee', [
+        { courier_fee_cent: 2000, settled: false },
+        { courier_fee_cent: null, settled: false },
+        { courier_fee_cent: 1500, settled: true },
+      ]),
+    ).toEqual({ count: 3, totalCent: 3500, settledCent: 1500, unsettledCent: 2000 })
   })
 })

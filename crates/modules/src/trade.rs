@@ -558,14 +558,16 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         limit: i64,
     ) -> BoxFuture<'a, Result<Vec<OrderId>, AppError>>;
 
-    /// 该规格的历史销售订单数（只读）。
+    /// 该规格的历史销售订单数（按仓库分组，只读）。
     ///
-    /// 期初导入验收（U39）需要证明「只导期初、不迁移历史订单」：导入后该值为 0。
-    fn count_historical_orders<'a>(
+    /// `warehouse_ids` 非空时只统计授权仓库；期初导入验收（U39）需要证明
+    /// 「只导期初、不迁移历史订单」：导入后该值为空。
+    fn historical_order_counts<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
-    ) -> BoxFuture<'a, Result<i64, AppError>>;
+        warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, AppError>>;
 }
 
 /// 取消单仓库端口（`cancellations` 的唯一写出口）。
@@ -1029,13 +1031,16 @@ impl TradeFacade {
         self.orders.due_payment_order_ids(tx, now, limit).await
     }
 
-    /// 历史销售订单数（只读）。
-    pub async fn count_historical_orders(
+    /// 历史销售订单数（按仓库分组，只读）。
+    pub async fn historical_order_counts(
         &self,
         tx: &mut dyn TransactionHandle,
         sku_code: &str,
-    ) -> Result<i64, AppError> {
-        self.orders.count_historical_orders(tx, sku_code).await
+        warehouse_ids: Option<&[i64]>,
+    ) -> Result<Vec<(i64, i64)>, AppError> {
+        self.orders
+            .historical_order_counts(tx, sku_code, warehouse_ids)
+            .await
     }
 }
 

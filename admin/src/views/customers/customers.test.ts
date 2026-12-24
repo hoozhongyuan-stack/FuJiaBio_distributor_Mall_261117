@@ -5,10 +5,14 @@ import type { CustomerLevel } from '@/api/types'
 
 import {
   accountActionable,
+  selectableForBulk,
   accountStatusText,
   assignableLevels,
+  batchOutcomeSummary,
+  commonPaymentMethods,
   customerStatusLabel,
   customerStatusTagType,
+  describeCustomerActionError,
   discountInputValue,
   discountText,
   fieldErrorsOf,
@@ -17,6 +21,7 @@ import {
   levelPayload,
   parseDiscountBps,
   paymentMethodsText,
+  positiveIdText,
   profileFormIssues,
   reviewFormIssues,
   salespersonText,
@@ -90,6 +95,10 @@ describe('客户模块纯逻辑', () => {
     expect(accountActionable('pending')).toBe(false)
     expect(accountActionable('rejected')).toBe(false)
     expect(accountActionable(null)).toBe(false)
+    expect(selectableForBulk('approved')).toBe(true)
+    expect(selectableForBulk('disabled')).toBe(false)
+    expect(selectableForBulk('pending')).toBe(false)
+    expect(selectableForBulk(null)).toBe(false)
   })
 
   it('等级表单校验与 payload：名称必填、折扣 0<折≤10、排序 0..99999', () => {
@@ -151,5 +160,52 @@ describe('客户模块纯逻辑', () => {
       },
     ]
     expect(assignableLevels(levels).map((level) => level.level_id)).toEqual([1])
+  })
+
+  it('客户操作错误 403：提示缺少授权项', () => {
+    const forbidden = new ApiError({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: '无权访问',
+      requestId: 'req-403',
+    })
+    expect(describeCustomerActionError(forbidden)).toContain('无权')
+  })
+
+  it('客户操作错误 404：统一为范围提示而非资源不存在', () => {
+    const notFound = new ApiError({
+      status: 404,
+      code: 'NOT_FOUND',
+      message: '资源不存在',
+      requestId: 'req-404',
+    })
+    const text = describeCustomerActionError(notFound)
+    expect(text).toBe('客户不存在或已不在你的范围（可刷新列表确认）')
+    expect(text).not.toContain('资源不存在')
+  })
+
+  it('批量支付方式取交集；目标业务员 id 仅接受正整数；批量结果摘要', () => {
+    expect(
+      commonPaymentMethods([
+        { payment_methods: ['cod', 'online'] },
+        { payment_methods: ['cod'] },
+      ]),
+    ).toEqual(['cod'])
+    expect(commonPaymentMethods([])).toEqual([])
+    expect(positiveIdText(' 12 ')).toBe(12)
+    expect(positiveIdText('0')).toBeNull()
+    expect(positiveIdText('-1')).toBeNull()
+    expect(positiveIdText('abc')).toBeNull()
+    expect(batchOutcomeSummary([{ label: '甲', ok: true }])).toEqual({
+      okCount: 1,
+      failures: [],
+      text: '已处理 1 个客户',
+    })
+    const partial = batchOutcomeSummary([
+      { label: '甲', ok: true },
+      { label: '乙', ok: false, message: '不在范围' },
+    ])
+    expect(partial.text).toContain('成功 1 条，失败 1 条')
+    expect(partial.text).toContain('乙：不在范围')
   })
 })

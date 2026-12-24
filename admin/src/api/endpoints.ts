@@ -24,6 +24,9 @@ import type {
   ExportJob,
   ExportJobFilters,
   ExportJobList,
+  CustomerPaymentMethodsResult,
+  CustomerTransferResult,
+  InventoryStockReport,
   Material,
   MeResponse,
   NotificationResendResult,
@@ -38,6 +41,9 @@ import type {
   ReportRebuildResult,
   ReportSnapshot,
   ReportSnapshotList,
+  SalesFollowUp,
+  SalesRecordQuery,
+  SalesVisit,
   StaffLoginResponse,
 } from './types'
 
@@ -653,4 +659,49 @@ export function fetchArchivedStock(query: {
 /** 工作台摘要（登录员工；按模块权限与四维范围裁剪）。 */
 export function fetchDashboard(): Promise<DashboardSummary> {
   return request<DashboardSummary>('GET', '/admin/dashboard')
+}
+
+/** 客户交接（`customer.edit`；目标业务员必须在本人范围内，单客调用可循环批量）。 */
+export function transferAdminCustomer(
+  customerId: number,
+  body: { to_salesperson_id: number; reason?: string },
+): Promise<CustomerTransferResult> {
+  return request<CustomerTransferResult>(
+    'POST',
+    `/admin/customers/${customerId}/transfer`,
+    { body },
+  )
+}
+
+/** 批量替换客户可用支付方式（`customer.edit`；覆盖式）。 */
+export function replaceCustomerPaymentMethods(body: {
+  customer_ids: number[]
+  payment_methods: string[]
+}): Promise<CustomerPaymentMethodsResult> {
+  return request<CustomerPaymentMethodsResult>('PUT', '/admin/customers/payment-methods', {
+    body,
+  })
+}
+
+/** 拜访打卡列表（`GET /sales/visits`；需要 sales.edit，按客户/业务员范围由后端收窄）。 */
+export function fetchSalesVisits(
+  query: SalesRecordQuery = {},
+): Promise<{ items: SalesVisit[] }> {
+  return request<{ items: SalesVisit[] }>('GET', '/sales/visits', { query: { ...query } })
+}
+
+/** 跟进记录列表（`GET /sales/follow-ups`；需要 sales.edit）。 */
+export function fetchSalesFollowUps(
+  query: SalesRecordQuery = {},
+): Promise<{ items: SalesFollowUp[] }> {
+  return request<{ items: SalesFollowUp[] }>('GET', '/sales/follow-ups', {
+    query: { ...query },
+  })
+}
+
+/** 按规格编码核对库存与流水（`GET /admin/inventory/stock`；成本双条件与仓库范围由后端判定）。 */
+export function fetchInventoryStock(skuCode: string): Promise<InventoryStockReport> {
+  return request<InventoryStockReport>('GET', '/admin/inventory/stock', {
+    query: { sku_code: skuCode },
+  })
 }

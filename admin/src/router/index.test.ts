@@ -130,4 +130,44 @@ describe('后台路由守卫', () => {
     await router.isReady()
     expect(router.currentRoute.value.path).toBe('/archive')
   })
+
+  it('第一批新增页面：/sales 需 sales.edit，/inventory/stock 需 cost.view + price.view', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+    const denied = newRouter()
+    await denied.push('/sales')
+    await denied.isReady()
+    expect(denied.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['sales.edit']
+    const sales = newRouter()
+    await sales.push('/sales?tab=follow-ups')
+    await sales.isReady()
+    expect(sales.currentRoute.value.path).toBe('/sales')
+    expect(sales.currentRoute.value.query.tab).toBe('follow-ups')
+
+    session.permissions = ['sales.edit']
+    const stockDenied = newRouter()
+    await stockDenied.push('/inventory/stock')
+    await stockDenied.isReady()
+    expect(stockDenied.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['price.view']
+    const stockPriceOnly = newRouter()
+    await stockPriceOnly.push('/inventory/stock')
+    await stockPriceOnly.isReady()
+    expect(stockPriceOnly.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['cost.view']
+    const stockCostOnly = newRouter()
+    await stockCostOnly.push('/inventory/stock')
+    await stockCostOnly.isReady()
+    expect(stockCostOnly.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['cost.view', 'price.view']
+    const stock = newRouter()
+    await stock.push('/inventory/stock')
+    await stock.isReady()
+    expect(stock.currentRoute.value.path).toBe('/inventory/stock')
+  })
 })

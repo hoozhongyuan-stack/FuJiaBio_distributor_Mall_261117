@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle};
-use b2b_modules::{CustomerFacade, FollowUpInput, FollowUpRecord, VisitInput, VisitRecord};
+use b2b_modules::{
+    CustomerFacade, FollowUpInput, FollowUpRecord, RecordScope, VisitInput, VisitRecord,
+};
 
 /// 拜访与跟进入参（已由接口层校验来源为现场拍照）。
 #[derive(Debug, Clone)]
@@ -76,31 +78,15 @@ impl VisitWorkflow {
         finish(tx, result).await
     }
 
-    pub async fn visits(
-        &self,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
-    ) -> Result<Vec<VisitRecord>, AppError> {
+    pub async fn visits(&self, scope: RecordScope) -> Result<Vec<VisitRecord>, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self
-            .customer
-            .visits(&mut *tx, customer_id, salesperson_id, limit)
-            .await;
+        let result = self.customer.visits(&mut *tx, scope).await;
         finish(tx, result).await
     }
 
-    pub async fn follow_ups(
-        &self,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
-    ) -> Result<Vec<FollowUpRecord>, AppError> {
+    pub async fn follow_ups(&self, scope: RecordScope) -> Result<Vec<FollowUpRecord>, AppError> {
         let mut tx = self.uow.begin().await?;
-        let result = self
-            .customer
-            .follow_ups(&mut *tx, customer_id, salesperson_id, limit)
-            .await;
+        let result = self.customer.follow_ups(&mut *tx, scope).await;
         finish(tx, result).await
     }
 }

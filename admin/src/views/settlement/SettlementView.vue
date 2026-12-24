@@ -52,7 +52,9 @@ import {
   settlementRowActionEnabled,
   settlementStatusLabel,
   subjectIdOf,
+  summarizeItems,
 } from './settlement'
+import type { ItemsSummary } from './settlement'
 
 type Tab =
   | 'commission'
@@ -64,6 +66,9 @@ type Tab =
 type Row = Record<string, unknown>
 
 const PAGE_SIZE = 20
+const ITEMS_SUMMARY_PAGE_SIZE = 100
+const ITEMS_SUMMARY_MAX_PAGES = 50
+const ITEMS_SUMMARY_MAX_ROWS = ITEMS_SUMMARY_PAGE_SIZE * ITEMS_SUMMARY_MAX_PAGES
 
 /** 卡内块头标题：与侧栏单行页签同名，避免另造文案 */
 const TAB_TITLES: Record<Tab, string> = {
@@ -123,6 +128,10 @@ const ledgerNote = ref('')
 const ledgerCoverage = ref('')
 const ledgerCovered = ref(false)
 const exporting = ref(false)
+const itemsSummary = ref<ItemsSummary | null>(null)
+const itemsSummaryAggregated = ref(0)
+const itemsSummaryTotal = ref(0)
+const itemsSummaryTruncated = ref(false)
 
 const createVisible = ref(false)
 const createForm = reactive({ subjectId: '', periodStart: '', periodEnd: '' })
@@ -202,6 +211,107 @@ function describe(error: unknown) {
   return describeReconciliationError(error)
 }
 
+function itemsQuery() {
+  return {
+    subject_id: positiveInt(filters.subjectId),
+    period_start: filters.periodStart || undefined,
+    period_end: filters.periodEnd || undefined,
+    only_unsettled: filters.onlyUnsettled || undefined,
+  }
+}
+
+async function fetchItemsPage(
+  kindValue: 'commission' | 'delivery-fee',
+  pageNo: number,
+  pageSize: number,
+): Promise<{ items: Row[]; page: { total: number } }> {
+  const query = { ...itemsQuery(), page: pageNo, page_size: pageSize }
+  return (kindValue === 'commission'
+    ? await fetchCommissionItems(query)
+    : await fetchDeliveryFeeItems(query)) as unknown as { items: Row[]; page: { total: number } }
+}
+
+/** 明细合计：筛选项变化时聚合一次（翻页不重扫全表）。 */
+async function loadItemsSummary(): Promise<void> {
+  const kindValue = kind.value
+  const allRows: Row[] = []
+  let reportedTotal = 0
+  for (let summaryPage = 1; summaryPage <= ITEMS_SUMMARY_MAX_PAGES; summaryPage += 1) {
+    const res = await fetchItemsPage(kindValue, summaryPage, ITEMS_SUMMARY_PAGE_SIZE)
+    reportedTotal = res.page.total
+    allRows.push(...res.items)
+    if (allRows.length >= reportedTotal || res.items.length === 0) break
+  }
+  itemsSummary.value = summarizeItems(kindValue, allRows)
+  itemsSummaryAggregated.value = allRows.length
+  itemsSummaryTotal.value = reportedTotal
+  itemsSummaryTruncated.value = reportedTotal > allRows.length
+}
+
+function clearSummary(): void {
+  itemsSummary.value = null
+  itemsSummaryAggregated.value = 0
+  itemsSummaryTotal.value = 0
+  itemsSummaryTruncated.value = false
+}
+
+function applyLoadError(caught: unknown): void {
+  const failure = describe(caught)
+  items.value = []
+  total.value = 0
+  if (failure.kind === 'forbidden') {
+    forbiddenText.value = failure.message
+  } else if (caught instanceof ApiError) {
+    errorText.value = `${failure.message}（request_id：${caught.requestId}）`
+  } else {
+    errorText.value = failure.message
+  }
+}
+
+/** 只取当前页（翻页仅调用此函数，不触发合计聚合）。 */
+async function loadPage(): Promise<void> {
+  const paged = { page: page.value, page_size: PAGE_SIZE }
+  let data: { items: Row[]; page: { total: number } }
+  if (activeTab.value === 'commission') {
+    data = (await fetchCommissionSettlements({
+      status: filters.status || undefined,
+      subject_id: positiveInt(filters.subjectId),
+      ...paged,
+    })) as unknown as { items: Row[]; page: { total: number } }
+  } else if (activeTab.value === 'delivery-fee') {
+    data = (await fetchDeliveryFeeSettlements({
+      status: filters.status || undefined,
+      subject_id: positiveInt(filters.subjectId),
+      ...paged,
+    })) as unknown as { items: Row[]; page: { total: number } }
+  } else if (activeTab.value === 'commission-items' || activeTab.value === 'delivery-fee-items') {
+    data = await fetchItemsPage(kind.value, page.value, PAGE_SIZE)
+  } else if (activeTab.value === 'customers') {
+    const response = await fetchCustomerReconciliation({
+      period_start: filters.periodStart || undefined,
+      period_end: filters.periodEnd || undefined,
+      ...paged,
+    })
+    data = response as unknown as { items: Row[]; page: { total: number } }
+    ledgerNote.value = ledgerNoteText(response.ledger)
+    ledgerCoverage.value = ledgerCoverageText(response.ledger)
+    ledgerCovered.value = response.ledger?.period_covered === true
+  } else {
+    const response = await fetchCourierReconciliation({
+      period_start: filters.periodStart || undefined,
+      period_end: filters.periodEnd || undefined,
+      ...paged,
+    })
+    data = response as unknown as { items: Row[]; page: { total: number } }
+    ledgerNote.value = ledgerNoteText(response.ledger)
+    ledgerCoverage.value = ledgerCoverageText(response.ledger)
+    ledgerCovered.value = response.ledger?.period_covered === true
+  }
+  items.value = data.items
+  total.value = data.page.total
+}
+
+/** 筛选 / 页签 / 动作后刷新：取当前页 + 明细页签聚合一次。 */
 async function load(): Promise<void> {
   loading.value = true
   forbiddenText.value = ''
@@ -209,71 +319,36 @@ async function load(): Promise<void> {
   ledgerNote.value = ''
   ledgerCoverage.value = ''
   ledgerCovered.value = false
-  const paged = { page: page.value, page_size: PAGE_SIZE }
+  clearSummary()
   try {
-    let data: { items: Row[]; page: { total: number } }
-    if (activeTab.value === 'commission') {
-      data = (await fetchCommissionSettlements({
-        status: filters.status || undefined,
-        subject_id: positiveInt(filters.subjectId),
-        ...paged,
-      })) as unknown as { items: Row[]; page: { total: number } }
-    } else if (activeTab.value === 'delivery-fee') {
-      data = (await fetchDeliveryFeeSettlements({
-        status: filters.status || undefined,
-        subject_id: positiveInt(filters.subjectId),
-        ...paged,
-      })) as unknown as { items: Row[]; page: { total: number } }
-    } else if (activeTab.value === 'commission-items') {
-      data = (await fetchCommissionItems({
-        subject_id: positiveInt(filters.subjectId),
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        only_unsettled: filters.onlyUnsettled || undefined,
-        ...paged,
-      })) as unknown as { items: Row[]; page: { total: number } }
-    } else if (activeTab.value === 'delivery-fee-items') {
-      data = (await fetchDeliveryFeeItems({
-        subject_id: positiveInt(filters.subjectId),
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        only_unsettled: filters.onlyUnsettled || undefined,
-        ...paged,
-      })) as unknown as { items: Row[]; page: { total: number } }
-    } else if (activeTab.value === 'customers') {
-      const response = await fetchCustomerReconciliation({
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        ...paged,
-      })
-      data = response as unknown as { items: Row[]; page: { total: number } }
-      ledgerNote.value = ledgerNoteText(response.ledger)
-      ledgerCoverage.value = ledgerCoverageText(response.ledger)
-      ledgerCovered.value = response.ledger?.period_covered === true
-    } else {
-      const response = await fetchCourierReconciliation({
-        period_start: filters.periodStart || undefined,
-        period_end: filters.periodEnd || undefined,
-        ...paged,
-      })
-      data = response as unknown as { items: Row[]; page: { total: number } }
-      ledgerNote.value = ledgerNoteText(response.ledger)
-      ledgerCoverage.value = ledgerCoverageText(response.ledger)
-      ledgerCovered.value = response.ledger?.period_covered === true
+    await loadPage()
+    if (isItemsTab.value) {
+      if (total.value <= PAGE_SIZE) {
+        itemsSummary.value = summarizeItems(kind.value, items.value)
+        itemsSummaryAggregated.value = items.value.length
+        itemsSummaryTotal.value = total.value
+        itemsSummaryTruncated.value = false
+      } else {
+        await loadItemsSummary()
+      }
     }
-    items.value = data.items
-    total.value = data.page.total
   } catch (caught) {
-    const failure = describe(caught)
-    items.value = []
-    total.value = 0
-    if (failure.kind === 'forbidden') {
-      forbiddenText.value = failure.message
-    } else if (caught instanceof ApiError) {
-      errorText.value = `${failure.message}（request_id：${caught.requestId}）`
-    } else {
-      errorText.value = failure.message
-    }
+    clearSummary()
+    applyLoadError(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 翻页只取当前页；合计沿用上次筛选聚合结果。 */
+async function loadCurrentPage(): Promise<void> {
+  loading.value = true
+  forbiddenText.value = ''
+  errorText.value = ''
+  try {
+    await loadPage()
+  } catch (caught) {
+    applyLoadError(caught)
   } finally {
     loading.value = false
   }
@@ -295,7 +370,7 @@ async function resetFilters(): Promise<void> {
 
 async function changePage(next: number): Promise<void> {
   page.value = next
-  await load()
+  await loadCurrentPage()
 }
 
 watch(activeTab, () => {
@@ -588,6 +663,25 @@ onMounted(load)
       </div>
 
       <template v-else>
+        <div v-if="isItemsTab && itemsSummary" class="bulk-bar" data-test="items-summary">
+          <template v-if="activeTab === 'commission-items'">
+            <span>筛选合计：提成 <strong class="num">{{ money(itemsSummary.totalCent) }}</strong> 元</span>
+          </template>
+          <template v-else>
+            <span>
+              筛选合计：工资 <strong class="num">{{ money(itemsSummary.totalCent) }}</strong> 元 · 未结算
+              <strong class="num" data-test="summary-unsettled">{{ money(itemsSummary.unsettledCent) }}</strong> 元 · 已结算
+              <strong class="num" data-test="summary-settled">{{ money(itemsSummary.settledCent) }}</strong> 元
+            </span>
+          </template>
+          <span
+            v-if="itemsSummaryTruncated"
+            class="summary-warning"
+            data-test="items-summary-truncated"
+          >
+            已聚合 {{ itemsSummaryAggregated }} 条 / 共 {{ itemsSummaryTotal }} 条，超出单次合计上限（{{ ITEMS_SUMMARY_MAX_ROWS }} 条）的部分未计入
+          </span>
+        </div>
         <el-table v-if="isSettlementTab" :data="items" v-loading="loading" data-test="settlements-table">
           <el-table-column label="结算单号" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'settlement_no') }}</template>
@@ -704,8 +798,8 @@ onMounted(load)
           <el-table-column label="提成" min-width="120" align="right">
             <template #default="{ row }"><span class="num">{{ money(rowCent(row, 'commission_cent')) }}</span></template>
           </el-table-column>
-          <el-table-column label="已结算" min-width="90">
-            <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
+          <el-table-column label="结算状态" min-width="100">
+            <template #default="{ row }">{{ row.settled ? '已结算' : '未结算' }}</template>
           </el-table-column>
           <el-table-column label="签收时间" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'signed_at') }}</template>
@@ -733,8 +827,8 @@ onMounted(load)
           <el-table-column label="实收量" min-width="100" align="right">
             <template #default="{ row }"><span class="num">{{ rowNumber(row, 'qty_received_base') }}</span></template>
           </el-table-column>
-          <el-table-column label="已结算" min-width="90">
-            <template #default="{ row }">{{ row.settled ? '是' : '否' }}</template>
+          <el-table-column label="结算状态" min-width="100">
+            <template #default="{ row }">{{ row.settled ? '已结算' : '未结算' }}</template>
           </el-table-column>
           <el-table-column label="签收时间" min-width="170">
             <template #default="{ row }">{{ rowText(row, 'signed_at') }}</template>
@@ -955,5 +1049,10 @@ onMounted(load)
   font-size: var(--font-heading-size);
   font-weight: var(--font-heading-weight);
   line-height: var(--font-heading-line-height);
+}
+
+.summary-warning {
+  color: var(--color-warning, #b88230);
+  font-weight: 500;
 }
 </style>

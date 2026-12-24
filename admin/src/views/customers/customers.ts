@@ -198,3 +198,66 @@ export function salespersonText(row: Pick<CustomerSummary, 'salesperson_id'>): s
 export function accountActionable(status: string | null | undefined): boolean {
   return status === 'approved' || status === 'disabled'
 }
+
+/** 批量变更归属仅支持已通过客户（停用客户在 openBatchTransfer 中过滤掉）。 */
+export function selectableForBulk(status: string | null | undefined): boolean {
+  return status === 'approved'
+}
+
+/**
+ * 客户详情/写操作的错误文案：后端越权与不存在统一 404，
+ * 不能直接把「资源不存在」透给用户（看起来像被删）；403 才是缺少授权项。
+ */
+export function describeCustomerActionError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return '客户不存在或已不在你的范围（可刷新列表确认）'
+    if (error.status === 403) return '无权操作该客户（缺少所需授权项）'
+    return `${error.message}（${error.code}）`
+  }
+  return error instanceof Error ? error.message : '请求失败，请稍后重试'
+}
+
+/** 支付方式可选项（与后端闭集 cod/online 对齐）。 */
+export const PAYMENT_METHOD_OPTIONS = [
+  { value: 'cod', label: '货到付款' },
+  { value: 'online', label: '在线支付' },
+] as const
+
+/** 批量设置支付方式时的默认勾选：取所选客户现有支付方式的交集。 */
+export function commonPaymentMethods(rows: { payment_methods: string[] }[]): string[] {
+  if (rows.length === 0) return []
+  const first = rows[0]?.payment_methods ?? []
+  return PAYMENT_METHOD_OPTIONS.map((option) => option.value).filter(
+    (method) =>
+      first.includes(method) &&
+      rows.every((row) => row.payment_methods.includes(method)),
+  )
+}
+
+/** 正整数 id 文本解析（交接目标业务员 id 等）；非法返回 null。 */
+export function positiveIdText(raw: string): number | null {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return null
+  const value = Number(text)
+  return Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+/** 批量单条操作结果摘要：成功 N 条 + 失败原因（最多列前 3 条，避免提示过长）。 */
+export function batchOutcomeSummary(
+  outcomes: { label: string; ok: boolean; message?: string }[],
+): { okCount: number; failures: string[]; text: string } {
+  const okCount = outcomes.filter((item) => item.ok).length
+  const failures = outcomes
+    .filter((item) => !item.ok)
+    .map((item) => `${item.label}：${item.message ?? '操作失败'}`)
+  if (failures.length === 0) {
+    return { okCount, failures, text: `已处理 ${okCount} 个客户` }
+  }
+  const shown = failures.slice(0, 3)
+  const more = failures.length > shown.length ? ` 等 ${failures.length} 条失败` : ''
+  return {
+    okCount,
+    failures,
+    text: `成功 ${okCount} 条，失败 ${failures.length} 条：${shown.join('；')}${more}`,
+  }
+}

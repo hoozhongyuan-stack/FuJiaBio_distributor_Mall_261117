@@ -357,6 +357,26 @@ pub struct FollowUpRecord {
     pub created_at: DateTime<Utc>,
 }
 
+/// 客户交接写 SQL 的归属条件：期望原归属（并发保护）+ 范围归属（本人复核）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TransferGuard {
+    pub expected_owner: Option<IdentityId>,
+    pub scope_owner: Option<IdentityId>,
+}
+
+/// 拜访 / 跟进记录的查询范围（业务员范围 + 客户当前归属 + 时间窗口）。
+#[derive(Debug, Clone, Default)]
+pub struct RecordScope {
+    pub customer_id: Option<CustomerId>,
+    /// 记录业务员过滤（受限业务员范围固定为本人，全部范围按可选入参）。
+    pub salesperson_id: Option<IdentityId>,
+    /// 客户当前归属过滤（受限业务员范围固定为本人，避免交接后仍读到旧客户记录）。
+    pub customer_owner_id: Option<IdentityId>,
+    /// 早于该时间的记录不返回（`months_limit` 时间窗口）。
+    pub since: Option<DateTime<Utc>>,
+    pub limit: i64,
+}
+
 /// 客户列表筛选。
 #[derive(Debug, Clone, Default)]
 pub struct CustomerFilter {
@@ -464,19 +484,24 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<(Vec<CustomerProfile>, i64), AppError>>;
 
     /// 批量设置支付方式：以勾选结果替换所选客户的原设置（PRD §3.3）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn replace_payment_methods<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_ids: &'a [CustomerId],
         payment: PaymentMethodSet,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<u64, AppError>>;
 
     /// 客户交接：校验原归属与目标业务员，写 `customers.salesperson_id` 与变更记录。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn transfer<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
-        expected_owner: Option<IdentityId>,
+        guard: TransferGuard,
         to_salesperson_id: IdentityId,
         reason: &'a str,
         actor_user_id: Option<UserId>,
@@ -502,27 +527,36 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<CustomerLevel, AppError>>;
 
     /// 编辑客户基础资料（公司名/门店简称/分组名/联系人/手机号）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn update_profile<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         input: &'a CustomerProfileUpdate,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<CustomerProfile, AppError>>;
 
     /// 启用/停用客户：条件更新（approved ↔ disabled），0 行返回当前状态。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn set_status<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         target: CustomerStatus,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>>;
 
     /// 调整客户等级：条件更新（仅 approved / disabled 可调），0 行返回当前状态。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     fn assign_level<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
         level_id: CustomerLevelId,
+        scope_owner: Option<IdentityId>,
     ) -> BoxFuture<'a, Result<Result<CustomerProfile, CustomerStatus>, AppError>>;
 
     fn addresses<'a>(
@@ -579,9 +613,7 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     fn visits<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<VisitRecord>, AppError>>;
 
     fn add_follow_up<'a>(
@@ -593,9 +625,7 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     fn follow_ups<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        scope: &'a RecordScope,
     ) -> BoxFuture<'a, Result<Vec<FollowUpRecord>, AppError>>;
 
     /// 按公司分组名统计「成交客户数」：按客户账号去重，不按分组计 1（U24）。
@@ -868,11 +898,14 @@ impl CustomerFacade {
     }
 
     /// 批量设置支付方式：勾选结果替换所选客户的原设置，其他客户不受影响。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn replace_payment_methods(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_ids: &[CustomerId],
         payment: PaymentMethodSet,
+        scope_owner: Option<IdentityId>,
     ) -> Result<u64, AppError> {
         if customer_ids.is_empty() {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
@@ -887,7 +920,7 @@ impl CustomerFacade {
             )]));
         }
         self.repo
-            .replace_payment_methods(tx, customer_ids, payment)
+            .replace_payment_methods(tx, customer_ids, payment, scope_owner)
             .await
     }
 
@@ -898,6 +931,7 @@ impl CustomerFacade {
         to_salesperson_id: IdentityId,
         reason: &str,
         actor_user_id: Option<UserId>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         self.ensure_active_salesperson(tx, to_salesperson_id, "to_salesperson_id")
             .await?;
@@ -921,7 +955,10 @@ impl CustomerFacade {
             .transfer(
                 tx,
                 customer_id,
-                before.salesperson_id,
+                TransferGuard {
+                    expected_owner: before.salesperson_id,
+                    scope_owner,
+                },
                 to_salesperson_id,
                 reason,
                 actor_user_id,
@@ -979,11 +1016,14 @@ impl CustomerFacade {
     }
 
     /// 编辑客户基础资料：公司名、联系人、手机号必填；分组名/门店简称可空。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn update_profile(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
         input: &CustomerProfileUpdate,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut errors = Vec::new();
         if input.company_name.trim().is_empty() {
@@ -1030,15 +1070,20 @@ impl CustomerFacade {
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
         }
-        self.repo.update_profile(tx, customer_id, input).await
+        self.repo
+            .update_profile(tx, customer_id, input, scope_owner)
+            .await
     }
 
     /// 启用/停用客户：仅 approved ↔ disabled 可迁移，其余状态返回 409 平铺。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn set_status(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
         target: CustomerStatus,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         if !matches!(target, CustomerStatus::Approved | CustomerStatus::Disabled) {
             return Err(AppError::Validation(vec![b2b_core::FieldError::new(
@@ -1054,18 +1099,25 @@ impl CustomerFacade {
         if current.status == target {
             return Err(state_conflict(current.status));
         }
-        match self.repo.set_status(tx, customer_id, target).await? {
+        match self
+            .repo
+            .set_status(tx, customer_id, target, scope_owner)
+            .await?
+        {
             Ok(profile) => Ok(profile),
             Err(status) => Err(state_conflict(status)),
         }
     }
 
     /// 调整客户等级：等级必须存在且启用；仅 approved / disabled 客户可调。
+    ///
+    /// `scope_owner` 非空时由仓储层在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn assign_level(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
         level_id: CustomerLevelId,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let levels = self.repo.levels(tx, false).await?;
         let level = levels
@@ -1083,7 +1135,11 @@ impl CustomerFacade {
                 "已停用的客户等级不能分配给客户",
             )]));
         }
-        match self.repo.assign_level(tx, customer_id, level_id).await? {
+        match self
+            .repo
+            .assign_level(tx, customer_id, level_id, scope_owner)
+            .await?
+        {
             Ok(profile) => Ok(profile),
             Err(status) => Err(state_conflict(status)),
         }
@@ -1178,13 +1234,10 @@ impl CustomerFacade {
     pub async fn visits(
         &self,
         tx: &mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        mut scope: RecordScope,
     ) -> Result<Vec<VisitRecord>, AppError> {
-        self.repo
-            .visits(tx, customer_id, salesperson_id, limit.clamp(1, 200))
-            .await
+        scope.limit = scope.limit.clamp(1, 200);
+        self.repo.visits(tx, &scope).await
     }
 
     pub async fn add_follow_up(
@@ -1205,13 +1258,10 @@ impl CustomerFacade {
     pub async fn follow_ups(
         &self,
         tx: &mut dyn TransactionHandle,
-        customer_id: Option<CustomerId>,
-        salesperson_id: Option<IdentityId>,
-        limit: i64,
+        mut scope: RecordScope,
     ) -> Result<Vec<FollowUpRecord>, AppError> {
-        self.repo
-            .follow_ups(tx, customer_id, salesperson_id, limit.clamp(1, 200))
-            .await
+        scope.limit = scope.limit.clamp(1, 200);
+        self.repo.follow_ups(tx, &scope).await
     }
 
     pub async fn count_customers_by_group(

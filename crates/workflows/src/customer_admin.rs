@@ -142,6 +142,8 @@ impl CustomerAdminWorkflow {
     }
 
     /// 客户交接：记录原归属与新归属，原业务员随后失去管理权（U02）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn transfer(
         &self,
         customer_id: CustomerId,
@@ -149,6 +151,7 @@ impl CustomerAdminWorkflow {
         reason: &str,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -165,6 +168,7 @@ impl CustomerAdminWorkflow {
                     to_salesperson_id,
                     reason,
                     actor.user_id,
+                    scope_owner,
                 )
                 .await?;
 
@@ -190,12 +194,15 @@ impl CustomerAdminWorkflow {
 
     /// 批量设置支付方式：以勾选结果替换所选客户的原设置（PRD §3.3）。
     /// 审计记录操作人、客户列表与前后值。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn replace_payment_methods(
         &self,
         customer_ids: &[CustomerId],
         payment: PaymentMethodSet,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<u64, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -207,8 +214,11 @@ impl CustomerAdminWorkflow {
             }
             let affected = self
                 .customer
-                .replace_payment_methods(&mut *tx, customer_ids, payment)
+                .replace_payment_methods(&mut *tx, customer_ids, payment, scope_owner)
                 .await?;
+            if affected as usize != unique_ids.len() {
+                return Err(AppError::NotFound);
+            }
 
             let mut entry = AuditEntry::ok(
                 "customer.payment_methods_changed",
@@ -323,12 +333,15 @@ impl CustomerAdminWorkflow {
     }
 
     /// 编辑客户基础资料（公司/门店/分组/联系人/手机号）。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn update_profile(
         &self,
         customer_id: CustomerId,
         input: &CustomerProfileUpdate,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -339,7 +352,7 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .update_profile(&mut *tx, customer_id, input)
+                .update_profile(&mut *tx, customer_id, input, scope_owner)
                 .await?;
 
             let mut entry =
@@ -370,12 +383,15 @@ impl CustomerAdminWorkflow {
     }
 
     /// 启用/停用客户（approved ↔ disabled），写审计 `customer.status_changed`。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn set_status(
         &self,
         customer_id: CustomerId,
         target: CustomerStatus,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -386,7 +402,7 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .set_status(&mut *tx, customer_id, target)
+                .set_status(&mut *tx, customer_id, target, scope_owner)
                 .await?;
 
             let mut entry = AuditEntry::ok(
@@ -408,12 +424,15 @@ impl CustomerAdminWorkflow {
     }
 
     /// 调整客户等级，写审计 `customer.level_changed`。
+    ///
+    /// `scope_owner` 非空时在写 SQL 内复核「归属仍属本人」，0 行即拒绝。
     pub async fn assign_level(
         &self,
         customer_id: CustomerId,
         level_id: CustomerLevelId,
         actor: &AuditActor,
         request_id: Option<&str>,
+        scope_owner: Option<IdentityId>,
     ) -> Result<CustomerProfile, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -424,7 +443,7 @@ impl CustomerAdminWorkflow {
                 .ok_or(AppError::NotFound)?;
             let profile = self
                 .customer
-                .assign_level(&mut *tx, customer_id, level_id)
+                .assign_level(&mut *tx, customer_id, level_id, scope_owner)
                 .await?;
 
             let mut entry = AuditEntry::ok(

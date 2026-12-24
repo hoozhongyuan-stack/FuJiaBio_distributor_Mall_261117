@@ -147,6 +147,38 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     expect(labels).not.toContain('一客一价')
   })
 
+  it('第一批新增页签：拜访打卡 / 跟进记录 / 库存查询解析与入口', () => {
+    expect(resolveActiveNav(route('/sales', { tab: 'visits' }))).toEqual({
+      moduleKey: '业务员',
+      tabKey: 'sales-visits',
+      pageTitle: '拜访打卡',
+    })
+    expect(resolveActiveNav(route('/sales', { tab: 'follow-ups' }))).toEqual({
+      moduleKey: '业务员',
+      tabKey: 'sales-followups',
+      pageTitle: '跟进记录',
+    })
+    expect(resolveActiveNav(route('/sales'))).toEqual({
+      moduleKey: '业务员',
+      tabKey: 'sales-visits',
+      pageTitle: '拜访打卡',
+    })
+    expect(
+      resolveActiveNav(
+        route('/inventory/stock', {}, { module: '仓库', pageKey: 'warehouse-stock', pageTitle: '库存查询' }),
+      ),
+    ).toEqual({ moduleKey: '仓库', tabKey: 'warehouse-stock', pageTitle: '库存查询' })
+    const labels = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.label))
+    expect(labels).toContain('拜访打卡')
+    expect(labels).toContain('跟进记录')
+    expect(labels).toContain('库存查询')
+    const stockTab = ADMIN_MODULES.flatMap((item) => item.tabs).find(
+      (tab) => tab.key === 'warehouse-stock',
+    )
+    expect(stockTab?.permission).toEqual(['cost.view', 'price.view'])
+    expect(stockTab?.permissionsAll).toEqual(['cost.view', 'price.view'])
+  })
+
   it('详情页与 403 不解析出页签', () => {
     expect(resolveActiveNav(route('/orders/XS202612210001'))).toEqual({
       moduleKey: '订单',

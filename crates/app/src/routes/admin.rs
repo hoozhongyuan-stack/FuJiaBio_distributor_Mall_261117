@@ -154,8 +154,34 @@ pub(crate) fn customer_target(view: &b2b_modules::SessionView) -> AccessTarget {
     }
 }
 
-/// 记录一条针对客户对象的范围拒绝审计（`access.denied`，带 `object_id`），返回 403。
+/// 记录一条针对客户对象的范围拒绝审计（`access.denied`，带 `object_id`），返回 404。
+///
+/// 越权与不存在的对外口径统一为 404，避免用 403/404 二值探测客户是否存在。
 pub(crate) async fn deny_customer_scope(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    permission: &str,
+    customer_id: i64,
+) -> ApiError {
+    let request_id = request_id::current();
+    state
+        .access_denied_workflow()
+        .record_with_object(
+            &actor_of(view),
+            permission,
+            AccessEntry::Detail,
+            "customers",
+            Some(customer_id),
+            request_id.as_deref(),
+        )
+        .await;
+    ApiError(AppError::NotFound)
+}
+
+/// 记录一条针对客户对象的策略拒绝审计（`access.denied`，带 `object_id`），返回 403。
+///
+/// 用于资源归属校验通过、但操作目标违反范围策略的场景（如 own 业务员把客户转给他人）。
+pub(crate) async fn deny_customer_policy(
     state: &AppState,
     view: &b2b_modules::SessionView,
     permission: &str,

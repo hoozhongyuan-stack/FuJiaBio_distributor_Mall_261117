@@ -344,6 +344,12 @@ describe('结算与对账页（组件）', () => {
     expect(text).toContain('SH202612210001')
     expect(text).toContain('20.00')
     expect(text).toContain('—')
+    const summary = wrapper.find('[data-test="items-summary"]').text()
+    expect(summary).toContain('工资 20.00')
+    expect(summary).toContain('未结算 20.00')
+    expect(summary).toContain('已结算 0.00')
+    expect(summary).not.toContain('共 ')
+    expect(wrapper.text()).toContain('未结算')
   })
 
   it('提成明细页签渲染可结算明细', async () => {
@@ -366,6 +372,7 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.find('[data-test="commission-items-table"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('XS202612210001')
     expect(wrapper.text()).toContain('12.00')
+    expect(wrapper.find('[data-test="items-summary"]').text()).toContain('提成 12.00')
   })
 
   it('行带 allowed_actions 时以行为准', async () => {
@@ -538,6 +545,87 @@ describe('结算与对账页（组件）', () => {
     expect(wrapper.find('.list-pager .el-pagination').exists()).toBe(true)
     // 筛选不再单开一张卡（改为列表卡首行）
     expect(wrapper.find('.el-card.filter-card').exists()).toBe(false)
+  })
+
+  it('明细合计与分页解耦：翻页只取当前页，不重扫全表', async () => {
+    const makeItems = (count: number, offset = 0) =>
+      Array.from({ length: count }, (_, index) => ({
+        order_item_id: offset + index + 1,
+        order_no: `XS${offset + index + 1}`,
+        salesperson_id: 7,
+        commission_kind: 'fixed',
+        commission_cent: 100,
+        settled: false,
+        signed_at: '2026-12-20T02:00:00Z',
+      }))
+    api.fetchCommissionItems.mockImplementation(
+      async (query: { page?: number; page_size?: number }) => {
+        const page = query.page ?? 1
+        const pageSize = query.page_size ?? 20
+        const total = 21
+        if (pageSize === 100) {
+          return { items: makeItems(total), page: { page: 1, page_size: 100, total } }
+        }
+        const start = (page - 1) * pageSize
+        const items = makeItems(Math.max(0, Math.min(pageSize, total - start)), start)
+        return { items, page: { page, page_size: pageSize, total } }
+      },
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '提成明细')
+    expect(api.fetchCommissionItems).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="items-summary"]').text()).toContain('提成 21.00')
+
+    const callsBefore = api.fetchCommissionItems.mock.calls.length
+    const pager = wrapper.findAll('.el-pager li')
+    const page2 = pager.find((node) => node.text() === '2')
+    expect(page2).toBeDefined()
+    await page2!.trigger('click')
+    await flushPromises()
+
+    const calls = api.fetchCommissionItems.mock.calls.slice(callsBefore)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[0]).toMatchObject({ page: 2, page_size: 20 })
+  })
+
+  it('明细超过合计上限时显式提示已聚合条数 / 共条数', async () => {
+    api.fetchCommissionItems.mockImplementation(
+      async (query: { page?: number; page_size?: number }) => {
+        const pageSize = query.page_size ?? 20
+        const total = 5001
+        if (pageSize === 100) {
+          const count = 100
+          const items = Array.from({ length: count }, (_, index) => ({
+            order_item_id: index + 1,
+            order_no: `XS${index + 1}`,
+            salesperson_id: 7,
+            commission_kind: 'fixed',
+            commission_cent: 1,
+            settled: false,
+            signed_at: '2026-12-20T02:00:00Z',
+          }))
+          return { items, page: { page: query.page ?? 1, page_size: 100, total } }
+        }
+        return {
+          items: Array.from({ length: pageSize }, (_, index) => ({
+            order_item_id: index + 1,
+            order_no: `XS${index + 1}`,
+            salesperson_id: 7,
+            commission_kind: 'fixed',
+            commission_cent: 1,
+            settled: false,
+            signed_at: '2026-12-20T02:00:00Z',
+          })),
+          page: { page: 1, page_size: pageSize, total },
+        }
+      },
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '提成明细')
+
+    const warning = wrapper.find('[data-test="items-summary-truncated"]')
+    expect(warning.exists()).toBe(true)
+    expect(warning.text()).toContain('已聚合 5000 条 / 共 5001 条')
   })
 
   it('金额/数量列全部右对齐且带 .num（含抽屉内展示表）', async () => {

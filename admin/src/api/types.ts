@@ -956,3 +956,76 @@ export interface DashboardSummary {
   cards: DashboardCard[]
   metrics: DashboardMetrics | null
 }
+
+/** 拜访打卡记录（`GET /sales/visits`）。 */
+export interface SalesVisit {
+  visit_id: number
+  customer_id: number
+  salesperson_id: number
+  latitude: number
+  longitude: number
+  address_text: string
+  photo_file_id: number
+  checked_in_at: string
+}
+
+/** 跟进记录（`GET /sales/follow-ups`）。 */
+export interface SalesFollowUp {
+  follow_up_id: number
+  customer_id: number
+  salesperson_id: number
+  content: string
+  created_at: string
+}
+
+/** 拜访 / 跟进查询参数（`GET /sales/visits|follow-ups`）。 */
+export interface SalesRecordQuery {
+  customer_id?: number
+  salesperson_id?: number
+  limit?: number
+}
+
+/** 库存核对余额行（`GET /admin/inventory/stock`）。 */
+export interface InventoryStockBalance {
+  warehouse_id: number
+  warehouse_name: string
+  on_hand: number
+  reserved: number
+  /** 成本字段按双条件返回；缺一为 null。 */
+  cost_value_cent: number | null
+}
+
+/** 库存核对流水行（`GET /admin/inventory/stock`，最近 50 条）。 */
+export interface InventoryStockMovement {
+  movement_id: number
+  warehouse_id?: number
+  kind: string
+  qty_delta: number
+  amount_cent: number | null
+  ref_type: string | null
+  ref_no: string | null
+}
+
+/** 库存核对响应（`GET /admin/inventory/stock?sku_code=`）。 */
+export interface InventoryStockReport {
+  sku_code: string
+  on_hand_total: number
+  cost_value_cent_total: number | null
+  sales_order_count: number
+  /** 历史销售订单数按仓库分组（按数据范围仓库过滤）。 */
+  sales_order_counts?: Array<{ warehouse_id: number; count: number }>
+  balances: InventoryStockBalance[]
+  movements: InventoryStockMovement[]
+}
+
+/** 客户交接响应（`POST /admin/customers/{id}/transfer`）。 */
+export interface CustomerTransferResult {
+  customer_id: number
+  salesperson_id: number | null
+}
+
+/** 批量替换客户支付方式响应（`PUT /admin/customers/payment-methods`）。 */
+export interface CustomerPaymentMethodsResult {
+  affected: number
+  payment_methods: string[]
+}

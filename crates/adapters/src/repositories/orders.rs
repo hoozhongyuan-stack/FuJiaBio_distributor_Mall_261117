@@ -1000,27 +1000,40 @@ impl OrderRepository for PgOrders {
         })
     }
 
-    fn count_historical_orders<'a>(
+    fn historical_order_counts<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         sku_code: &'a str,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let count: i64 = sqlx::query_scalar(
+            let ids = warehouse_ids.map(<[i64]>::to_vec);
+            let rows = sqlx::query(
                 r#"
-                SELECT count(DISTINCT o.id)
+                SELECT o.warehouse_id, count(DISTINCT o.id) AS order_count
                   FROM orders o
                   JOIN order_items oi ON oi.order_id = o.id
                   JOIN skus s ON s.id = oi.sku_id
                  WHERE s.code = $1
+                   AND ($2::bigint[] IS NULL OR o.warehouse_id = ANY($2))
+                 GROUP BY o.warehouse_id
+                 ORDER BY o.warehouse_id
                 "#,
             )
             .bind(sku_code)
-            .fetch_one(&mut **tx)
+            .bind(ids)
+            .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
-            Ok(count)
+            rows.iter()
+                .map(|row| {
+                    Ok((
+                        row.try_get("warehouse_id").map_err(map_sqlx_error)?,
+                        row.try_get("order_count").map_err(map_sqlx_error)?,
+                    ))
+                })
+                .collect()
         })
     }
 }

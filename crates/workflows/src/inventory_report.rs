@@ -16,6 +16,8 @@ pub struct StockReport {
     pub movements: Vec<StockMovementView>,
     /// 历史销售订单数：期初导入后必须为 0（不迁移历史订单）。
     pub sales_order_count: i64,
+    /// 历史销售订单数按仓库分组（`(warehouse_id, count)`），供前端按所选仓库过滤。
+    pub sales_order_counts: Vec<(i64, i64)>,
 }
 
 impl StockReport {
@@ -60,14 +62,16 @@ impl InventoryReportWorkflow {
         let result = async {
             let balance = self.inventory.balances(&mut *tx, sku_code).await?;
             let movements = self.inventory.movements(&mut *tx, sku_code, 50).await?;
-            let sales_order_count = self
+            let sales_order_counts = self
                 .trade
-                .count_historical_orders(&mut *tx, sku_code)
+                .historical_order_counts(&mut *tx, sku_code, warehouses)
                 .await?;
+            let sales_order_count = sales_order_counts.iter().map(|(_, count)| *count).sum();
             Ok(StockReport {
                 balance: restrict_balance(balance, warehouses),
                 movements: restrict_movements(movements, warehouses),
                 sales_order_count,
+                sales_order_counts,
             })
         }
         .await;

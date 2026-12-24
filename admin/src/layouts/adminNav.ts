@@ -25,6 +25,8 @@ export interface AdminTab {
   query?: Record<string, string>
   /** 进入该页面所需的授权项；数组表示「任一满足即可」，空数组 = 不设页面授权项。 */
   permission: string | string[]
+  /** 需同时满足的授权项（在 permission 之上追加「全部满足」约束）。 */
+  permissionsAll?: string[]
   /** 面包屑末段；默认取 label。共享路由页（装修）固定页面名，切子页签不跳变。 */
   pageTitle?: string
 }
@@ -89,6 +91,20 @@ export const ADMIN_MODULES: AdminModule[] = [
     key: '业务员',
     segment: 2,
     tabs: [
+      {
+        key: 'sales-visits',
+        label: '拜访打卡',
+        path: '/sales',
+        query: { tab: 'visits' },
+        permission: 'sales.edit',
+      },
+      {
+        key: 'sales-followups',
+        label: '跟进记录',
+        path: '/sales',
+        query: { tab: 'follow-ups' },
+        permission: 'sales.edit',
+      },
       {
         key: 'settlement-commission',
         label: '提成结算',
@@ -164,6 +180,13 @@ export const ADMIN_MODULES: AdminModule[] = [
     key: '仓库',
     segment: 2,
     tabs: [
+      {
+        key: 'warehouse-stock',
+        label: '库存查询',
+        path: '/inventory/stock',
+        permission: ['cost.view', 'price.view'],
+        permissionsAll: ['cost.view', 'price.view'],
+      },
       {
         key: 'stock-ops-counts',
         label: '库存作业',
@@ -492,6 +515,11 @@ const STOCK_TABS: Record<string, { key: string; label: string }> = {
   loss: { key: 'stock-ops-loss', label: '损耗指标' },
 }
 
+const SALES_TABS: Record<string, { key: string; label: string }> = {
+  visits: { key: 'sales-visits', label: '拜访打卡' },
+  'follow-ups': { key: 'sales-followups', label: '跟进记录' },
+}
+
 const REPORT_TABS: Record<string, { key: string; label: string }> = {
   reports: { key: 'reports', label: '经营报表' },
   snapshots: { key: 'reports-snapshots', label: '报表快照' },
@@ -549,6 +577,10 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
     const tab = STOCK_TABS[queryTab(route, 'counts')] ?? STOCK_TABS.counts!
     return { moduleKey: '仓库', tabKey: tab.key, pageTitle: tab.label }
   }
+  if (path === '/sales') {
+    const tab = SALES_TABS[queryTab(route, 'visits')] ?? SALES_TABS.visits!
+    return { moduleKey: '业务员', tabKey: tab.key, pageTitle: tab.label }
+  }
   if (path === '/settlement') {
     const tab = SETTLEMENT_TABS[queryTab(route, 'commission')] ?? SETTLEMENT_TABS.commission!
     return { moduleKey: tab.moduleKey, tabKey: tab.key, pageTitle: tab.pageTitle }
@@ -600,7 +632,7 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
 /** 模块点击目标：取该模块下第一个可见页签；没有已上线页面时返回 null。 */
 export function firstVisibleTab(
   tabs: AdminTab[],
-  visible: (permission: string | string[]) => boolean,
+  visible: (tab: AdminTab) => boolean,
 ): AdminTab | null {
-  return tabs.find((tab) => visible(tab.permission)) ?? null
+  return tabs.find((tab) => visible(tab)) ?? null
 }

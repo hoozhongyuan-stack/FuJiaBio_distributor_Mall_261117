@@ -19,6 +19,9 @@ const api = vi.hoisted(() => ({
   setAdminCustomerStatus: vi.fn(),
   setAdminCustomerLevel: vi.fn(),
   reviewAdminCustomer: vi.fn(),
+  fetchSalesFollowUps: vi.fn(),
+  transferAdminCustomer: vi.fn(),
+  replaceCustomerPaymentMethods: vi.fn(),
 }))
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
@@ -154,6 +157,22 @@ beforeEach(() => {
     reviewed_at: '2026-12-21T02:00:00Z',
   })
   api.upsertCustomerLevel.mockResolvedValue(level())
+  api.fetchSalesFollowUps.mockResolvedValue({
+    items: [
+      {
+        follow_up_id: 1,
+        customer_id: 11,
+        salesperson_id: 7,
+        content: '客户反馈需要追加陈列',
+        created_at: '2026-12-21T02:00:00Z',
+      },
+    ],
+  })
+  api.transferAdminCustomer.mockResolvedValue({ customer_id: 11, salesperson_id: 9 })
+  api.replaceCustomerPaymentMethods.mockResolvedValue({
+    affected: 1,
+    payment_methods: ['cod', 'online'],
+  })
 })
 
 describe('CustomerListView 客户管理', () => {
@@ -202,6 +221,29 @@ describe('CustomerListView 客户管理', () => {
     expect(wrapper.findAll('[data-test="customer-detail"]')).toHaveLength(2)
     expect(wrapper.find('[data-test="customer-toggle"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="customer-adjust-level"]').exists()).toBe(false)
+  })
+
+  it('详情越权 404 显示范围提示，不显示「资源不存在」', async () => {
+    api.fetchAdminCustomerDetail.mockRejectedValueOnce(apiError(404, 'NOT_FOUND'))
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('客户不存在或已不在你的范围（可刷新列表确认）')
+    expect(wrapper.text()).not.toContain('资源不存在')
+  })
+
+  it('表格勾选允许已通过与已停用客户（批量调等级/支付方式可用）', async () => {
+    const wrapper = await mountView(CustomerListView)
+    const selectionColumn = wrapper
+      .findAllComponents({ name: 'ElTableColumn' })
+      .find((column) => column.props('type') === 'selection')
+    const selectable = selectionColumn?.props('selectable') as
+      | ((row: CustomerSummary) => boolean)
+      | undefined
+    expect(selectable).toBeTypeOf('function')
+    expect(selectable?.(customer({ status: 'approved' }))).toBe(true)
+    expect(selectable?.(customer({ status: 'disabled' }))).toBe(true)
+    expect(selectable?.(customer({ status: 'pending' }))).toBe(false)
   })
 
   it('详情弹窗展示档案、地址与归属变更记录（#id 保留）', async () => {
@@ -333,6 +375,194 @@ describe('CustomerListView 客户管理', () => {
     expect(pager.find('.el-pagination').exists()).toBe(true)
     expect(pager.find('.pager-note').exists()).toBe(false)
     expect(pager.find('.el-pagination__total').text()).toContain('1')
+  })
+
+  it('详情内跟进记录：有 sales.edit 时拉取展示；无权限时给出提示且不请求', async () => {
+    session.permissions = ['customer.view', 'customer.edit', 'sales.edit']
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    expect(api.fetchSalesFollowUps).toHaveBeenCalledWith({ customer_id: 11, limit: 50 })
+    const dialog = wrapper.find('[data-test="customer-detail-dialog"]')
+    expect(dialog.find('[data-test="customer-detail-followups"]').text()).toContain('客户反馈需要追加陈列')
+
+    api.fetchSalesFollowUps.mockClear()
+    session.permissions = ['customer.view', 'customer.edit']
+    const noPermission = await mountView(CustomerListView)
+    await noPermission.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    expect(api.fetchSalesFollowUps).not.toHaveBeenCalled()
+    expect(
+      noPermission.find('[data-test="customer-followups-no-permission"]').text(),
+    ).toContain('sales.edit')
+  })
+
+  it('批量调整等级：逐条调用单客等级接口并汇总结果', async () => {
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [
+        customer(),
+        customer({ customer_id: 12, company_name: '乙便利店' }),
+      ],
+      page: { page: 1, page_size: 20, total: 2 },
+    })
+    const wrapper = await mountView(CustomerListView)
+    const table = wrapper.findComponent({ name: 'ElTable' })
+    table.vm.$emit('selection-change', [
+      customer(),
+      customer({ customer_id: 12, company_name: '乙便利店' }),
+    ])
+    await flushPromises()
+    expect(wrapper.find('[data-test="customers-bulk-bar"]').text()).toContain('已选 2 个客户')
+
+    await wrapper.find('[data-test="customers-batch-level"]').trigger('click')
+    await flushPromises()
+    await selectStubValue(wrapper, 'customer-level-select', 2)
+    await wrapper.find('[data-test="customer-level-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.setAdminCustomerLevel).toHaveBeenCalledTimes(2)
+    expect(api.setAdminCustomerLevel).toHaveBeenNthCalledWith(1, 11, 2)
+    expect(api.setAdminCustomerLevel).toHaveBeenNthCalledWith(2, 12, 2)
+    expect(ElMessage.success).toHaveBeenCalledWith('已为 2 个客户调整等级')
+  })
+
+  it('变更归属：详情单客与批量逐条调用 transfer；非法目标 id 拦截', async () => {
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="customer-detail-transfer"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="customer-transfer-target"]').setValue('')
+    await wrapper.find('[data-test="customer-transfer-submit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="customer-transfer-error"]').text()).toContain('正整数')
+    expect(api.transferAdminCustomer).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-test="customer-transfer-target"]').setValue('9')
+    await wrapper.find('[data-test="customer-transfer-reason"]').setValue('区域调整')
+    await wrapper.find('[data-test="customer-transfer-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.transferAdminCustomer).toHaveBeenCalledWith(11, {
+      to_salesperson_id: 9,
+      reason: '区域调整',
+    })
+    expect(ElMessage.success).toHaveBeenCalledWith('已变更 1 个客户归属')
+
+    api.transferAdminCustomer.mockClear()
+    const batch = await mountView(CustomerListView)
+    batch.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [
+      customer(),
+      customer({ customer_id: 12, company_name: '乙便利店' }),
+    ])
+    await flushPromises()
+    await batch.find('[data-test="customers-batch-transfer"]').trigger('click')
+    await flushPromises()
+    await batch.find('[data-test="customer-transfer-target"]').setValue('9')
+    await batch.find('[data-test="customer-transfer-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.transferAdminCustomer).toHaveBeenCalledTimes(2)
+  })
+
+  it('批量变更归属过滤停用客户；批量循环非 ApiError 有提示并刷新列表', async () => {
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [
+        customer(),
+        customer({ customer_id: 12, company_name: '乙便利店', status: 'disabled' }),
+      ],
+      page: { page: 1, page_size: 20, total: 2 },
+    })
+    const wrapper = await mountView(CustomerListView)
+    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [
+      customer(),
+      customer({ customer_id: 12, company_name: '乙便利店', status: 'disabled' }),
+    ])
+    await flushPromises()
+    await wrapper.find('[data-test="customers-batch-transfer"]').trigger('click')
+    await flushPromises()
+    expect(ElMessage.warning).toHaveBeenCalledWith(
+      '已忽略 1 个停用客户（批量变更归属仅支持已通过客户）',
+    )
+    await wrapper.find('[data-test="customer-transfer-target"]').setValue('9')
+    await wrapper.find('[data-test="customer-transfer-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.transferAdminCustomer).toHaveBeenCalledTimes(1)
+    expect(api.transferAdminCustomer).toHaveBeenCalledWith(11, {
+      to_salesperson_id: 9,
+      reason: '',
+    })
+
+    // 全部停用：不得进入批量归属弹窗。
+    const onlyDisabled = await mountView(CustomerListView)
+    onlyDisabled.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [
+      customer({ customer_id: 12, company_name: '乙便利店', status: 'disabled' }),
+    ])
+    await flushPromises()
+    await onlyDisabled.find('[data-test="customers-batch-transfer"]').trigger('click')
+    await flushPromises()
+    expect(onlyDisabled.find('[data-test="customer-transfer-target"]').exists()).toBe(false)
+
+    // 非 ApiError：不能静默半提交，汇总失败并刷新列表。
+    api.fetchAdminCustomers.mockClear()
+    api.setAdminCustomerLevel
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce(customer({ customer_id: 12, level_id: 2 }))
+    const levelWrapper = await mountView(CustomerListView)
+    levelWrapper.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [
+      customer(),
+      customer({ customer_id: 12, company_name: '乙便利店' }),
+    ])
+    await flushPromises()
+    await levelWrapper.find('[data-test="customers-batch-level"]').trigger('click')
+    await flushPromises()
+    await selectStubValue(levelWrapper, 'customer-level-select', 2)
+    await levelWrapper.find('[data-test="customer-level-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.setAdminCustomerLevel).toHaveBeenCalledTimes(2)
+    expect(ElMessage.warning).toHaveBeenCalledWith(
+      expect.stringContaining('网络中断'),
+    )
+    expect(api.fetchAdminCustomers.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('设置支付方式：详情单客预填当前方式；批量取交集；空勾选拦截', async () => {
+    const wrapper = await mountView(CustomerListView)
+    await wrapper.find('[data-test="customer-detail"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="customer-detail-payment"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="customer-payment-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.replaceCustomerPaymentMethods).toHaveBeenCalledWith({
+      customer_ids: [11],
+      payment_methods: ['cod', 'online'],
+    })
+    expect(ElMessage.success).toHaveBeenCalledWith('已更新 1 个客户支付方式')
+
+    api.replaceCustomerPaymentMethods.mockClear()
+    api.fetchAdminCustomers.mockResolvedValue({
+      items: [
+        customer(),
+        customer({
+          customer_id: 12,
+          company_name: '乙便利店',
+          payment_methods: ['cod'],
+        }),
+      ],
+      page: { page: 1, page_size: 20, total: 2 },
+    })
+    const batch = await mountView(CustomerListView)
+    batch.findComponent({ name: 'ElTable' }).vm.$emit('selection-change', [
+      customer(),
+      customer({ customer_id: 12, company_name: '乙便利店', payment_methods: ['cod'] }),
+    ])
+    await flushPromises()
+    await batch.find('[data-test="customers-batch-payment"]').trigger('click')
+    await flushPromises()
+    await batch.find('[data-test="customer-payment-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.replaceCustomerPaymentMethods).toHaveBeenCalledWith({
+      customer_ids: [11, 12],
+      payment_methods: ['cod'],
+    })
   })
 })
 

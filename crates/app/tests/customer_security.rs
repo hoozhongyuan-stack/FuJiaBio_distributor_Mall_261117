@@ -13,8 +13,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
-use b2b_core::ShopTimeZone;
+use b2b_adapters::repositories::PgCustomers;
 use b2b_core::auth::hash_password;
+use b2b_core::ports::UnitOfWork;
+use b2b_core::{CustomerId, CustomerLevelId, IdentityId, ShopTimeZone};
+use b2b_modules::{CustomerFacade, CustomerProfileUpdate, CustomerStatus, PaymentMethodSet};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -219,6 +222,32 @@ async fn apply_customer(router: &Router, token: &str, suffix: &str, phone: &str)
     body["customer_id"].as_i64().expect("customer_id")
 }
 
+async fn approved_customer(
+    router: &Router,
+    admin: &str,
+    suffix: &str,
+    phone: &str,
+    level_id: i64,
+    salesperson_id: i64,
+) -> i64 {
+    let token = mini_login(router, phone).await;
+    let customer_id = apply_customer(router, &token, suffix, phone).await;
+    let (status, body) = post(
+        router,
+        &format!("/api/v1/admin/customers/{customer_id}/review"),
+        Some(admin),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"],
+            "salesperson_id": salesperson_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "审核通过失败：{body}");
+    customer_id
+}
+
 async fn cleanup(pool: &PgPool, like: &str) {
     let pattern = format!("%{like}%");
     for sql in [
@@ -230,6 +259,7 @@ async fn cleanup(pool: &PgPool, like: &str) {
            (SELECT id FROM customers WHERE phone LIKE $1)",
         "DELETE FROM audit_logs WHERE actor_identity LIKE $1",
         "DELETE FROM customers WHERE phone LIKE $1",
+        "DELETE FROM files WHERE storage_key LIKE $1",
         "DELETE FROM sku_level_prices WHERE sku_unit_id IN
            (SELECT su.id FROM sku_units su
               JOIN skus s ON s.id = su.sku_id
@@ -487,7 +517,7 @@ async fn customer_scope_review_audit_and_input_limits() {
     .await
     .expect("种单位");
 
-    // ---------- 跨范围接口全部 403，并写 access.denied（带 object_id） ----------
+    // ---------- 跨范围接口统一 404（与不存在同口径），并写 access.denied（带 object_id） ----------
     let denied_before: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied' AND object_type = 'customers' AND object_id = $1",
@@ -579,8 +609,8 @@ async fn customer_scope_review_audit_and_input_limits() {
             call(&router, method.clone(), uri, Some(&sales_b), body.clone()).await;
         assert_eq!(
             status,
-            StatusCode::FORBIDDEN,
-            "跨范围接口必须 403：{method} {uri} -> {response}"
+            StatusCode::NOT_FOUND,
+            "跨范围接口必须 404（与不存在统一）：{method} {uri} -> {response}"
         );
     }
     let denied_after: i64 = sqlx::query_scalar(
@@ -630,6 +660,26 @@ async fn customer_scope_review_audit_and_input_limits() {
             "{label} 应返回字段错误：{body}"
         );
     }
+
+    // 批量支付方式：单次超过 200 个客户直接 422，不进入写事务。
+    let too_many_ids: Vec<i64> = (0..201).map(|index| customer_main + index).collect();
+    let (status, too_many_body) = put(
+        &router,
+        "/api/v1/admin/customers/payment-methods",
+        Some(&admin),
+        Some(json!({"customer_ids": too_many_ids, "payment_methods": ["cod"]})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "批量支付方式超过 200 个客户应 422：{too_many_body}"
+    );
+    assert_eq!(
+        too_many_body["details"][0]["field"].as_str(),
+        Some("customer_ids"),
+        "超限错误应定位 customer_ids：{too_many_body}"
+    );
 
     // 批量支付方式：写审计（操作人、客户列表、前后值）。
     let (status, batch_body) = put(
@@ -1217,6 +1267,354 @@ async fn disabled_customer_quote_order_and_level_change_regression() {
     assert_eq!(order_no_check, order_no1);
     assert_eq!(goods_check, goods1, "改等级不得改动历史订单商品金额");
     assert_eq!(payable_check, payable1, "改等级不得改动历史订单应付金额");
+
+    cleanup(&pool, short).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let short = &suffix[suffix.len() - 8..];
+    let (router, pool) = test_state(&url).await;
+    cleanup(&pool, short).await;
+
+    let all_perms = [
+        "customer.view",
+        "customer.approve",
+        "customer.edit",
+        "sales.edit",
+    ];
+    let (_admin_seed, admin_login) =
+        seed_staff(&pool, "sadmin", short, &all_perms, "all", "staff").await;
+    let admin = staff_login(&router, &admin_login).await;
+    let (sales_a_seed, sales_a_login) =
+        seed_staff(&pool, "ssa", short, &all_perms, "all", "salesperson").await;
+    let sales_a = staff_login(&router, &sales_a_login).await;
+    let (sales_b_seed, sales_b_login) =
+        seed_staff(&pool, "ssb", short, &all_perms, "all", "salesperson").await;
+    let _sales_b = staff_login(&router, &sales_b_login).await;
+
+    // sales_a：salesperson_scope=self + customer_scope=all（不能因此看到他人数据）。
+    for identity_id in [sales_a_seed.identity_id, sales_b_seed.identity_id] {
+        sqlx::query(
+            "UPDATE permission_groups
+                SET salesperson_scope = 'self', months_limit = NULL
+              WHERE id = (SELECT group_id FROM staff_credentials WHERE identity_id = $1)",
+        )
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("调整业务员范围");
+    }
+
+    let (status, level_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "name": format!("CSEC拜访等级-{short}"),
+            "discount_bps": 900,
+            "sort_no": 1,
+            "active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级失败：{level_body}");
+    let level_id = level_body["level_id"].as_i64().expect("level_id");
+
+    let (status, level2_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "name": format!("CSEC拜访等级2-{short}"),
+            "discount_bps": 800,
+            "sort_no": 2,
+            "active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级2失败：{level2_body}");
+    let level2_id = level2_body["level_id"].as_i64().expect("level2_id");
+
+    let phone_a = format!("1{}{short}", 7);
+    let customer_a = approved_customer(
+        &router,
+        &admin,
+        short,
+        &phone_a,
+        level_id,
+        sales_a_seed.identity_id,
+    )
+    .await;
+    let phone_b = format!("1{}{short}", 8);
+    let customer_b = approved_customer(
+        &router,
+        &admin,
+        short,
+        &phone_b,
+        level_id,
+        sales_b_seed.identity_id,
+    )
+    .await;
+
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, owner_type, mime, size_bytes, sha256)
+         VALUES ($1, 'private', 'visit_proof', 'image/jpeg', 1024, 'csec-sha256')
+         RETURNING id",
+    )
+    .bind(format!("csec-visit-{short}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种现场照片文件");
+
+    for (customer_id, salesperson_id, months_ago) in [
+        (customer_a, sales_a_seed.identity_id, 2_i32),
+        (customer_a, sales_a_seed.identity_id, 0_i32),
+        (customer_b, sales_b_seed.identity_id, 0_i32),
+    ] {
+        sqlx::query(
+            "INSERT INTO customer_visit_checkins
+               (customer_id, salesperson_id, latitude, longitude, address_text,
+                photo_file_id, source, checked_in_at)
+             VALUES ($1, $2, 31.230000, 121.470000, $3, $4, 'camera',
+                     now() - ($5::int * interval '1 month'))",
+        )
+        .bind(customer_id)
+        .bind(salesperson_id)
+        .bind(format!("返工拜访-{months_ago}"))
+        .bind(file_id)
+        .bind(months_ago)
+        .execute(&pool)
+        .await
+        .expect("种拜访记录");
+        sqlx::query(
+            "INSERT INTO customer_follow_ups (customer_id, salesperson_id, content, created_at)
+             VALUES ($1, $2, $3, now() - ($4::int * interval '1 month'))",
+        )
+        .bind(customer_id)
+        .bind(salesperson_id)
+        .bind(format!("返工跟进-{months_ago}"))
+        .bind(months_ago)
+        .execute(&pool)
+        .await
+        .expect("种跟进记录");
+    }
+
+    // 1) salesperson_scope=self + customer_scope=all：只拿到自己业务员记录，拉不到他人数据。
+    let (status, visits_body) =
+        get(&router, "/api/v1/sales/visits?limit=200", Some(&sales_a)).await;
+    assert_eq!(status, StatusCode::OK, "拜访列表失败：{visits_body}");
+    let visits = visits_body["items"].as_array().expect("items");
+    assert_eq!(
+        visits.len(),
+        2,
+        "应只返回 sales_a 名下客户的 2 条记录：{visits_body}"
+    );
+    assert!(
+        visits
+            .iter()
+            .all(|item| item["customer_id"].as_i64() == Some(customer_a)),
+        "self 范围不得返回他人客户记录：{visits_body}"
+    );
+    let (status, follow_ups_body) = get(
+        &router,
+        "/api/v1/sales/follow-ups?limit=200",
+        Some(&sales_a),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跟进列表失败：{follow_ups_body}");
+    let follow_ups = follow_ups_body["items"].as_array().expect("items");
+    assert_eq!(
+        follow_ups.len(),
+        2,
+        "应只返回 sales_a 名下客户的 2 条跟进：{follow_ups_body}"
+    );
+    assert!(
+        follow_ups
+            .iter()
+            .all(|item| item["customer_id"].as_i64() == Some(customer_a)),
+        "self 范围不得返回他人客户跟进：{follow_ups_body}"
+    );
+
+    // 2) months_limit=1：超出时间窗口的旧记录读不到。
+    sqlx::query(
+        "UPDATE permission_groups SET months_limit = 1
+          WHERE id = (SELECT group_id FROM staff_credentials WHERE identity_id = $1)",
+    )
+    .bind(sales_a_seed.identity_id)
+    .execute(&pool)
+    .await
+    .expect("设置近 1 月");
+    let (status, visits_recent) =
+        get(&router, "/api/v1/sales/visits?limit=200", Some(&sales_a)).await;
+    assert_eq!(status, StatusCode::OK, "拜访列表失败：{visits_recent}");
+    assert_eq!(
+        visits_recent["items"].as_array().map(Vec::len),
+        Some(1),
+        "超出 months_limit 的旧拜访记录不得返回：{visits_recent}"
+    );
+    let (status, follow_ups_recent) = get(
+        &router,
+        "/api/v1/sales/follow-ups?limit=200",
+        Some(&sales_a),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跟进列表失败：{follow_ups_recent}");
+    assert_eq!(
+        follow_ups_recent["items"].as_array().map(Vec::len),
+        Some(1),
+        "超出 months_limit 的旧跟进记录不得返回：{follow_ups_recent}"
+    );
+    sqlx::query(
+        "UPDATE permission_groups SET months_limit = NULL
+          WHERE id = (SELECT group_id FROM staff_credentials WHERE identity_id = $1)",
+    )
+    .bind(sales_a_seed.identity_id)
+    .execute(&pool)
+    .await
+    .expect("恢复不限月份");
+
+    // 3) 写事务内归属复核：scope_owner 不是当前归属时五类写都拒绝（TOCTOU 窗口关闭）。
+    let adapter = PgAdapter::connect(&url, 4).await.expect("连接适配器");
+    let facade = CustomerFacade::new(Arc::new(PgCustomers));
+    let mut tx = adapter.unit_of_work().begin().await.expect("开启事务");
+    let err = facade
+        .assign_level(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerLevelId::new(level2_id),
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时调等级必须拒绝");
+    assert_eq!(err.http_status(), 404, "调等级归属复核失败应 404：{err}");
+    let err = facade
+        .transfer(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            IdentityId::new(sales_b_seed.identity_id),
+            "越权交接",
+            None,
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时交接必须拒绝");
+    assert_eq!(err.http_status(), 404, "交接归属复核失败应 404：{err}");
+    let err = facade
+        .replace_payment_methods(
+            &mut *tx,
+            &[CustomerId::new(customer_a)],
+            PaymentMethodSet::new(true, false),
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时改支付方式必须拒绝");
+    assert_eq!(err.http_status(), 404, "支付方式归属复核失败应 404：{err}");
+    let profile_update = CustomerProfileUpdate {
+        company_name: "归属复核".to_owned(),
+        store_short_name: String::new(),
+        group_name: String::new(),
+        contact_name: "李四".to_owned(),
+        phone: "13700000000".to_owned(),
+    };
+    let err = facade
+        .update_profile(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            &profile_update,
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时编辑资料必须拒绝");
+    assert_eq!(err.http_status(), 404, "编辑资料归属复核失败应 404：{err}");
+    let err = facade
+        .set_status(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerStatus::Disabled,
+            Some(IdentityId::new(sales_b_seed.identity_id)),
+        )
+        .await
+        .expect_err("归属已不符时启停必须拒绝");
+    assert_eq!(err.http_status(), 404, "启停归属复核失败应 404：{err}");
+    // 归属仍属本人时同一 SQL 条件可通过。
+    facade
+        .assign_level(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerLevelId::new(level2_id),
+            Some(IdentityId::new(sales_a_seed.identity_id)),
+        )
+        .await
+        .expect("归属匹配时调等级应成功");
+    facade
+        .update_profile(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            &profile_update,
+            Some(IdentityId::new(sales_a_seed.identity_id)),
+        )
+        .await
+        .expect("归属匹配时编辑资料应成功");
+    facade
+        .set_status(
+            &mut *tx,
+            CustomerId::new(customer_a),
+            CustomerStatus::Disabled,
+            Some(IdentityId::new(sales_a_seed.identity_id)),
+        )
+        .await
+        .expect("归属匹配时启停应成功");
+    tx.rollback().await.expect("回滚");
+
+    // 4) 客户交接后：原业务员读不到旧客户记录。
+    let (status, transferred) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_a}/transfer"),
+        Some(&admin),
+        Some(json!({
+            "to_salesperson_id": sales_b_seed.identity_id,
+            "reason": "返工交接"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户交接失败：{transferred}");
+    let (status, visits_after) =
+        get(&router, "/api/v1/sales/visits?limit=200", Some(&sales_a)).await;
+    assert_eq!(status, StatusCode::OK, "交接后拜访列表失败：{visits_after}");
+    assert_eq!(
+        visits_after["items"].as_array().map(Vec::len),
+        Some(0),
+        "交接后原业务员不得读到旧客户拜访记录：{visits_after}"
+    );
+    let (status, follow_ups_after) = get(
+        &router,
+        "/api/v1/sales/follow-ups?limit=200",
+        Some(&sales_a),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "交接后跟进列表失败：{follow_ups_after}"
+    );
+    assert_eq!(
+        follow_ups_after["items"].as_array().map(Vec::len),
+        Some(0),
+        "交接后原业务员不得读到旧客户跟进记录：{follow_ups_after}"
+    );
+
+    // all 范围仍能看到全部 3 条。
+    let (status, visits_all) = get(&router, "/api/v1/sales/visits?limit=200", Some(&admin)).await;
+    assert_eq!(status, StatusCode::OK, "all 范围拜访列表失败：{visits_all}");
+    assert_eq!(
+        visits_all["items"].as_array().map(Vec::len),
+        Some(3),
+        "all 范围应看到全部记录：{visits_all}"
+    );
 
     cleanup(&pool, short).await;
 }

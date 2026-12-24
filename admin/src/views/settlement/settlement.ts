@@ -193,3 +193,26 @@ export function payValidationText(error: unknown): string {
   }
   return '请求失败，请稍后重试'
 }
+
+/** 明细筛选结果合计（提成 / 配送费）；金额整数分，缺失/null 按 0 计入合计。 */
+export interface ItemsSummary {
+  count: number
+  totalCent: number
+  settledCent: number
+  unsettledCent: number
+}
+
+export function summarizeItems(kind: SettlementKind, rows: Record<string, unknown>[]): ItemsSummary {
+  const amountKey = kind === 'commission' ? 'commission_cent' : 'courier_fee_cent'
+  let totalCent = 0
+  let settledCent = 0
+  let unsettledCent = 0
+  for (const row of rows) {
+    const raw = row[amountKey]
+    const amount = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+    totalCent += amount
+    if (row.settled === true) settledCent += amount
+    else unsettledCent += amount
+  }
+  return { count: rows.length, totalCent, settledCent, unsettledCent }
+}
