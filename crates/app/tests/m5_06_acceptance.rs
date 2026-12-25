@@ -2212,7 +2212,8 @@ async fn u212_cross_role_permission_matrix() {
         "report.manage 权限通过应进入校验 422 而非 403：{body}"
     );
 
-    // 导出：可列本人任务，非法筛选 422（权限通过不建任务）；不能看报表/归档/发券。
+    // 导出：可列本人任务、可查报表（daily_* 导出建任务需 report.view），非法筛选 422；
+    // 不能管归档/发券。
     let (status, body) = get(&fx.router, "/api/v1/admin/export-jobs", &fx.exporter.token).await;
     assert_eq!(status, StatusCode::OK, "exporter 列表：{body}");
     let (status, body) = post(
@@ -2229,7 +2230,7 @@ async fn u212_cross_role_permission_matrix() {
         "export.execute 权限通过应进入校验 422：{body}"
     );
     for (uri, expected) in [
-        (orders_uri.as_str(), StatusCode::FORBIDDEN),
+        (orders_uri.as_str(), StatusCode::OK),
         ("/api/v1/admin/archive-batches", StatusCode::FORBIDDEN),
         ("/api/v1/admin/coupon-batches", StatusCode::FORBIDDEN),
     ] {
