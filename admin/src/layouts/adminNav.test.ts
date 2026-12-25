@@ -246,6 +246,69 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     })
   })
 
+  it('B4 新增页签：商品管理/商品分类/业务员档案/权限组/设置三段与凭据/协议', () => {
+    const labels = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.label))
+    for (const label of [
+      '商品管理',
+      '商品分类',
+      '业务员档案',
+      '子账号与权限组',
+      '店铺信息',
+      '交易设置',
+      '支付设置',
+      '小程序设置',
+      '地图凭据',
+      '协议管理',
+    ]) {
+      expect(labels).toContain(label)
+    }
+    const tabs = ADMIN_MODULES.flatMap((item) => item.tabs)
+    expect(tabs.find((tab) => tab.key === 'products-list')).toMatchObject({
+      path: '/products',
+      permission: 'catalog.edit',
+    })
+    expect(tabs.find((tab) => tab.key === 'products-categories')).toMatchObject({
+      path: '/products/categories',
+      permission: 'catalog.edit',
+    })
+    expect(tabs.find((tab) => tab.key === 'salesmen')).toMatchObject({
+      path: '/salesmen',
+      permission: 'salesman.manage',
+    })
+    expect(tabs.find((tab) => tab.key === 'permission-groups')).toMatchObject({
+      path: '/permission-groups',
+      permission: 'admin.permission',
+    })
+    expect(tabs.find((tab) => tab.key === 'agreements')).toMatchObject({
+      path: '/agreements',
+      permission: 'agreement.manage',
+    })
+    // 店铺/交易/支付三段共用单一路由 `/settings/shop`，仅 query.tab 区分
+    const shopTabs = tabs.filter((tab) =>
+      ['settings-shop', 'settings-trade', 'settings-payment'].includes(tab.key),
+    )
+    expect(shopTabs).toHaveLength(3)
+    for (const tab of shopTabs) {
+      expect(tab.path).toBe('/settings/shop')
+      expect(tab.permission).toBe('settings.manage')
+    }
+    expect(resolveActiveNav(route('/settings/shop'))).toEqual({
+      moduleKey: '设置',
+      tabKey: 'settings-shop',
+      pageTitle: '店铺信息',
+    })
+    expect(resolveActiveNav(route('/settings/shop', { tab: 'trade' }))).toEqual({
+      moduleKey: '设置',
+      tabKey: 'settings-trade',
+      pageTitle: '交易设置',
+    })
+    expect(resolveActiveNav(route('/settings/shop', { tab: 'payment' }))).toEqual({
+      moduleKey: '设置',
+      tabKey: 'settings-payment',
+      pageTitle: '支付设置',
+    })
+  })
+
   it('详情页与 403 不解析出页签', () => {
     expect(resolveActiveNav(route('/orders/XS202612210001'))).toEqual({
       moduleKey: '订单',

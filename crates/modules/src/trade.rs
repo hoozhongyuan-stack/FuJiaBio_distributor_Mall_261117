@@ -334,6 +334,10 @@ pub struct AdminOrderFilter {
     /// 打印轴筛选（M3-13 待打印队列）：`pending`/`printed`/`failed`/`reprint`/`void`。
     pub print_status: Option<String>,
     pub cod_overdue: bool,
+    /// 指定订单 id 集合（`order_selected` 导出专用；`None` = 不按 id 过滤）。
+    pub order_ids: Option<Vec<i64>>,
+    /// 指定订单号集合（`order_selected` 导出专用；兼容列表行仅有 `order_no` 的场景）。
+    pub order_nos: Option<Vec<String>>,
     /// COD 超期阈值（业务日口径，同 [`OrderListFilter::cod_overdue_before`]）。
     pub cod_overdue_before: DateTime<Utc>,
     pub scope: OrderScope,

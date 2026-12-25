@@ -790,7 +790,6 @@ export function fetchInventoryStock(skuCode: string): Promise<InventoryStockRepo
     query: { sku_code: skuCode },
   })
 }
-
 // ---------------------------------------------------------------------------
 // B5：财务只读（S11/S12）与操作日志（S18）封装
 // ---------------------------------------------------------------------------

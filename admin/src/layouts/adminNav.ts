@@ -58,6 +58,18 @@ export const ADMIN_MODULES: AdminModule[] = [
         path: '/products/recovery',
         permission: 'catalog.edit',
       },
+      {
+        key: 'products-list',
+        label: '商品管理',
+        path: '/products',
+        permission: 'catalog.edit',
+      },
+      {
+        key: 'products-categories',
+        label: '商品分类',
+        path: '/products/categories',
+        permission: 'catalog.edit',
+      },
     ],
   },
   {
@@ -118,6 +130,12 @@ export const ADMIN_MODULES: AdminModule[] = [
         path: '/settlement',
         query: { tab: 'commission-items' },
         permission: 'commission.settle',
+      },
+      {
+        key: 'salesmen',
+        label: '业务员档案',
+        path: '/salesmen',
+        permission: 'salesman.manage',
       },
     ],
   },
@@ -506,6 +524,51 @@ export const ADMIN_MODULES: AdminModule[] = [
         path: '/settings/audit-logs',
         permission: 'audit.view',
       },
+      {
+        key: 'permission-groups',
+        label: '子账号与权限组',
+        path: '/permission-groups',
+        permission: 'admin.permission',
+      },
+      {
+        key: 'settings-shop',
+        label: '店铺信息',
+        path: '/settings/shop',
+        query: { tab: 'shop' },
+        permission: 'settings.manage',
+      },
+      {
+        key: 'settings-trade',
+        label: '交易设置',
+        path: '/settings/shop',
+        query: { tab: 'trade' },
+        permission: 'settings.manage',
+      },
+      {
+        key: 'settings-payment',
+        label: '支付设置',
+        path: '/settings/shop',
+        query: { tab: 'payment' },
+        permission: 'settings.manage',
+      },
+      {
+        key: 'settings-miniprogram',
+        label: '小程序设置',
+        path: '/settings/miniprogram',
+        permission: 'settings.manage',
+      },
+      {
+        key: 'settings-map',
+        label: '地图凭据',
+        path: '/settings/map',
+        permission: 'settings.manage',
+      },
+      {
+        key: 'agreements',
+        label: '协议管理',
+        path: '/agreements',
+        permission: 'agreement.manage',
+      },
     ],
   },
 ]
@@ -573,6 +636,12 @@ const ARCHIVE_TABS: Record<string, { key: string; label: string }> = {
   batches: { key: 'archive', label: '归档中心' },
   orders: { key: 'archive-orders', label: '订单冷表' },
   stock: { key: 'archive-stock', label: '库存流水冷表' },
+}
+
+const SETTINGS_SHOP_TABS: Record<string, { key: string; label: string }> = {
+  shop: { key: 'settings-shop', label: '店铺信息' },
+  trade: { key: 'settings-trade', label: '交易设置' },
+  payment: { key: 'settings-payment', label: '支付设置' },
 }
 
 const CUSTOMER_TABS: Record<string, { key: string; label: string }> = {
@@ -647,6 +716,10 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
   if (path === '/invoices') {
     const tab = INVOICE_TABS[queryTab(route, 'applications')] ?? INVOICE_TABS.applications!
     return { moduleKey: '订单', tabKey: tab.key, pageTitle: tab.label }
+  }
+  if (path === '/settings/shop') {
+    const tab = SETTINGS_SHOP_TABS[queryTab(route, 'shop')] ?? SETTINGS_SHOP_TABS.shop!
+    return { moduleKey: '设置', tabKey: tab.key, pageTitle: tab.label }
   }
   if (path === '/marketing/decoration') {
     if (route.query.tab === 'materials') {

@@ -550,8 +550,14 @@ async fn fixture(tag: &str, day_offset: i64) -> Fixture {
         true,
     )
     .await;
-    let (exporter2_login, _) =
-        add_staff(&pool, tag, "e2", vec!["export.execute".to_owned()], false).await;
+    let (exporter2_login, _) = add_staff(
+        &pool,
+        tag,
+        "e2",
+        vec!["export.execute".to_owned(), "report.view".to_owned()],
+        false,
+    )
+    .await;
     let (no_report_login, _) =
         add_staff(&pool, tag, "nr", vec!["order.view".to_owned()], false).await;
 
