@@ -2304,11 +2304,13 @@ fn order_scope_from_staff(staff: &StaffDataScope) -> ExportScope {
 }
 
 /// 业务日闭区间 → 店铺时区 UTC 半开区间 `[from_start, to_next_start)`。
+type UtcRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 fn period_utc_range(
     shop_tz: ShopTimeZone,
     start: Option<NaiveDate>,
     end: Option<NaiveDate>,
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), AppError> {
+) -> Result<UtcRange, AppError> {
     let from = match start {
         Some(date) => Some(
             shop_tz
