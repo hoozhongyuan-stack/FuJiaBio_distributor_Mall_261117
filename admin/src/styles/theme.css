@@ -748,3 +748,20 @@ body {
   border-radius: var(--radius-button);
   box-shadow: var(--shadow-popover);
 }
+
+/* ---- 空数据态三段式：主文案（图标与辅助句由 el-empty 提供） ---- */
+.empty-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-subheading-size);
+  font-weight: var(--font-subheading-weight);
+  line-height: var(--font-subheading-line-height);
+}
+
+.el-empty .el-empty__description .el-empty__desc {
+  margin-top: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+

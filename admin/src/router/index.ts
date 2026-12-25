@@ -312,6 +312,101 @@ const routes = [
           },
         },
         {
+          // B4：商品管理（列表/详情/编辑/批量上下架；catalog.edit）。
+          path: 'products',
+          name: 'products',
+          component: () => import('@/views/products/ProductListView.vue'),
+          meta: {
+            permission: 'catalog.edit',
+            module: '商品',
+            pageKey: 'products-list',
+            pageTitle: '商品管理',
+          },
+        },
+        {
+          // B4：商品分类（两级树 CRUD；catalog.edit）。
+          path: 'products/categories',
+          name: 'product-categories',
+          component: () => import('@/views/products/CategoryListView.vue'),
+          meta: {
+            permission: 'catalog.edit',
+            module: '商品',
+            pageKey: 'products-categories',
+            pageTitle: '商品分类',
+          },
+        },
+        {
+          // B4：业务员档案（复用员工身份体系；salesman.manage）。
+          path: 'salesmen',
+          name: 'salesmen',
+          component: () => import('@/views/salesmen/SalesmenView.vue'),
+          meta: {
+            permission: 'salesman.manage',
+            module: '业务员',
+            pageKey: 'salesmen',
+            pageTitle: '业务员档案',
+          },
+        },
+        {
+          // B4：子账号与权限组（只读组列表 + 授权项配置；admin.permission）。
+          path: 'permission-groups',
+          name: 'permission-groups',
+          component: () => import('@/views/permissionGroups/PermissionGroupsView.vue'),
+          meta: {
+            permission: 'admin.permission',
+            module: '设置',
+            pageKey: 'permission-groups',
+            pageTitle: '子账号与权限组',
+          },
+        },
+        {
+          // B4：店铺/交易/支付设置（后端单端点按 group 区分；一页三页签只占一个路由）。
+          path: 'settings/shop',
+          name: 'settings-shop',
+          component: () => import('@/views/settings/ShopSettingsView.vue'),
+          meta: {
+            permission: 'settings.manage',
+            module: '设置',
+            pageKey: 'settings-shop',
+            pageTitle: '店铺信息',
+          },
+        },
+        {
+          // B4：小程序设置与地图凭据（掩码 + 重新录入 + clear；settings.manage）。
+          path: 'settings/miniprogram',
+          name: 'settings-miniprogram',
+          component: () => import('@/views/settings/MiniprogramSettingsView.vue'),
+          meta: {
+            permission: 'settings.manage',
+            module: '设置',
+            pageKey: 'settings-miniprogram',
+            pageTitle: '小程序设置',
+          },
+        },
+        {
+          path: 'settings/map',
+          name: 'settings-map',
+          component: () => import('@/views/settings/MapSettingsView.vue'),
+          meta: {
+            permission: 'settings.manage',
+            module: '设置',
+            pageKey: 'settings-map',
+            pageTitle: '地图凭据',
+          },
+        },
+        {
+          // B4：协议管理（版本列表/新建草稿/发布/下线；agreement.manage）。
+          path: 'agreements',
+          name: 'agreements',
+          component: () => import('@/views/agreements/AgreementsView.vue'),
+          meta: {
+            permission: 'agreement.manage',
+            module: '设置',
+            pageKey: 'agreements',
+            pageTitle: '协议管理',
+          },
+        },
+        {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('@/views/ForbiddenView.vue'),
