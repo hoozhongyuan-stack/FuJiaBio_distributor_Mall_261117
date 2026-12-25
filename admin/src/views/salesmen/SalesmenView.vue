@@ -17,10 +17,12 @@ import {
 } from '@/api/salesmen'
 import type { SalesmanStatus, Salesperson } from '@/api/salesmen'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { formatDateTime } from '@/views/customers/customers'
 import {
   assignDisabledReason,
   canAssignSalesman,
@@ -57,12 +59,8 @@ const forbidden = ref(false)
 const error = ref<ApiError | null>(null)
 
 function errorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 salesman.manage 授权）'
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权维护业务员档案，请联系管理员开通权限'
+  return errorSummary(caught)
 }
 
 async function load(): Promise<void> {
@@ -240,7 +238,7 @@ async function confirmAction(): Promise<void> {
         return
       }
       if (caught.status === 422) {
-        for (const item of caught.details) fieldErrors[item.field] = item.reason
+        for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
       return
@@ -287,16 +285,26 @@ onMounted(() => {
         type="error"
         :closable="false"
         show-icon
-        title="无权限访问业务员档案（需要 salesman.manage 授权）"
+        title="当前账号无权访问业务员档案"
+      >
+        请联系管理员确认是否已开通业务员档案维护权限。
+      </el-alert>
+      <ErrorState
+        v-else-if="error"
+        title="业务员档案加载失败"
+        :error="error"
+        @retry="load"
       />
-      <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="6" :columns="skeletonColumns" />
 
       <el-empty
         v-else-if="!forbidden && !error && items.length === 0"
-        description="还没有业务员档案"
       >
+        <template #description>
+          <p class="empty-title">还没有业务员档案</p>
+          <p class="el-empty__desc">新建档案后即可在客户归属中指派业务员</p>
+        </template>
         <el-button type="primary" data-test="salesman-empty-create" @click="openCreate">
           新建业务员档案
         </el-button>
@@ -334,7 +342,9 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="updated_at" label="更新时间" width="180" />
+        <el-table-column label="更新时间" width="190">
+          <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>

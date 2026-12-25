@@ -14,8 +14,11 @@ import {
 } from '@/api/settings'
 import type { MiniprogramSettings, UpdateMiniprogramPayload } from '@/api/settings'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import type { ChangeItem } from '@/utils/changes'
+import { errorSummary, humanizeReason } from '@/utils/errors'
+import { formatDateTime } from '@/views/customers/customers'
 import {
   buildMiniprogramUpdate,
   miniprogramFormFrom,
@@ -41,12 +44,8 @@ function clearFieldErrors(): void {
 }
 
 function errorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 settings.manage 授权）'
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权修改小程序设置，请联系管理员开通权限'
+  return errorSummary(caught)
 }
 
 async function load(): Promise<void> {
@@ -108,7 +107,7 @@ async function confirmSave(): Promise<void> {
   } catch (caught) {
     if (caught instanceof ApiError) {
       if (caught.status === 422) {
-        for (const item of caught.details) fieldErrors[item.field] = item.reason
+        for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
       return
@@ -140,9 +139,16 @@ onMounted(() => {
       type="error"
       :closable="false"
       show-icon
-      title="无权限访问小程序设置（需要 settings.manage 授权）"
+      title="当前账号无权访问或修改小程序设置"
+    >
+      请联系管理员确认是否已开通设置维护权限。
+    </el-alert>
+    <ErrorState
+      v-else-if="error"
+      title="小程序设置加载失败"
+      :error="error"
+      @retry="load"
     />
-    <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
     <el-card v-else shadow="never" class="list-card" v-loading="loading">
       <el-form label-width="160px" class="settings-form">
@@ -158,7 +164,7 @@ onMounted(() => {
           <div class="secret-box">
             <div class="secret-status" data-test="miniprogram-secret-status">
               当前状态：{{ secretStatus }}
-              <span v-if="secretUpdatedAt">（最近更新：{{ secretUpdatedAt }}）</span>
+              <span v-if="secretUpdatedAt">（最近更新：{{ formatDateTime(secretUpdatedAt) }}）</span>
             </div>
             <el-input
               v-model="form.newSecret"

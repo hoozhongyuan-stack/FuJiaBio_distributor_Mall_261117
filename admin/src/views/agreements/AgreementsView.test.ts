@@ -82,6 +82,21 @@ beforeEach(() => {
 })
 
 describe('AgreementsView 协议管理', () => {
+  it('主档未初始化：不请求详情，展示初始化空态与重新加载', async () => {
+    api.fetchAgreements.mockResolvedValueOnce({ items: [] })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(api.fetchAgreementDetail).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('协议主档尚未初始化')
+    expect(wrapper.find('[data-test="agreement-empty-reload"]').exists()).toBe(true)
+
+    api.fetchAgreements.mockResolvedValueOnce({ items: listItems })
+    await wrapper.find('[data-test="agreement-empty-reload"]').trigger('click')
+    await flushPromises()
+    expect(api.fetchAgreementDetail).toHaveBeenCalledWith('register')
+    expect(wrapper.find('[data-test="agreement-version-table"]').exists()).toBe(true)
+  })
+
   it('加载协议列表与版本历史，展示当前生效版本与状态', async () => {
     const wrapper = mountView()
     await flushPromises()

@@ -25,18 +25,22 @@ import type {
   ProductUpdatePayload,
 } from '@/api/products'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { hasPermission } from '@/stores/session'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
 import { formatCent } from '@/utils/money'
 import {
   MAX_BATCH_STATUS_ITEMS,
+  batchFailureText,
   batchResultText,
   batchSelectionError,
   batchStatusChanges,
   buildProductUpdatePayload,
   categoryOptions,
+  draftPriceChanged,
   productChanges,
   productPriceSummary,
   productStatusLabel,
@@ -76,16 +80,26 @@ const error = ref<ApiError | null>(null)
 
 const categorySelectOptions = computed(() => categoryOptions(categories.value))
 
-function apiErrorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
+function apiErrorText(caught: ApiError, options: { priceChanged?: boolean } = {}): string {
   if (caught.status === 403) {
-    return `${caught.message || '无权限'}（需要 catalog.edit；价格变更另需 price.edit）`
+    if (options.priceChanged && !hasPermission('price.edit')) {
+      return '保存价格变更需要价格维护权限（price.edit），请联系管理员开通后重试'
+    }
+    if (!hasPermission('catalog.edit')) {
+      return '当前账号没有商品维护权限（catalog.edit），请联系管理员开通后重试'
+    }
+    return '当前账号无权执行该操作，请联系管理员确认权限范围'
   }
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  return `${caught.message}（${caught.code}）`
+  return errorSummary(caught)
 }
+
+const hasActiveFilters = computed(
+  () =>
+    Boolean(filters.keyword.trim()) ||
+    Boolean(filters.categoryId) ||
+    Boolean(filters.status) ||
+    filters.onlyOnSale,
+)
 
 async function loadCategories(): Promise<void> {
   try {
@@ -331,9 +345,13 @@ async function confirmEdit(): Promise<void> {
   } catch (caught) {
     if (caught instanceof ApiError) {
       if (caught.status === 422) {
-        for (const item of caught.details) editFieldErrors[item.field] = item.reason
+        for (const item of caught.details) editFieldErrors[item.field] = humanizeReason(item.reason)
       }
-      editConfirmError.value = apiErrorText(caught)
+      const priceChanged =
+        editOriginalDraft.value && editDraft.value
+          ? draftPriceChanged(editOriginalDraft.value, editDraft.value)
+          : false
+      editConfirmError.value = apiErrorText(caught, { priceChanged })
       return
     }
     throw caught
@@ -357,6 +375,41 @@ const pendingBatch = ref<{
 
 const batchResultVisible = ref(false)
 const batchResult = ref<BatchProductStatusResult | null>(null)
+const pendingProducts = ref<AdminProduct[]>([])
+
+interface BatchResultRow {
+  product_id: number
+  label: string
+  ok: boolean
+  resultText: string
+  detail: string
+}
+
+const batchResultRows = computed<BatchResultRow[]>(() => {
+  const result = batchResult.value
+  if (!result) return []
+  const productMap = new Map(pendingProducts.value.map((item) => [item.product_id, item]))
+  const labelOf = (productId: number): string => {
+    const target = productMap.get(productId)
+    return target ? `${target.code} ${target.name}` : `未知商品（${productId}）`
+  }
+  return [
+    ...result.succeeded.map((item) => ({
+      product_id: item.product_id,
+      label: labelOf(item.product_id),
+      ok: true,
+      resultText: '成功',
+      detail: `已设为「${productStatusLabel(item.status)}」`,
+    })),
+    ...result.failed.map((item) => ({
+      product_id: item.product_id,
+      label: labelOf(item.product_id),
+      ok: false,
+      resultText: '失败',
+      detail: batchFailureText(item.code, item.reason),
+    })),
+  ]
+})
 
 function onSelectionChange(rows: AdminProduct[]): void {
   selectedRows.value = rows
@@ -369,6 +422,7 @@ function openBatch(status: ProductStatus): void {
     return
   }
   const rows = selectedRows.value.slice(0, MAX_BATCH_STATUS_ITEMS)
+  pendingProducts.value = [...rows]
   pendingBatch.value = {
     status,
     items: rows.map((row) => ({ product_id: row.product_id, status })),
@@ -399,7 +453,7 @@ async function confirmBatch(): Promise<void> {
           ? conflict.message
           : apiErrorText(caught)
         if (caught.code === 'STATE_CONFLICT') {
-          ElMessage.warning('该批次仍在处理中，请稍后重试（可沿用同一幂等键）')
+          ElMessage.warning('该批次仍在处理中，请稍后重试')
         }
         return
       }
@@ -497,19 +551,37 @@ onMounted(() => {
         type="error"
         :closable="false"
         show-icon
-        title="无权限访问商品管理（需要 catalog.edit 授权）"
-      />
-      <el-alert
+        title="当前账号无权访问商品管理"
+      >
+        请联系管理员确认是否已开通商品维护权限。
+      </el-alert>
+      <ErrorState
         v-else-if="error"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="error.message"
+        title="商品列表加载失败"
+        :error="error"
+        @retry="load"
       />
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
-      <el-empty v-else-if="!forbidden && !error && items.length === 0" description="没有符合条件的商品" />
+      <el-empty v-else-if="!forbidden && !error && items.length === 0">
+        <template #description>
+          <p class="empty-title">{{ hasActiveFilters ? '没有符合条件的商品' : '还没有商品' }}</p>
+          <p class="el-empty__desc">
+            {{ hasActiveFilters ? '可以调整关键字或清空筛选条件后重试' : '可先维护商品分类，再补充商品资料' }}
+          </p>
+        </template>
+        <el-button
+          v-if="hasActiveFilters"
+          data-test="product-empty-reset"
+          @click="resetFilters"
+        >
+          清空筛选
+        </el-button>
+        <el-button v-else type="primary" data-test="product-empty-refresh" @click="load">
+          刷新列表
+        </el-button>
+      </el-empty>
 
       <el-table
         v-else-if="!forbidden && !error"
@@ -785,26 +857,22 @@ onMounted(() => {
           :title="batchResultText(batchResult)"
           data-test="batch-result-summary"
         />
-        <div v-if="batchResult.succeeded.length > 0" class="result-block">
-          <h4 class="section-title">已生效</h4>
-          <div class="result-tags">
-            <el-tag
-              v-for="item in batchResult.succeeded"
-              :key="item.product_id"
-              size="small"
-              type="success"
-              disable-transitions
-            >
-              #{{ item.product_id }} → {{ productStatusLabel(item.status) }}
-            </el-tag>
-          </div>
-        </div>
-        <div v-if="batchResult.failed.length > 0" class="result-block">
-          <h4 class="section-title">失败明细</h4>
-          <el-table :data="batchResult.failed" size="small" border data-test="batch-result-failed">
-            <el-table-column prop="product_id" label="商品 ID" width="100" />
-            <el-table-column prop="code" label="错误码" width="160" />
-            <el-table-column prop="reason" label="原因" min-width="200" />
+        <div class="result-block">
+          <h4 class="section-title">逐条结果</h4>
+          <el-table :data="batchResultRows" size="small" border data-test="batch-result-table">
+            <el-table-column label="商品（编码 + 名称）" min-width="240">
+              <template #default="{ row }">
+                <span class="mono">{{ row.label }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="结果" width="90">
+              <template #default="{ row }">
+                <el-tag :type="row.ok ? 'success' : 'danger'" size="small" disable-transitions>
+                  {{ row.resultText }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="detail" label="说明" min-width="200" />
           </el-table>
         </div>
       </template>

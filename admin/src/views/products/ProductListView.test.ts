@@ -151,8 +151,58 @@ describe('ProductListView 商品管理', () => {
     ])
     expect(key).toContain('product-batch-status')
     expect(wrapper.find('[data-test="batch-result-summary"]').text()).toContain('成功 1 条，失败 1 条')
-    expect(wrapper.find('[data-test="batch-result-failed"]').text()).toContain('非法状态')
+    const resultTable = wrapper.find('[data-test="batch-result-table"]').text()
+    expect(resultTable).toContain('P000011 矿泉水')
+    expect(resultTable).toContain('P000012 苏打水')
+    expect(resultTable).toContain('成功')
+    expect(resultTable).toContain('失败')
+    expect(resultTable).toContain('非法状态')
+    expect(resultTable).not.toContain('VALIDATION_FAILED')
     expect(ElMessage.success).toHaveBeenCalled()
+  })
+
+  it('筛选无结果显示清空筛选；加载失败显示主文案 + 技术详情折叠 + 重新加载', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    api.fetchAdminProducts.mockResolvedValueOnce({
+      items: [],
+      meta: { page: 1, page_size: 20, total: 0 },
+    })
+    await wrapper.find('[data-test="product-keyword"]').setValue('不存在')
+    await wrapper.find('[data-test="product-search"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有符合条件的商品')
+    expect(wrapper.text()).toContain('清空筛选')
+    await wrapper.find('[data-test="product-empty-reset"]').trigger('click')
+    await flushPromises()
+    expect(api.fetchAdminProducts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: undefined, page: 1 }),
+    )
+
+    const { ApiError } = await import('@/api/http')
+    api.fetchAdminProducts.mockRejectedValueOnce(
+      new ApiError({
+        status: 500,
+        code: 'INTERNAL',
+        message: '服务器内部错误',
+        requestId: 'req-500',
+      }),
+    )
+    api.fetchAdminProducts.mockResolvedValueOnce({
+      items: [product()],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    await wrapper.find('[data-test="product-reset"]').trigger('click')
+    await flushPromises()
+    const state = wrapper.find('[data-test="error-state"]')
+    expect(state.exists()).toBe(true)
+    expect(state.find('.el-alert').text()).toContain('商品列表加载失败')
+    expect(state.find('.el-alert').text()).not.toContain('INTERNAL')
+    expect(state.find('[data-test="error-details"]').text()).toContain('INTERNAL')
+    expect(state.find('[data-test="error-details"]').text()).toContain('req-500')
+    await wrapper.find('[data-test="error-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="product-table"]').exists()).toBe(true)
   })
 
   it('仅长文本详情变化：确认清单列出差异并正常提交，不被「没有需要保存的变更」拦住', async () => {

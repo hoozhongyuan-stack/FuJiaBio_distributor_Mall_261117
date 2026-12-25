@@ -16,10 +16,11 @@ import {
 } from '@/api/products'
 import type { AdminCategory, CategoryPayload } from '@/api/products'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
 import {
   buildCategoryTree,
   categoryChanges,
@@ -50,12 +51,8 @@ const parentOptions = computed(() =>
 )
 
 function errorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 catalog.edit 授权）'
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权维护商品分类，请联系管理员开通权限'
+  return errorSummary(caught)
 }
 
 async function load(): Promise<void> {
@@ -171,7 +168,7 @@ function askDelete(row: AdminCategory): void {
   confirmError.value = ''
   confirmText.value = '确认删除'
   confirmType.value = 'danger'
-  confirmNote.value = '仅无子分类且无商品引用时允许删除；被引用时后端返回 409。'
+  confirmNote.value = '仅无子分类且无商品引用时允许删除；被占用时会提示无法删除。'
   confirmVisible.value = true
 }
 
@@ -207,7 +204,7 @@ async function confirmAction(): Promise<void> {
         return
       }
       if (caught.status === 422) {
-        for (const item of caught.details) fieldErrors[item.field] = item.reason
+        for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
       return
@@ -239,17 +236,29 @@ onMounted(() => {
         type="error"
         :closable="false"
         show-icon
-        title="无权限访问商品分类（需要 catalog.edit 授权）"
+        title="当前账号无权访问商品分类"
+      >
+        请联系管理员确认是否已开通商品维护权限。
+      </el-alert>
+      <ErrorState
+        v-else-if="error"
+        title="商品分类加载失败"
+        :error="error"
+        @retry="load"
       />
-      <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="6" :columns="skeletonColumns" />
 
       <el-empty
         v-else-if="!forbidden && !error && items.length === 0"
-        description="还没有商品分类"
       >
-        <el-button type="primary" @click="openCreate(null)">新建一级分类</el-button>
+        <template #description>
+          <p class="empty-title">还没有商品分类</p>
+          <p class="el-empty__desc">先建立一级分类，再按需添加二级分类</p>
+        </template>
+        <el-button type="primary" data-test="category-empty-create" @click="openCreate(null)">
+          新建一级分类
+        </el-button>
       </el-empty>
 
       <el-table
@@ -293,7 +302,7 @@ onMounted(() => {
       </el-table>
 
       <p class="hint">
-        分类仅支持两级；二级分类必须挂在一级分类下。被商品引用或仍有子分类时删除会返回 409 并提示当前状态。
+        分类仅支持两级；二级分类必须挂在一级分类下。被商品引用或仍有子分类时无法删除，并会提示当前状态。
       </p>
     </el-card>
 

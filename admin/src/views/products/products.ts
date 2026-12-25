@@ -15,6 +15,7 @@ import type {
 } from '@/api/products'
 import type { ChangeItem } from '@/utils/changes'
 import { truncateText } from '@/utils/changes'
+import { humanizeReason } from '@/utils/errors'
 import { formatCent, yuanToFen } from '@/utils/money'
 
 export const MAX_BATCH_STATUS_ITEMS = 200
@@ -516,6 +517,40 @@ export function productChanges(
     })
   }
   return changes
+}
+
+/**
+ * 编辑是否实际变更了价格（基础价或等级价），用于 403 时精确提示缺 `price.edit`。
+ * 与后端「价格旁路收回」口径对齐：新增单位/等级价金额也算价格变更。
+ */
+export function draftPriceChanged(beforeDraft: ProductDraft, draft: ProductDraft): boolean {
+  const beforeBuilt = buildProductUpdatePayload(beforeDraft)
+  const afterBuilt = buildProductUpdatePayload(draft)
+  if (!beforeBuilt.payload || !afterBuilt.payload) return false
+  const signature = (skus: ProductSkuInput[] | undefined): string =>
+    JSON.stringify(
+      (skus ?? []).map((sku) => ({
+        sku_id: sku.sku_id ?? null,
+        units: sku.units.map((unit) => ({
+          sku_unit_id: unit.sku_unit_id ?? null,
+          base_price_cent: unit.base_price_cent,
+          level_prices: (unit.level_prices ?? []).map((price) => ({
+            level_id: price.level_id,
+            amount_cent: price.amount_cent,
+          })),
+        })),
+      })),
+    )
+  return signature(beforeBuilt.payload.skus) !== signature(afterBuilt.payload.skus)
+}
+
+/** 批量上下架单条失败原因中文化（不展示原始错误码）。 */
+export function batchFailureText(code: string, reason: string): string {
+  if (code === 'NOT_FOUND') return '商品不存在或已被删除'
+  if (code === 'VALIDATION_FAILED') {
+    return humanizeReason(reason) || '状态值不合法'
+  }
+  return '处理失败，请稍后重试'
 }
 
 /** 批量上下架确认清单（逐条 old → new）。 */

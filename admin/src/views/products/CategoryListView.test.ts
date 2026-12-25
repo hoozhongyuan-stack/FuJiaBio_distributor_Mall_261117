@@ -102,7 +102,7 @@ describe('CategoryListView 商品分类', () => {
     expect(wrapper.find('[data-test="change-list"]').text()).toContain('已删除')
     await wrapper.find('[data-test="change-confirm"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="change-error"]').text()).toContain('in_use')
+    expect(wrapper.find('[data-test="change-error"]').text()).toContain('仍被使用')
     expect(api.fetchAdminCategories).toHaveBeenCalledTimes(2)
   })
 })

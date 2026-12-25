@@ -21,9 +21,12 @@ import type {
   UpdateShopSettingsPayload,
 } from '@/api/settings'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import type { ChangeItem } from '@/utils/changes'
+import { errorSummary, humanizeReason } from '@/utils/errors'
+import { formatDateTime } from '@/views/customers/customers'
 import {
   buildPaymentUpdate,
   paymentFormFrom,
@@ -97,13 +100,9 @@ function clearFieldErrors(): void {
 }
 
 function errorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 settings.manage 授权）'
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  if (caught.status === 429) return `操作过于频繁，请稍后再试：${caught.message}`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权修改设置，请联系管理员开通权限'
+  if (caught.status === 429) return '操作过于频繁，请稍后再试'
+  return errorSummary(caught)
 }
 
 async function load(): Promise<void> {
@@ -207,7 +206,7 @@ function saveTrade(): void {
   openConfirm(
     'trade',
     changes,
-    '关单时长只对新单生效：既有 pending_payment 订单的支付截止时间按下单快照保持不变。',
+    '关单时长只对新单生效：既有待付款订单的支付截止时间按下单快照保持不变。',
     {
       group: 'trade',
       values: { ...validation.payload },
@@ -267,7 +266,7 @@ async function confirmSave(): Promise<void> {
   } catch (caught) {
     if (caught instanceof ApiError) {
       if (caught.status === 422) {
-        for (const item of caught.details) fieldErrors[item.field] = item.reason
+        for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
       return
@@ -299,7 +298,7 @@ onMounted(() => {
       type="info"
       :closable="false"
       show-icon
-      :title="`最近更新：${updatedAt}`"
+      :title="`最近更新：${formatDateTime(updatedAt)}`"
       class="updated-at"
     />
 
@@ -308,9 +307,16 @@ onMounted(() => {
       type="error"
       :closable="false"
       show-icon
-      title="无权限访问设置（需要 settings.manage 授权）"
+      title="当前账号无权访问或修改设置"
+    >
+      请联系管理员确认是否已开通设置维护权限。
+    </el-alert>
+    <ErrorState
+      v-else-if="error"
+      title="设置加载失败"
+      :error="error"
+      @retry="load"
     />
-    <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
     <el-card v-else shadow="never" class="list-card" v-loading="loading">
       <!-- 店铺信息 -->
@@ -380,7 +386,7 @@ onMounted(() => {
           type="warning"
           :closable="false"
           show-icon
-          title="修改关单时长只影响此后新单；既有 pending_payment 订单的支付截止时间按下单快照保持不变。"
+          title="修改关单时长只影响此后新单；既有待付款订单的支付截止时间按下单快照保持不变。"
           class="section-alert"
         />
         <el-form label-width="160px" class="settings-form">

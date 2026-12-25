@@ -20,6 +20,7 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import PermissionGroupsView from './PermissionGroupsView.vue'
+import { permissionPreview } from './permissionGroups'
 
 // 故意使用非标准编码：证明页面渲染完全来自后端下发，不依赖前端硬编码清单
 const CODES = ['omega.custom.code', 'alpha.custom.code', 'beta.custom.code']
@@ -60,6 +61,14 @@ beforeEach(() => {
 })
 
 describe('PermissionGroupsView 子账号与权限组', () => {
+  it('已授权项折叠展示：最多前 3 个，其余收进 +N', () => {
+    expect(permissionPreview(['a', 'b', 'c', 'd', 'e'])).toEqual({
+      visible: ['a', 'b', 'c'],
+      rest: ['d', 'e'],
+    })
+    expect(permissionPreview(['a'])).toEqual({ visible: ['a'], rest: [] })
+  })
+
   it('授权项由后端 permission_codes 渲染（前端零硬编码）；无新增账号/重置密码按钮', async () => {
     const wrapper = mountView()
     await flushPromises()

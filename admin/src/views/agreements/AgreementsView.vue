@@ -25,10 +25,12 @@ import type {
 } from '@/api/agreements'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { formatDateTime } from '@/views/customers/customers'
 import {
   agreementStatusLabel,
   agreementStatusTagType,
@@ -65,12 +67,9 @@ const nextVersion = computed(() =>
 )
 
 function errorText(caught: ApiError): string {
-  const detailText = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 agreement.manage 授权）'
-  if (caught.status === 422 && detailText) return `${caught.message}（${detailText}）`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权维护协议，请联系管理员开通权限'
+  if (caught.status === 404) return '该协议不存在或尚未初始化，请刷新后重试'
+  return errorSummary(caught)
 }
 
 async function loadDetail(code: AgreementCode): Promise<void> {
@@ -81,7 +80,11 @@ async function loadDetail(code: AgreementCode): Promise<void> {
   } catch (caught) {
     if (caught instanceof ApiError) {
       if (caught.status === 403) forbidden.value = true
-      else error.value = caught
+      else if (caught.status === 404) {
+        // 协议主档存在但当前协议无详情：交给空态区分，不整页报错
+        detail.value = null
+        error.value = null
+      } else error.value = caught
       detail.value = null
       return
     }
@@ -98,7 +101,12 @@ async function loadList(): Promise<void> {
   try {
     const res = await fetchAgreements()
     agreements.value = res.items
-    if (res.items.length > 0 && !res.items.some((item) => item.code === activeCode.value)) {
+    if (res.items.length === 0) {
+      // 主档未初始化：不请求详情，展示独立空态
+      detail.value = null
+      return
+    }
+    if (!res.items.some((item) => item.code === activeCode.value)) {
       activeCode.value = res.items[0]!.code
     }
     await loadDetail(activeCode.value)
@@ -225,7 +233,7 @@ function askOffline(version: AgreementVersionSummary): void {
   confirmText.value = '确认下线'
   confirmType.value = 'danger'
   confirmNote.value =
-    '下线后小程序读取该协议返回 404；正文与首次发布时间保留，历史可追溯。'
+    '下线后小程序将暂时无法读取该协议；正文与首次发布时间保留，历史可追溯。'
   confirmVisible.value = true
 }
 
@@ -271,7 +279,7 @@ async function confirmSubmit(): Promise<void> {
         return
       }
       if (caught.status === 422) {
-        for (const item of caught.details) createFieldErrors[item.field] = item.reason
+        for (const item of caught.details) createFieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
       return
@@ -326,9 +334,16 @@ onMounted(() => {
       type="error"
       :closable="false"
       show-icon
-      title="无权限访问协议管理（需要 agreement.manage 授权）"
+      title="当前账号无权访问协议管理"
+    >
+      请联系管理员确认是否已开通协议维护权限。
+    </el-alert>
+    <ErrorState
+      v-else-if="error"
+      title="协议信息加载失败"
+      :error="error"
+      @retry="loadList"
     />
-    <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
     <el-card v-else shadow="never" class="list-card">
       <div class="card-toolbar agreement-switch">
@@ -345,23 +360,49 @@ onMounted(() => {
           当前生效：
           <template v-if="detail.current">
             v{{ detail.current.version_no }} · {{ detail.current.title }}（{{
-              detail.current.published_at || '—'
+              formatDateTime(detail.current.published_at)
             }}）
           </template>
-          <template v-else>无生效版本（小程序读取返回 404）</template>
+          <template v-else>当前无生效版本，小程序暂不可读取</template>
         </span>
       </div>
 
       <TableSkeleton v-if="(loading || detailLoading) && !detail" :rows="5" :columns="skeletonColumns" />
 
-      <el-empty v-else-if="!detail" description="暂无协议主档数据" />
+      <el-empty v-else-if="!detail">
+        <template #description>
+          <p class="empty-title">
+            {{ agreements.length === 0 ? '协议主档尚未初始化' : '暂未找到当前协议的版本信息' }}
+          </p>
+          <p class="el-empty__desc">
+            {{
+              agreements.length === 0
+                ? '需要先初始化注册协议与隐私政策主档，才能维护版本'
+                : '可重新加载协议详情，或切换到其他协议查看'
+            }}
+          </p>
+        </template>
+        <el-button type="primary" data-test="agreement-empty-reload" @click="loadList">
+          重新加载
+        </el-button>
+      </el-empty>
 
       <template v-else>
         <div class="blockhead">
           <span class="blockhead__title">{{ detail.name }} 版本历史</span>
           <span class="blockhead__hint">共 {{ detail.versions.length }} 个版本</span>
         </div>
+        <el-empty v-if="detail.versions.length === 0">
+          <template #description>
+            <p class="empty-title">该协议还没有版本</p>
+            <p class="el-empty__desc">新建草稿并发布后，小程序即可读取当前生效版本</p>
+          </template>
+          <el-button type="primary" data-test="agreement-empty-create" @click="openCreate">
+            新建草稿
+          </el-button>
+        </el-empty>
         <el-table
+          v-else
           :data="detail.versions"
           v-loading="detailLoading"
           row-key="version_id"
@@ -381,9 +422,11 @@ onMounted(() => {
             </template>
           </el-table-column>
           <el-table-column label="生效时间" width="190">
-            <template #default="{ row }">{{ row.published_at || '—' }}</template>
+            <template #default="{ row }">{{ formatDateTime(row.published_at) }}</template>
           </el-table-column>
-          <el-table-column prop="created_at" label="创建时间" width="190" />
+          <el-table-column label="创建时间" width="190">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
           <el-table-column label="操作" width="200" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openVersion(row)">查看正文</el-button>
@@ -411,8 +454,7 @@ onMounted(() => {
           </el-table-column>
         </el-table>
         <p class="hint">
-          版本标题与正文不可修改（要改只能新建版本）；同协议最多一版生效，发布新版会把旧版自动归档为
-          archived；下线即 published → archived，小程序读取随即返回 404。
+          版本标题与正文不可修改（要改只能新建版本）；同协议最多一版生效，发布新版会自动把旧版归档为已下线；下线后小程序将暂时无法读取该协议。
         </p>
       </template>
     </el-card>
@@ -476,10 +518,10 @@ onMounted(() => {
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="生效时间">
-              {{ versionDetail.published_at || '—' }}
+              {{ formatDateTime(versionDetail.published_at) }}
             </el-descriptions-item>
             <el-descriptions-item label="创建时间">
-              {{ versionDetail.created_at }}
+              {{ formatDateTime(versionDetail.created_at) }}
             </el-descriptions-item>
           </el-descriptions>
           <h4 class="section-title">正文（服务端只读清洗后回显）</h4>

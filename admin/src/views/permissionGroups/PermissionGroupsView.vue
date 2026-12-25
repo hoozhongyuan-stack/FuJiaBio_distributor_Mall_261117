@@ -16,14 +16,18 @@ import {
 } from '@/api/settings'
 import type { AdminPermissionGroup, AdminPermissionGroupDetail } from '@/api/settings'
 import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
+import { errorSummary } from '@/utils/errors'
+import { formatDateTime } from '@/views/customers/customers'
 import {
   PERMISSION_SAVED_NOTE,
   groupSummary,
   normalizeSelection,
   permissionChanges,
+  permissionPreview,
   scopeText,
 } from './permissionGroups'
 
@@ -44,12 +48,8 @@ const forbidden = ref(false)
 const error = ref<ApiError | null>(null)
 
 function errorText(caught: ApiError): string {
-  const detail = caught.details
-    .map((item) => (item.field ? `${item.field}：${item.reason}` : item.reason))
-    .join('；')
-  if (caught.status === 403) return caught.message || '无权限（需要 admin.permission 授权）'
-  if (caught.status === 422 && detail) return `${caught.message}（${detail}）`
-  return `${caught.message}（${caught.code}）`
+  if (caught.status === 403) return '当前账号无权维护权限组授权项，请联系管理员确认权限'
+  return errorSummary(caught)
 }
 
 async function load(): Promise<void> {
@@ -199,16 +199,30 @@ onMounted(() => {
         type="error"
         :closable="false"
         show-icon
-        title="无权限访问子账号与权限组（需要 admin.permission 授权）"
+        title="当前账号无权访问子账号与权限组"
+      >
+        请联系管理员确认是否已开通权限组维护权限。
+      </el-alert>
+      <ErrorState
+        v-else-if="error"
+        title="权限组加载失败"
+        :error="error"
+        @retry="load"
       />
-      <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error.message" />
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="6" :columns="skeletonColumns" />
 
       <el-empty
         v-else-if="!forbidden && !error && items.length === 0"
-        description="暂无权限组数据"
-      />
+      >
+        <template #description>
+          <p class="empty-title">还没有可配置的权限组</p>
+          <p class="el-empty__desc">权限组由系统初始化或管理员维护，可稍后重新加载</p>
+        </template>
+        <el-button type="primary" data-test="permission-empty-reload" @click="load">
+          重新加载
+        </el-button>
+      </el-empty>
 
       <el-table
         v-else-if="!forbidden && !error"
@@ -225,7 +239,7 @@ onMounted(() => {
           <template #default="{ row }">
             <div class="perm-tags">
               <el-tag
-                v-for="code in row.permissions"
+                v-for="code in permissionPreview(row.permissions).visible"
                 :key="code"
                 size="small"
                 disable-transitions
@@ -233,6 +247,36 @@ onMounted(() => {
               >
                 {{ code }}
               </el-tag>
+              <el-popover
+                v-if="permissionPreview(row.permissions).rest.length > 0"
+                placement="top"
+                :width="380"
+                trigger="hover"
+              >
+                <template #reference>
+                  <el-tag
+                    size="small"
+                    type="info"
+                    disable-transitions
+                    class="perm-more"
+                    data-test="permission-more"
+                  >
+                    +{{ permissionPreview(row.permissions).rest.length }}
+                  </el-tag>
+                </template>
+                <div class="perm-popover-title">全部已授权项</div>
+                <div class="perm-popover-tags">
+                  <el-tag
+                    v-for="code in row.permissions"
+                    :key="code"
+                    size="small"
+                    disable-transitions
+                    class="mono"
+                  >
+                    {{ code }}
+                  </el-tag>
+                </div>
+              </el-popover>
               <span v-if="row.permissions.length === 0" class="muted">—</span>
             </div>
           </template>
@@ -245,7 +289,9 @@ onMounted(() => {
         <el-table-column label="可看成本" width="90">
           <template #default="{ row }">{{ row.can_view_cost ? '是' : '否' }}</template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="180" />
+        <el-table-column label="创建时间" width="190">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="130" fixed="right">
           <template #default="{ row }">
             <el-button
@@ -262,8 +308,7 @@ onMounted(() => {
       </el-table>
 
       <p class="hint">
-        本页仅开放权限组授权项配置；不提供新建子账号、重置密码或成员增删入口。授权项清单完全由后端
-        `permission_codes` 下发，前端不硬编码。
+        本页仅开放权限组授权项配置；不提供新建子账号、重置密码或成员增删入口。授权项清单以后端下发为准，前端不硬编码。
       </p>
     </el-card>
 
@@ -288,7 +333,7 @@ onMounted(() => {
             <span>可看成本：{{ drawerGroup.can_view_cost ? '是' : '否' }}</span>
           </div>
           <p class="drawer-note">
-            保存后组内成员旧会话立即失效（auth_version 同步 bump），需要重新登录。
+            保存后组内成员旧会话立即失效，需要重新登录。
           </p>
           <div class="drawer-toolbar">
             <el-input
@@ -340,7 +385,7 @@ onMounted(() => {
       :loading="confirmSaving"
       :error="confirmError"
       confirm-text="确认保存"
-      :note="`保存后${PERMISSION_SAVED_NOTE}，需重新登录；非 Staff 目标组或转授缺失授权项会被后端拒绝。`"
+      :note="`保存后${PERMISSION_SAVED_NOTE}，需重新登录；非员工身份的目标组，或授予当前账号没有的授权项，会被拒绝。`"
       @confirm="confirmSave"
     />
   </div>
@@ -361,6 +406,24 @@ onMounted(() => {
 }
 
 .perm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.perm-more {
+  cursor: pointer;
+}
+
+.perm-popover-title {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.perm-popover-tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);

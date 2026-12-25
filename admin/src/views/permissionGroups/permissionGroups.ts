@@ -52,6 +52,17 @@ export function permissionChanges(before: string[], after: string[]): ChangeItem
   ]
 }
 
+/** 已授权项折叠展示：最多显示前 3 个，其余收进「+N」浮层。 */
+export function permissionPreview(
+  permissions: string[],
+  max = 3,
+): { visible: string[]; rest: string[] } {
+  return {
+    visible: permissions.slice(0, max),
+    rest: permissions.slice(max),
+  }
+}
+
 /** 按后端下发顺序归一化勾选结果，避免提交顺序漂移。 */
 export function normalizeSelection(selected: string[], permissionCodes: string[]): string[] {
   const selectedSet = new Set(selected)

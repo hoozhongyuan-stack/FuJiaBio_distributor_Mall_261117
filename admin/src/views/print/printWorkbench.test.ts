@@ -35,7 +35,7 @@ describe('打印工作台视图逻辑', () => {
     expect(result.refresh).toBe(true)
     expect(result.currentStatus).toBe('void')
     expect(result.allowedActions).toEqual(['reprint'])
-    expect(result.message).toContain('void')
+    expect(result.message).toContain('已作废')
   })
 
   it('403 统一为「无打印权限」', () => {
