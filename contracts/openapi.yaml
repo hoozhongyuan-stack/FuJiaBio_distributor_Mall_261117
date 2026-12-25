@@ -6476,7 +6476,9 @@ paths:
         授权：建任务时校验 `export.execute` + 来源端点域权限（daily_* 需 `report.view`；order* 需 `order.view`；
         对账/财务类需 `finance.reconcile`），用创建者会话判定；worker 无会话不重判权限，仅按创建者当前 Staff 数据范围过滤行。
         成本列按创建时 `cost.view` + `can_view_cost` 双条件判定并固化到任务 `cost_visible`，生成阶段按固化值裁剪（缺一留空）；
-        审计只记创建者与固化标记，不落成本明文。
+        审计只记创建者与固化标记，不落成本明文；导出文件下载写审计 `export.downloaded`（记 job_no/file_id/actor/结果，失败也留）。
+        数据范围说明：`daily_orders` / `daily_stock` / `reconciliation_suppliers` 按来源端点 R12 豁免不按仓库范围过滤；
+        其余类型按创建者当前 Staff 数据范围过滤行。
         任务初始 `pending`，由后台 worker 异步认领执行（`pending → running → succeeded | failed`；C27：10 万行目标 ≤30s 或自动转异步任务）；
         认领写 `processing_at`（处理时间戳/心跳）与 `attempts+1`；worker 先回收 `processing_at` 超过 `EXPORT_JOB_STALE_SECONDS`（默认 600 秒，可配）
         的超时 `running` 任务：`attempts` 未达 `EXPORT_JOB_MAX_ATTEMPTS`（默认 3，可配）回 `pending`（审计 `export.reclaimed`），
@@ -7520,6 +7522,7 @@ paths:
         鉴权规则：私有附件（发票/售后举证等）按对应资源主体与四维范围判定，未识别主体 fail-closed 403；
         **公开营销素材**（`visibility='public'` 且未绑定单据主体，由 `/admin/materials` 上传）任意已认证主体可读
         （仍要求登录会话，不匿名；匿名 401）。公开文件转 private 后立即按私有规则 fail-closed。
+        导出产物（`export_jobs.file_id`）下载写审计 `export.downloaded`（记 job_no/file_id/actor/结果，成功与失败均留）。
       parameters:
         - name: file_id
           in: path
@@ -13092,7 +13095,12 @@ components:
         phone: { type: string }
         salesperson_id: { type: integer, format: int64 }
         payment_method: { type: string, enum: [online, cod] }
-        status: { type: string }
+        status:
+          type: string
+          description: |
+            订单主状态筛选（来源 `GET /admin/orders` 的 10 值闭集：`pending_payment` / `pending_print` /
+            `pending_outbound` / `pending_assign` / `pending_grab` / `pending_delivery` / `delivering` /
+            `completed` / `cancelled` / `closed`；按合并属性口径仅以描述给出，不重复声明 enum）。
         print_status: { type: string, enum: [pending, printed, failed, reprint, void] }
         cod_overdue: { type: boolean }
         ids:

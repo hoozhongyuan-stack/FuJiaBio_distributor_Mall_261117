@@ -35,6 +35,13 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
                     "数值超出允许范围",
                 )]);
             }
+            // 非法/不可转换字符（含 NUL、编码不兼容）：受控 422 兜底，不得冒 500。
+            Some("22P05") | Some("22021") => {
+                return AppError::Validation(vec![b2b_core::FieldError::new(
+                    "value",
+                    "包含不支持的字符",
+                )]);
+            }
             _ => {}
         }
     }
@@ -541,6 +548,13 @@ mod tests {
         assert_eq!(overflow.code(), "VALIDATION_FAILED");
         assert_eq!(overflow.http_status(), 422);
         assert!(matches!(overflow, AppError::Validation(_)));
+
+        for sqlstate in ["22P05", "22021"] {
+            let invalid = map_sqlx_error(sqlx::Error::Database(Box::new(FakeDbError(sqlstate))));
+            assert_eq!(invalid.code(), "VALIDATION_FAILED");
+            assert_eq!(invalid.http_status(), 422);
+            assert!(matches!(invalid, AppError::Validation(_)));
+        }
     }
 
     #[test]

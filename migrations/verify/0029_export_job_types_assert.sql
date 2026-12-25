@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0029 行为断言（导出类型扩集：9 类闭集 / 索引 / 既有列与角色授权不变 /
--- 不回填授权项 / 真快照对比 count + md5(逐行 json)）
+-- 0029 行为断言（导出类型扩集：9 类闭集取值集合精确比对 / 索引 / 既有列与角色授权不变 /
+-- 真快照对比 count + md5(逐行 json)；不回填授权项由 0029_upgrade_assert.sql 覆盖）
 -- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0029_export_job_types_assert.sql
 -- 判定：看退出码；全程事务内，最后 ROLLBACK。
 -- =============================================================================
@@ -49,24 +49,36 @@ SELECT pg_temp.expect_true(
   '0029 export_jobs 列结构保持 16 列（复用 cost_visible，不新增列）'
 );
 
--- 2) 约束名与 9 类闭集
+-- 2) 约束名与 9 类闭集：取值集合精确等于预期数组（混入第 10 类必须失败）
 SELECT pg_temp.expect_true(
   EXISTS (
     SELECT 1 FROM pg_constraint
      WHERE conrelid = 'export_jobs'::regclass
        AND conname = 'export_jobs_export_type_check'
        AND contype = 'c'
-       AND pg_get_constraintdef(oid) LIKE '%daily_orders%'
-       AND pg_get_constraintdef(oid) LIKE '%daily_stock%'
-       AND pg_get_constraintdef(oid) LIKE '%order_selected%'
-       AND pg_get_constraintdef(oid) LIKE '%reconciliation_customers%'
-       AND pg_get_constraintdef(oid) LIKE '%reconciliation_suppliers%'
-       AND pg_get_constraintdef(oid) LIKE '%variance_register%'
-       AND pg_get_constraintdef(oid) LIKE '%sales_receipts%'
-       AND pg_get_constraintdef(oid) LIKE '%recovery_records%'
-       AND pg_get_constraintdef(oid) LIKE '%''order''%'
+  )
+  AND (
+    SELECT array_agg(lit ORDER BY lit)
+      FROM (
+        SELECT (regexp_matches(c.def, '''([^'']+)''(::text)?', 'g'))[1] AS lit
+          FROM (
+            SELECT pg_get_constraintdef(oid) AS def
+              FROM pg_constraint
+             WHERE conrelid = 'export_jobs'::regclass
+               AND conname = 'export_jobs_export_type_check'
+               AND contype = 'c'
+          ) c
+      ) s
+  ) IS NOT DISTINCT FROM ARRAY(
+    SELECT v
+      FROM unnest(ARRAY[
+        'daily_orders', 'daily_stock', 'order', 'order_selected',
+        'reconciliation_customers', 'reconciliation_suppliers',
+        'variance_register', 'sales_receipts', 'recovery_records'
+      ]) AS t(v)
+     ORDER BY v
   ),
-  '0029 export_jobs_export_type_check 含 9 类闭集'
+  '0029 export_jobs_export_type_check 取值集合精确等于 9 类闭集（多/少均失败）'
 );
 
 -- 3) 索引 ix_export_jobs_type_status (export_type, status, created_at DESC)
@@ -138,14 +150,6 @@ SELECT pg_temp.expect_true(
   AND NOT has_table_privilege('b2b_ro', 'export_jobs', 'UPDATE')
   AND NOT has_table_privilege('b2b_ro', 'export_jobs', 'DELETE'),
   '0029 export_jobs 角色授权与 0020 一致（b2b_app 读写、b2b_ro 只读）'
-);
-
--- 7) 迁移不回填授权项（不新增权限码，不改存量权限组）
-INSERT INTO permission_groups (name, permissions)
-VALUES ('0029 普通组', ARRAY['order.view']);
-SELECT pg_temp.expect_true(
-  (SELECT permissions = ARRAY['order.view'] FROM permission_groups WHERE name = '0029 普通组'),
-  '0029 迁移不向存量权限组回填任何授权项'
 );
 
 ROLLBACK;

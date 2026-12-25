@@ -830,6 +830,116 @@ async fn b3_0029_export_types_create_poll_download_and_permissions() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "非创建人详情应 403");
 
+    // 2b) 下载审计 export.downloaded：成功与失败都留痕（job_no/file_id/actor/result）
+    let order_file_id: i64 =
+        sqlx::query_scalar("SELECT file_id FROM export_jobs WHERE job_no = $1")
+            .bind(&order_job)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("取导出文件 id");
+    let download_ok: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'export.downloaded' AND result = 'ok'
+            AND after_data->>'job_no' = $1 AND after_data->>'file_id' = $2
+            AND actor_user_id IS NOT NULL AND actor_identity LIKE 'staff:%'",
+    )
+    .bind(&order_job)
+    .bind(order_file_id.to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查下载成功审计");
+    assert!(
+        download_ok >= 1,
+        "导出文件成功下载应写 export.downloaded 审计"
+    );
+    let (status, _, _) = download(&fx.router, order_file_id, Some(&fx.other)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "非创建人下载应 403");
+    let download_failed: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'export.downloaded' AND result = 'failed'
+            AND after_data->>'job_no' = $1 AND after_data->>'file_id' = $2
+            AND actor_user_id IS NOT NULL",
+    )
+    .bind(&order_job)
+    .bind(order_file_id.to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("查下载失败审计");
+    assert!(
+        download_failed >= 1,
+        "导出文件失败下载也应留 export.downloaded 审计"
+    );
+
+    // 2c) NUL / 极端日期 / 非法 payment_method：进 SQL 前 422 精确 field；job_no 预检 404
+    for (label, export_type, filters, expected_field) in [
+        (
+            "filters 字符串含 NUL",
+            "order",
+            json!({"order_no": "XS\u{0000}1"}),
+            "filters.order_no",
+        ),
+        (
+            "ids 字符串含 NUL",
+            "order_selected",
+            json!({"ids": ["XS\u{0000}1"]}),
+            "ids",
+        ),
+        (
+            "日期年份越界",
+            "daily_orders",
+            json!({"date_from": "+262142-12-31", "date_to": "+262142-12-31"}),
+            "filters.date_from",
+        ),
+        (
+            "payment_method 非法",
+            "order",
+            json!({"payment_method": "cash"}),
+            "filters.payment_method",
+        ),
+    ] {
+        let (status, body) = post(
+            &fx.router,
+            "/api/v1/admin/export-jobs",
+            &fx.exporter,
+            Some(&format!("bad-input-{label}-{tag}")),
+            Some(json!({"export_type": export_type, "filters": filters})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{label} 应 422：{body}"
+        );
+        assert_eq!(
+            body["details"][0]["field"], expected_field,
+            "{label} 字段定位：{body}"
+        );
+    }
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/admin/export-jobs/EX%0001",
+        &fx.exporter,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "job_no 含 NUL 应 404：{body}"
+    );
+    let (status, body) = post(
+        &fx.router,
+        "/api/v1/admin/export-jobs/EX%0001/retry",
+        &fx.exporter,
+        Some(&format!("bad-job-no-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "retry job_no 含 NUL 应 404：{body}"
+    );
+
     // 4) order_selected（同一列口径；ids 选中本单）
     let selected_job = create_job(
         &fx,

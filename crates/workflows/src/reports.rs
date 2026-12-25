@@ -27,7 +27,7 @@ use b2b_modules::{
     SalesReceiptFilter, SessionView, SettlementFacade, SnapshotFilter, StaffDataScope,
     SupplierReconciliationFilter, TradeFacade, VarianceRegisterFilter,
 };
-use chrono::{DateTime, Duration as ChronoDuration, Months, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 use tracing::{info, warn};
@@ -786,6 +786,9 @@ impl ReportWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, "export.execute")?;
+        if !validate_job_no_format(job_no) {
+            return Err(AppError::NotFound);
+        }
         let mut tx = self.uow.begin().await?;
         let result = self.reports.find_export_job(&mut *tx, job_no).await;
         finish(tx, Ok(())).await?;
@@ -805,6 +808,9 @@ impl ReportWorkflow {
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, "export.execute")?;
+        if !validate_job_no_format(job_no) {
+            return Err(AppError::NotFound);
+        }
         let now = self.clock.now();
         let request_hash = quote_version_hash(&json!({ "job_no": job_no }));
         let mut tx = self.uow.begin().await?;
@@ -1749,8 +1755,31 @@ fn export_type_permission(export_type: &str) -> &'static str {
 }
 
 fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+    let date = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")])
+    })?;
+    validate_year(date.year(), field, "日期")?;
+    Ok(date)
+}
+
+fn validate_year(year: i32, field: &str, label: &str) -> Result<(), AppError> {
+    if !(1..=9999).contains(&year) {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            format!("{label}年份须在 0001..9999 之间"),
+        )]));
+    }
+    Ok(())
+}
+
+/// 导出任务号格式预检：仅 ASCII 字母/数字/`-`/`_`，长度 1..=128。
+/// 非法格式（含 `%00`/NUL、控制字符、超长串）直接 404，不落 SQL。
+fn validate_job_no_format(job_no: &str) -> bool {
+    !job_no.is_empty()
+        && job_no.len() <= 128
+        && job_no
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 fn validate_range(from: NaiveDate, to: NaiveDate) -> Result<(), AppError> {
@@ -1888,11 +1917,16 @@ fn parse_order_export_filters(
         "warehouse_id",
         optional_positive_i64(object, "warehouse_id", "filters.warehouse_id")?,
     );
-    insert_optional_string(
-        &mut out,
-        "payment_method",
-        optional_string(object, "payment_method", "filters.payment_method")?,
-    );
+    let payment_method = optional_string(object, "payment_method", "filters.payment_method")?;
+    if let Some(value) = payment_method.as_deref() {
+        if !matches!(value, "online" | "cod") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "filters.payment_method",
+                "支付方式只能是 online / cod",
+            )]));
+        }
+    }
+    insert_optional_string(&mut out, "payment_method", payment_method);
     insert_optional_string(
         &mut out,
         "status",
@@ -1953,7 +1987,7 @@ fn parse_order_ids(object: &Map<String, Value>) -> Result<Vec<Value>, AppError> 
             }
             Value::String(raw) => {
                 let trimmed = raw.trim();
-                if trimmed.is_empty() {
+                if trimmed.is_empty() || trimmed.contains('\0') {
                     return Err(AppError::Validation(vec![FieldError::new(
                         "ids",
                         "ids 必须为订单 id（正整数）或非空订单号",
@@ -2119,6 +2153,12 @@ fn optional_string(
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(raw)) => {
+            if raw.contains('\0') {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    field,
+                    "不得包含 NUL 字符",
+                )]));
+            }
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 Ok(None)
@@ -2197,11 +2237,13 @@ fn optional_datetime(
             if trimmed.is_empty() {
                 return Ok(None);
             }
-            DateTime::parse_from_rfc3339(trimmed)
-                .map(|value| Some(value.with_timezone(&Utc)))
+            let parsed = DateTime::parse_from_rfc3339(trimmed)
                 .map_err(|_| {
                     AppError::Validation(vec![FieldError::new(field, "时间格式须为 RFC3339")])
-                })
+                })?
+                .with_timezone(&Utc);
+            validate_year(parsed.year(), field, "时间")?;
+            Ok(Some(parsed))
         }
         Some(_) => Err(AppError::Validation(vec![FieldError::new(
             field,
@@ -2252,14 +2294,16 @@ fn canonical_datetime(filters: &Value, key: &str) -> Result<Option<DateTime<Utc>
     let Some(raw) = canonical_string(filters, key) else {
         return Ok(None);
     };
-    DateTime::parse_from_rfc3339(&raw)
-        .map(|value| Some(value.with_timezone(&Utc)))
+    let parsed = DateTime::parse_from_rfc3339(&raw)
         .map_err(|_| {
             AppError::Validation(vec![FieldError::new(
                 format!("filters.{key}"),
                 "时间格式须为 RFC3339",
             )])
-        })
+        })?
+        .with_timezone(&Utc);
+    validate_year(parsed.year(), &format!("filters.{key}"), "时间")?;
+    Ok(Some(parsed))
 }
 
 /// 异步导出数据范围快照（建任务时权限已判；worker 只按创建者当前数据范围过滤行）。
@@ -2697,6 +2741,58 @@ mod tests {
         ] {
             assert_eq!(export_type_permission(export_type), "finance.reconcile");
         }
+    }
+
+    #[test]
+    fn export_filters_reject_nul_extreme_dates_and_invalid_payment_method() {
+        let cases = [
+            (
+                "order",
+                json!({"order_no": "XS\u{0000}1"}),
+                "filters.order_no",
+            ),
+            ("order_selected", json!({"ids": ["XS\u{0000}1"]}), "ids"),
+            (
+                "daily_orders",
+                json!({"date_from": "+262142-12-31", "date_to": "+262142-12-31"}),
+                "filters.date_from",
+            ),
+            (
+                "order",
+                json!({"placed_from": "+262142-12-31T00:00:00Z"}),
+                "filters.placed_from",
+            ),
+            (
+                "order",
+                json!({"payment_method": "cash"}),
+                "filters.payment_method",
+            ),
+        ];
+        for (export_type, filters, expected_field) in cases {
+            let error = parse_export_filters(export_type, &filters).expect_err("非法筛选应 422");
+            match error {
+                AppError::Validation(details) => {
+                    assert_eq!(details.len(), 1);
+                    assert_eq!(
+                        details[0].field.as_str(),
+                        expected_field,
+                        "{export_type} 字段定位"
+                    );
+                }
+                other => panic!("期望 422 Validation，实际 {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn job_no_format_precheck_rejects_nul_and_control_chars() {
+        assert!(validate_job_no_format("EX202612250001"));
+        assert!(validate_job_no_format("EX-NOT-EXIST-1"));
+        assert!(validate_job_no_format("EXFAIL1234"));
+        assert!(!validate_job_no_format(""));
+        assert!(!validate_job_no_format("EX\u{0000}1"));
+        assert!(!validate_job_no_format("EX 1"));
+        assert!(!validate_job_no_format(&"A".repeat(129)));
     }
 
     #[test]

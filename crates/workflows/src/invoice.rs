@@ -1469,12 +1469,20 @@ impl InvoiceWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
-        let result = async {
-            let record = self
-                .invoices
-                .find_file_for_auth(&mut *tx, file_id)
-                .await?
-                .ok_or(AppError::NotFound)?;
+        let record = match self.invoices.find_file_for_auth(&mut *tx, file_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => {
+                let _ = tx.rollback().await;
+                return Err(AppError::NotFound);
+            }
+            Err(error) => {
+                let _ = tx.rollback().await;
+                return Err(error);
+            }
+        };
+        let export_job_id = record.export_job_id;
+        let export_job_no = record.export_job_no.clone();
+        let auth_result: Result<(), AppError> = async {
             if let (Some(_invoice_id), Some(customer_id), Some(warehouse_id)) = (
                 record.invoice_id,
                 record.invoice_customer_id,
@@ -1540,17 +1548,109 @@ impl InvoiceWorkflow {
                 // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
                 return Err(AppError::Forbidden);
             }
-            Ok::<FileAuthRecord, AppError>(record)
+            Ok(())
         }
         .await;
-        let record = finish(tx, result, now).await?;
+        if let Err(error) = auth_result {
+            if let Some(job_no) = export_job_no.as_deref() {
+                if let Err(audit_error) = self
+                    .append_export_download_audit(
+                        &mut *tx,
+                        session,
+                        export_job_id,
+                        job_no,
+                        file_id,
+                        false,
+                    )
+                    .await
+                {
+                    warn!(error = %audit_error, "导出下载失败审计写入失败");
+                }
+                if let Err(commit_error) = tx.commit().await {
+                    warn!(error = %commit_error, "导出下载失败审计提交失败");
+                }
+            } else {
+                let _ = tx.rollback().await;
+            }
+            return Err(error);
+        }
+        tx.commit().await?;
         // 鉴权事务已提交，再做磁盘 IO：读失败映射 404/500，不返回空字节。
-        let bytes = read_stored_file(&record.storage_key)?;
+        let bytes = match read_stored_file(&record.storage_key) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if let Some(job_no) = export_job_no.as_deref() {
+                    if let Err(audit_error) = self
+                        .record_export_download(session, export_job_id, job_no, file_id, false)
+                        .await
+                    {
+                        warn!(error = %audit_error, "导出下载失败审计写入失败");
+                    }
+                }
+                return Err(error);
+            }
+        };
+        if let Some(job_no) = export_job_no.as_deref() {
+            self.record_export_download(session, export_job_id, job_no, file_id, true)
+                .await?;
+        }
         Ok(FileDownload {
             file_id: record.file_id,
             mime: response_mime(&record.mime),
             bytes,
         })
+    }
+
+    /// 导出产物下载审计（`export.downloaded`）：成功与失败都留痕；只记任务号/文件 id/操作者/结果。
+    #[allow(clippy::too_many_arguments)]
+    async fn append_export_download_audit(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        session: &SessionView,
+        job_id: Option<i64>,
+        job_no: &str,
+        file_id: i64,
+        success: bool,
+    ) -> Result<(), AppError> {
+        let mut entry = AuditEntry::ok("export.downloaded", "export_job", job_id);
+        entry.actor_user_id = Some(session.session.user_id);
+        entry.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        entry.after_data = Some(json!({
+            "job_no": job_no,
+            "file_id": file_id,
+            "result": if success { "ok" } else { "failed" },
+        }));
+        entry.result = if success {
+            AuditResult::Ok
+        } else {
+            AuditResult::Failed
+        };
+        self.platform.append_audit(tx, &entry).await
+    }
+
+    async fn record_export_download(
+        &self,
+        session: &SessionView,
+        job_id: Option<i64>,
+        job_no: &str,
+        file_id: i64,
+        success: bool,
+    ) -> Result<(), AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = self
+            .append_export_download_audit(&mut *tx, session, job_id, job_no, file_id, success)
+            .await;
+        match result {
+            Ok(()) => tx.commit().await,
+            Err(error) => {
+                let _ = tx.rollback().await;
+                Err(error)
+            }
+        }
     }
 
     async fn customer_id(

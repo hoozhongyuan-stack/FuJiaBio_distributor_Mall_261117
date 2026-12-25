@@ -21,6 +21,8 @@ DECLARE
   v_versions text;
   v_perms    text[];
   v_current  text;
+  v_types    text[];
+  v_expected_types text[];
   r          record;
 BEGIN
   SELECT count(*) INTO v_count FROM schema_migrations;
@@ -38,22 +40,29 @@ BEGIN
        WHERE table_schema = 'public' AND table_name = 'export_jobs') <> 16 THEN
     RAISE EXCEPTION '0029 未来升级断言失败：export_jobs 列结构被改动';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-     WHERE conrelid = 'export_jobs'::regclass
-       AND conname = 'export_jobs_export_type_check'
-       AND contype = 'c'
-       AND pg_get_constraintdef(oid) LIKE '%daily_orders%'
-       AND pg_get_constraintdef(oid) LIKE '%daily_stock%'
-       AND pg_get_constraintdef(oid) LIKE '%order_selected%'
-       AND pg_get_constraintdef(oid) LIKE '%reconciliation_customers%'
-       AND pg_get_constraintdef(oid) LIKE '%reconciliation_suppliers%'
-       AND pg_get_constraintdef(oid) LIKE '%variance_register%'
-       AND pg_get_constraintdef(oid) LIKE '%sales_receipts%'
-       AND pg_get_constraintdef(oid) LIKE '%recovery_records%'
-       AND pg_get_constraintdef(oid) LIKE '%''order''%'
-  ) THEN
-    RAISE EXCEPTION '0029 未来升级断言失败：export_jobs 导出类型闭集被收窄或改写';
+  SELECT array_agg(lit ORDER BY lit) INTO v_types
+    FROM (
+      SELECT (regexp_matches(c.def, '''([^'']+)''(::text)?', 'g'))[1] AS lit
+        FROM (
+          SELECT pg_get_constraintdef(oid) AS def
+            FROM pg_constraint
+           WHERE conrelid = 'export_jobs'::regclass
+             AND conname = 'export_jobs_export_type_check'
+             AND contype = 'c'
+        ) c
+    ) s;
+  v_expected_types := ARRAY(
+    SELECT v
+      FROM unnest(ARRAY[
+        'daily_orders', 'daily_stock', 'order', 'order_selected',
+        'reconciliation_customers', 'reconciliation_suppliers',
+        'variance_register', 'sales_receipts', 'recovery_records'
+      ]) AS t(v)
+     ORDER BY v
+  );
+  IF v_types IS DISTINCT FROM v_expected_types THEN
+    RAISE EXCEPTION '0029 未来升级断言失败：export_jobs 导出类型闭集应精确等于 9 类，实际 %',
+      COALESCE(v_types::text, '<空>');
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_indexes

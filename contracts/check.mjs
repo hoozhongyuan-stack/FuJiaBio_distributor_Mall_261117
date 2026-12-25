@@ -2265,6 +2265,8 @@ for (const path of M5_05_PATHS) {
     'field=ids',
     'worker 无会话不重判权限',
     '不落成本明文',
+    'export.downloaded',
+    '不按仓库范围过滤',
     'B6',
     'GET /admin/reports/daily-orders',
     'GET /admin/orders',
