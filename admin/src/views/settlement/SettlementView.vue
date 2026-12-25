@@ -183,12 +183,8 @@ const receiptDrawerSummaryCent = ref(0)
 /** 抽屉合计与汇总数的偏差（分）；0 表示对平。 */
 const receiptDrawerDeltaCent = computed(() => receiptDrawerSumCent.value - receiptDrawerSummaryCent.value)
 
-/** P1-3 平账语义：偏差 0 → success 对平；非 0 → danger 不对平并给说明文案。 */
+/** P1-A 平账语义：偏差 0 → success 对平；非 0 → error 不对平并给说明文案。 */
 const receiptDrawerBalanced = computed(() => receiptDrawerDeltaCent.value === 0)
-const receiptDrawerSummaryTitle = computed(() =>
-  receiptDrawerBalanced.value
-    ? `汇总净付款 ${formatCent(receiptDrawerSummaryCent.value)} 元 · 流水合计 ${formatCent(receiptDrawerSumCent.value)} 元 · 偏差 0 元（对平）`
-    : `汇总净付款 ${formatCent(receiptDrawerSummaryCent.value)} 元 · 流水合计 ${formatCent(receiptDrawerSumCent.value)} 元 · 偏差 ${formatCent(receiptDrawerDeltaCent.value)} 元（不对平）`)
 
 async function openReceiptDrawer(row: Row): Promise<void> {
   // 客户对账行是「订单维」聚合（order_id + customer_id + net_paid_cent），无 settlement_id。
@@ -628,7 +624,7 @@ async function exportCurrent(): Promise<void> {
         },
         newIdempotencyKey('export-settlement'),
       )
-      ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
+      ElMessage.success(`导出任务已创建：${job.job_no}，请到「数据 → 导出任务」页签下载`)
     } else {
       // 提成/配送费结算：P1-1 拍板保留同步下载（契约 9 类暂未承接，待扩类型后再切异步）
       const file =
@@ -1010,12 +1006,17 @@ onMounted(load)
       <TableSkeleton v-if="receiptDrawerLoading" :rows="12" :columns="detailSkeletonColumns" />
       <template v-else>
         <el-alert
-          :type="receiptDrawerBalanced ? 'success' : 'danger'"
+          :type="receiptDrawerBalanced ? 'success' : 'error'"
           :closable="false"
           show-icon
           data-test="receipt-drawer-summary"
-          :title="receiptDrawerSummaryTitle"
         >
+          <template #title>
+            汇总净付款 <span class="num">{{ formatCent(receiptDrawerSummaryCent) }}</span> 元
+            · 流水合计 <span class="num">{{ formatCent(receiptDrawerSumCent) }}</span> 元
+            · 偏差 <span class="num">{{ formatCent(receiptDrawerDeltaCent) }}</span> 元
+            （{{ receiptDrawerBalanced ? '对平' : '不对平' }}）
+          </template>
           <template #default v-if="!receiptDrawerBalanced">
             流水折算合计与订单汇总不一致，常见原因：未登记的收款/上缴/退款冲抵，或部分流水不在本次查询窗口内。
           </template>

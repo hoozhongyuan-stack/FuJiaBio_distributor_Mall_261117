@@ -44,6 +44,7 @@ import {
   exportCanDownload,
   exportCanRetry,
   exportStatusLabel,
+  exportStatusTagType,
   reportTypeLabel,
   validateDateRange,
 } from './reports'
@@ -357,7 +358,7 @@ async function createExportNow(): Promise<void> {
       newIdempotencyKey('export-create'),
     )
     exportNotice.value = `导出任务已创建：${job.job_no}（后台异步生成，完成后可下载）`
-    ElMessage.success(exportNotice.value)
+    // P2-2：创建/重试只留卡内 alert，不再重复弹 toast（避免双提示）
     // 创建后切到导出任务页签（route.query.tab）；若已在 exports 页签则 watch 不触发，
     // 必须显式 loadExports() 拉服务端最新列表（P1-2：服务端权威覆盖本地）。
     // 注：router.replace 与 loadExports 解耦——即使 replace 失败（如测试无 router），
@@ -383,7 +384,6 @@ async function retryJobNow(job: ExportJob): Promise<void> {
   try {
     const retried = await retryExportJob(job.job_no, newIdempotencyKey('export-retry'))
     exportNotice.value = `已重置为等待执行：${retried.job_no}`
-    ElMessage.success(exportNotice.value)
     await loadExports()
   } catch (caught) {
     const text = describeExportError(caught)
@@ -422,6 +422,25 @@ watch(
   },
   { immediate: true },
 )
+
+// P2-3：有未完成任务（pending/running）时每 4s 轮询刷新导出列表
+let exportPollTimer: ReturnType<typeof setInterval> | null = null
+function startExportPolling(): void {
+  stopExportPolling()
+  exportPollTimer = setInterval(() => {
+    const hasPending = exportJobs.value.some((job) => job.status === 'pending' || job.status === 'running')
+    if (hasPending && activeTab.value === 'exports') {
+      void loadExports()
+    }
+  }, 4000)
+}
+function stopExportPolling(): void {
+  if (exportPollTimer !== null) {
+    clearInterval(exportPollTimer)
+    exportPollTimer = null
+  }
+}
+startExportPolling()
 </script>
 
 <template>
@@ -679,18 +698,28 @@ watch(
           </div>
           <div class="card-toolbar">
             <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
-              <option v-for="(label, value) in REPORT_TYPE_LABELS" :key="value" :value="value">{{ label }}</option>
+              <option
+                v-for="(label, value) in REPORT_TYPE_LABELS"
+                :key="value"
+                :value="value"
+                :disabled="value === 'order_selected'"
+                :title="value === 'order_selected' ? '请从订单列表勾选后导出' : undefined"
+              >
+                {{ label }}{{ value === 'order_selected' ? '（请从订单列表勾选后导出）' : '' }}
+              </option>
             </select>
             <el-input
+              v-if="needsDateRange"
               v-model="exportForm.dateFrom"
               data-test="export-date-from"
-              :placeholder="needsDateRange ? '导出开始日期 YYYY-MM-DD' : '开始日期（可选）'"
+              placeholder="导出开始日期 YYYY-MM-DD"
               style="width: 190px"
             />
             <el-input
+              v-if="needsDateRange"
               v-model="exportForm.dateTo"
               data-test="export-date-to"
-              :placeholder="needsDateRange ? '导出结束日期 YYYY-MM-DD' : '结束日期（可选）'"
+              placeholder="导出结束日期 YYYY-MM-DD"
               style="width: 190px"
             />
             <el-input
@@ -757,10 +786,16 @@ watch(
               <template #default="{ row }">{{ reportTypeLabel(row.export_type) }}</template>
             </el-table-column>
             <el-table-column label="筛选期间" min-width="190">
-              <template #default="{ row }">{{ row.filters.date_from }} ~ {{ row.filters.date_to }}</template>
+              <template #default="{ row }">
+                {{ row.filters.date_from || '—' }} ~ {{ row.filters.date_to || '—' }}
+              </template>
             </el-table-column>
             <el-table-column label="状态" min-width="100">
-              <template #default="{ row }">{{ exportStatusLabel(row.status) }}</template>
+              <template #default="{ row }">
+                <el-tag :type="exportStatusTagType(row.status)" size="small">
+                  {{ exportStatusLabel(row.status) }}
+                </el-tag>
+              </template>
             </el-table-column>
             <el-table-column prop="row_count" label="行数" min-width="80" />
             <el-table-column prop="attempts" label="尝试次数" min-width="90" />

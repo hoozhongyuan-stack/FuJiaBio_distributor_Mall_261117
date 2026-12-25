@@ -67,13 +67,37 @@ const hasActiveFilters = computed(() => {
 /** 最近一次 409 的顶层动作集（按订单号记）：出库 / 取消被拒时由后端给出。 */
 const conflictActions = ref<Record<string, string[]>>({})
 
-/** 「导出所选行」选中行（row-key = order_no）。上限 200（openapi ids.maxItems）。 */
+/** 「导出所选行」跨页累积选择（row-key = order_no；reserve-selection 保留跨页勾选）。 */
 const MAX_SELECTED_EXPORT = 200
-const selectedRows = ref<OrderSummary[]>([])
+/** 跨页累积：key=order_no，value=整行数据。 */
+const selectedMap = ref<Map<string, OrderSummary>>(new Map())
+const selectedRows = computed<OrderSummary[]>(() => Array.from(selectedMap.value.values()))
 
 function onSelectionChange(rows: OrderSummary[]): void {
-  selectedRows.value = rows
+  // 当前页可见行的勾选集；与跨页累积集合并（reserve-selection 模式下 element 会把本页全量已选行回吐）
+  const visibleNos = new Set(rows.map((r) => r.order_no))
+  // 本页已取消勾选的行：从累积集剔除
+  for (const [no] of selectedMap.value) {
+    const onThisPage = items.value.some((r) => r.order_no === no)
+    if (onThisPage && !visibleNos.has(no)) {
+      selectedMap.value.delete(no)
+    }
+  }
+  // 合并新勾选
+  for (const row of rows) {
+    selectedMap.value.set(row.order_no, row)
+  }
+  // 触发响应式（Map 原地改）
+  selectedMap.value = new Map(selectedMap.value)
 }
+
+function clearSelection(): void {
+  selectedMap.value = new Map()
+}
+
+/** 接近 200 时提示（≥180）；超 200 时禁用导出按钮。 */
+const selectedNearLimit = computed(() => selectedRows.value.length >= 180 && selectedRows.value.length <= MAX_SELECTED_EXPORT)
+const selectedOverLimit = computed(() => selectedRows.value.length > MAX_SELECTED_EXPORT)
 
 /** 创建 order_selected 导出任务；超限前端先拦，不拼 CSV。 */
 async function exportSelected(): Promise<void> {
@@ -82,7 +106,7 @@ async function exportSelected(): Promise<void> {
     return
   }
   if (selectedRows.value.length > MAX_SELECTED_EXPORT) {
-    ElMessage.warning(`一次最多导出 ${MAX_SELECTED_EXPORT} 行，当前已选 ${selectedRows.value.length} 行`)
+    ElMessage.warning(`一次最多导出 ${MAX_SELECTED_EXPORT} 行，当前已选 ${selectedRows.value.length} 行，请先清空部分选择`)
     return
   }
   try {
@@ -93,7 +117,7 @@ async function exportSelected(): Promise<void> {
       },
       newIdempotencyKey('export-selected'),
     )
-    ElMessage.success(`已创建导出任务（${selectedRows.value.length} 行），请到「报表与导出 → 导出任务」页签下载`)
+    ElMessage.success(`已创建导出任务（${selectedRows.value.length} 行），请到「数据 → 导出任务」页签下载`)
   } catch (caught) {
     if (caught instanceof ApiError) {
       ElMessage.error(`${caught.message}（${caught.code}）`)
@@ -254,12 +278,20 @@ onMounted(async () => {
           size="small"
           type="primary"
           plain
-          :disabled="selectedRows.length === 0"
+          :disabled="selectedRows.length === 0 || selectedOverLimit"
           data-test="export-selected"
           @click="exportSelected"
         >
           导出所选行{{ selectedRows.length > 0 ? `（${selectedRows.length}）` : '' }}
         </el-button>
+      </div>
+
+      <!-- 跨页累积选择条（P1-C） -->
+      <div v-if="selectedRows.length > 0" class="selection-bar" data-test="selection-bar">
+        <span>已选 <span class="num">{{ selectedRows.length }}</span> 行（跨页保留）</span>
+        <span v-if="selectedNearLimit" class="selection-bar__warn">接近上限 {{ MAX_SELECTED_EXPORT }} 行</span>
+        <span v-if="selectedOverLimit" class="selection-bar__over">已超 {{ MAX_SELECTED_EXPORT }} 行上限，请先清空</span>
+        <el-button link type="primary" size="small" data-test="clear-selection" @click="clearSelection">清空</el-button>
       </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
@@ -279,6 +311,9 @@ onMounted(async () => {
               复制
             </el-button>
           </span>
+          <el-button size="small" type="primary" plain data-test="reload" @click="load">
+            重新加载
+          </el-button>
         </div>
       </el-alert>
 
@@ -305,7 +340,7 @@ onMounted(async () => {
           @row-click="openDetail"
           @selection-change="onSelectionChange"
         >
-          <el-table-column type="selection" width="42" @click.stop />
+          <el-table-column type="selection" width="42" reserve-selection @click.stop />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="下单时间" width="170">
             <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>
@@ -397,5 +432,25 @@ onMounted(async () => {
 
 .request-id {
   color: var(--color-text-tertiary);
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  background: var(--color-fill-light, var(--color-fill));
+  border-radius: var(--radius-small);
+  font-size: var(--font-caption-size);
+}
+
+.selection-bar__warn {
+  color: var(--color-warning, var(--color-text-secondary));
+}
+
+.selection-bar__over {
+  color: var(--color-danger, var(--color-error));
+  font-weight: 600;
 }
 </style>

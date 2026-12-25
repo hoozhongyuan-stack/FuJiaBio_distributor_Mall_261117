@@ -771,3 +771,22 @@ body {
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
 }
+
+/* ---- P2-6：success/warning 按钮语义色映射（避免被基类覆盖成描边灰） ---- */
+.el-button--success {
+  --el-button-bg-color: var(--color-success, #52c41a);
+  --el-button-border-color: var(--color-success, #52c41a);
+  --el-button-hover-bg-color: var(--color-success-hover, #73d13d);
+  --el-button-hover-border-color: var(--color-success-hover, #73d13d);
+  --el-button-active-bg-color: var(--color-success-active, #389e0d);
+  --el-button-active-border-color: var(--color-success-active, #389e0d);
+}
+
+.el-button--warning {
+  --el-button-bg-color: var(--color-warning, #faad14);
+  --el-button-border-color: var(--color-warning, #faad14);
+  --el-button-hover-bg-color: var(--color-warning-hover, #ffc53d);
+  --el-button-hover-border-color: var(--color-warning-hover, #ffc53d);
+  --el-button-active-bg-color: var(--color-warning-active, #d48806);
+  --el-button-active-border-color: var(--color-warning-active, #d48806);
+}

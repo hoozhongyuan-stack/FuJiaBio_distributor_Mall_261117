@@ -37,6 +37,22 @@ export function exportStatusLabel(value: string): string {
   return EXPORT_STATUS_LABELS[value as ExportJobStatus] ?? value
 }
 
+/** P2-3：任务状态 tag 语义映射（pending=info / running=warning / succeeded=success / failed=danger）。 */
+export function exportStatusTagType(value: string): 'info' | 'warning' | 'success' | 'danger' {
+  switch (value) {
+    case 'pending':
+      return 'info'
+    case 'running':
+      return 'warning'
+    case 'succeeded':
+      return 'success'
+    case 'failed':
+      return 'danger'
+    default:
+      return 'info'
+  }
+}
+
 /**
  * numeric(28,8) 元字符串展示为两位小数（纯字符串拆分，不引入浮点运算）。
  * `null`/空串表示无成本查看权限，展示为 `—`。

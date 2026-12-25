@@ -940,6 +940,7 @@ watch(materialGroupFilter, () => {
               class="material-group-chip"
               :class="{ 'material-group-chip--active': materialGroupFilter === group.group_id }"
               role="button"
+              :aria-pressed="materialGroupFilter === group.group_id"
               tabindex="0"
               data-test="group-filter-chip"
               @click="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"

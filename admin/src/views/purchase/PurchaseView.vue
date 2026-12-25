@@ -6,6 +6,7 @@
  * （见 `purchase.ts`）；后端仍是唯一判定（403 提示、409 读顶层状态后刷新）。
  */
 import { onMounted, reactive, ref, watch } from 'vue'
+import { h } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
@@ -319,11 +320,16 @@ async function confirmManual(row: Row): Promise<void> {
   // P1-8：过账前二次确认，展示单号 + 成本合计 + 行数（成本不可见时给口径说明）。
   const docNo = rowText(row, 'doc_no')
   const costCent = rowCent(row, 'total_cost_cent')
-  const costText = costCent === null ? '—（当前账号无成本查看权限）' : money(costCent)
+  // P2-7：无成本权限时不拼「—（…） 元」——单位按条件拼接
+  const costText = costCent === null ? '—（当前账号无成本查看权限）' : `${money(costCent)} 元`
   const totalQty = rowNumber(row, 'total_qty_base')
   try {
     await ElMessageBox.confirm(
-      `确认手工入库单「${docNo}」过账吗？过账后立即写库存台账，不可撤销。\n成本合计：${costText} 元 · 基础数量合计：${totalQty}`,
+      () => h('div', [
+        h('p', `确认手工入库单「${docNo}」过账吗？过账后立即写库存台账，不可撤销。`),
+        h('p', `成本合计：${costText}`),
+        h('p', `基础数量合计：${totalQty}`),
+      ]),
       '确认过账',
       { confirmButtonText: '确认过账', cancelButtonText: '再想想', type: 'warning' },
     )
@@ -584,7 +590,7 @@ async function openLedger(row: Row): Promise<void> {
 async function exportReconciliation(): Promise<void> {
   exporting.value = true
   try {
-    // B5 第二批：统一导出入口——创建异步任务，到「报表与导出 → 导出任务」页签下载
+    // B5 第二批：统一导出入口——创建异步任务，到「数据 → 导出任务」页签下载
     const job = await createExportJob(
       {
         export_type: 'reconciliation_suppliers',
@@ -592,7 +598,7 @@ async function exportReconciliation(): Promise<void> {
       },
       newIdempotencyKey('export-supplier-reconciliation'),
     )
-    ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
+    ElMessage.success(`导出任务已创建：${job.job_no}，请到「数据 → 导出任务」页签下载`)
   } catch (caught) {
     ElMessage.warning(describePurchaseError(caught).message)
   } finally {
