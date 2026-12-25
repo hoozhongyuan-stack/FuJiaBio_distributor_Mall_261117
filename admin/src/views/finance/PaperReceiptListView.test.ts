@@ -106,7 +106,9 @@ describe('纸质回单批量核对（P1-1，组件）', () => {
     const wrapper = await mountView()
     await selectRows(wrapper, [summaryRow()])
     expect(wrapper.find('[data-test="batch-bar"]').exists()).toBe(true)
+    // P1-3：条上同时显示「送货单 X 张 / 待核对回单行 Y」两个单位
     expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('已选 1 张送货单')
+    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('待核对回单行 2')
   })
 
   it('展平去重：两行共享同一 receipt_id 时只传一次（receipt_ids=[101,102] + [103,102] → [101,102,103]）', async () => {

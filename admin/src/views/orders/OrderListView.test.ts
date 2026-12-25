@@ -258,4 +258,47 @@ describe('订单列表页（组件）', () => {
     await flushPromises()
     expect(endpoints.createExportJob).not.toHaveBeenCalled()
   })
+
+  // P1-2：clearSelection 必须同时清业务 Map 和表格内部勾选（reserve-selection 由 Element 内部按
+  // row-key 保留，只清 Map 会让 checkbox 亮着、内部集回吐导致计数条复活）。happy-dom 下
+  // 直接断言可观察行为：勾选→条出现；点清空→条消失；再 emit selection-change（模拟内部集回吐）
+  // 不应让条复活（说明表格内部 clearSelection 已调，内部集被清空）。
+  it('清空选择：计数条消失且不再被内部集回吐', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="selection-bar"]').text()).toContain('已选 1')
+
+    await wrapper.find('[data-test="clear-selection"]').trigger('click')
+    await flushPromises()
+    // 条消失 = 业务 Map 已清
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+    // 关键点：清空后再 emit 一次空 selection-change（模拟表格内部 clearSelection 后的回吐），
+    // 条不应复活。若只清 Map 没调表格 clearSelection，内部集仍按 row-key 保留勾选，
+    // 下次任何 selection-change 回吐都会带出行，条复活。
+    table.vm.$emit('selection-change', [])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+  })
+
+  it('查询/重置筛选时清空选择（避免跨筛选保留的歧义）', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(true)
+
+    // 触发查询（OrderFilterBar 已桩，直接调组件 search）
+    const vm = wrapper.vm as unknown as { search: () => Promise<void> }
+    await vm.search()
+    await flushPromises()
+    // 筛选变化后选择应清空
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+  })
 })

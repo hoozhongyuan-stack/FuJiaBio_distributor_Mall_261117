@@ -71,11 +71,10 @@ const batchSubmitting = ref(false)
 const batchResult = ref<BatchActionResult | null>(null)
 const batchResultVisible = ref(false)
 
+/** 选中送货单行数（用于展示「X 张送货单」）。 */
 const selectedCount = computed(() => selectedRows.value.length)
-const selectedOverLimit = computed(() => selectedCount.value > MAX_BATCH_CONFIRM)
-const selectedNearLimit = computed(() => selectedCount.value >= MAX_BATCH_CONFIRM - 20)
 
-/** 展平去重选中行的 receipt_ids（多行可能落在同一送货单/页时后端幂等，但前端先去重）。 */
+/** 展平去重选中行的 receipt_ids——后端 422 判定与上限都按这个数（一单多行，不能按送货单行数）。 */
 function flattenedReceiptIds(): number[] {
   const set = new Set<number>()
   for (const row of selectedRows.value) {
@@ -83,6 +82,11 @@ function flattenedReceiptIds(): number[] {
   }
   return [...set]
 }
+
+/** P1-3：上限/警告统一按展平后的回单行数（不是送货单行数——一单常见 4 行）。 */
+const receiptLineCount = computed(() => flattenedReceiptIds().length)
+const selectedOverLimit = computed(() => receiptLineCount.value > MAX_BATCH_CONFIRM)
+const selectedNearLimit = computed(() => receiptLineCount.value >= MAX_BATCH_CONFIRM - 20 && receiptLineCount.value <= MAX_BATCH_CONFIRM)
 
 function onSelectionChange(rows: PaperReceiptSummary[]): void {
   selectedRows.value = rows
@@ -102,13 +106,14 @@ async function submitBatchConfirm(): Promise<void> {
     ElMessage.warning('请先勾选要核对的送货单')
     return
   }
-  if (selectedOverLimit.value) {
-    ElMessage.warning(`单次批量核对上限 ${MAX_BATCH_CONFIRM} 行，已选 ${selectedCount.value} 行，请先减少勾选`)
-    return
-  }
   const receiptIds = flattenedReceiptIds()
   if (receiptIds.length === 0) {
     ElMessage.info('所选送货单没有待核对的回单行（已全部收齐或缺联）')
+    return
+  }
+  // P1-3：超限判定按展平后的回单行数，不是送货单行数。
+  if (receiptIds.length > MAX_BATCH_CONFIRM) {
+    ElMessage.warning(`单次批量核对上限 ${MAX_BATCH_CONFIRM} 行待核对回单，当前展开 ${receiptIds.length} 行，请先减少勾选`)
     return
   }
   // P2-f：确认弹窗写清两个「行」单位——送货单 X 张 / 待核对回单行 Y（展平去重后）。
@@ -131,7 +136,13 @@ async function submitBatchConfirm(): Promise<void> {
   } catch (caught) {
     // 命中 5xx/锁超时（503/409 processing）属于整批中止，按系统错误展示，
     // 不能混同为「部分成功」的业务失败。
+    // P2：409 conflict 对齐 receive 路径——提示「已刷新」并重载列表（版本冲突后状态已变）。
     const failure = describeReceiptError(caught)
+    if (failure.kind === 'conflict') {
+      ElMessage.warning(`${failure.message}，已刷新`)
+      await load()
+      return
+    }
     if (caught instanceof ApiError && caught.status === 422) {
       ElMessage.warning(caught.details[0]?.reason ?? failure.message)
     } else {
@@ -323,9 +334,9 @@ onMounted(load)
         data-test="batch-bar"
       >
         <span class="batch-bar__text">
-          已选 {{ selectedCount }} 张送货单（跨页保留）
+          已选 {{ selectedCount }} 张送货单 / 待核对回单行 {{ receiptLineCount }}（跨页保留）
           <template v-if="selectedNearLimit && !selectedOverLimit">，接近单次上限 {{ MAX_BATCH_CONFIRM }} 行</template>
-          <template v-if="selectedOverLimit">，已超限（单次上限 {{ MAX_BATCH_CONFIRM }} 行）</template>
+          <template v-if="selectedOverLimit">，已超限（单次上限 {{ MAX_BATCH_CONFIRM }} 行待核对回单）</template>
         </span>
         <el-button
           type="primary"

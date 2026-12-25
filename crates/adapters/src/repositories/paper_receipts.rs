@@ -205,6 +205,7 @@ impl PaperReceiptRepository for PgPaperReceipts {
                  SELECT e.note_no, e.order_no, e.courier_name, e.signed_at,
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
+                        e.receipt_ids,
                         e.warehouse_id, e.customer_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE e.note_no = $1
@@ -230,6 +231,7 @@ impl PaperReceiptRepository for PgPaperReceipts {
                  SELECT e.note_no, e.order_no, e.courier_name, e.signed_at,
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
+                        e.receipt_ids,
                         e.warehouse_id, e.customer_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE e.note_no = $1
