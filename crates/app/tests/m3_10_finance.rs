@@ -1292,10 +1292,7 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
     assert_eq!(summary["status"], "pending");
 
     // P1-1：receipt_ids 只含 active 版本待收（pending）行。4 行全 pending → 4 个 id。
-    let pending_ids: Vec<i64> = rows
-        .iter()
-        .map(|(id, _, _, _, _)| *id)
-        .collect();
+    let pending_ids: Vec<i64> = rows.iter().map(|(id, _, _, _, _)| *id).collect();
     let mut summary_ids: Vec<i64> = summary["receipt_ids"]
         .as_array()
         .expect("receipt_ids 为数组")
@@ -1305,7 +1302,10 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
     summary_ids.sort();
     let mut expect_ids = pending_ids.clone();
     expect_ids.sort();
-    assert_eq!(summary_ids, expect_ids, "全 pending 时 receipt_ids 应等于全部 4 行 id");
+    assert_eq!(
+        summary_ids, expect_ids,
+        "全 pending 时 receipt_ids 应等于全部 4 行 id"
+    );
 
     // 明细：summary + 4 页，版本归属正确。
     let (status, body) = get(

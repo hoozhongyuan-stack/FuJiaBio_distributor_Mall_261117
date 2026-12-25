@@ -377,7 +377,12 @@ fn summary_record(row: &sqlx::postgres::PgRow) -> Result<PaperReceiptSummaryReco
     let receipt_ids_json: serde_json::Value = row.try_get("receipt_ids").map_err(map_sqlx_error)?;
     let receipt_ids = receipt_ids_json
         .as_array()
-        .map(|items| items.iter().filter_map(|item| item.as_i64()).collect::<Vec<_>>())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_i64())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     Ok(PaperReceiptSummaryRecord {
         note_no: row.try_get("note_no").map_err(map_sqlx_error)?,
