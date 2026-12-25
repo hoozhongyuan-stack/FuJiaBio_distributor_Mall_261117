@@ -1549,7 +1549,7 @@ async fn customer_reconciliation_list_page_two_offset_and_cross_page_rows_true_d
     .expect("客户用户 id");
 
     // 造 1002 笔订单 + 台账：列表 page_size 归一化上限为 100，page=2 必须按 100 偏移（100 行），
-    // page=3 剩 2 行；同时验证 page_size=1000 被夹到 100 后 row 集仍与 OFFSET=100 口径一致。
+    // 末页 page=11 剩 2 行；同时验证 page_size=1000 被夹到 100 后 row 集仍与 OFFSET=100 口径一致。
     sqlx::query(
         r#"
         WITH q AS (
@@ -1591,7 +1591,7 @@ async fn customer_reconciliation_list_page_two_offset_and_cross_page_rows_true_d
     let event_like = format!("b2exp:{suffix}:%");
     let mut page2_expected: Vec<i64> = Vec::new();
     let mut seen_ids: Vec<i64> = Vec::new();
-    for (page, expected_len) in [(1_i64, 100_usize), (2, 100), (3, 2)] {
+    for (page, offset, expected_len) in [(1_i64, 0_i64, 100_usize), (2, 100, 100), (11, 1000, 2)] {
         let expected_ids: Vec<i64> = sqlx::query_scalar(
             "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
               WHERE e.customer_id = $1 AND e.event_key LIKE $2
@@ -1600,7 +1600,7 @@ async fn customer_reconciliation_list_page_two_offset_and_cross_page_rows_true_d
         .bind(customer_id)
         .bind(&event_like)
         .bind(100_i64)
-        .bind((page - 1) * 100)
+        .bind(offset)
         .fetch_all(&pool)
         .await
         .expect("直查列表分页期望 id");
