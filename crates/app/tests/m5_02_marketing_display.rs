@@ -315,7 +315,10 @@ async fn fixture(tag: &str) -> Fixture {
         &pool,
         tag,
         "decorate",
-        vec!["marketing.decorate".to_owned()],
+        vec![
+            "marketing.decorate".to_owned(),
+            "material.manage".to_owned(),
+        ],
     )
     .await;
     let viewer_login = add_staff(&pool, tag, "viewer", vec!["marketing.view".to_owned()]).await;

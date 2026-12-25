@@ -132,10 +132,10 @@ pub use marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     CouponFacts, CouponQuoteContext, CouponRefundFact, CouponRepository, CouponRestoreOutcome,
     CouponRestoreSkip, CouponableLine, DecorationComponentInput, DecorationPageInput,
-    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialView, MyCouponView,
-    NewCouponBatch, NewCouponConfig, OccupiedCoupon, OrderCouponDraft, PageComponentView,
-    PageVersionView, PageView, PublishedPageSummary, PublishedPageView, coupon_status_actions,
-    order_coupon_drafts, validate_coupon_config,
+    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialGroupChange,
+    MaterialGroupView, MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, OccupiedCoupon,
+    OrderCouponDraft, PageComponentView, PageVersionView, PageView, PublishedPageSummary,
+    PublishedPageView, coupon_status_actions, order_coupon_drafts, validate_coupon_config,
 };
 pub use notify::{
     NODES as NOTIFICATION_NODES, NewSendAttempt, NotificationCenterItem, NotificationDraft,

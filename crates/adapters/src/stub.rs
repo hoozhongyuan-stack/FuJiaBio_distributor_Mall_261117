@@ -3230,22 +3230,27 @@ impl b2b_modules::CouponRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("decoration::set_slot_status")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_material<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _file_id: i64,
         _name: &'a str,
         _kind: &'a str,
+        _group_id: Option<i64>,
         _created_by: Option<i64>,
         _now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<b2b_modules::MaterialView, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("material::create")) })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_materials<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _kind: Option<&'a str>,
+        _group_id: Option<i64>,
+        _ungrouped: bool,
         _page: i64,
         _page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<b2b_modules::MaterialView>, i64), AppError>> {
@@ -3266,6 +3271,7 @@ impl b2b_modules::CouponRepository for StubRepositories {
         _material_id: i64,
         _name: &'a str,
         _kind: &'a str,
+        _group_change: b2b_modules::MaterialGroupChange,
     ) -> BoxFuture<'a, Result<Option<b2b_modules::MaterialView>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("material::update")) })
     }
@@ -3276,6 +3282,60 @@ impl b2b_modules::CouponRepository for StubRepositories {
         _material_id: i64,
     ) -> BoxFuture<'a, Result<Option<(b2b_modules::MaterialView, String)>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("material::delete")) })
+    }
+
+    fn lock_material_group_share<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn create_material_group<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _name: &'a str,
+        _sort_no: i32,
+        _created_by: Option<i64>,
+        _now: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<b2b_modules::MaterialGroupView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material_group::create")) })
+    }
+
+    fn list_material_groups<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<b2b_modules::MaterialGroupView>, i64), AppError>> {
+        Box::pin(async { Ok((Vec::new(), 0)) })
+    }
+
+    fn find_material_group<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::MaterialGroupView>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn update_material_group<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+        _name: Option<&'a str>,
+        _sort_no: Option<i32>,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::MaterialGroupView>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material_group::update")) })
+    }
+
+    fn delete_material_group<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(b2b_modules::MaterialGroupView, i64)>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("material_group::delete")) })
     }
 
     fn list_public_slots<'a>(

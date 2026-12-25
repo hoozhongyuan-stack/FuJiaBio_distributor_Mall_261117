@@ -287,6 +287,9 @@ pub const PERMISSION_CODES: &[&str] = &[
     "settings.manage",
     // B3/S10：协议管理读写统一授权项（迁移不回填，引导账号受控授予）。
     "agreement.manage",
+    // B3/S9：素材与素材分组写授权项（迁移不回填，引导账号受控授予）；
+    // marketing.decorate 保留为装修引用侧权限。
+    "material.manage",
 ];
 
 /// 权限组（角色）。
@@ -1522,6 +1525,11 @@ mod tests {
         assert!(
             PERMISSION_CODES.contains(&"settings.manage"),
             "缺少 B3 设置与凭据授权项：settings.manage"
+        );
+        // B3/S9：素材与素材分组写授权项。
+        assert!(
+            PERMISSION_CODES.contains(&"material.manage"),
+            "PERMISSION_CODES 缺少 B3/S9 授权项 material.manage"
         );
     }
 }

@@ -5473,16 +5473,26 @@ paths:
   /admin/materials:
     get:
       tags: [admin, marketing]
-      summary: 营销素材列表（M5-02；marketing.decorate，R12 全店）
+      summary: 营销素材列表（M5-02/S9；读 material.manage 或 marketing.decorate，R12 全店）
       description: |
-        素材为公开营销文件登记（`materials` 关联 `files`，仅 `visibility='public'`）；`kind` 可筛 `image` / `file`；
-        按创建时间倒序；权限 `marketing.decorate`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁），未授权 403。
+        素材为公开营销文件登记（`materials` 关联 `files`，仅 `visibility='public'`）；`kind` 可筛 `image` / `video` / `file`；
+        `group_id` 可筛分组（`group_id=0` 或 `ungrouped=true` 表示未分组）；按创建时间倒序；
+        读权限 `material.manage` 或装修引用侧 `marketing.decorate` 任一即可（R12 全店，不受仓库维度约束；
+        `customer_target` 仅做角色门禁），未授权 403 并写 `access.denied`。
       security:
         - pcSession: []
       parameters:
         - name: kind
           in: query
-          schema: { type: string, enum: [image, file] }
+          schema: { type: string, enum: [image, video, file] }
+        - name: group_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+          description: 素材分组 id；`0` 表示未分组（`group_id IS NULL`）
+        - name: ungrouped
+          in: query
+          schema: { type: boolean, default: false }
+          description: 为 true 时仅返回未分组素材
         - name: page
           in: query
           schema: { type: integer, minimum: 1, default: 1 }
@@ -5497,7 +5507,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, page]
+                required: [items, page, meta]
                 properties:
                   items:
                     type: array
@@ -5505,22 +5515,29 @@ paths:
                       $ref: '#/components/schemas/Material'
                   page:
                     $ref: '#/components/schemas/PageMeta'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
         '403':
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
     post:
       tags: [admin, marketing]
-      summary: 上传公开营销素材并登记（M5-02；U200）
+      summary: 上传公开营销素材并登记（M5-02/S9；U200）
       description: |
         请求体为文件原始字节（非 multipart），`Content-Type` 声明类型并做魔数与大小校验：
         `image` 素材仅允许 `image/png`、`image/jpeg`；`file` 素材额外允许 `application/pdf`；
+        `video` 素材只收 `video/*`（`video/mp4`、`video/webm`、`video/quicktime`、`video/ogg`、`video/x-msvideo`、`video/mpeg`、`video/x-matroska`、`video/3gpp`），
+        且 `kind=video` 与 `video/*` 必须同时满足；视频不做服务端转码/截帧，只存原始文件与元数据；
         单文件上限 **5 MiB**（恰好 5 MiB 可入；**请求体 > 5 MiB 由路由层直接返回 413**；用例层另保留 422 兜底）；
         沿用 `file.upload` 限频（60s 10 次）与 24h 配额（200 个 / 200 MiB）。
+        `name` 视为文件名/展示名：1–100 字，拒绝控制字符与路径穿越（`/`、`\`、`..`），否则 422 `name`。
+        `group_id` 可选（缺省未分组；不存在 422 `group_id`）。
         服务端写入 `files.visibility='public'` 与 `materials` 登记（`file_id` 唯一、归属上传人），返回 `Material`；
         产物可被 M5-01 运营位/组件引用。`Idempotency-Key` 必填（`material.create`，按 actor 隔离；同键同参重放首次 200，
-        同键异参 409；成功首次 201）。写审计 `material.created`（含 file_id/name/kind/mime/size/sha256/visibility=public）。
-        权限 `marketing.decorate`（R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
+        同键异参 409；成功首次 201）。写审计 `material.created`（含 file_id/name/kind/group_id/mime/size/sha256/visibility=public
+        与受控存储路径 storage_key；不记完整 URL/查询串与密钥）。
+        写权限 `material.manage`（不再复用 `marketing.decorate`；R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
       security:
         - pcSession: []
       parameters:
@@ -5530,7 +5547,10 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 100 }
         - name: kind
           in: query
-          schema: { type: string, enum: [image, file], default: image }
+          schema: { type: string, enum: [image, video, file], default: image }
+        - name: group_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -5541,6 +5561,22 @@ paths:
           image/jpeg:
             schema: { type: string, format: binary }
           application/pdf:
+            schema: { type: string, format: binary }
+          video/mp4:
+            schema: { type: string, format: binary }
+          video/webm:
+            schema: { type: string, format: binary }
+          video/quicktime:
+            schema: { type: string, format: binary }
+          video/ogg:
+            schema: { type: string, format: binary }
+          video/x-msvideo:
+            schema: { type: string, format: binary }
+          video/mpeg:
+            schema: { type: string, format: binary }
+          video/x-matroska:
+            schema: { type: string, format: binary }
+          video/3gpp:
             schema: { type: string, format: binary }
       responses:
         '200':
@@ -5560,7 +5596,7 @@ paths:
         '409':
           $ref: '#/components/responses/StateConflict'
         '422':
-          description: 名称/类型/Content-Type/文件大小/魔数/配额校验失败（`details[].field` 定位）
+          description: 名称/类型/Content-Type/文件大小/魔数/分组/配额校验失败（`details[].field` 定位）
           content:
             application/json:
               schema:
@@ -5577,7 +5613,7 @@ paths:
   /admin/materials/{material_id}:
     get:
       tags: [admin, marketing]
-      summary: 素材详情（M5-02；marketing.decorate）
+      summary: 素材详情（M5-02/S9；读 material.manage 或 marketing.decorate）
       security:
         - pcSession: []
       parameters:
@@ -5599,8 +5635,11 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       tags: [admin, marketing]
-      summary: 更新素材名称/类型（M5-02）
-      description: 仅改名称与类型；`kind=image` 要求文件为图片（否则 422 `kind`）；写审计 `material.updated`。
+      summary: 更新素材名称/类型/分组（M5-02/S9）
+      description: |
+        权限 `material.manage`。仅改名称/类型/分组；`kind` 与文件类型必须兼容（`image` 须图片、`video` 须 `video/*`，
+        否则 422 `kind`）；`group_id` 缺省保持原分组、显式 `null` 移到未分组、数字移入指定分组（不存在 422 `group_id`）；
+        `name` 拒绝控制字符与路径穿越；写审计 `material.updated`（含 group_id/before_group_id，不记完整 URL/查询串与密钥）。
       security:
         - pcSession: []
       parameters:
@@ -5618,7 +5657,11 @@ paths:
               required: [name, kind]
               properties:
                 name: { type: string, minLength: 1, maxLength: 100 }
-                kind: { type: string, enum: [image, file] }
+                kind: { type: string, enum: [image, video, file] }
+                group_id:
+                  type: [integer, 'null']
+                  format: int64
+                  description: 缺省保持原分组；null 移到未分组；数字移入指定分组
       responses:
         '200':
           description: 更新后的素材
@@ -5634,11 +5677,12 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
     delete:
       tags: [admin, marketing]
-      summary: 删除素材（M5-02；被引用时 422）
+      summary: 删除素材（M5-02/S9；被引用时 422）
       description: |
-        仍被运营位（Banner/导航/弹窗 `image_file_id`）或页面组件（`config.file_id`/`config.image_file_id`/`image` 组件
-        `ref_ids`）引用时 422 `details[].field=material_id`，要求先解除引用；成功时同事务删除 `materials` 与未归属的
-        `visibility='public'` 文件记录，提交后清理磁盘文件；写审计 `material.deleted`。
+        权限 `material.manage`。仍被运营位（Banner/导航/弹窗 `image_file_id`）或页面组件（`config.file_id`/
+        `config.image_file_id`/`image` 组件 `ref_ids`）引用时 422 `details[].field=material_id`，要求先解除引用；
+        成功时同事务删除 `materials` 与未归属的 `visibility='public'` 文件记录，提交后清理磁盘文件；
+        写审计 `material.deleted`（含 group_id，不记完整 URL/查询串与密钥）。
       security:
         - pcSession: []
       parameters:
@@ -5656,6 +5700,135 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+
+  /admin/material-groups:
+    get:
+      tags: [admin, marketing]
+      summary: 素材分组分页列表（S9；读 material.manage 或 marketing.decorate，R12 全店）
+      description: |
+        按 `sort_no, id` 升序；每项带 `material_count`（组内素材数，与 `GET /admin/materials?group_id=` 列表口径一致）。
+        读权限 `material.manage` 或装修引用侧 `marketing.decorate` 任一即可；未授权 403 并写 `access.denied`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: 素材分组列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, meta]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MaterialGroup'
+                  page:
+                    $ref: '#/components/schemas/PageMeta'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    post:
+      tags: [admin, marketing]
+      summary: 新建素材分组（S9）
+      description: |
+        权限 `material.manage`；`name` 去首尾空白后 1–100 字且全表唯一（重复 422 `VALIDATION_FAILED` + `details[].field=name`），
+        拒绝控制字符与路径穿越；`sort_no` 默认 0 且不得为负；写审计 `material_group.created`。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                sort_no: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaterialGroup'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/material-groups/{id}:
+    put:
+      tags: [admin, marketing]
+      summary: 修改素材分组名称/排序（S9）
+      description: |
+        权限 `material.manage`；至少提供 `name` 或 `sort_no` 之一；名称重复 422 `VALIDATION_FAILED` + `details[].field=name`；
+        写审计 `material_group.updated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                sort_no: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: 更新后的素材分组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaterialGroup'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [admin, marketing]
+      summary: 删除素材分组（S9；仅解绑不删素材）
+      description: |
+        权限 `material.manage`；删除分组行，`materials.group_id` 由外键 `ON DELETE SET NULL` 自动解绑为 NULL，
+        素材本身保留（不删除素材与文件）；写审计 `material_group.deleted`（含解绑素材数）。
+      security:
+        - pcSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: 已删除（素材保留并转为未分组）
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /home-layout:
     get:
@@ -12430,17 +12603,45 @@ components:
 
     Material:
       type: object
-      description: 公开营销素材（M5-02；materials 关联 files，visibility=public）
-      required: [material_id, file_id, name, kind, visibility, mime, size_bytes, sha256, created_by, created_at]
+      description: 公开营销素材（M5-02/S9；materials 关联 files 与 material_groups，visibility=public）
+      required: [material_id, file_id, name, kind, group_id, visibility, mime, size_bytes, sha256, created_by, created_at]
       properties:
         material_id: { type: integer, format: int64 }
         file_id: { type: integer, format: int64 }
         name: { type: string }
-        kind: { type: string, enum: [image, file] }
+        kind: { type: string, enum: [image, video, file] }
+        group_id: { type: [integer, 'null'], format: int64, description: 所属素材分组 id；null 表示未分组 }
+        group_name: { type: [string, 'null'], description: 所属素材分组名称；未分组为 null }
         visibility: { type: string, enum: [public] }
-        mime: { type: string, enum: [image/png, image/jpeg, application/pdf] }
+        mime:
+          type: string
+          enum:
+            - image/png
+            - image/jpeg
+            - application/pdf
+            - video/mp4
+            - video/webm
+            - video/quicktime
+            - video/ogg
+            - video/x-msvideo
+            - video/mpeg
+            - video/x-matroska
+            - video/3gpp
         size_bytes: { type: integer, format: int64 }
         sha256: { type: string }
+        created_by: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+
+    MaterialGroup:
+      type: object
+      description: 素材分组（S9；删除分组仅解绑素材，不删素材）
+      required: [group_id, id, name, sort_no, material_count, created_by, created_at]
+      properties:
+        group_id: { type: integer, format: int64 }
+        id: { type: integer, format: int64, description: 与 group_id 相同的别名 }
+        name: { type: string }
+        sort_no: { type: integer, minimum: 0 }
+        material_count: { type: integer, format: int64, description: 组内素材数（与 group_id 筛选列表口径一致） }
         created_by: { type: [integer, 'null'], format: int64 }
         created_at: { type: string, format: date-time }
 

@@ -399,7 +399,8 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/notices/{slot_id}/status",
             post(marketing::admin_notices_status),
         )
-        // 营销素材（M5-02）：公开文件上传（原始字节，6 MiB 上限）+ CRUD；R12 全店 marketing.decorate
+        // 营销素材（M5-02/S9）：公开文件上传（原始字节，5 MiB 上限）+ CRUD；写 material.manage，
+        // 读 material.manage 或装修引用侧 marketing.decorate（R12 全店）
         .route(
             "/admin/materials",
             get(marketing::admin_materials_list)
@@ -413,6 +414,17 @@ pub fn build_router(state: AppState) -> Router {
             get(marketing::admin_materials_detail)
                 .put(marketing::admin_materials_update)
                 .delete(marketing::admin_materials_delete),
+        )
+        // S9：素材分组（写 material.manage；删组仅解绑不删素材）
+        .route(
+            "/admin/material-groups",
+            get(marketing::admin_material_groups_list)
+                .post(marketing::admin_material_groups_create),
+        )
+        .route(
+            "/admin/material-groups/{id}",
+            put(marketing::admin_material_groups_update)
+                .delete(marketing::admin_material_groups_delete),
         )
         // 小程序营销展示（M5-02）：客户会话读取已发布配置
         .route("/home-layout", get(marketing::public_home_layout))

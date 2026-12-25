@@ -243,8 +243,9 @@ pub use submit_order::{
 };
 pub use update_permissions::{
     AGREEMENT_MANAGE_PERMISSION, AUDIT_VIEW_PERMISSION, BOOTSTRAP_GRANTABLE_PERMISSIONS,
-    DelegationError, SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS, SETTINGS_MANAGE_PERMISSION,
-    UpdatePermissionsOutcome, UpdatePermissionsWorkflow, ensure_delegatable,
+    DelegationError, MATERIAL_MANAGE_PERMISSION, SALESMAN_MANAGE_PERMISSION, SENSITIVE_PERMISSIONS,
+    SETTINGS_MANAGE_PERMISSION, UpdatePermissionsOutcome, UpdatePermissionsWorkflow,
+    ensure_delegatable,
 };
 pub use viewer::{PriceAudience, PriceViewer, ViewerResolver};
 pub use visit_followup::{NewVisit, VisitWorkflow};

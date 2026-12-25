@@ -15,9 +15,10 @@ use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
     CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
-    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialView, MyCouponView,
-    NewCouponBatch, NewCouponConfig, OccupiedCoupon, PageComponentView, PageVersionView, PageView,
-    PublishedPageSummary, PublishedPageView, coupon_status_actions,
+    DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialGroupChange,
+    MaterialGroupView, MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, OccupiedCoupon,
+    PageComponentView, PageVersionView, PageView, PublishedPageSummary, PublishedPageView,
+    coupon_status_actions,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -2092,24 +2093,27 @@ impl CouponRepository for PgCoupons {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_material<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         file_id: i64,
         name: &'a str,
         kind: &'a str,
+        group_id: Option<i64>,
         created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<MaterialView, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let material_id: i64 = sqlx::query_scalar(
-                "INSERT INTO materials (file_id, name, kind, created_by, created_at)
-                 VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                "INSERT INTO materials (file_id, name, kind, group_id, created_by, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
             )
             .bind(file_id)
             .bind(name.trim())
             .bind(kind)
+            .bind(group_id)
             .bind(created_by)
             .bind(now)
             .fetch_one(&mut **tx)
@@ -2124,49 +2128,44 @@ impl CouponRepository for PgCoupons {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_materials<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         kind: Option<&'a str>,
+        group_id: Option<i64>,
+        ungrouped: bool,
         page: i64,
         page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<MaterialView>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let offset = (page.max(1) - 1).saturating_mul(page_size);
-            let (total, rows) = if let Some(kind) = kind {
-                let total: i64 =
-                    sqlx::query_scalar("SELECT count(*) FROM materials WHERE kind = $1")
-                        .bind(kind)
-                        .fetch_one(&mut **tx)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                let rows = sqlx::query(&format!(
-                    "{MATERIAL_SELECT} WHERE m.kind = $1
-                     ORDER BY m.created_at DESC, m.id DESC LIMIT $2 OFFSET $3"
-                ))
-                .bind(kind)
-                .bind(page_size)
-                .bind(offset)
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
-                (total, rows)
-            } else {
-                let total: i64 = sqlx::query_scalar("SELECT count(*) FROM materials")
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                let rows = sqlx::query(&format!(
-                    "{MATERIAL_SELECT} ORDER BY m.created_at DESC, m.id DESC LIMIT $1 OFFSET $2"
-                ))
-                .bind(page_size)
-                .bind(offset)
-                .fetch_all(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
-                (total, rows)
-            };
+            const FILTER: &str = "($1::text IS NULL OR m.kind = $1)
+               AND ((NOT $3::boolean AND $2::bigint IS NULL)
+                    OR ($3::boolean AND m.group_id IS NULL)
+                    OR ($2::bigint IS NOT NULL AND m.group_id = $2))";
+            let total: i64 = sqlx::query_scalar(&format!(
+                "SELECT count(*)::bigint FROM materials m WHERE {FILTER}"
+            ))
+            .bind(kind)
+            .bind(group_id)
+            .bind(ungrouped)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let rows = sqlx::query(&format!(
+                "{MATERIAL_SELECT} WHERE {FILTER}
+                 ORDER BY m.created_at DESC, m.id DESC LIMIT $4 OFFSET $5"
+            ))
+            .bind(kind)
+            .bind(group_id)
+            .bind(ungrouped)
+            .bind(page_size)
+            .bind(offset)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
             let items = rows
                 .iter()
                 .map(material_view)
@@ -2197,16 +2196,35 @@ impl CouponRepository for PgCoupons {
         material_id: i64,
         name: &'a str,
         kind: &'a str,
+        group_change: MaterialGroupChange,
     ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let updated = sqlx::query("UPDATE materials SET name = $2, kind = $3 WHERE id = $1")
-                .bind(material_id)
-                .bind(name.trim())
-                .bind(kind)
-                .execute(&mut **tx)
-                .await
-                .map_err(map_sqlx_error)?;
+            let current = sqlx::query(&format!(
+                "{MATERIAL_SELECT} WHERE m.id = $1 FOR UPDATE OF m"
+            ))
+            .bind(material_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(current) = current else {
+                return Ok(None);
+            };
+            let current_view = material_view(&current)?;
+            let next_group_id = match group_change {
+                MaterialGroupChange::Keep => current_view.group_id,
+                MaterialGroupChange::Set(value) => value,
+            };
+            let updated = sqlx::query(
+                "UPDATE materials SET name = $2, kind = $3, group_id = $4 WHERE id = $1",
+            )
+            .bind(material_id)
+            .bind(name.trim())
+            .bind(kind)
+            .bind(next_group_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
             if updated.rows_affected() != 1 {
                 return Ok(None);
             }
@@ -2288,6 +2306,167 @@ impl CouponRepository for PgCoupons {
                 .await
                 .map_err(map_sqlx_error)?;
             Ok(Some((view, storage_key)))
+        })
+    }
+
+    fn lock_material_group_share<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let found: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM material_groups WHERE id = $1 FOR SHARE")
+                    .bind(group_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            Ok(found.is_some())
+        })
+    }
+
+    fn create_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        name: &'a str,
+        sort_no: i32,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<MaterialGroupView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let group_id: i64 = sqlx::query_scalar(
+                "INSERT INTO material_groups (name, sort_no, created_by, created_at)
+                 VALUES ($1, $2, $3, $4) RETURNING id",
+            )
+            .bind(name.trim())
+            .bind(sort_no)
+            .bind(created_by)
+            .bind(now)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|err| {
+                if is_unique_violation(&err) {
+                    AppError::Validation(vec![FieldError::new("name", "素材分组名称已存在")])
+                } else {
+                    map_sqlx_error(err)
+                }
+            })?;
+            material_group_by_id(tx, group_id)
+                .await?
+                .ok_or_else(|| AppError::Internal("素材分组落库后读不到".to_owned()))
+        })
+    }
+
+    fn list_material_groups<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<MaterialGroupView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let offset = (page.max(1) - 1).saturating_mul(page_size);
+            let total: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM material_groups")
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let rows = sqlx::query(
+                "SELECT g.id AS group_id, g.name, g.sort_no, g.created_by, g.created_at,
+                        COALESCE(c.cnt, 0)::bigint AS material_count
+                   FROM material_groups g
+                   LEFT JOIN (SELECT group_id, count(*) AS cnt
+                                FROM materials
+                               WHERE group_id IS NOT NULL
+                               GROUP BY group_id) c ON c.group_id = g.id
+                  ORDER BY g.sort_no ASC, g.id ASC
+                  LIMIT $1 OFFSET $2",
+            )
+            .bind(page_size)
+            .bind(offset)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(material_group_view)
+                .collect::<Result<Vec<_>, AppError>>()?;
+            Ok((items, total))
+        })
+    }
+
+    fn find_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<MaterialGroupView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            material_group_by_id(tx, group_id).await
+        })
+    }
+
+    fn update_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+        name: Option<&'a str>,
+        sort_no: Option<i32>,
+    ) -> BoxFuture<'a, Result<Option<MaterialGroupView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let updated = sqlx::query(
+                "UPDATE material_groups
+                    SET name = COALESCE($2, name),
+                        sort_no = COALESCE($3, sort_no)
+                  WHERE id = $1",
+            )
+            .bind(group_id)
+            .bind(name.map(str::trim))
+            .bind(sort_no)
+            .execute(&mut **tx)
+            .await
+            .map_err(|err| {
+                if is_unique_violation(&err) {
+                    AppError::Validation(vec![FieldError::new("name", "素材分组名称已存在")])
+                } else {
+                    map_sqlx_error(err)
+                }
+            })?;
+            if updated.rows_affected() != 1 {
+                return Ok(None);
+            }
+            material_group_by_id(tx, group_id).await
+        })
+    }
+
+    fn delete_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(MaterialGroupView, i64)>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let locked: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM material_groups WHERE id = $1 FOR UPDATE")
+                    .bind(group_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+            if locked.is_none() {
+                return Ok(None);
+            }
+            let Some(view) = material_group_by_id(tx, group_id).await? else {
+                return Ok(None);
+            };
+            // 删组只删分组行：materials.group_id 由 FK ON DELETE SET NULL 解绑，素材保留。
+            sqlx::query("DELETE FROM material_groups WHERE id = $1")
+                .bind(group_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(Some((view.clone(), view.material_count)))
         })
     }
 
@@ -3013,11 +3192,13 @@ fn slot_view(row: &sqlx::postgres::PgRow) -> Result<DecorationSlotView, AppError
     })
 }
 
-/// 素材查询公共列（`materials` 关联 `files`；M5-02）。
+/// 素材查询公共列（`materials` 关联 `files` 与 `material_groups`；M5-02/S9）。
 const MATERIAL_SELECT: &str = "SELECT m.id AS material_id, m.file_id, m.name, m.kind, \
-                               m.created_by, m.created_at, f.visibility, f.mime, \
-                               f.size_bytes, f.sha256, f.storage_key \
-                          FROM materials m JOIN files f ON f.id = m.file_id";
+                               m.group_id, g.name AS group_name, m.created_by, m.created_at, \
+                               f.visibility, f.mime, f.size_bytes, f.sha256, f.storage_key \
+                          FROM materials m \
+                          JOIN files f ON f.id = m.file_id \
+                          LEFT JOIN material_groups g ON g.id = m.group_id";
 
 fn material_view(row: &sqlx::postgres::PgRow) -> Result<MaterialView, AppError> {
     Ok(MaterialView {
@@ -3025,10 +3206,41 @@ fn material_view(row: &sqlx::postgres::PgRow) -> Result<MaterialView, AppError> 
         file_id: row.try_get("file_id").map_err(map_sqlx_error)?,
         name: row.try_get("name").map_err(map_sqlx_error)?,
         kind: row.try_get("kind").map_err(map_sqlx_error)?,
+        group_id: row.try_get("group_id").map_err(map_sqlx_error)?,
+        group_name: row.try_get("group_name").map_err(map_sqlx_error)?,
         visibility: row.try_get("visibility").map_err(map_sqlx_error)?,
         mime: row.try_get("mime").map_err(map_sqlx_error)?,
         size_bytes: row.try_get("size_bytes").map_err(map_sqlx_error)?,
         sha256: row.try_get("sha256").map_err(map_sqlx_error)?,
+        created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
+        created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+    })
+}
+
+/// 按 id 查素材分组（含组内素材数）。
+async fn material_group_by_id(
+    tx: &mut sqlx::PgConnection,
+    group_id: i64,
+) -> Result<Option<MaterialGroupView>, AppError> {
+    let row = sqlx::query(
+        "SELECT g.id AS group_id, g.name, g.sort_no, g.created_by, g.created_at,
+                (SELECT count(*)::bigint FROM materials m WHERE m.group_id = g.id) AS material_count
+           FROM material_groups g
+          WHERE g.id = $1",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    row.as_ref().map(material_group_view).transpose()
+}
+
+fn material_group_view(row: &sqlx::postgres::PgRow) -> Result<MaterialGroupView, AppError> {
+    Ok(MaterialGroupView {
+        group_id: row.try_get("group_id").map_err(map_sqlx_error)?,
+        name: row.try_get("name").map_err(map_sqlx_error)?,
+        sort_no: row.try_get("sort_no").map_err(map_sqlx_error)?,
+        material_count: row.try_get("material_count").map_err(map_sqlx_error)?,
         created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
     })

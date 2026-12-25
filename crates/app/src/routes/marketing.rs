@@ -10,8 +10,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use b2b_core::{AppError, FieldError};
 use b2b_modules::{
-    DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
-    NewCouponConfig,
+    AccessEntry, DecorationComponentInput, DecorationPageInput, DecorationSlotInput,
+    DecorationSlotKind, MaterialGroupChange, NewCouponConfig,
 };
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -19,7 +19,9 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::{customer_target, require_permission};
+use crate::routes::admin::{
+    actor_of, customer_target, require_permission, require_permission_with_entry,
+};
 use crate::routes::customer::require_customer_profile;
 use crate::routes::extract::AuthedSession;
 use crate::routes::platform::parse_idempotency_key;
@@ -855,6 +857,8 @@ pub const MATERIAL_UPLOAD_BODY_LIMIT: usize = 5 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 pub struct AdminMaterialQuery {
     pub kind: Option<String>,
+    pub group_id: Option<i64>,
+    pub ungrouped: Option<bool>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -865,6 +869,8 @@ pub struct CreateMaterialQuery {
     pub name: String,
     #[serde(default)]
     pub kind: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<i64>,
 }
 
 /// 素材更新请求（契约 `PUT /admin/materials/{material_id}`）。
@@ -872,6 +878,80 @@ pub struct CreateMaterialQuery {
 pub struct UpdateMaterialBody {
     pub name: String,
     pub kind: String,
+    /// 缺省保持原分组；显式 `null` 移到未分组；数字移入指定分组。
+    #[serde(default, deserialize_with = "deserialize_optional_group")]
+    pub group_id: Option<Option<i64>>,
+}
+
+fn deserialize_optional_group<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<i64>::deserialize(deserializer).map(Some)
+}
+
+/// 素材分组列表查询（契约 `GET /admin/material-groups`）。
+#[derive(Debug, Deserialize)]
+pub struct AdminMaterialGroupQuery {
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// 新建素材分组请求（契约 `POST /admin/material-groups`）。
+#[derive(Debug, Deserialize)]
+pub struct CreateMaterialGroupBody {
+    pub name: String,
+    #[serde(default)]
+    pub sort_no: Option<i32>,
+}
+
+/// 修改素材分组请求（契约 `PUT /admin/material-groups/{id}`）。
+#[derive(Debug, Deserialize)]
+pub struct UpdateMaterialGroupBody {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub sort_no: Option<i32>,
+}
+
+/// 素材读入口（S9）：`material.manage` 或装修引用侧 `marketing.decorate` 任一即可读；
+/// 拒绝仍写 `access.denied`（按 `material.manage` 留痕）。
+async fn require_material_read(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    entry: AccessEntry,
+) -> Result<(), ApiError> {
+    if view.group.has_permission("material.manage")
+        || view.group.has_permission("marketing.decorate")
+    {
+        return Ok(());
+    }
+    let request_id = request_id::current();
+    state
+        .access_denied_workflow()
+        .record(
+            &actor_of(view),
+            "material.manage",
+            entry,
+            request_id.as_deref(),
+        )
+        .await;
+    Err(ApiError(AppError::Forbidden))
+}
+
+/// 素材/分组写入口（S9）：仅 `material.manage`（不再复用 `marketing.decorate`）。
+async fn require_material_write(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+) -> Result<(), ApiError> {
+    require_permission_with_entry(
+        state,
+        view,
+        "material.manage",
+        &customer_target(view),
+        AccessEntry::Detail,
+    )
+    .await
 }
 
 /// `GET /api/v1/admin/materials`
@@ -880,11 +960,13 @@ pub async fn admin_materials_list(
     AuthedSession(view): AuthedSession,
     Query(query): Query<AdminMaterialQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    require_material_read(&state, &view, AccessEntry::List).await?;
     let body = state
         .marketing_workflow()
         .list_materials(
             query.kind.as_deref(),
+            query.group_id,
+            query.ungrouped.unwrap_or(false),
             query.page.unwrap_or(1),
             query.page_size.unwrap_or(20),
         )
@@ -901,7 +983,7 @@ pub async fn admin_materials_create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    require_material_write(&state, &view).await?;
     let idempotency_key = parse_idempotency_key(&headers)?.ok_or_else(|| {
         ApiError(AppError::Validation(vec![FieldError::new(
             "Idempotency-Key",
@@ -920,6 +1002,7 @@ pub async fn admin_materials_create(
             Some(&view),
             &query.name,
             kind,
+            query.group_id,
             content_type.as_deref(),
             &body,
             &idempotency_key,
@@ -941,7 +1024,7 @@ pub async fn admin_materials_detail(
     AuthedSession(view): AuthedSession,
     Path(material_id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    require_material_read(&state, &view, AccessEntry::Detail).await?;
     let body = state
         .marketing_workflow()
         .material_detail(material_id)
@@ -957,10 +1040,20 @@ pub async fn admin_materials_update(
     Path(material_id): Path<i64>,
     Json(body): Json<UpdateMaterialBody>,
 ) -> Result<Json<Value>, ApiError> {
-    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    require_material_write(&state, &view).await?;
+    let group_change = match body.group_id {
+        None => MaterialGroupChange::Keep,
+        Some(value) => MaterialGroupChange::Set(value),
+    };
     let updated = state
         .marketing_workflow()
-        .update_material(Some(&view), material_id, &body.name, &body.kind)
+        .update_material(
+            Some(&view),
+            material_id,
+            &body.name,
+            &body.kind,
+            group_change,
+        )
         .await
         .map_err(ApiError)?;
     Ok(Json(updated))
@@ -972,10 +1065,71 @@ pub async fn admin_materials_delete(
     AuthedSession(view): AuthedSession,
     Path(material_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    require_permission(&state, &view, "marketing.decorate", &customer_target(&view)).await?;
+    require_material_write(&state, &view).await?;
     state
         .marketing_workflow()
         .delete_material(Some(&view), material_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/v1/admin/material-groups`
+pub async fn admin_material_groups_list(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<AdminMaterialGroupQuery>,
+) -> Result<Json<Value>, ApiError> {
+    require_material_read(&state, &view, AccessEntry::List).await?;
+    let body = state
+        .marketing_workflow()
+        .list_material_groups(query.page.unwrap_or(1), query.page_size.unwrap_or(20))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `POST /api/v1/admin/material-groups`
+pub async fn admin_material_groups_create(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Json(body): Json<CreateMaterialGroupBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_material_write(&state, &view).await?;
+    let created = state
+        .marketing_workflow()
+        .create_material_group(Some(&view), &body.name, body.sort_no)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+/// `PUT /api/v1/admin/material-groups/{id}`
+pub async fn admin_material_groups_update(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(group_id): Path<i64>,
+    Json(body): Json<UpdateMaterialGroupBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_material_write(&state, &view).await?;
+    let updated = state
+        .marketing_workflow()
+        .update_material_group(Some(&view), group_id, body.name.as_deref(), body.sort_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(updated))
+}
+
+/// `DELETE /api/v1/admin/material-groups/{id}`
+pub async fn admin_material_groups_delete(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(group_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    require_material_write(&state, &view).await?;
+    state
+        .marketing_workflow()
+        .delete_material_group(Some(&view), group_id)
         .await
         .map_err(ApiError)?;
     Ok(StatusCode::NO_CONTENT)
