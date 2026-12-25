@@ -54,6 +54,7 @@ import {
   payAmountError,
   payMethodLabel,
   payValidationText,
+  receiptDrawerSumCent as receiptDrawerSumCentFn,
   settlementEmptyText,
   settlementItemKindLabel,
   settlementRowActionEnabled,
@@ -170,8 +171,11 @@ const receiptDrawerRows = ref<SalesReceiptRow[]>([])
 const receiptDrawerTotal = ref(0)
 const receiptDrawerAggregated = ref(0)
 const receiptDrawerTruncated = ref(false)
-const receiptDrawerSettlementId = ref<number | null>(null)
-/** 抽屉行的带符号金额合计（分）。 */
+/** 抽屉当前展开的订单 id（客户对账行按订单维聚合，行内无 settlement_id）。 */
+const receiptDrawerOrderId = ref<number | null>(null)
+/** 抽屉取数失败文案（P2-7：保留抽屉与已得数据，不再整体关闭丢数据）。 */
+const receiptDrawerErrorText = ref('')
+/** 抽屉行按对账口径折算的净付款合计（分）。 */
 const receiptDrawerSumCent = ref(0)
 /** 汇总行上的净付款金额（分），用于抽屉里对照「合计 = 汇总」。 */
 const receiptDrawerSummaryCent = ref(0)
@@ -180,14 +184,14 @@ const receiptDrawerSummaryCent = ref(0)
 const receiptDrawerDeltaCent = computed(() => receiptDrawerSumCent.value - receiptDrawerSummaryCent.value)
 
 async function openReceiptDrawer(row: Row): Promise<void> {
-  const rawSettlementId = row.settlement_id ?? row.id
-  const settlementId = Number(rawSettlementId)
+  // 客户对账行是「订单维」聚合（order_id + customer_id + net_paid_cent），无 settlement_id。
+  const rawOrderId = rowCent(row, 'order_id')
+  const orderId = typeof rawOrderId === 'number' && Number.isFinite(rawOrderId) && rawOrderId > 0
+    ? rawOrderId
+    : null
   const summaryRaw = rowCent(row, 'net_paid_cent') ?? rowCent(row, 'paid_cent') ?? 0
   const summaryCent = typeof summaryRaw === 'number' ? summaryRaw : 0
-  receiptDrawerSettlementId.value =
-    typeof rawSettlementId === 'number' && Number.isFinite(settlementId) && settlementId > 0
-      ? settlementId
-      : null
+  receiptDrawerOrderId.value = orderId
   receiptDrawerSummaryCent.value = summaryCent
   receiptDrawerVisible.value = true
   receiptDrawerLoading.value = true
@@ -196,15 +200,18 @@ async function openReceiptDrawer(row: Row): Promise<void> {
   receiptDrawerAggregated.value = 0
   receiptDrawerTruncated.value = false
   receiptDrawerSumCent.value = 0
+  receiptDrawerErrorText.value = ''
   try {
-    if (receiptDrawerSettlementId.value === null) {
-      throw new Error('该行缺少 settlement_id，无法展开流水')
+    if (receiptDrawerOrderId.value === null) {
+      // 保留抽屉打开，提示该行无法展开（不整体关闭）。
+      receiptDrawerErrorText.value = '该行缺少 order_id，无法按流水展开'
+      return
     }
     const all: SalesReceiptRow[] = []
     let reportedTotal = 0
     for (let pageNo = 1; pageNo <= RECEIPT_DRAWER_MAX_PAGES; pageNo += 1) {
       const res = await fetchSalesReceipts({
-        settlement_id: receiptDrawerSettlementId.value,
+        order_id: receiptDrawerOrderId.value,
         page: pageNo,
         page_size: RECEIPT_DRAWER_PAGE_SIZE,
       })
@@ -216,10 +223,12 @@ async function openReceiptDrawer(row: Row): Promise<void> {
     receiptDrawerTotal.value = reportedTotal
     receiptDrawerAggregated.value = all.length
     receiptDrawerTruncated.value = reportedTotal > all.length
-    receiptDrawerSumCent.value = all.reduce((acc, item) => acc + item.amount_cent, 0)
+    // 按对账口径折算净付款，而非直接累加台账原额。
+    receiptDrawerSumCent.value = receiptDrawerSumCentFn(all)
   } catch (caught) {
-    ElMessage.warning(describe(caught).message)
-    receiptDrawerVisible.value = false
+    // P2-7：不再自抛错误被 describe() 吞文案、也不整体关闭抽屉丢已得数据；
+    // 仅在抽屉内给出真实错误文案，已拉到的行保留展示。
+    receiptDrawerErrorText.value = describe(caught).message
   } finally {
     receiptDrawerLoading.value = false
   }
@@ -989,6 +998,15 @@ onMounted(load)
           show-icon
           data-test="receipt-drawer-summary"
           :title="`汇总净付款 ${formatCent(receiptDrawerSummaryCent)} 元 · 流水合计 ${formatCent(receiptDrawerSumCent)} 元 · 偏差 ${formatCent(receiptDrawerDeltaCent)} 元`"
+        />
+        <el-alert
+          v-if="receiptDrawerErrorText"
+          type="error"
+          :closable="false"
+          show-icon
+          class="drawer-gap"
+          data-test="receipt-drawer-error"
+          :title="receiptDrawerErrorText"
         />
         <el-alert
           v-if="receiptDrawerTruncated"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 营销装修与素材库；S8 口径：不做店铺主题色配置，视觉走设计 token。 */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   changeSlotStatus,
@@ -20,6 +20,7 @@ import {
   rollbackPage,
   savePageDraft,
   updateMaterial,
+  updateMaterialGroup,
   updateSlot,
   uploadMaterial,
 } from '@/api/endpoints'
@@ -329,8 +330,8 @@ const materialGroupFilter = ref<'all' | 'none' | number>('all')
 const materialNewGroupVisible = ref(false)
 const materialNewGroupName = ref('')
 
-function materialGroupQuery(): { group_id?: number | 'none' } {
-  if (materialGroupFilter.value === 'none') return { group_id: 'none' }
+function materialGroupQuery(): { group_id?: number; ungrouped?: boolean } {
+  if (materialGroupFilter.value === 'none') return { ungrouped: true }
   if (typeof materialGroupFilter.value === 'number') return { group_id: materialGroupFilter.value }
   return {}
 }
@@ -390,6 +391,24 @@ async function removeGroupAction(group: MaterialGroup): Promise<void> {
     await reloadMaterialsAndGroups()
   } catch (caught) {
     showError(caught)
+  }
+}
+
+/** P1-5：分组改名（updateMaterialGroup 此前无 UI 调用点）。 */
+async function renameGroupAction(group: MaterialGroup): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入新的分组名称', '重命名分组', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: group.name,
+      inputValidator: (v: string) => (v.trim() ? true : '分组名称不能为空'),
+    })
+    await updateMaterialGroup(group.group_id, { name: value.trim() })
+    ElMessage.success('分组已重命名')
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    // 用户点取消不算错误；其余报错走统一提示。
+    if (caught !== 'cancel' && caught !== 'close') showError(caught)
   }
 }
 
@@ -870,6 +889,15 @@ watch(
         <div v-if="materialGroups.length > 0" class="card-toolbar material-group-bar">
           <span v-for="group in materialGroups" :key="group.group_id" class="material-group-chip">
             {{ group.name }}（{{ group.material_count }}）
+            <el-button
+              link
+              type="primary"
+              size="small"
+              data-test="rename-group"
+              @click="renameGroupAction(group)"
+            >
+              改名
+            </el-button>
             <el-button
               link
               type="danger"

@@ -189,19 +189,19 @@ describe('后台路由守卫', () => {
     await denied.isReady()
     expect(denied.currentRoute.value.path).toBe('/forbidden')
 
-    session.permissions = ['finance.receipt.view']
+    session.permissions = ['finance.reconcile']
     const receipts = newRouter()
     await receipts.push('/finance/sales-receipts')
     await receipts.isReady()
     expect(receipts.currentRoute.value.path).toBe('/finance/sales-receipts')
 
-    session.permissions = ['finance.recovery.view']
+    session.permissions = ['finance.reconcile']
     const recovery = newRouter()
     await recovery.push('/finance/recovery-records')
     await recovery.isReady()
     expect(recovery.currentRoute.value.path).toBe('/finance/recovery-records')
 
-    session.permissions = ['finance.variance.view']
+    session.permissions = ['finance.reconcile']
     const variance = newRouter()
     await variance.push('/finance/variance-register')
     await variance.isReady()

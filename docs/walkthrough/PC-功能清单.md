@@ -89,7 +89,7 @@
 | 设置 | 地图凭据 | `/settings/map` | `settings.manage` | **未建** | B4 |
 | 设置 | 协议管理 | `/agreements` | `agreement.manage` | **未建** | B4 |
 | 设置 | 单据编号规则（只读） | `/settings/document-numbers` | — | **未建** | **B1** |
-| 设置 | 操作日志 | `/audit-logs` | `audit.view` | **未建**（仅超管） | B5 |
+| 设置 | 操作日志 | `/settings/audit-logs` | `audit.view` | **未建**（仅超管） | B5 |
 
 非页签页面：登录、无权访问、订单详情 `/orders/:no`、配送任务详情 `/delivery/tasks/:task_no`（均已上线）。
 

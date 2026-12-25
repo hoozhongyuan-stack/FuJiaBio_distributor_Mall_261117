@@ -241,6 +241,9 @@ const settlementForm = reactive({
 
 const manualVisible = ref(false)
 const manualForm = reactive({ warehouseId: '', businessDate: '', remark: '' })
+/** P2-8：手工入库建单/确认的防连点锁。 */
+const manualSubmitting = ref(false)
+const confirmManualBusy = ref(false)
 const manualLines = ref<LineForm[]>([newLine()])
 const canOperateStock = () => hasPermission('stock.operate')
 
@@ -282,32 +285,48 @@ async function submitManualCreate(): Promise<void> {
         return { sku_unit_id: skuUnitId, qty_base: qtyBase, unit_cost_cent: unitCostCent }
       })
     if (items.length === 0) throw new Error('至少填写一行入库明细')
-    await submitDialog(
-      () =>
-        createManualStockIn(
-          {
-            warehouse_id: warehouseId,
-            business_date: businessDate,
-            remark: manualForm.remark.trim(),
-            items,
-          },
-          newIdempotencyKey('manual-stock-in'),
-        ),
-      '手工入库单已建（草稿）',
-      () => {
-        manualVisible.value = false
-      },
-    )
+    // P2-8：防连点 + 同一次提交复用同一幂等键（连点/重试不换新键，保证后端只过一次账）。
+    if (manualSubmitting.value) return
+    manualSubmitting.value = true
+    const idemKey = newIdempotencyKey('manual-stock-in')
+    try {
+      await submitDialog(
+        () =>
+          createManualStockIn(
+            {
+              warehouse_id: warehouseId,
+              business_date: businessDate,
+              remark: manualForm.remark.trim(),
+              items,
+            },
+            idemKey,
+          ),
+        '手工入库单已建（草稿）',
+        () => {
+          manualVisible.value = false
+        },
+      )
+    } finally {
+      manualSubmitting.value = false
+    }
   } catch (caught) {
     ElMessage.warning(errorOf(caught))
   }
 }
 
 async function confirmManual(row: Row): Promise<void> {
-  await run(
-    () => confirmManualStockIn(rowText(row, 'doc_no'), newIdempotencyKey('manual-stock-in-confirm')),
-    '手工入库已确认过账',
-  )
+  // P2-8：确认同样防连点 + 复用幂等键（同一次提交重复点击只过一次账）。
+  if (confirmManualBusy.value) return
+  confirmManualBusy.value = true
+  const idemKey = newIdempotencyKey('manual-stock-in-confirm')
+  try {
+    await run(
+      () => confirmManualStockIn(rowText(row, 'doc_no'), idemKey),
+      '手工入库已确认过账',
+    )
+  } finally {
+    confirmManualBusy.value = false
+  }
 }
 
 // ---------------------------------------------------------------- 取值与校验
@@ -1259,6 +1278,7 @@ onMounted(load)
                 type="primary"
                 size="small"
                 data-test="confirm-manual"
+                :loading="confirmManualBusy"
                 @click="confirmManual(row)"
               >
                 确认过账
@@ -1907,7 +1927,7 @@ onMounted(load)
       </el-form>
       <template #footer>
         <el-button @click="manualVisible = false">取消</el-button>
-        <el-button type="primary" data-test="submit-manual-create" @click="submitManualCreate">建单（草稿）</el-button>
+        <el-button type="primary" data-test="submit-manual-create" :loading="manualSubmitting" @click="submitManualCreate">建单（草稿）</el-button>
       </template>
     </el-dialog>
   </div>

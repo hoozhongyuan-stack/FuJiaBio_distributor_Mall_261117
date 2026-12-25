@@ -111,7 +111,7 @@ describe('销售收款流水标签与金额', () => {
   })
 
   it('无权限/空态文案', () => {
-    expect(salesReceiptsForbiddenText()).toContain('finance.receipt.view')
+    expect(salesReceiptsForbiddenText()).toContain('finance.reconcile')
     expect(salesReceiptsEmptyText()).toContain('销售收款流水')
   })
 })
@@ -122,7 +122,7 @@ describe('回收记录', () => {
   })
 
   it('无权限/空态文案', () => {
-    expect(recoveryRecordsForbiddenText()).toContain('finance.recovery.view')
+    expect(recoveryRecordsForbiddenText()).toContain('finance.reconcile')
     expect(recoveryRecordsEmptyText()).toContain('回收记录')
   })
 })
@@ -143,7 +143,7 @@ describe('差异核对登记', () => {
   })
 
   it('无权限/空态文案', () => {
-    expect(varianceRegisterForbiddenText()).toContain('finance.variance.view')
+    expect(varianceRegisterForbiddenText()).toContain('finance.reconcile')
     expect(varianceRegisterEmptyText()).toContain('差异核对登记')
   })
 })

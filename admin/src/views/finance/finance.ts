@@ -40,13 +40,33 @@ export function varianceKindLabel(kind: VarianceRegisterRow['kind'] | null | und
   return kind ? VARIANCE_KIND_LABELS[kind] : '—'
 }
 
-/** 差异金额（元）可能为 null（成本双条件缺一）；缺展示「—」。 */
+/**
+ * 差异金额（元）可能为 null（成本双条件缺一）；缺展示「—」。
+ * 契约为成本金额字符串（元，后端 numeric 8 位小数）；分口径换算走字符串拆分，
+ * 不做 `Number(amount) * 100` 浮点乘法，统一截断到分。
+ */
 export function varianceAmountText(row: VarianceRegisterRow): string {
   if (row.amount === null || row.amount === undefined) return '—'
-  // 契约为成本金额字符串（元，8 位小数）；展示按分口径换算走格式化
-  const asCent = Number(row.amount) * 100
-  if (!Number.isFinite(asCent)) return String(row.amount)
-  return formatCent(Math.round(asCent))
+  const cent = yuanStringToCent(row.amount)
+  if (cent === null) return String(row.amount)
+  return formatCent(cent)
+}
+
+/**
+ * 元字符串 → 整数分（字符串拆分，不走浮点乘法）。
+ * 仅支持带最多两位小数的元金额；超出两位的小数截断到分（不四舍五入）。
+ * 非法输入返回 null（由调用方回退原样展示）。
+ */
+export function yuanStringToCent(text: string): number | null {
+  const trimmed = text.trim()
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return null
+  const negative = trimmed.startsWith('-')
+  const body = negative ? trimmed.slice(1) : trimmed
+  const [yuan, fraction = ''] = body.split('.')
+  const fen = Number(fraction.padEnd(2, '0').slice(0, 2) || '0')
+  const value = Number(yuan) * 100 + fen
+  if (!Number.isFinite(value)) return null
+  return negative ? -value : value
 }
 
 export function recoveryAmountText(row: RecoveryRecordRow): string {
@@ -58,15 +78,15 @@ export function receiptAmountText(row: SalesReceiptRow): string {
 }
 
 export function salesReceiptsForbiddenText(): string {
-  return '无销售收款查看权限（需要 finance.receipt.view）'
+  return '无销售收款查看权限（需要 finance.reconcile）'
 }
 
 export function recoveryRecordsForbiddenText(): string {
-  return '无回收记录查看权限（需要 finance.recovery.view）'
+  return '无回收记录查看权限（需要 finance.reconcile）'
 }
 
 export function varianceRegisterForbiddenText(): string {
-  return '无差异核对登记查看权限（需要 finance.variance.view）'
+  return '无差异核对登记查看权限（需要 finance.reconcile）'
 }
 
 export function salesReceiptsEmptyText(): string {

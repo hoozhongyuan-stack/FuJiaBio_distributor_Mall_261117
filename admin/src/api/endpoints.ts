@@ -454,9 +454,9 @@ export function changeSlotStatus(
 }
 
 
-/** 素材列表（`marketing.decorate`，R12 全店）。 */
+/** 素材列表（`marketing.decorate`，R12 全店）；未分组筛选用 `ungrouped=true`（后端不接受 group_id=none）。 */
 export function fetchMaterials(
-  query: { kind?: string; group_id?: number | 'none'; page?: number; page_size?: number } = {},
+  query: { kind?: string; group_id?: number; ungrouped?: boolean; page?: number; page_size?: number } = {},
 ): Promise<Paged<Material>> {
   return request<Paged<Material>>('GET', '/admin/materials', { query: { ...query } })
 }
@@ -490,14 +490,14 @@ export function updateMaterial(
   return request<Material>('PUT', `/admin/materials/${materialId}`, { body })
 }
 
-/** 素材分组列表（S9/0027；按 sort_no 升序）。 */
-export function fetchMaterialGroups(): Promise<{ items: MaterialGroup[] }> {
-  return request<{ items: MaterialGroup[] }>('GET', '/admin/materials/groups')
+/** 素材分组列表（S9/0027；按 sort_no 升序；分页，>20 组需翻页）。 */
+export function fetchMaterialGroups(query: { page?: number; page_size?: number } = {}): Promise<MetaPaged<MaterialGroup>> {
+  return request<MetaPaged<MaterialGroup>>('GET', '/admin/material-groups', { query: { ...query } })
 }
 
 /** 创建素材分组（name 不重复）。 */
-export function createMaterialGroup(body: { name: string }): Promise<MaterialGroup> {
-  return request<MaterialGroup>('POST', '/admin/materials/groups', { body })
+export function createMaterialGroup(body: { name: string; sort_no?: number }): Promise<MaterialGroup> {
+  return request<MaterialGroup>('POST', '/admin/material-groups', { body })
 }
 
 /** 重命名/排序素材分组。 */
@@ -505,12 +505,12 @@ export function updateMaterialGroup(
   groupId: number,
   body: { name?: string; sort_no?: number },
 ): Promise<MaterialGroup> {
-  return request<MaterialGroup>('PUT', `/admin/materials/groups/${groupId}`, { body })
+  return request<MaterialGroup>('PUT', `/admin/material-groups/${groupId}`, { body })
 }
 
 /** 删除素材分组（仅解绑素材，不删素材；分组被引用或有素材时 422）。 */
 export function deleteMaterialGroup(groupId: number): Promise<void> {
-  return request<void>('DELETE', `/admin/materials/groups/${groupId}`)
+  return request<void>('DELETE', `/admin/material-groups/${groupId}`)
 }
 
 /** 删除素材（被引用时 422）。 */
@@ -795,15 +795,16 @@ export function fetchInventoryStock(skuCode: string): Promise<InventoryStockRepo
 // B5：财务只读（S11/S12）与操作日志（S18）封装
 // ---------------------------------------------------------------------------
 
-/** 销售收款流水列表（`finance.receipt.view`；分页，列表无写操作）。 */
+/** 销售收款流水列表（`finance.reconcile`；分页，列表无写操作；按 order_id/customer_id 筛选）。 */
 export function fetchSalesReceipts(
   query: {
     page?: number
     page_size?: number
-    settlement_id?: number
     order_id?: number
     customer_id?: number
-    kind?: 'payment' | 'remitted' | 'refund_offset'
+    method?: 'online' | 'cod' | 'refund'
+    from?: string
+    to?: string
   } = {},
 ): Promise<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }> {
   return request<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }>('GET', '/admin/finance/sales-receipts', {
@@ -816,7 +817,7 @@ export function fetchSalesReceipt(entryId: number): Promise<SalesReceiptRow> {
   return request<SalesReceiptRow>('GET', `/admin/finance/sales-receipts/${entryId}`)
 }
 
-/** 回收记录列表（`finance.recovery.view`；分页）。 */
+/** 回收记录列表（`finance.reconcile`；分页）。 */
 export function fetchRecoveryRecords(
   query: { page?: number; page_size?: number; customer_id?: number } = {},
 ): Promise<MetaPaged<RecoveryRecordRow>> {
@@ -833,7 +834,7 @@ export function fetchRecoveryRecord(recoveryItemId: number): Promise<RecoveryRec
   )
 }
 
-/** 差异核对登记列表（`finance.variance.view`；分页，只读）。 */
+/** 差异核对登记列表（`finance.reconcile`；分页，只读）。 */
 export function fetchVarianceRegister(
   query: { page?: number; page_size?: number } = {},
 ): Promise<MetaPaged<VarianceRegisterRow>> {

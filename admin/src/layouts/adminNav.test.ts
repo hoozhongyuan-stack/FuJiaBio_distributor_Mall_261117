@@ -206,7 +206,7 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     expect(receipts).toMatchObject({
       label: '销售收款流水',
       path: '/finance/sales-receipts',
-      permission: 'finance.receipt.view',
+      permission: 'finance.reconcile',
     })
     expect(resolveActiveNav(route('/finance/sales-receipts'))).toEqual({
       moduleKey: '财务',
@@ -215,11 +215,11 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     })
 
     const recovery = financeTabs.find((tab) => tab.key === 'finance-recovery-records')
-    expect(recovery?.permission).toBe('finance.recovery.view')
+    expect(recovery?.permission).toBe('finance.reconcile')
     expect(resolveActiveNav(route('/finance/recovery-records')).tabKey).toBe('finance-recovery-records')
 
     const variance = financeTabs.find((tab) => tab.key === 'finance-variance-register')
-    expect(variance?.permission).toBe('finance.variance.view')
+    expect(variance?.permission).toBe('finance.reconcile')
     expect(resolveActiveNav(route('/finance/variance-register')).tabKey).toBe('finance-variance-register')
 
     const audit = settingsTabs.find((tab) => tab.key === 'settings-audit-logs')

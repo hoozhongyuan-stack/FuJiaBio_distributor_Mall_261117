@@ -164,36 +164,36 @@ const routes = [
           },
         },
         {
-          // B5-1 销售收款流水（S12，finance.receipt.view，只读）。
+          // B5-1 销售收款流水（S12，finance.reconcile，只读）。
           path: 'finance/sales-receipts',
           name: 'sales-receipts',
           component: () => import('@/views/finance/SalesReceiptsView.vue'),
           meta: {
-            permission: 'finance.receipt.view',
+            permission: 'finance.reconcile',
             module: '财务',
             pageKey: 'finance-sales-receipts',
             pageTitle: '销售收款流水',
           },
         },
         {
-          // B5-2 回收记录（S12，finance.recovery.view，只读）。
+          // B5-2 回收记录（S12，finance.reconcile，只读）。
           path: 'finance/recovery-records',
           name: 'recovery-records',
           component: () => import('@/views/finance/RecoveryRecordsView.vue'),
           meta: {
-            permission: 'finance.recovery.view',
+            permission: 'finance.reconcile',
             module: '财务',
             pageKey: 'finance-recovery-records',
             pageTitle: '回收记录',
           },
         },
         {
-          // B5-3 差异核对登记（S11，finance.variance.view，只读）。
+          // B5-3 差异核对登记（S11，finance.reconcile，只读）。
           path: 'finance/variance-register',
           name: 'variance-register',
           component: () => import('@/views/finance/VarianceRegisterView.vue'),
           meta: {
-            permission: 'finance.variance.view',
+            permission: 'finance.reconcile',
             module: '财务',
             pageKey: 'finance-variance-register',
             pageTitle: '差异核对登记',

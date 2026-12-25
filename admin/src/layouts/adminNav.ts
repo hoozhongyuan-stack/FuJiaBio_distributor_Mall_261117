@@ -354,21 +354,21 @@ export const ADMIN_MODULES: AdminModule[] = [
         key: 'finance-sales-receipts',
         label: '销售收款流水',
         path: '/finance/sales-receipts',
-        permission: 'finance.receipt.view',
+        permission: 'finance.reconcile',
       },
       {
         // B5-2 回收记录（S12）。
         key: 'finance-recovery-records',
         label: '回收记录',
         path: '/finance/recovery-records',
-        permission: 'finance.recovery.view',
+        permission: 'finance.reconcile',
       },
       {
         // B5-3 差异核对登记（S11）。
         key: 'finance-variance-register',
         label: '差异核对登记',
         path: '/finance/variance-register',
-        permission: 'finance.variance.view',
+        permission: 'finance.reconcile',
       },
     ],
   },

@@ -48,6 +48,43 @@ export function reconciliationForbiddenText(): string {
   return '无对账查看权限'
 }
 
+/**
+ * B5 对账抽屉「按流水展开」的对平折算（与后端 `list_customer_reconciliation` 的
+ * net_paid_cent 同源，crates/adapters/settlements.rs）：
+ *   payment(+amount) − remitted(台账存正) + refund_offset(台账存正)。
+ * 抽屉把某订单的流水按此口径折算合计，应等于对账行 net_paid_cent。
+ */
+export function receiptRowNetCent(row: {
+  kind: 'payment' | 'remitted' | 'refund_offset' | string
+  amount_cent: number
+}): number {
+  switch (row.kind) {
+    case 'payment':
+      return row.amount_cent
+    case 'remitted':
+      return -row.amount_cent
+    case 'refund_offset':
+      return row.amount_cent
+    default:
+      return 0
+  }
+}
+
+/** 抽屉流水合计（按对平口径折算）。 */
+export function receiptDrawerSumCent(
+  rows: Array<{ kind: 'payment' | 'remitted' | 'refund_offset' | string; amount_cent: number }>,
+): number {
+  return rows.reduce((acc, row) => acc + receiptRowNetCent(row), 0)
+}
+
+/** 抽屉合计与汇总数（对账行 net_paid_cent）的偏差（分）；0 表示对平。 */
+export function receiptDrawerDeltaCent(
+  rows: Array<{ kind: 'payment' | 'remitted' | 'refund_offset' | string; amount_cent: number }>,
+  summaryCent: number,
+): number {
+  return receiptDrawerSumCent(rows) - summaryCent
+}
+
 export function describeSettlementError(error: unknown, kind: SettlementKind) {
   return describeActionError(error, settlementForbiddenText(kind))
 }
