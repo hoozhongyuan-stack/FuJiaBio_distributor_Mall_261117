@@ -751,6 +751,45 @@ impl CatalogRepository for PgCatalog {
         })
     }
 
+    fn sku_units_by_ids<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        sku_unit_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<SkuUnitRef>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            if sku_unit_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = sqlx::query(
+                r#"
+                SELECT su.id, s.id AS sku_id, s.code, su.unit_name,
+                       su.factor_to_base::bigint AS factor_to_base, su.base_price_cent
+                  FROM sku_units su
+                  JOIN skus s ON s.id = su.sku_id
+                 WHERE su.id = ANY($1)
+                 ORDER BY su.id
+                "#,
+            )
+            .bind(sku_unit_ids)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(SkuUnitRef {
+                        sku_unit_id: SkuUnitId::new(row.try_get("id").map_err(map_sqlx_error)?),
+                        sku_id: SkuId::new(row.try_get("sku_id").map_err(map_sqlx_error)?),
+                        sku_code: row.try_get("code").map_err(map_sqlx_error)?,
+                        unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                        factor_to_base: row.try_get("factor_to_base").map_err(map_sqlx_error)?,
+                        base_price_cent: row.try_get("base_price_cent").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn find_category_by_name<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

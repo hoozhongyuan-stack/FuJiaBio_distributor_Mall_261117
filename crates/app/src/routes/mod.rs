@@ -20,6 +20,7 @@ pub mod finance;
 pub mod fulfillment;
 pub mod health;
 pub mod invoice;
+pub mod manual_stock_in;
 pub mod marketing;
 pub mod monitoring;
 pub mod notifications;

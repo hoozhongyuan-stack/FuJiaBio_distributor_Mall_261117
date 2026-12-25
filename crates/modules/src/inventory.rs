@@ -105,6 +105,21 @@ pub struct PurchaseInLine {
     pub amount_cent: i64,
 }
 
+/// 手工入库的一行（B3/S13）：成本按录入单价入账，库存金额 = `amount_cent / 100` 元。
+///
+/// `item_id` 是 `manual_stock_in_items.id`：流水 `ref_type='manual_stock_in_item'`、
+/// `ref_id` 取它，`ux_movements_manual_stock_in_item` 兜底同一明细只过账一次。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualStockInLine {
+    pub item_id: i64,
+    pub sku_id: SkuId,
+    pub qty_base: i64,
+    /// 成本单价（分/基础单位）；必填且 > 0。
+    pub unit_cost_cent: i64,
+    /// 行成本金额（分）= qty_base × unit_cost_cent。
+    pub amount_cent: i64,
+}
+
 /// 采购退货出库的一行（M4-07，D-M4-13）：按退货仓**当前均价**出库。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PurchaseReturnOutLine {
@@ -334,6 +349,22 @@ pub trait ReservationRepository: Send + Sync + std::fmt::Debug {
         lines: &'a [PurchaseInLine],
         operator_user_id: i64,
     ) -> BoxFuture<'a, Result<(), AppError>>;
+
+    /// 手工入库过账（B3/S13）：按 `sku_id` 非降序增加 `on_hand` 与 `cost_value`
+    /// （`amount_cent / 100` 元，成本按录入单价），逐明细追加 `kind='adjust_in'`、
+    /// `ref_type='manual_stock_in_item'`、`ref_id=manual_stock_in_items.id` 的流水；
+    /// 余额行不存在时先建行（`ON CONFLICT` 收敛）。`ux_movements_manual_stock_in_item`
+    /// 兜底同一明细只过账一次。
+    fn manual_stock_in<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _warehouse_id: WarehouseId,
+        _doc_no: &'a str,
+        _lines: &'a [ManualStockInLine],
+        _operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("inventory::manual_stock_in")) })
+    }
 
     /// 采购退货出库（M4-07，D-M4-13）：按 `sku_id` 非降序、按退货仓**当前均价**扣减
     /// `on_hand` 与 `cost_value`（出清一次结平），逐退货明细追加 `kind='purchase_return_out'`、
@@ -627,6 +658,50 @@ impl InventoryFacade {
         ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
         self.reservations
             .purchase_in(tx, warehouse_id, lines, operator_user_id)
+            .await
+    }
+
+    /// 手工入库过账（B3/S13）：校验数量、成本单价与金额为正、`sku_id` 非降序后经库存端口过账。
+    ///
+    /// 金额按 `amount_cent / 100` 元进入 `cost_value`，移动加权均价由余额自然重算；
+    /// 成本单价必填且 > 0（禁止无成本入库）。
+    pub async fn manual_stock_in(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        doc_no: &str,
+        lines: &[ManualStockInLine],
+        operator_user_id: i64,
+    ) -> Result<(), AppError> {
+        if lines.is_empty() {
+            return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                "items",
+                "手工入库至少需要一行商品",
+            )]));
+        }
+        for line in lines {
+            if line.qty_base <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty_base",
+                    "入库数量必须大于 0",
+                )]));
+            }
+            if line.unit_cost_cent <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "unit_cost_cent",
+                    "成本单价必填且必须大于 0",
+                )]));
+            }
+            if line.amount_cent <= 0 {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "amount_cent",
+                    "入库金额必须大于 0（零金额入库会破坏「零库存对应零金额」不变式）",
+                )]));
+            }
+        }
+        ensure_sku_non_decreasing(lines.iter().map(|line| line.sku_id.get()))?;
+        self.reservations
+            .manual_stock_in(tx, warehouse_id, doc_no, lines, operator_user_id)
             .await
     }
 

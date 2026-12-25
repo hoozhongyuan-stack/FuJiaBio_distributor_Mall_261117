@@ -1009,6 +1009,28 @@ mod tests {
         assert_eq!(visible["price_diff_cent"], 300);
         assert_eq!(visible["restock_value"], "78.00000000");
     }
+
+    #[test]
+    fn audit_cost_mask_covers_manual_stock_in_cost_keys() {
+        let payload = json!({
+            "doc_no": "SG202612250001",
+            "total_cost_cent": 3600,
+            "items": [{
+                "sku_unit_id": 1,
+                "unit_cost_cent": 300,
+                "line_cost_cent": 3600
+            }]
+        });
+        let hidden = redact_audit_payload(&payload, false);
+        assert!(hidden["total_cost_cent"].is_null());
+        assert!(hidden["items"][0]["unit_cost_cent"].is_null());
+        assert!(hidden["items"][0]["line_cost_cent"].is_null());
+        assert_eq!(hidden["doc_no"], "SG202612250001");
+        let visible = redact_audit_payload(&payload, true);
+        assert_eq!(visible["total_cost_cent"], 3600);
+        assert_eq!(visible["items"][0]["unit_cost_cent"], 300);
+        assert_eq!(visible["items"][0]["line_cost_cent"], 3600);
+    }
 }
 
 /// 期初导入类型（C29 / §13.1）。

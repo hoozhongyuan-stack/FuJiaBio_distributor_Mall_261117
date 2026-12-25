@@ -18,10 +18,10 @@ use sqlx::Row;
 
 use b2b_modules::{
     ActiveReservation, AfterSaleRestockLine, BalanceSnapshot, ConsumedOutboundLine, CountPostLine,
-    CountPostResult, OutboundCostLine, OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, ReservationLine, ReservationRepository, ReservationTake,
-    ReturnRestockLine, StockOutboundPostCost, StockOutboundPostLine, TransferInLine,
-    TransferOutCost, TransferOutLine,
+    CountPostResult, ManualStockInLine, OutboundCostLine, OutboundCostPlan, PurchaseInLine,
+    PurchaseReturnOutCost, PurchaseReturnOutLine, ReservationLine, ReservationRepository,
+    ReservationTake, ReturnRestockLine, StockOutboundPostCost, StockOutboundPostLine,
+    TransferInLine, TransferOutCost, TransferOutLine,
 };
 
 use crate::cost::{COST_SCALE, allocate};
@@ -618,6 +618,72 @@ impl ReservationRepository for PgReservations {
                 .bind(unit_cost)
                 .bind(amount)
                 .bind(line.receipt_item_id)
+                .bind(operator_user_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn manual_stock_in<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        warehouse_id: WarehouseId,
+        doc_no: &'a str,
+        lines: &'a [ManualStockInLine],
+        operator_user_id: i64,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+
+            // 锁序（AGENTS.md R3 / B3/S13）：库存行按 (sku_id, item_id) 非降序逐行过账；
+            // 金额按 `amount_cent / 100` 元进入 cost_value，移动加权均价由余额自然重算。
+            let mut ordered: Vec<&ManualStockInLine> = lines.iter().collect();
+            ordered.sort_by_key(|line| (line.sku_id.get(), line.item_id));
+
+            for line in ordered {
+                let unit_cost = Decimal::new(line.unit_cost_cent, 2);
+                let amount = Decimal::new(line.amount_cent, 2);
+
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_balances
+                      (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
+                    VALUES ($1, $2, $3, 0, $4, 1)
+                    ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+                       SET on_hand = stock_balances.on_hand + EXCLUDED.on_hand,
+                           cost_value = stock_balances.cost_value + EXCLUDED.cost_value,
+                           version = stock_balances.version + 1,
+                           updated_at = now()
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(amount)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                // `ux_movements_manual_stock_in_item (ref_id)` 兜底：同一手工入库明细只过账一次。
+                // 使用既有 `adjust_in` 入库类型，不改 stock_movements.kind 闭集。
+                sqlx::query(
+                    r#"
+                    INSERT INTO stock_movements
+                      (warehouse_id, sku_id, kind, qty_delta, unit_cost, amount_delta,
+                       ref_type, ref_id, ref_no, created_by)
+                    VALUES ($1, $2, 'adjust_in', $3, $4, $5, 'manual_stock_in_item', $6, $7, $8)
+                    "#,
+                )
+                .bind(warehouse_id.get())
+                .bind(line.sku_id.get())
+                .bind(line.qty_base)
+                .bind(unit_cost)
+                .bind(amount)
+                .bind(line.item_id)
+                .bind(doc_no)
                 .bind(operator_user_id)
                 .execute(&mut **tx)
                 .await

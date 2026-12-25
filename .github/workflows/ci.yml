@@ -298,6 +298,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0025_admin_settings_and_secrets_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0026_agreements_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_material_video_groups_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_manual_stock_in_assert.sql
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
@@ -554,6 +555,15 @@ jobs:
         run: |
           mkdir -p /tmp/b2b-files
           cargo test -p b2b-app --test b3_material_video_groups -- --include-ignored --nocapture
+
+      # B3/S13 手工入库单（真库，0028）：建单→确认库存/流水、成本必填 422、成本红线四组合、
+      # 幂等重放与 409、权限 403 + access.denied + 引导账号真实授予、审计脱敏。
+      - name: B3 手工入库单（真库）
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_manual_stock_in -- --include-ignored --nocapture
 
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
@@ -1055,8 +1065,10 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27' ] || { echo "::error::版本表应为 1..27，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_upgrade_assert.sql
-          # 4u) 未来迁移护栏（0028 占位）：补种分组 + 入组视频素材，再用占位 0028 升级到 28，
-          #     断言 0027 表结构/约束/索引/授权/数据未被后续迁移改坏（0027_future_upgrade_assert.sql）
+          # 4u) 0027 → 0028（真实手工入库迁移）：补种 0024–0027 升级夹具与 0027 未来迁移
+          #     护栏夹具，并做升级前数据快照；只执行 0028（manual_stock_in_orders/items +
+          #     流水幂等索引 + 授权），跑 0028 升级断言（覆盖 0024–0027 七张表结构/约束/
+          #     索引/授权/数据不变）与 0027 未来迁移护栏断言（真实 0028 未改坏 0027 表）。
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO material_groups (name, sort_no) VALUES ('0027升级分组', 1);
           INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
@@ -1065,24 +1077,95 @@ jobs:
           SELECT id, '0027升级入组素材', 'video',
                  (SELECT id FROM material_groups WHERE name = '0027升级分组')
             FROM files WHERE storage_key = '0027-upgrade-video';
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0028升级普通组', ARRAY['order.view']);
+          INSERT INTO users (openid, phone) VALUES ('0028_upg_sp_user', '13900280011');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'salesperson', '0028UPGSP' FROM users WHERE openid = '0028_upg_sp_user';
+          INSERT INTO salespeople (identity_id, name, phone, region_text, remark, status)
+          SELECT id, '0028升级业务员', '13900280011', '华东', '升级夹具', 'active'
+            FROM identities WHERE code = '0028UPGSP';
+          UPDATE shop_settings
+             SET shop_name = '0028升级店铺', address = '升级地址', notice = '升级公告',
+                 auto_confirm_days = 10
+           WHERE id = 1;
+          INSERT INTO app_secrets (name, cipher_text, nonce, key_version)
+          VALUES ('amap_key', decode(repeat('ab', 20), 'hex'),
+                  decode('000102030405060708090a0b', 'hex'), 1);
+          INSERT INTO agreement_versions (agreement_id, version_no, title, content_html)
+          SELECT id, 1, '0028升级协议', '<p>upgrade</p>' FROM agreements WHERE code = 'register';
+          INSERT INTO agreement_versions
+            (agreement_id, version_no, title, content_html, status, published_at)
+          SELECT id, 1, '0028升级隐私', '<p>privacy</p>', 'published', now()
+            FROM agreements WHERE code = 'privacy';
+          CREATE TABLE _0028_upgrade_snapshot AS
+          SELECT 'salespeople' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM salespeople t
+          UNION ALL SELECT 'shop_settings', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM shop_settings t
+          UNION ALL SELECT 'app_secrets', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.name)), '') FROM app_secrets t
+          UNION ALL SELECT 'agreements', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM agreements t
+          UNION ALL SELECT 'agreement_versions', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM agreement_versions t
+          UNION ALL SELECT 'materials', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM materials t
+          UNION ALL SELECT 'material_groups', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM material_groups t;
           SQL
-          mkdir -p /tmp/migrations-0028
-          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-7]_*.sql /tmp/migrations-0028/
-          cat > /tmp/migrations-0028/0028_placeholder_noop.sql <<'SQL'
-          BEGIN;
-          SELECT 1;
-          COMMIT;
-          SQL
-          out=$(MIGRATIONS_DIR=/tmp/migrations-0028 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          mkdir -p /tmp/migrations-0028-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-8]_*.sql /tmp/migrations-0028-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0028-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out"
           echo "$out" | grep -q '执行 \[28\]'
           versions=$(psql "$UPGRADE_URL" -tAc \
             "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28' ] || { echo "::error::版本表应为 1..28，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_upgrade_assert.sql
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_future_upgrade_assert.sql
+          again28=$(MIGRATIONS_DIR=/tmp/migrations-0028-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again28"
+          echo "$again28" | grep -q '执行 \[\]'
+          # 4v) 未来迁移护栏（0029 占位，仅 CI 临时目录生成，不进仓库 migrations/）：
+          #     补种 0028 手工入库夹具并快照，用占位 0029 升级到 29，断言 0028 表结构/
+          #     约束/索引/授权/数据未被后续迁移改坏（0028_future_upgrade_assert.sql）。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid, phone) VALUES ('0028_upg_msi_user', '13900280012');
+          INSERT INTO warehouses (code, name, is_default) VALUES ('0028UW', '0028升级仓', false);
+          INSERT INTO categories (name) VALUES ('0028升级分类');
+          INSERT INTO products (code, name, category_id, status)
+          SELECT '0028UP', '0028升级商品', id, 'on' FROM categories WHERE name = '0028升级分类';
+          INSERT INTO skus (product_id, code, base_unit, status)
+          SELECT id, '0028US', '瓶', 'on' FROM products WHERE code = '0028UP';
+          INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent, sellable)
+          SELECT id, '箱', 6, 1000, true FROM skus WHERE code = '0028US';
+          INSERT INTO manual_stock_in_orders
+            (doc_no, warehouse_id, business_date, status, total_qty_base, total_cost_cent,
+             operator_id, remark)
+          SELECT 'SG202612250001', w.id, DATE '2026-12-25', 'draft', 6, 1200, u.id, '0028升级夹具'
+            FROM warehouses w, users u
+           WHERE w.code = '0028UW' AND u.openid = '0028_upg_msi_user';
+          INSERT INTO manual_stock_in_items
+            (order_id, sku_unit_id, qty_base, unit_cost_cent, amount_cent)
+          SELECT o.id, su.id, 6, 200, 1200
+            FROM manual_stock_in_orders o, sku_units su
+           WHERE o.doc_no = 'SG202612250001' AND su.unit_name = '箱';
+          CREATE TABLE _0028_future_snapshot AS
+          SELECT 'manual_stock_in_orders' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM manual_stock_in_orders t
+          UNION ALL SELECT 'manual_stock_in_items', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM manual_stock_in_items t;
+          SQL
+          mkdir -p /tmp/migrations-0029
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-8]_*.sql /tmp/migrations-0029/
+          cat > /tmp/migrations-0029/0029_placeholder_noop.sql <<'SQL'
+          BEGIN;
+          SELECT 1;
+          COMMIT;
+          SQL
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0029 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[29\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29' ] || { echo "::error::版本表应为 1..29，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_future_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
-          again=$(MIGRATIONS_DIR=/tmp/migrations-0028 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0029 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 
