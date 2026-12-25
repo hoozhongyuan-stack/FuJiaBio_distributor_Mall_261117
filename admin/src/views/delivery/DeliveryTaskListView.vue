@@ -88,7 +88,9 @@ const batchResultVisible = ref(false)
 
 const selectedCount = computed(() => selectedRows.value.length)
 const selectedOverLimit = computed(() => selectedCount.value > MAX_BATCH_ASSIGN)
-const selectedNearLimit = computed(() => selectedCount.value >= MAX_BATCH_ASSIGN - 20)
+const selectedNearLimit = computed(
+  () => selectedCount.value >= MAX_BATCH_ASSIGN - 20 && selectedCount.value <= MAX_BATCH_ASSIGN,
+)
 
 function onSelectionChange(rows: DeliveryTask[]): void {
   selectedRows.value = rows
@@ -341,9 +343,13 @@ function openDetail(row: DeliveryTask): void {
   void router.push({ name: 'delivery-task-detail', params: { taskNo: row.task_no } })
 }
 
-function copyRequestId(requestId: string): void {
-  void navigator.clipboard?.writeText(requestId)
-  ElMessage.success('request_id 已复制')
+async function copyRequestId(requestId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(requestId)
+    ElMessage.success('request_id 已复制')
+  } catch {
+    ElMessage.warning(`复制失败，请手工记录：${requestId}`)
+  }
 }
 
 onMounted(load)

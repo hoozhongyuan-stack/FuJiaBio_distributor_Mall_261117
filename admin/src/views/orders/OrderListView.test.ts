@@ -259,11 +259,12 @@ describe('订单列表页（组件）', () => {
     expect(endpoints.createExportJob).not.toHaveBeenCalled()
   })
 
-  // P1-2：clearSelection 必须同时清业务 Map 和表格内部勾选（reserve-selection 由 Element 内部按
-  // row-key 保留，只清 Map 会让 checkbox 亮着、内部集回吐导致计数条复活）。happy-dom 下
-  // 直接断言可观察行为：勾选→条出现；点清空→条消失；再 emit selection-change（模拟内部集回吐）
-  // 不应让条复活（说明表格内部 clearSelection 已调，内部集被清空）。
-  it('清空选择：计数条消失且不再被内部集回吐', async () => {
+  // P1-2 复核：clearSelection 必须真的调到表格实例的 clearSelection()。
+  // 之前用 :ref="orderTableRef"（动态绑定）在 <script setup> 下 proxyRefs 解包成 null，
+  // 运行时根本不回写，orderTableRef.value 永远 null，clearSelection() 调用 0 次。
+  // 改成静态 ref="orderTableRef" 后回写生效。这里对 wrapper.vm.orderTableRef.clearSelection 做 spy，
+  // 点清空后断言恰好调用 1 次——这条用例在回退到 :ref="..." 时会失败（spy 调用 0 次）。
+  it('清空选择：调表格实例 clearSelection 恰好 1 次', async () => {
     endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
     const { wrapper } = await mountView()
     const table = wrapper.findComponent({ name: 'ElTable' })
@@ -271,18 +272,39 @@ describe('订单列表页（组件）', () => {
     table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
     await flushPromises()
     expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="selection-bar"]').text()).toContain('已选 1')
+
+    // 拿到组件 ref 绑定的表格实例，spy 它的 clearSelection
+    const vm = wrapper.vm as unknown as { orderTableRef: { clearSelection: () => void } | null }
+    expect(vm.orderTableRef).not.toBeNull()
+    const clearSpy = vi.spyOn(vm.orderTableRef!, 'clearSelection')
 
     await wrapper.find('[data-test="clear-selection"]').trigger('click')
     await flushPromises()
-    // 条消失 = 业务 Map 已清
+    expect(clearSpy).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
-    // 关键点：清空后再 emit 一次空 selection-change（模拟表格内部 clearSelection 后的回吐），
-    // 条不应复活。若只清 Map 没调表格 clearSelection，内部集仍按 row-key 保留勾选，
-    // 下次任何 selection-change 回吐都会带出行，条复活。
-    table.vm.$emit('selection-change', [])
+  })
+
+  it('清空后再勾选不会复活旧行（内部集已清）', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    // 勾第一行
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').text()).toContain('已选 1')
+
+    // 清空
+    await wrapper.find('[data-test="clear-selection"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+
+    // 再勾第二行——旧行 XS202612210001 不应复活
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210002' }])
+    await flushPromises()
+    const barText = wrapper.find('[data-test="selection-bar"]').text()
+    expect(barText).toContain('已选 1')
+    expect(barText).not.toContain('XS202612210001')
   })
 
   it('查询/重置筛选时清空选择（避免跨筛选保留的歧义）', async () => {

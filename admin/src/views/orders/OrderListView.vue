@@ -346,7 +346,7 @@ onMounted(async () => {
 
       <template v-else>
         <el-table
-          :ref="orderTableRef"
+          ref="orderTableRef"
           :data="items"
           v-loading="loading"
           row-key="order_no"
