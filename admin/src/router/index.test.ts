@@ -140,6 +140,60 @@ describe('后台路由守卫', () => {
     expect(router.currentRoute.value.path).toBe('/settings/document-numbers')
   })
 
+  it('B4 新增页面：按授权项守卫，设置三段共用 /settings/shop', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+    for (const path of [
+      '/products',
+      '/products/categories',
+      '/salesmen',
+      '/permission-groups',
+      '/settings/shop',
+      '/settings/miniprogram',
+      '/settings/map',
+      '/agreements',
+    ]) {
+      const denied = newRouter()
+      await denied.push(path)
+      await denied.isReady()
+      expect(denied.currentRoute.value.path, path).toBe('/forbidden')
+    }
+
+    session.permissions = ['catalog.edit']
+    for (const path of ['/products', '/products/categories']) {
+      const allowed = newRouter()
+      await allowed.push(path)
+      await allowed.isReady()
+      expect(allowed.currentRoute.value.path, path).toBe(path)
+    }
+
+    session.permissions = ['salesman.manage']
+    const salesmen = newRouter()
+    await salesmen.push('/salesmen')
+    await salesmen.isReady()
+    expect(salesmen.currentRoute.value.path).toBe('/salesmen')
+
+    session.permissions = ['admin.permission']
+    const groups = newRouter()
+    await groups.push('/permission-groups')
+    await groups.isReady()
+    expect(groups.currentRoute.value.path).toBe('/permission-groups')
+
+    session.permissions = ['settings.manage']
+    for (const path of ['/settings/shop?tab=payment', '/settings/miniprogram', '/settings/map']) {
+      const allowed = newRouter()
+      await allowed.push(path)
+      await allowed.isReady()
+      expect(allowed.currentRoute.value.path).toBe(path.split('?')[0])
+    }
+
+    session.permissions = ['agreement.manage']
+    const agreements = newRouter()
+    await agreements.push('/agreements')
+    await agreements.isReady()
+    expect(agreements.currentRoute.value.path).toBe('/agreements')
+  })
+
   it('第一批新增页面：/sales 需 sales.edit，/inventory/stock 需 cost.view + price.view', async () => {
     setToken('token-1')
     session.permissions = ['order.view']
