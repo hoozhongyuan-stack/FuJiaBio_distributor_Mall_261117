@@ -50,8 +50,15 @@ describe('reports 纯逻辑（M5-04）', () => {
   })
 
   it('状态与类型文案 + 重试/下载判定', () => {
-    expect(reportTypeLabel('daily_orders')).toBe('日订单')
-    expect(reportTypeLabel('daily_stock')).toBe('日库存')
+    expect(reportTypeLabel('daily_orders')).toBe('每日订单')
+    expect(reportTypeLabel('daily_stock')).toBe('每日库存')
+    expect(reportTypeLabel('order')).toBe('订单列表')
+    expect(reportTypeLabel('order_selected')).toBe('所选订单')
+    expect(reportTypeLabel('reconciliation_customers')).toBe('客户对账')
+    expect(reportTypeLabel('reconciliation_suppliers')).toBe('供应商对账')
+    expect(reportTypeLabel('variance_register')).toBe('差异登记')
+    expect(reportTypeLabel('sales_receipts')).toBe('销售收款')
+    expect(reportTypeLabel('recovery_records')).toBe('回收记录')
     expect(reportTypeLabel('other')).toBe('other')
     expect(exportStatusLabel('pending')).toBe('等待执行')
     expect(exportStatusLabel('succeeded')).toBe('已完成')

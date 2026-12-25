@@ -165,6 +165,14 @@ export const ADMIN_MODULES: AdminModule[] = [
         permission: 'purchase.view',
       },
       {
+        // B5 手工入库（S13/0028）：列表 purchase.view，建单/确认按钮按 stock.operate 渲染。
+        key: 'purchase-manual-stock-in',
+        label: '手工入库',
+        path: '/purchase',
+        query: { tab: 'manualStockIn' },
+        permission: 'purchase.view',
+      },
+      {
         key: 'purchase-payments',
         label: '付款/收回退款',
         path: '/purchase',
@@ -359,6 +367,27 @@ export const ADMIN_MODULES: AdminModule[] = [
         query: { tab: 'couriers' },
         permission: 'finance.reconcile',
       },
+      {
+        // B5-1 销售收款流水（S12）。
+        key: 'finance-sales-receipts',
+        label: '销售收款流水',
+        path: '/finance/sales-receipts',
+        permission: 'finance.reconcile',
+      },
+      {
+        // B5-2 回收记录（S12）。
+        key: 'finance-recovery-records',
+        label: '回收记录',
+        path: '/finance/recovery-records',
+        permission: 'finance.reconcile',
+      },
+      {
+        // B5-3 差异核对登记（S11）。
+        key: 'finance-variance-register',
+        label: '差异核对登记',
+        path: '/finance/variance-register',
+        permission: 'finance.reconcile',
+      },
     ],
   },
   {
@@ -489,6 +518,13 @@ export const ADMIN_MODULES: AdminModule[] = [
         permission: ['archive.manage', 'archive.view'],
       },
       {
+        // B5-4 操作日志（S18）：菜单按 audit.view 渲染；无权限直访由路由守卫去 403。
+        key: 'settings-audit-logs',
+        label: '操作日志',
+        path: '/settings/audit-logs',
+        permission: 'audit.view',
+      },
+      {
         key: 'permission-groups',
         label: '子账号与权限组',
         path: '/permission-groups',
@@ -569,6 +605,7 @@ const PURCHASE_TABS: Record<string, { key: string; label: string }> = {
   orders: { key: 'purchase-orders', label: '采购与供应商' },
   receipts: { key: 'purchase-receipts', label: '入库单' },
   returns: { key: 'purchase-returns', label: '退货单' },
+  manualStockIn: { key: 'purchase-manual-stock-in', label: '手工入库' },
   payments: { key: 'purchase-payments', label: '付款/收回退款' },
   settlements: { key: 'purchase-settlements', label: '供应商对账单' },
   suppliers: { key: 'purchase-suppliers', label: '供应商档案' },
@@ -699,6 +736,20 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
   }
   if (path === '/forbidden') {
     return { moduleKey: null, tabKey: '', pageTitle: '无权访问' }
+  }
+
+  // B5 静态页：财务三只读页 + 操作日志按 path 精确归属（无 meta 也能正确高亮）。
+  if (path === '/finance/sales-receipts') {
+    return { moduleKey: '财务', tabKey: 'finance-sales-receipts', pageTitle: '销售收款流水' }
+  }
+  if (path === '/finance/recovery-records') {
+    return { moduleKey: '财务', tabKey: 'finance-recovery-records', pageTitle: '回收记录' }
+  }
+  if (path === '/finance/variance-register') {
+    return { moduleKey: '财务', tabKey: 'finance-variance-register', pageTitle: '差异核对登记' }
+  }
+  if (path === '/settings/audit-logs') {
+    return { moduleKey: '设置', tabKey: 'settings-audit-logs', pageTitle: '操作日志' }
   }
 
   return {

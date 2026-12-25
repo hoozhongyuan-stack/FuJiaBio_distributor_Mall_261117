@@ -1291,6 +1291,22 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
     assert_eq!(summary["diff_cent"], 28_000);
     assert_eq!(summary["status"], "pending");
 
+    // P1-1：receipt_ids 只含 active 版本待收（pending）行。4 行全 pending → 4 个 id。
+    let pending_ids: Vec<i64> = rows.iter().map(|(id, _, _, _, _)| *id).collect();
+    let mut summary_ids: Vec<i64> = summary["receipt_ids"]
+        .as_array()
+        .expect("receipt_ids 为数组")
+        .iter()
+        .map(|v| v.as_i64().expect("receipt_id 为整数"))
+        .collect();
+    summary_ids.sort();
+    let mut expect_ids = pending_ids.clone();
+    expect_ids.sort();
+    assert_eq!(
+        summary_ids, expect_ids,
+        "全 pending 时 receipt_ids 应等于全部 4 行 id"
+    );
+
     // 明细：summary + 4 页，版本归属正确。
     let (status, body) = get(
         &fx.router,
@@ -1335,6 +1351,28 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
     assert_eq!(body["status"], "partial");
     let received_at = fx.receipt_received_at(finance_1).await;
     assert!(received_at.is_some());
+
+    // P1-1：部分交回后 receipt_ids 剔除已收到的 finance_1（不重复计入）。
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/admin/paper-receipts?note_no={note_no}"),
+        &fx.receipt_only,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "部分交回后列表失败：{body}");
+    let mut partial_ids: Vec<i64> = body["items"][0]["receipt_ids"]
+        .as_array()
+        .expect("receipt_ids 为数组")
+        .iter()
+        .map(|v| v.as_i64().expect("receipt_id 为整数"))
+        .collect();
+    partial_ids.sort();
+    let mut expect_partial = vec![finance_2, returned_1, returned_2];
+    expect_partial.sort();
+    assert_eq!(
+        partial_ids, expect_partial,
+        "部分交回后 receipt_ids 应剔除 finance_1，只剩 3 个待收 id"
+    );
 
     // U119：同一 receipt_id 重复登记（不同键）→ 200 首次结果、received_at 不被覆盖。
     let (status, body) = post(
@@ -1419,6 +1457,14 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
             .expect("pages")
             .iter()
             .all(|page| page["status"] == "received" && !page["received_at"].is_null())
+    );
+    // P1-1：全部收齐后 receipt_ids 为空（无待收行可核销）。
+    assert!(
+        body["summary"]["receipt_ids"]
+            .as_array()
+            .expect("receipt_ids 为数组")
+            .is_empty(),
+        "全部收齐后 receipt_ids 应为空"
     );
     assert_eq!(
         fx.audit_count("receipt.received", "paper_receipt", finance_1)

@@ -309,6 +309,25 @@ export interface TransferRequest {
   decided_at?: string | null
 }
 
+/**
+ * 批量动作逐条结果（契约 `POST /admin/delivery-tasks/batch-assign` /
+ * `POST /paper-receipts/batch-confirm` 的 200 响应）。单条失败不整批回滚；
+ * 命中 5xx/锁超时由 `request` 抛 ApiError（非本结构），前端按「整批中止」处理。
+ *
+ * `failed[]` 各条带各自的业务键（批量派单 `task_no`、批量核对 `receipt_id`），
+ * 前端渲染时取 `task_no ?? receipt_id` 作为定位标识。
+ */
+export interface BatchActionResult {
+  total: number
+  succeeded: Array<Record<string, unknown>>
+  failed: Array<{
+    task_no?: string
+    receipt_id?: number
+    code: string
+    reason: string
+  }>
+}
+
 /** 签收明细（任务详情）。 */
 export interface TaskSignDetail {
   signer_name: string
@@ -410,6 +429,11 @@ export interface PaperReceiptSummary {
   confirmed_cent: number
   diff_cent: number
   status: ReceiptStatus
+  /**
+   * 该送货单当前 active 版本里待核对（pending）的回单行 id 列表（P1-1）。
+   * 已交回/缺联行不重复计入；前端列表勾选后把各行 receipt_ids 展平去重传给批量核对。
+   */
+  receipt_ids: number[]
 }
 
 /** 回单逐页行（契约 `PaperReceiptPage`）。 */
@@ -756,17 +780,164 @@ export interface DecorationSlot {
   updated_at: string
 }
 
-/** 公开营销素材（`Material`，M5-02）。 */
+/** 公开营销素材（`Material`，M5-02/S9）。 */
 export interface Material {
   material_id: number
   file_id: number
   name: string
-  kind: 'image' | 'file'
+  /** B5（S9/0027）：`video` 已并入 kind 闭集（image/video/file）。 */
+  kind: 'image' | 'video' | 'file'
+  /** 所属素材分组 id；null 表示未分组（S9/0027）。 */
+  group_id: number | null
+  /** 所属素材分组名称；未分组为 null。 */
+  group_name?: string | null
   visibility: 'public'
-  mime: 'image/png' | 'image/jpeg' | 'application/pdf'
+  mime:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'application/pdf'
+    | 'video/mp4'
+    | 'video/webm'
+    | 'video/quicktime'
+    | 'video/ogg'
+    | 'video/x-msvideo'
+    | 'video/mpeg'
+    | 'video/x-matroska'
+    | 'video/3gpp'
   size_bytes: number
   sha256: string
   created_by: number | null
+  created_at: string
+}
+
+/** 素材分组（S9/0027；删除分组仅解绑素材，不删素材）。 */
+export interface MaterialGroup {
+  group_id: number
+  /** 与 group_id 相同的别名（契约双字段下发）。 */
+  id: number
+  name: string
+  sort_no: number
+  material_count: number
+  created_by: number | null
+  created_at: string
+}
+
+/** 销售收款流水行（S12；金额为台账原生带符号分）。 */
+export interface SalesReceiptRow {
+  entry_id: number
+  kind: 'payment' | 'remitted' | 'refund_offset'
+  method: 'online' | 'cod' | 'refund'
+  direction: 'in' | 'out'
+  amount_cent: number
+  occurred_at: string
+  order_id: number | null
+  order_no: string | null
+  customer_id: number | null
+  customer_name: string | null
+  task_no: string | null
+  source_type: string
+  source_no: string | null
+  note: string
+}
+
+/** 回收记录行（S12；单价为签收时快照）。 */
+export interface RecoveryRecordRow {
+  recovery_item_id: number
+  sign_id: number
+  order_id: number
+  order_no: string
+  order_status: string
+  task_no: string | null
+  customer_id: number
+  customer_name: string
+  recovery_product_id: number
+  product_name: string
+  unit_name: string
+  unit_price_cent: number
+  qty: number
+  amount_cent: number
+  signed_at: string | null
+  warehouse_id: number
+}
+
+/** 差异核对登记行（S11；amount 为成本金额字符串，成本双条件不满足时为 null）。 */
+export interface VarianceRegisterRow {
+  variance_id: number
+  transfer_id: number
+  transfer_no: string
+  transfer_item_id: number
+  kind: 'loss' | 'return'
+  qty: number
+  amount: string | null
+  reason: string
+  reverse_transfer_id: number | null
+  reverse_transfer_no: string | null
+  outbound_id: number | null
+  outbound_no: string | null
+  from_warehouse_id: number
+  to_warehouse_id: number
+  sku_id: number
+  sku_code: string
+  product_name: string
+  created_by: number | null
+  created_at: string
+}
+
+/** 手工入库单行（S13/0028；成本字段双条件缺一为 null）。 */
+export interface ManualStockInItem {
+  id: number
+  sku_unit_id: number
+  sku_id: number
+  sku_code: string
+  unit_name: string
+  qty_base: number
+  /** 成本单价（分/基础单位）；cost.view + can_view_cost 缺一为 null。 */
+  unit_cost_cent: number | null
+  /** 行成本金额（分）= qty_base × unit_cost_cent；双条件缺一为 null。 */
+  amount_cent: number | null
+}
+
+/** 手工入库单（S13/0028；单号前缀 SG）。 */
+export interface ManualStockIn {
+  id: number
+  doc_no: string
+  warehouse_id: number
+  business_date: string | null
+  status: 'draft' | 'confirmed'
+  total_qty_base: number
+  /** 成本合计（分）；双条件缺一为 null。 */
+  total_cost_cent: number | null
+  remark: string
+  operator_id: number | null
+  confirmed_by: number | null
+  confirmed_at: string | null
+  created_at: string
+  updated_at: string
+  version: number
+  items: ManualStockInItem[]
+}
+
+/** 手工入库建单请求（unit_cost_cent 必填且 > 0；幂等键由 http 层携带）。 */
+export interface ManualStockInCreateBody {
+  warehouse_id: number
+  business_date?: string | null
+  remark?: string
+  items: Array<{ sku_unit_id: number; qty_base: number; unit_cost_cent: number }>
+}
+
+/** 操作日志行（S18；列表默认省略 before_data/after_data，仅详情返回）。 */
+export interface AuditLog {
+  id: number
+  actor_user_id: number | null
+  actor_identity: string | null
+  action: string
+  object_type: string
+  object_id: number | null
+  /** 仅详情返回；列表为 null/缺省。 */
+  before_data?: unknown
+  after_data?: unknown
+  result: 'ok' | 'failed'
+  request_id: string | null
   created_at: string
 }
 
@@ -884,17 +1055,65 @@ export interface ReportSnapshotList {
   page: ReportPageMeta
 }
 
-/** 导出筛选（M5-04；date_from/date_to 必填闭区间）。 */
+/** 导出类型闭集（S17/0029；9 类）。 */
+export type ExportJobType =
+  | 'daily_orders'
+  | 'daily_stock'
+  | 'order'
+  | 'order_selected'
+  | 'reconciliation_customers'
+  | 'reconciliation_suppliers'
+  | 'variance_register'
+  | 'sales_receipts'
+  | 'recovery_records'
+
+/**
+ * 导出筛选（按 `export_type` 取对应来源端点查询参数原样映射，见 openapi `ExportJobFilters`）。
+ * 全部字段可选；`ids` 仅 `order_selected` 必填（1..200，订单 id 或订单号）。
+ */
 export interface ExportJobFilters {
-  date_from: string
-  date_to: string
+  /** daily_orders/daily_stock 必填闭区间（YYYY-MM-DD）。 */
+  date_from?: string
+  date_to?: string
   warehouse_id?: number | null
+  /** order / order_selected：订单列表筛选原样映射。 */
+  order_no?: string
+  placed_from?: string
+  placed_to?: string
+  company?: string
+  phone?: string
+  salesperson_id?: number
+  payment_method?: 'online' | 'cod'
+  status?: string
+  print_status?: 'pending' | 'printed' | 'failed' | 'reprint' | 'void'
+  cod_overdue?: boolean
+  /** order_selected 必填（订单 id 或订单号，1..200 条）。 */
+  ids?: Array<number | string>
+  /** reconciliation_customers：客户对账期间。 */
+  subject_id?: number
+  period_start?: string
+  period_end?: string
+  /** reconciliation_suppliers：供应商对账。 */
+  supplier_id?: number
+  /** variance_register / sales_receipts / recovery_records：来源端点日期筛选（YYYY-MM-DD）。 */
+  from?: string
+  to?: string
+  /** variance_register。 */
+  kind?: 'loss' | 'return'
+  transfer_no?: string
+  /** sales_receipts。 */
+  customer_id?: number
+  settlement_id?: number
+  order_id?: number
+  method?: 'online' | 'cod' | 'refund'
+  /** recovery_records。 */
+  recovery_product_id?: number
 }
 
-/** 异步导出任务（M5-04；产物为私有文件，仅创建人 + export.execute 可下载）。 */
+/** 异步导出任务（M5-04/0029；产物为私有文件，仅创建人 + export.execute 可下载）。 */
 export interface ExportJob {
   job_no: string
-  export_type: 'daily_orders' | 'daily_stock'
+  export_type: ExportJobType
   filters: ExportJobFilters
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   file_id: number | null

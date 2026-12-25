@@ -12,8 +12,6 @@ import {
   createPurchaseOrder,
   createSupplierSettlement,
   downloadAttachment,
-  exportCommissionSettlements,
-  exportCustomerReconciliation,
   initiateRefund,
   paySettlement,
   receiveAfterSale,
@@ -218,7 +216,7 @@ describe('M4 接口拼装', () => {
     expect(headersOf(calls[1].init)['Idempotency-Key']).toBe('file-upload-1')
   })
 
-  it('附件下载与导出：二进制响应 + 文件名', async () => {
+  it('附件下载：二进制响应 + 文件名', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -237,16 +235,7 @@ describe('M4 接口拼装', () => {
     expect(calls[0].url).toBe('/api/v1/files/9')
     expect(file.fileName).toBe('commission-settlements.csv')
     expect(file.contentType).toContain('text/csv')
-
-    const csv = await exportCommissionSettlements({ status: 'confirmed', page: 1, page_size: 1000 })
-    expect(calls[1].url).toBe(
-      '/api/v1/admin/commission/settlements/export?status=confirmed&page=1&page_size=1000',
-    )
-    expect(csv.fileName).toBe('commission-settlements.csv')
-
-    await exportCustomerReconciliation({ period_start: '2026-12-01' })
-    expect(calls[2].url).toBe(
-      '/api/v1/admin/reconciliations/customers/export?period_start=2026-12-01',
-    )
+    // B5 第二批：同步导出（提成/客户对账）已删，统一走 /admin/export-jobs 异步任务，
+    // 此处不再断言同步 CSV 端点调用。
   })
 })

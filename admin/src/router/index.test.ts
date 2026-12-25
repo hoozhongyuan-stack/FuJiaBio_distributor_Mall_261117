@@ -233,4 +233,48 @@ describe('后台路由守卫', () => {
     await stock.isReady()
     expect(stock.currentRoute.value.path).toBe('/inventory/stock')
   })
+
+  it('B5 三财务页：缺对应 view 权限直访去 403，有权限进入', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+
+    const denied = newRouter()
+    await denied.push('/finance/sales-receipts')
+    await denied.isReady()
+    expect(denied.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['finance.reconcile']
+    const receipts = newRouter()
+    await receipts.push('/finance/sales-receipts')
+    await receipts.isReady()
+    expect(receipts.currentRoute.value.path).toBe('/finance/sales-receipts')
+
+    session.permissions = ['finance.reconcile']
+    const recovery = newRouter()
+    await recovery.push('/finance/recovery-records')
+    await recovery.isReady()
+    expect(recovery.currentRoute.value.path).toBe('/finance/recovery-records')
+
+    session.permissions = ['finance.reconcile']
+    const variance = newRouter()
+    await variance.push('/finance/variance-register')
+    await variance.isReady()
+    expect(variance.currentRoute.value.path).toBe('/finance/variance-register')
+  })
+
+  it('B5 操作日志：缺 audit.view 直访去 403，有权限进入 /settings/audit-logs', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+
+    const denied = newRouter()
+    await denied.push('/settings/audit-logs')
+    await denied.isReady()
+    expect(denied.currentRoute.value.path).toBe('/forbidden')
+
+    session.permissions = ['audit.view']
+    const allowed = newRouter()
+    await allowed.push('/settings/audit-logs')
+    await allowed.isReady()
+    expect(allowed.currentRoute.value.path).toBe('/settings/audit-logs')
+  })
 })

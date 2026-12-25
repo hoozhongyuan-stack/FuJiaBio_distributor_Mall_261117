@@ -1,10 +1,33 @@
 import { ApiError } from '@/api/http'
-import type { ExportJob } from '@/api/types'
+import type { ExportJob, ExportJobType } from '@/api/types'
 
-export type ReportType = 'daily_orders' | 'daily_stock'
+/**
+ * 导出类型闭集（S17/0029；9 类）。
+ * 与 `ExportJobType` 一一对应：ReportsView 只做前端标签映射。
+ */
+export type ReportType = ExportJobType
+/** 报表类型（S16：日订单/日库存；重算与快照专用，不接 9 类导出）。 */
+export type DailyReportType = 'daily_orders' | 'daily_stock'
 export type ExportJobStatus = 'pending' | 'running' | 'succeeded' | 'failed'
 
 export const REPORT_TYPE_LABELS: Record<ReportType, string> = {
+  daily_orders: '每日订单',
+  daily_stock: '每日库存',
+  order: '订单列表',
+  order_selected: '所选订单',
+  reconciliation_customers: '客户对账',
+  reconciliation_suppliers: '供应商对账',
+  variance_register: '差异登记',
+  sales_receipts: '销售收款',
+  recovery_records: '回收记录',
+}
+
+/**
+ * P2：经营报表页签（S16 重算/快照）的类型标签独立成表。
+ * 之前借用 `REPORT_TYPE_LABELS`——虽然键名恰好重合，但「报表口径」与「导出任务类型」
+ * 是两套语义（后者会扩到 9 类），共用一张表容易在后续导出类型增减时被误改。
+ */
+export const DAILY_REPORT_TYPE_LABELS: Record<DailyReportType, string> = {
   daily_orders: '日订单',
   daily_stock: '日库存',
 }
@@ -22,6 +45,22 @@ export function reportTypeLabel(value: string): string {
 
 export function exportStatusLabel(value: string): string {
   return EXPORT_STATUS_LABELS[value as ExportJobStatus] ?? value
+}
+
+/** P2-3：任务状态 tag 语义映射（pending=info / running=warning / succeeded=success / failed=danger）。 */
+export function exportStatusTagType(value: string): 'info' | 'warning' | 'success' | 'danger' {
+  switch (value) {
+    case 'pending':
+      return 'info'
+    case 'running':
+      return 'warning'
+    case 'succeeded':
+      return 'success'
+    case 'failed':
+      return 'danger'
+    default:
+      return 'info'
+  }
 }
 
 /**

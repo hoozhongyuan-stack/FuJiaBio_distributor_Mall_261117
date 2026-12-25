@@ -268,12 +268,18 @@ check(
 )
 
 // 回单聚合口径：PaperReceiptSummary 必须是按送货单聚合的字段
-for (const field of ['expected_pages', 'finance_received_pages', 'returned_received_pages', 'missing']) {
+for (const field of ['expected_pages', 'finance_received_pages', 'returned_received_pages', 'missing', 'receipt_ids']) {
   check(
     schemaProperties('PaperReceiptSummary').has(field),
-    `PaperReceiptSummary 缺少聚合字段 ${field}（缺口 #11）`,
+    `PaperReceiptSummary 缺少聚合字段 ${field}（缺口 #11 / P1-1）`,
   )
 }
+// P2：receipt_ids 必须是整数数组（待核对回单行 id），不能只是「存在」
+const receiptIdsSchema = doc?.components?.schemas?.PaperReceiptSummary?.properties?.receipt_ids
+check(
+  receiptIdsSchema?.type === 'array' && receiptIdsSchema.items?.type === 'integer',
+  'PaperReceiptSummary.receipt_ids 必须是 integer 数组（待核对回单行 id，P1-1）',
+)
 
 // 409 的 allowed_actions 取值集合必须在契约里写明（前端只渲染，不推断）
 check(

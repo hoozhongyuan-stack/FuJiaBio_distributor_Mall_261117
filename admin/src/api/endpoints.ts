@@ -11,6 +11,7 @@ import type {
   ArchiveBatchList,
   ArchivedOrderList,
   ArchivedStockList,
+  AuditLog,
   BulkPriceApplyResult,
   BulkPricePreview,
   BulkPriceRequest,
@@ -29,11 +30,14 @@ import type {
   ExportJob,
   ExportJobFilters,
   ExportJobList,
+  ExportJobType,
   CustomerPaymentMethodsResult,
   CustomerTransferResult,
   InventoryStockReport,
   Material,
+  MaterialGroup,
   MeResponse,
+  MetaPaged,
   NotificationResendResult,
   NotificationSettings,
   NotificationTemplate,
@@ -43,13 +47,18 @@ import type {
   PageItem,
   PageRollbackResult,
   Paged,
+  RecoveryRecordRow,
   ReportRebuildResult,
   ReportSnapshot,
   ReportSnapshotList,
+  ManualStockIn,
+  ManualStockInCreateBody,
   SalesFollowUp,
+  SalesReceiptRow,
   SalesRecordQuery,
   SalesVisit,
   StaffLoginResponse,
+  VarianceRegisterRow,
 } from './types'
 
 /** 后台登录（不透明令牌只返回这一次）。 */
@@ -446,22 +455,23 @@ export function changeSlotStatus(
 }
 
 
-/** 素材列表（`marketing.decorate`，R12 全店）。 */
+/** 素材列表（`marketing.decorate`，R12 全店）；未分组筛选用 `ungrouped=true`（后端不接受 group_id=none）。 */
 export function fetchMaterials(
-  query: { kind?: string; page?: number; page_size?: number } = {},
+  query: { kind?: string; group_id?: number; ungrouped?: boolean; page?: number; page_size?: number } = {},
 ): Promise<Paged<Material>> {
   return request<Paged<Material>>('GET', '/admin/materials', { query: { ...query } })
 }
 
-/** 上传公开素材（原始字节 + Content-Type；首次 201 / 同键重放 200）。 */
+/** 上传公开素材（原始字节 + Content-Type；首次 201 / 同键重放 200）。B5：kind 联合扩 `video`（0027）。 */
 export function uploadMaterial(
   file: Blob,
   name: string,
-  kind: 'image' | 'file',
+  kind: 'image' | 'video' | 'file',
   idempotencyKey: string,
+  groupId?: number,
 ): Promise<Material> {
   return requestRaw<Material>('POST', '/admin/materials', {
-    query: { name, kind },
+    query: groupId ? { name, kind, group_id: groupId } : { name, kind },
     body: file,
     contentType: file.type || 'application/octet-stream',
     idempotencyKey,
@@ -476,9 +486,32 @@ export function fetchMaterial(materialId: number): Promise<Material> {
 /** 更新素材名称/类型。 */
 export function updateMaterial(
   materialId: number,
-  body: { name: string; kind: 'image' | 'file' },
+  body: { name: string; kind: 'image' | 'video' | 'file'; group_id?: number | null },
 ): Promise<Material> {
   return request<Material>('PUT', `/admin/materials/${materialId}`, { body })
+}
+
+/** 素材分组列表（S9/0027；按 sort_no 升序；分页，>20 组需翻页）。 */
+export function fetchMaterialGroups(query: { page?: number; page_size?: number } = {}): Promise<MetaPaged<MaterialGroup>> {
+  return request<MetaPaged<MaterialGroup>>('GET', '/admin/material-groups', { query: { ...query } })
+}
+
+/** 创建素材分组（name 不重复）。 */
+export function createMaterialGroup(body: { name: string; sort_no?: number }): Promise<MaterialGroup> {
+  return request<MaterialGroup>('POST', '/admin/material-groups', { body })
+}
+
+/** 重命名/排序素材分组。 */
+export function updateMaterialGroup(
+  groupId: number,
+  body: { name?: string; sort_no?: number },
+): Promise<MaterialGroup> {
+  return request<MaterialGroup>('PUT', `/admin/material-groups/${groupId}`, { body })
+}
+
+/** 删除素材分组（仅解绑素材，不删素材；分组被引用或有素材时 422）。 */
+export function deleteMaterialGroup(groupId: number): Promise<void> {
+  return request<void>('DELETE', `/admin/material-groups/${groupId}`)
 }
 
 /** 删除素材（被引用时 422）。 */
@@ -609,7 +642,7 @@ export function confirmReportSnapshot(
 /** 导出任务列表（export.execute；仅本人创建）。 */
 export function fetchExportJobs(
   query: {
-    export_type?: 'daily_orders' | 'daily_stock'
+    export_type?: ExportJobType
     status?: 'pending' | 'running' | 'succeeded' | 'failed'
     page?: number
     page_size?: number
@@ -620,7 +653,7 @@ export function fetchExportJobs(
 
 /** 创建异步导出任务（export.execute；幂等键必填；首次 201 / 重放 200）。 */
 export function createExportJob(
-  body: { export_type: 'daily_orders' | 'daily_stock'; filters: ExportJobFilters },
+  body: { export_type: ExportJobType; filters: ExportJobFilters },
   idempotencyKey: string,
 ): Promise<ExportJob> {
   return request<ExportJob>('POST', '/admin/export-jobs', {
@@ -756,5 +789,132 @@ export function fetchSalesFollowUps(
 export function fetchInventoryStock(skuCode: string): Promise<InventoryStockReport> {
   return request<InventoryStockReport>('GET', '/admin/inventory/stock', {
     query: { sku_code: skuCode },
+  })
+}
+// ---------------------------------------------------------------------------
+// B5：财务只读（S11/S12）与操作日志（S18）封装
+// ---------------------------------------------------------------------------
+
+/** 销售收款流水列表（`finance.reconcile`；分页，列表无写操作；按 order_id/customer_id 筛选）。 */
+export function fetchSalesReceipts(
+  query: {
+    page?: number
+    page_size?: number
+    order_id?: number
+    customer_id?: number
+    method?: 'online' | 'cod' | 'refund'
+    from?: string
+    to?: string
+  } = {},
+): Promise<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }> {
+  return request<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }>('GET', '/admin/finance/sales-receipts', {
+    query: { ...query },
+  })
+}
+
+/** 销售收款流水详情。 */
+export function fetchSalesReceipt(entryId: number): Promise<SalesReceiptRow> {
+  return request<SalesReceiptRow>('GET', `/admin/finance/sales-receipts/${entryId}`)
+}
+
+/** 回收记录列表（`finance.reconcile`；分页）。 */
+export function fetchRecoveryRecords(
+  query: { page?: number; page_size?: number; customer_id?: number } = {},
+): Promise<MetaPaged<RecoveryRecordRow>> {
+  return request<MetaPaged<RecoveryRecordRow>>('GET', '/admin/finance/recovery-records', {
+    query: { ...query },
+  })
+}
+
+/** 回收记录详情。 */
+export function fetchRecoveryRecord(recoveryItemId: number): Promise<RecoveryRecordRow> {
+  return request<RecoveryRecordRow>(
+    'GET',
+    `/admin/finance/recovery-records/${recoveryItemId}`,
+  )
+}
+
+/** 差异核对登记列表（`finance.reconcile`；分页，只读）。 */
+export function fetchVarianceRegister(
+  query: { page?: number; page_size?: number } = {},
+): Promise<MetaPaged<VarianceRegisterRow>> {
+  return request<MetaPaged<VarianceRegisterRow>>('GET', '/admin/finance/variance-register', {
+    query: { ...query },
+  })
+}
+
+/** 差异核对登记详情。 */
+export function fetchVarianceRegisterRow(varianceId: number): Promise<VarianceRegisterRow> {
+  return request<VarianceRegisterRow>(
+    'GET',
+    `/admin/finance/variance-register/${varianceId}`,
+  )
+}
+
+/** 操作日志分页列表（`audit.view`；列表省略 before/after 载荷）。 */
+export function fetchAuditLogs(
+  query: {
+    page?: number
+    page_size?: number
+    action?: string
+    object_type?: string
+    result?: 'ok' | 'failed'
+    from?: string
+    to?: string
+  } = {},
+): Promise<MetaPaged<AuditLog>> {
+  return request<MetaPaged<AuditLog>>('GET', '/admin/audit-logs', {
+    query: { ...query },
+  })
+}
+
+/** 操作日志详情（仅此处返回 before_data/after_data）。 */
+export function fetchAuditLog(logId: number): Promise<AuditLog> {
+  return request<AuditLog>('GET', `/admin/audit-logs/${logId}`)
+}
+
+// ---------------------------------------------------------------------------
+// B5：手工入库（S13/0028；列表 purchase.view，建单/确认 stock.operate）
+// ---------------------------------------------------------------------------
+
+/** 手工入库单列表（分页 + 状态/仓库/日期筛选；成本字段双条件缺一为 null）。 */
+export function fetchManualStockIns(
+  query: {
+    page?: number
+    page_size?: number
+    warehouse_id?: number
+    status?: 'draft' | 'confirmed'
+    date_from?: string
+    date_to?: string
+  } = {},
+): Promise<Paged<ManualStockIn>> {
+  return request<Paged<ManualStockIn>>('GET', '/admin/manual-stock-ins', {
+    query: { ...query },
+  })
+}
+
+/** 手工入库单详情（按单号 SG…）。 */
+export function fetchManualStockIn(docNo: string): Promise<ManualStockIn> {
+  return request<ManualStockIn>('GET', `/admin/manual-stock-ins/${docNo}`)
+}
+
+/** 新建手工入库单（Idempotency-Key 必填；同键同体重放 200 返回首次结果）。 */
+export function createManualStockIn(
+  body: ManualStockInCreateBody,
+  idempotencyKey: string,
+): Promise<ManualStockIn> {
+  return request<ManualStockIn>('POST', '/admin/manual-stock-ins', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** 确认手工入库（Idempotency-Key 必填；draft → confirmed，重复确认 409）。 */
+export function confirmManualStockIn(
+  docNo: string,
+  idempotencyKey: string,
+): Promise<ManualStockIn> {
+  return request<ManualStockIn>('POST', `/admin/manual-stock-ins/${docNo}/confirm`, {
+    idempotencyKey,
   })
 }

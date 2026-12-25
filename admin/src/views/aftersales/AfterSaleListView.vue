@@ -1504,12 +1504,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.m4-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--layout-section-gap);
-}
-
 .detail-items {
   margin-top: 12px;
 }

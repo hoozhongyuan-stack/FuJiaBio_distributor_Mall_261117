@@ -588,6 +588,8 @@ pub fn summary_json(summary: &PaperReceiptSummaryRecord) -> Value {
         "confirmed_cent": summary.confirmed_cent,
         "diff_cent": summary.diff_cent,
         "status": summary.status,
+        // P1-1：待核对行 id（active 版本 pending 行），供前端批量核对直接展平使用。
+        "receipt_ids": summary.receipt_ids,
     })
 }
 

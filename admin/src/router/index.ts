@@ -164,6 +164,54 @@ const routes = [
           },
         },
         {
+          // B5-1 销售收款流水（S12，finance.reconcile，只读）。
+          path: 'finance/sales-receipts',
+          name: 'sales-receipts',
+          component: () => import('@/views/finance/SalesReceiptsView.vue'),
+          meta: {
+            permission: 'finance.reconcile',
+            module: '财务',
+            pageKey: 'finance-sales-receipts',
+            pageTitle: '销售收款流水',
+          },
+        },
+        {
+          // B5-2 回收记录（S12，finance.reconcile，只读）。
+          path: 'finance/recovery-records',
+          name: 'recovery-records',
+          component: () => import('@/views/finance/RecoveryRecordsView.vue'),
+          meta: {
+            permission: 'finance.reconcile',
+            module: '财务',
+            pageKey: 'finance-recovery-records',
+            pageTitle: '回收记录',
+          },
+        },
+        {
+          // B5-3 差异核对登记（S11，finance.reconcile，只读）。
+          path: 'finance/variance-register',
+          name: 'variance-register',
+          component: () => import('@/views/finance/VarianceRegisterView.vue'),
+          meta: {
+            permission: 'finance.reconcile',
+            module: '财务',
+            pageKey: 'finance-variance-register',
+            pageTitle: '差异核对登记',
+          },
+        },
+        {
+          // B5-4 操作日志（S18，audit.view；列表不带 before/after 载荷，详情才取）。
+          path: 'settings/audit-logs',
+          name: 'audit-logs',
+          component: () => import('@/views/settings/AuditLogsView.vue'),
+          meta: {
+            permission: 'audit.view',
+            module: '设置',
+            pageKey: 'settings-audit-logs',
+            pageTitle: '操作日志',
+          },
+        },
+        {
           path: 'products/recovery',
           name: 'recovery-products',
           component: () => import('@/views/products/RecoveryView.vue'),

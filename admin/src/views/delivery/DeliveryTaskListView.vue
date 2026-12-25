@@ -5,13 +5,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   assignTask,
+  batchAssignTasks,
   createTransferRequest,
   fetchCouriers,
   fetchDeliveryTasks,
   publishTask,
 } from '@/api/delivery'
 import { ApiError, newIdempotencyKey } from '@/api/http'
-import type { Courier, DeliveryTask } from '@/api/types'
+import type { BatchActionResult, Courier, DeliveryTask } from '@/api/types'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import CourierCell from '@/components/delivery/CourierCell.vue'
 import TaskStatusTag from '@/components/delivery/TaskStatusTag.vue'
@@ -74,6 +75,96 @@ const couriers = ref<Courier[]>([])
 const dialogTask = ref<DeliveryTask | null>(null)
 const dialogForm = reactive({ courierId: undefined as number | undefined, reason: '' })
 
+// P1-1：批量派动作条（S15：跨页累积、单次上限 200、逐条部分成功）。
+// 用 reserve-selection 跨页保留勾选；selectedRows 为当前选中行的权威来源。
+const MAX_BATCH_ASSIGN = 200
+const selectedRows = ref<DeliveryTask[]>([])
+const taskTableRef = ref<{ clearSelection: () => void; toggleRowSelection: (row: DeliveryTask, selected?: boolean) => void } | null>(null)
+const batchAssignVisible = ref(false)
+const batchSubmitting = ref(false)
+const batchForm = reactive({ courierId: undefined as number | undefined })
+const batchResult = ref<BatchActionResult | null>(null)
+const batchResultVisible = ref(false)
+
+const selectedCount = computed(() => selectedRows.value.length)
+const selectedOverLimit = computed(() => selectedCount.value > MAX_BATCH_ASSIGN)
+const selectedNearLimit = computed(
+  () => selectedCount.value >= MAX_BATCH_ASSIGN - 20 && selectedCount.value <= MAX_BATCH_ASSIGN,
+)
+
+function onSelectionChange(rows: DeliveryTask[]): void {
+  selectedRows.value = rows
+}
+
+function clearSelection(): void {
+  selectedRows.value = []
+  taskTableRef.value?.clearSelection()
+}
+
+function selectedTaskNos(): string[] {
+  return selectedRows.value.map((row) => row.task_no)
+}
+
+function failedRef(item: { task_no?: string; receipt_id?: number }): string {
+  return item.task_no ?? (item.receipt_id !== undefined ? `#${item.receipt_id}` : '—')
+}
+
+async function openBatchAssign(): Promise<void> {
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先勾选要派单的任务')
+    return
+  }
+  if (selectedOverLimit.value) {
+    ElMessage.warning(`单次批量派单上限 ${MAX_BATCH_ASSIGN} 条，已选 ${selectedCount.value} 条，请先减少勾选`)
+    return
+  }
+  batchForm.courierId = undefined
+  await loadCouriers()
+  batchAssignVisible.value = true
+}
+
+async function submitBatchAssign(): Promise<void> {
+  if (!batchForm.courierId) {
+    ElMessage.warning('请选择配送员')
+    return
+  }
+  const taskNos = selectedTaskNos()
+  if (taskNos.length === 0) {
+    ElMessage.warning('请先勾选要派单的任务')
+    return
+  }
+  batchSubmitting.value = true
+  try {
+    const result = await batchAssignTasks(taskNos, batchForm.courierId, newIdempotencyKey('batch-assign'))
+    batchAssignVisible.value = false
+    batchResult.value = result
+    batchResultVisible.value = true
+    clearSelection()
+    await load()
+  } catch (caught) {
+    // 命中 5xx/锁超时（503/409 processing）属于整批中止，按系统错误展示，
+    // 不能混同为「部分成功」的业务失败。
+    await handleActionError(caught, '批量派单失败')
+  } finally {
+    batchSubmitting.value = false
+  }
+}
+
+async function copyBatchFailures(): Promise<void> {
+  const result = batchResult.value
+  if (!result) return
+  const text = result.failed
+    .map((item) => `${failedRef(item)}：${item.code} ${item.reason}`)
+    .join('\n')
+  // P2-g：await + try/catch，复制失败要提示，不能无脑「已复制」。
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('失败明细已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择文本复制')
+  }
+}
+
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
@@ -114,12 +205,16 @@ async function load(): Promise<void> {
 
 async function search(): Promise<void> {
   page.value = 1
+  // P2-h：筛选变化后清空选择（避免跨筛选保留的歧义）。
+  clearSelection()
   await load()
 }
 
 async function resetFilters(): Promise<void> {
   Object.assign(filters, emptyTaskFilters())
   page.value = 1
+  // P2-h：重置筛选后清空选择。
+  clearSelection()
   await load()
 }
 
@@ -248,9 +343,13 @@ function openDetail(row: DeliveryTask): void {
   void router.push({ name: 'delivery-task-detail', params: { taskNo: row.task_no } })
 }
 
-function copyRequestId(requestId: string): void {
-  void navigator.clipboard?.writeText(requestId)
-  ElMessage.success('request_id 已复制')
+async function copyRequestId(requestId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(requestId)
+    ElMessage.success('request_id 已复制')
+  } catch {
+    ElMessage.warning(`复制失败，请手工记录：${requestId}`)
+  }
 }
 
 onMounted(load)
@@ -303,6 +402,30 @@ onMounted(load)
         <span class="blockhead__hint">范围由后端注入，条数见分页器</span>
       </div>
 
+      <!-- P1-1：批量派动作条（跨页保留勾选，单次上限 200） -->
+      <div
+        v-if="canManage && selectedCount > 0"
+        class="batch-bar"
+        :class="{ 'batch-bar--warn': selectedNearLimit, 'batch-bar--over': selectedOverLimit }"
+        data-test="batch-bar"
+      >
+        <span class="batch-bar__text">
+          已选 {{ selectedCount }} 行（跨页保留）
+          <template v-if="selectedNearLimit && !selectedOverLimit">，接近单次上限 {{ MAX_BATCH_ASSIGN }} 行</template>
+          <template v-if="selectedOverLimit">，已超限（单次上限 {{ MAX_BATCH_ASSIGN }} 行）</template>
+        </span>
+        <el-button
+          type="primary"
+          size="small"
+          data-test="batch-assign-open"
+          :disabled="selectedOverLimit"
+          @click="openBatchAssign"
+        >
+          批量派单
+        </el-button>
+        <el-button link size="small" data-test="batch-clear" @click="clearSelection">清空</el-button>
+      </div>
+
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
@@ -335,7 +458,14 @@ onMounted(load)
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" v-loading="loading" row-key="task_no">
+        <el-table
+          :ref="taskTableRef"
+          :data="items"
+          v-loading="loading"
+          row-key="task_no"
+          @selection-change="onSelectionChange"
+        >
+          <el-table-column v-if="canManage" type="selection" width="42" reserve-selection />
           <el-table-column prop="task_no" label="任务号" width="170" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column prop="customer_company" label="客户公司" min-width="150" show-overflow-tooltip />
@@ -476,6 +606,62 @@ onMounted(load)
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- P1-1：批量派单确认（选择统一配送员） -->
+    <el-dialog v-model="batchAssignVisible" title="批量派单" width="440px">
+      <el-form label-width="90px">
+        <el-form-item label="已选任务">
+          <span>{{ selectedCount }} 条（单次上限 {{ MAX_BATCH_ASSIGN }} 条）</span>
+        </el-form-item>
+        <el-form-item label="配送员" required>
+          <el-select v-model="batchForm.courierId" placeholder="选择在用配送员" style="width: 100%">
+            <el-option
+              v-for="item in couriers"
+              :key="item.courier_id"
+              :label="`${item.name}（${item.phone}）`"
+              :value="item.courier_id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchAssignVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchSubmitting" data-test="batch-assign-confirm" @click="submitBatchAssign">
+          确认批量派单
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- P1-1：批量结果（成功 N / 失败 M，失败明细可复制） -->
+    <el-dialog v-model="batchResultVisible" title="批量派单结果" width="520px" data-test="batch-result">
+      <template v-if="batchResult">
+        <el-alert
+          :type="batchResult.failed.length === 0 ? 'success' : 'warning'"
+          :closable="false"
+          show-icon
+          class="batch-result__alert"
+          :title="`成功 ${batchResult.succeeded.length} / 失败 ${batchResult.failed.length}（共 ${batchResult.total} 条）`"
+        />
+        <template v-if="batchResult.failed.length > 0">
+          <div class="batch-result__head">
+            <span>失败明细</span>
+            <el-button link type="primary" size="small" data-test="batch-copy-failures" @click="copyBatchFailures">
+              复制失败明细
+            </el-button>
+          </div>
+          <el-table :data="batchResult.failed" size="small" max-height="260">
+            <el-table-column label="任务号" width="160">
+              <template #default="{ row }">{{ failedRef(row) }}</template>
+            </el-table-column>
+            <el-table-column prop="code" label="错误码" width="140" />
+            <el-table-column prop="reason" label="原因" show-overflow-tooltip />
+          </el-table>
+        </template>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="batchResultVisible = false">知道了</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -491,5 +677,46 @@ onMounted(load)
   gap: 12px;
   align-items: center;
   font-size: var(--font-caption-size);
+}
+
+/* P2-d：批量动作条样式收敛到语义 token（--el-color-warning-light-9 / danger-light-9），不硬编码色值 */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: var(--el-color-info-light-9);
+  border: 1px solid var(--color-border-subtle, #e4e7ed);
+  border-radius: 6px;
+}
+
+.batch-bar--warn {
+  border-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+
+.batch-bar--over {
+  border-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+
+.batch-bar__text {
+  flex: 1;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
+}
+
+.batch-result__alert {
+  margin-bottom: 12px;
+}
+
+.batch-result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
 }
 </style>

@@ -17,7 +17,6 @@ import {
   confirmSettlement,
   createSettlement,
   exportCommissionSettlements,
-  exportCustomerReconciliation,
   exportDeliveryFeeSettlements,
   fetchCommissionItems,
   fetchCommissionSettlementDetail,
@@ -31,10 +30,18 @@ import {
   voidSettlement,
 } from '@/api/m4'
 import type { PaySettlementBody, Settlement } from '@/api/m4'
+import { createExportJob } from '@/api/endpoints'
 import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
+import { fetchSalesReceipts } from '@/api/endpoints'
+import type { SalesReceiptRow } from '@/api/types'
+import { formatCent } from '@/utils/money'
+import {
+  receiptKindLabel,
+  receiptMethodLabel,
+} from '@/views/finance/finance'
 import {
   PAY_CLOSING_NOT_ALLOWED_TEXT,
   SETTLEMENT_PERMISSIONS,
@@ -47,6 +54,7 @@ import {
   payAmountError,
   payMethodLabel,
   payValidationText,
+  receiptDrawerSumCent as receiptDrawerSumCentFn,
   settlementEmptyText,
   settlementItemKindLabel,
   settlementRowActionEnabled,
@@ -150,6 +158,84 @@ const payForm = reactive({
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<Settlement | null>(null)
+
+// ---------------------------------------------------------------- B5 按流水展开（S12 销售收款）
+
+/** 一次最多拉取多少页流水用于抽屉合计（与明细合计同口径，超出截断提示）。 */
+const RECEIPT_DRAWER_MAX_PAGES = 50
+const RECEIPT_DRAWER_PAGE_SIZE = 100
+
+const receiptDrawerVisible = ref(false)
+const receiptDrawerLoading = ref(false)
+const receiptDrawerRows = ref<SalesReceiptRow[]>([])
+const receiptDrawerTotal = ref(0)
+const receiptDrawerAggregated = ref(0)
+const receiptDrawerTruncated = ref(false)
+/** 抽屉当前展开的订单 id（客户对账行按订单维聚合，行内无 settlement_id）。 */
+const receiptDrawerOrderId = ref<number | null>(null)
+/** 抽屉取数失败文案（P2-7：保留抽屉与已得数据，不再整体关闭丢数据）。 */
+const receiptDrawerErrorText = ref('')
+/** 抽屉行按对账口径折算的净付款合计（分）。 */
+const receiptDrawerSumCent = ref(0)
+/** 汇总行上的净付款金额（分），用于抽屉里对照「合计 = 汇总」。 */
+const receiptDrawerSummaryCent = ref(0)
+
+/** 抽屉合计与汇总数的偏差（分）；0 表示对平。 */
+const receiptDrawerDeltaCent = computed(() => receiptDrawerSumCent.value - receiptDrawerSummaryCent.value)
+
+/** P1-A 平账语义：偏差 0 → success 对平；非 0 → error 不对平并给说明文案。 */
+const receiptDrawerBalanced = computed(() => receiptDrawerDeltaCent.value === 0)
+
+async function openReceiptDrawer(row: Row): Promise<void> {
+  // 客户对账行是「订单维」聚合（order_id + customer_id + net_paid_cent），无 settlement_id。
+  const rawOrderId = rowCent(row, 'order_id')
+  const orderId = typeof rawOrderId === 'number' && Number.isFinite(rawOrderId) && rawOrderId > 0
+    ? rawOrderId
+    : null
+  const summaryRaw = rowCent(row, 'net_paid_cent') ?? rowCent(row, 'paid_cent') ?? 0
+  const summaryCent = typeof summaryRaw === 'number' ? summaryRaw : 0
+  receiptDrawerOrderId.value = orderId
+  receiptDrawerSummaryCent.value = summaryCent
+  receiptDrawerVisible.value = true
+  receiptDrawerLoading.value = true
+  receiptDrawerRows.value = []
+  receiptDrawerTotal.value = 0
+  receiptDrawerAggregated.value = 0
+  receiptDrawerTruncated.value = false
+  receiptDrawerSumCent.value = 0
+  receiptDrawerErrorText.value = ''
+  try {
+    if (receiptDrawerOrderId.value === null) {
+      // 保留抽屉打开，提示该行无法展开（不整体关闭）。
+      receiptDrawerErrorText.value = '该行缺少 order_id，无法按流水展开'
+      return
+    }
+    const all: SalesReceiptRow[] = []
+    let reportedTotal = 0
+    for (let pageNo = 1; pageNo <= RECEIPT_DRAWER_MAX_PAGES; pageNo += 1) {
+      const res = await fetchSalesReceipts({
+        order_id: receiptDrawerOrderId.value,
+        page: pageNo,
+        page_size: RECEIPT_DRAWER_PAGE_SIZE,
+      })
+      reportedTotal = res.meta.total
+      all.push(...res.items)
+      if (all.length >= reportedTotal || res.items.length === 0) break
+    }
+    receiptDrawerRows.value = all
+    receiptDrawerTotal.value = reportedTotal
+    receiptDrawerAggregated.value = all.length
+    receiptDrawerTruncated.value = reportedTotal > all.length
+    // 按对账口径折算净付款，而非直接累加台账原额。
+    receiptDrawerSumCent.value = receiptDrawerSumCentFn(all)
+  } catch (caught) {
+    // P2-7：不再自抛错误被 describe() 吞文案、也不整体关闭抽屉丢已得数据；
+    // 仅在抽屉内给出真实错误文案，已拉到的行保留展示。
+    receiptDrawerErrorText.value = describe(caught).message
+  } finally {
+    receiptDrawerLoading.value = false
+  }
+}
 
 const isSettlementTab = computed(
   () => activeTab.value === 'commission' || activeTab.value === 'delivery-fee',
@@ -290,6 +376,7 @@ async function loadPage(): Promise<void> {
     const response = await fetchCustomerReconciliation({
       period_start: filters.periodStart || undefined,
       period_end: filters.periodEnd || undefined,
+      subject_id: positiveInt(filters.subjectId),
       ...paged,
     })
     data = response as unknown as { items: Row[]; page: { total: number } }
@@ -525,15 +612,24 @@ async function openDetail(row: Row): Promise<void> {
 async function exportCurrent(): Promise<void> {
   exporting.value = true
   try {
-    const file =
-      activeTab.value === 'customers'
-        ? await exportCustomerReconciliation({
+    if (activeTab.value === 'customers') {
+      // 客户对账：统一异步入口（9 类契约已含 reconciliation_customers）
+      const job = await createExportJob(
+        {
+          export_type: 'reconciliation_customers',
+          filters: {
             period_start: filters.periodStart || undefined,
             period_end: filters.periodEnd || undefined,
-            page: 1,
-            page_size: 1000,
-          })
-        : kind.value === 'commission'
+            subject_id: positiveInt(filters.subjectId),
+          },
+        },
+        newIdempotencyKey('export-settlement'),
+      )
+      ElMessage.success(`导出任务已创建：${job.job_no}，请到「数据 → 导出任务」页签下载`)
+    } else {
+      // 提成/配送费结算：P1-1 拍板保留同步下载（契约 9 类暂未承接，待扩类型后再切异步）
+      const file =
+        kind.value === 'commission'
           ? await exportCommissionSettlements({
               status: filters.status || undefined,
               subject_id: positiveInt(filters.subjectId),
@@ -546,8 +642,9 @@ async function exportCurrent(): Promise<void> {
               page: 1,
               page_size: 1000,
             })
-    saveBlob(file.blob, file.fileName)
-    ElMessage.success('导出已生成')
+      saveBlob(file.blob, file.fileName)
+      ElMessage.success('导出已生成')
+    }
   } catch (caught) {
     ElMessage.warning(describe(caught).message)
   } finally {
@@ -575,7 +672,7 @@ onMounted(load)
         <el-form-item v-if="isSettlementTab" label="状态">
           <el-input v-model="filters.status" clearable placeholder="draft/confirmed/paid" style="width: 170px" />
         </el-form-item>
-        <el-form-item v-if="isSettlementTab || isItemsTab" label="对象 id">
+        <el-form-item v-if="isSettlementTab || isItemsTab || activeTab === 'customers'" label="对象 id">
           <el-input v-model="filters.subjectId" clearable style="width: 110px" />
         </el-form-item>
         <el-form-item v-if="!isSettlementTab" label="期间起">
@@ -858,6 +955,13 @@ onMounted(load)
               <strong class="num">{{ money(rowCent(row, 'net_paid_cent')) }}</strong>
             </template>
           </el-table-column>
+          <el-table-column label="操作" width="170" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" data-test="open-receipt-drawer" @click="openReceiptDrawer(row)">
+                按流水展开
+              </el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <el-table v-else :data="items" v-loading="loading" data-test="couriers-table">
@@ -897,6 +1001,73 @@ onMounted(load)
         </div>
       </template>
     </el-card>
+
+    <!-- B5 按流水展开抽屉（S12 销售收款；合计须与净付款汇总对平） -->
+    <el-drawer v-model="receiptDrawerVisible" title="按流水展开：销售收款" size="820px">
+      <TableSkeleton v-if="receiptDrawerLoading" :rows="12" :columns="detailSkeletonColumns" />
+      <template v-else>
+        <el-alert
+          :type="receiptDrawerBalanced ? 'success' : 'error'"
+          :closable="false"
+          show-icon
+          data-test="receipt-drawer-summary"
+        >
+          <template #title>
+            汇总净付款 <span class="num">{{ formatCent(receiptDrawerSummaryCent) }}</span> 元
+            · 流水合计 <span class="num">{{ formatCent(receiptDrawerSumCent) }}</span> 元
+            · 偏差 <span class="num">{{ formatCent(receiptDrawerDeltaCent) }}</span> 元
+            （{{ receiptDrawerBalanced ? '对平' : '不对平' }}）
+          </template>
+          <template #default v-if="!receiptDrawerBalanced">
+            流水折算合计与订单汇总不一致，常见原因：未登记的收款/上缴/退款冲抵，或部分流水不在本次查询窗口内。
+          </template>
+        </el-alert>
+        <el-alert
+          v-if="receiptDrawerErrorText"
+          type="error"
+          :closable="false"
+          show-icon
+          class="drawer-gap"
+          data-test="receipt-drawer-error"
+          :title="receiptDrawerErrorText"
+        />
+        <el-alert
+          v-if="receiptDrawerTruncated"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="drawer-gap"
+          :title="`已聚合 ${receiptDrawerAggregated} 条 / 共 ${receiptDrawerTotal} 条，超出单次上限的部分未计入`"
+        />
+        <el-table
+          :data="receiptDrawerRows"
+          size="small"
+          class="detail-items"
+          data-test="receipt-drawer-table">
+          <el-table-column label="发生时间" min-width="160">
+            <template #default="{ row }">{{ row.occurred_at?.replace('T', ' ').slice(0, 16) || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="类型" min-width="110">
+            <template #default="{ row }">{{ receiptKindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column label="方向" min-width="80">
+            <template #default="{ row }">{{ row.direction === 'in' ? '收入' : '付出' }}</template>
+          </el-table-column>
+          <el-table-column label="金额" min-width="120" align="right">
+            <template #default="{ row }"><span class="num">{{ formatCent(row.amount_cent) }}</span></template>
+          </el-table-column>
+          <el-table-column label="方式" min-width="110">
+            <template #default="{ row }">{{ receiptMethodLabel(row.method) }}</template>
+          </el-table-column>
+          <el-table-column label="订单号" min-width="150">
+            <template #default="{ row }">{{ row.order_no || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="客户" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.customer_name || '—' }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
 
     <!-- 结算单详情 -->
     <el-drawer v-model="detailVisible" title="结算单详情" size="820px">
@@ -1037,12 +1208,6 @@ onMounted(load)
 </template>
 
 <style scoped>
-.m4-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--layout-section-gap);
-}
-
 .detail-title {
   margin: 16px 0 8px;
   color: var(--color-text-primary);
@@ -1052,7 +1217,8 @@ onMounted(load)
 }
 
 .summary-warning {
-  color: var(--color-warning, #b88230);
+  /* P2-c：--color-warning 全树未定义，改用 --el-color-warning（已映射到 --color-pc-warning-500） */
+  color: var(--el-color-warning);
   font-weight: 500;
 }
 </style>

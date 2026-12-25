@@ -8,8 +8,9 @@
  * - 导出任务（独立授权 `export.execute`）：创建 pending 任务，后台 worker 异步生成 CSV 私有文件；
  *   仅本人任务可见，下载按创建人 + `export.execute` 鉴权；失败任务可重试且不重复产物。
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 
 import {
   confirmReportSnapshot,
@@ -37,20 +38,25 @@ import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { formatCent } from '@/utils/money'
 import {
+  DAILY_REPORT_TYPE_LABELS,
   decimalYuanText,
   describeExportError,
   describeReportError,
   exportCanDownload,
   exportCanRetry,
   exportStatusLabel,
+  exportStatusTagType,
   reportTypeLabel,
   validateDateRange,
 } from './reports'
-import type { ReportType } from './reports'
+import { REPORT_TYPE_LABELS } from './reports'
+import type { DailyReportType, ReportType } from './reports'
 
 type Tab = 'reports' | 'snapshots' | 'exports'
 
 const REPORT_TAB_KEYS: readonly Tab[] = ['reports', 'snapshots', 'exports']
+const route = useRoute()
+const router = useRouter()
 const activeTab = useQueryTab<Tab>(REPORT_TAB_KEYS, 'reports')
 
 const orderSkeletonColumns = [
@@ -100,7 +106,7 @@ const exportSkeletonColumns = [
   { span: 160, bar: 48 },
 ]
 
-const reportType = ref<ReportType>('daily_orders')
+const reportType = ref<DailyReportType>('daily_orders')
 const filters = reactive({ dateFrom: '', dateTo: '', warehouseId: '' })
 const reportLoading = ref(false)
 const actionLoading = ref(false)
@@ -298,9 +304,18 @@ async function loadSnapshots(): Promise<void> {
   }
 }
 
-async function loadExports(): Promise<void> {
-  exportLoading.value = true
-  exportError.value = ''
+/** 哪些类型需要必填日期区间：只有 daily_orders/daily_stock（openapi ExportJobFilters 必填）。 */
+const needsDateRange = computed(() => exportForm.exportType === 'daily_orders' || exportForm.exportType === 'daily_stock')
+
+/**
+ * P1-2：loadExports 支持 silent（轮询用）——
+ * 静默刷新不置 loading（避免遮罩每 4s 闪一次、截获行内下载/重试指针）、
+ * 失败不重复 toast（只静默留 exportError 或吞掉，轮询失败不该每 4s 弹一次）。
+ */
+async function loadExports(options: { silent?: boolean } = {}): Promise<void> {
+  const silent = options.silent ?? false
+  if (!silent) exportLoading.value = true
+  if (!silent) exportError.value = ''
   try {
     const res = await fetchExportJobs({ page: exportPage.page, page_size: exportPage.pageSize })
     exportJobs.value = res.items
@@ -308,25 +323,28 @@ async function loadExports(): Promise<void> {
     exportForbidden.value = ''
   } catch (caught) {
     const text = describeExportError(caught)
-    exportError.value = text
+    if (!silent) exportError.value = text
     if (caught instanceof ApiError && caught.status === 403) {
       exportForbidden.value = text
       exportJobs.value = []
     }
-    ElMessage.error(text)
+    // 轮询（silent）失败不弹 toast——否则每 4s 一次错误提示刷屏。
+    if (!silent) ElMessage.error(text)
   } finally {
-    exportLoading.value = false
+    if (!silent) exportLoading.value = false
   }
 }
 
 async function createExportNow(): Promise<void> {
   exportNotice.value = ''
   exportError.value = ''
-  const dateError = validateDateRange(exportForm.dateFrom, exportForm.dateTo, '导出开始日期', '导出结束日期')
-  if (dateError) {
-    exportError.value = dateError
-    ElMessage.error(dateError)
-    return
+  if (needsDateRange.value) {
+    const dateError = validateDateRange(exportForm.dateFrom, exportForm.dateTo, '导出开始日期', '导出结束日期')
+    if (dateError) {
+      exportError.value = dateError
+      ElMessage.error(dateError)
+      return
+    }
   }
   const warehouseError = warehouseInputError(exportForm.warehouseId)
   if (warehouseError) {
@@ -334,9 +352,10 @@ async function createExportNow(): Promise<void> {
     ElMessage.error(warehouseError)
     return
   }
-  const filtersPayload: ExportJobFilters = {
-    date_from: exportForm.dateFrom.trim(),
-    date_to: exportForm.dateTo.trim(),
+  const filtersPayload: ExportJobFilters = {}
+  if (needsDateRange.value) {
+    filtersPayload.date_from = exportForm.dateFrom.trim()
+    filtersPayload.date_to = exportForm.dateTo.trim()
   }
   const warehouseId = positiveInt(exportForm.warehouseId)
   if (warehouseId !== undefined) filtersPayload.warehouse_id = warehouseId
@@ -347,7 +366,18 @@ async function createExportNow(): Promise<void> {
       newIdempotencyKey('export-create'),
     )
     exportNotice.value = `导出任务已创建：${job.job_no}（后台异步生成，完成后可下载）`
-    ElMessage.success(exportNotice.value)
+    // P2-2：创建/重试只留卡内 alert，不再重复弹 toast（避免双提示）
+    // 创建后切到导出任务页签（route.query.tab）；若已在 exports 页签则 watch 不触发，
+    // 必须显式 loadExports() 拉服务端最新列表（P1-2：服务端权威覆盖本地）。
+    // 注：router.replace 与 loadExports 解耦——即使 replace 失败（如测试无 router），
+    // 列表刷新仍执行。
+    try {
+      await router.replace({ query: { ...route.query, tab: 'exports' } })
+    } catch (caught) {
+      // 无 router 环境（单测桩）下 replace 抛错，忽略；列表刷新仍走下方 loadExports。
+      // P2：不能静默吞——导航守卫异常（如鉴权/跳转失败）至少留一行 warn 便于排查。
+      console.warn('ReportsView: 切到导出任务页签失败（列表仍会刷新）', caught)
+    }
     await loadExports()
   } catch (caught) {
     const text = describeExportError(caught)
@@ -364,7 +394,6 @@ async function retryJobNow(job: ExportJob): Promise<void> {
   try {
     const retried = await retryExportJob(job.job_no, newIdempotencyKey('export-retry'))
     exportNotice.value = `已重置为等待执行：${retried.job_no}`
-    ElMessage.success(exportNotice.value)
     await loadExports()
   } catch (caught) {
     const text = describeExportError(caught)
@@ -403,6 +432,28 @@ watch(
   },
   { immediate: true },
 )
+
+// P2-3：有未完成任务（pending/running）时每 4s 轮询刷新导出列表
+let exportPollTimer: ReturnType<typeof setInterval> | null = null
+function startExportPolling(): void {
+  stopExportPolling()
+  exportPollTimer = setInterval(() => {
+    const hasPending = exportJobs.value.some((job) => job.status === 'pending' || job.status === 'running')
+    if (hasPending && activeTab.value === 'exports') {
+      // P1-2：轮询走静默刷新——不置 loading（遮罩不闪、不截获指针）、失败不弹 toast。
+      void loadExports({ silent: true })
+    }
+  }, 4000)
+}
+function stopExportPolling(): void {
+  if (exportPollTimer !== null) {
+    clearInterval(exportPollTimer)
+    exportPollTimer = null
+  }
+}
+startExportPolling()
+// P1-2：离开页面必须清 interval，否则反复进出会累积定时器。
+onUnmounted(stopExportPolling)
 </script>
 
 <template>
@@ -416,9 +467,11 @@ watch(
             <span class="blockhead__hint">按店铺时区业务日 + 仓库聚合；金额单位：元</span>
           </div>
           <div class="card-toolbar">
-            <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
-              <option value="daily_orders">日订单</option>
-              <option value="daily_stock">日库存</option>
+            <!-- P2-b：保留原生 select（el-select 在 happy-dom 下渲染递归，且测试已按原生写）；
+                 给 width/max-width 避免超长 option 把控件撑宽。 -->
+            <select v-model="reportType" data-test="report-type" class="native-select native-select--fixed" @change="searchReports">
+              <option value="daily_orders">{{ DAILY_REPORT_TYPE_LABELS.daily_orders }}</option>
+              <option value="daily_stock">{{ DAILY_REPORT_TYPE_LABELS.daily_stock }}</option>
             </select>
             <el-input
               v-model="filters.dateFrom"
@@ -659,17 +712,27 @@ watch(
             <span class="blockhead__hint">CSV 私有文件；仅本人可下载</span>
           </div>
           <div class="card-toolbar">
-            <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
-              <option value="daily_orders">日订单</option>
-              <option value="daily_stock">日库存</option>
+            <!-- P2-b：保留原生 select；给 width/max-width 避免超长 option 把控件撑宽。 -->
+            <select v-model="exportForm.exportType" data-test="export-type" class="native-select native-select--wide">
+              <option
+                v-for="(label, value) in REPORT_TYPE_LABELS"
+                :key="value"
+                :value="value"
+                :disabled="value === 'order_selected'"
+                :title="value === 'order_selected' ? '请从订单列表勾选后导出' : undefined"
+              >
+                {{ label }}{{ value === 'order_selected' ? '（请从订单列表勾选后导出）' : '' }}
+              </option>
             </select>
             <el-input
+              v-if="needsDateRange"
               v-model="exportForm.dateFrom"
               data-test="export-date-from"
               placeholder="导出开始日期 YYYY-MM-DD"
               style="width: 190px"
             />
             <el-input
+              v-if="needsDateRange"
               v-model="exportForm.dateTo"
               data-test="export-date-to"
               placeholder="导出结束日期 YYYY-MM-DD"
@@ -739,10 +802,16 @@ watch(
               <template #default="{ row }">{{ reportTypeLabel(row.export_type) }}</template>
             </el-table-column>
             <el-table-column label="筛选期间" min-width="190">
-              <template #default="{ row }">{{ row.filters.date_from }} ~ {{ row.filters.date_to }}</template>
+              <template #default="{ row }">
+                {{ row.filters.date_from || '—' }} ~ {{ row.filters.date_to || '—' }}
+              </template>
             </el-table-column>
             <el-table-column label="状态" min-width="100">
-              <template #default="{ row }">{{ exportStatusLabel(row.status) }}</template>
+              <template #default="{ row }">
+                <el-tag :type="exportStatusTagType(row.status)" size="small">
+                  {{ exportStatusLabel(row.status) }}
+                </el-tag>
+              </template>
             </el-table-column>
             <el-table-column prop="row_count" label="行数" min-width="80" />
             <el-table-column prop="attempts" label="尝试次数" min-width="90" />
@@ -797,6 +866,17 @@ watch(
   border-radius: var(--radius-input);
   background: var(--color-bg-container);
   color: var(--color-text-primary);
+}
+
+/* P2-b：固定宽度变体——避免超长 option 把控件撑宽 */
+.native-select--fixed {
+  width: 130px;
+  max-width: 130px;
+}
+
+.native-select--wide {
+  width: 240px;
+  max-width: 240px;
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

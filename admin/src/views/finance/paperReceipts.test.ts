@@ -24,6 +24,7 @@ function summary(overrides: Partial<PaperReceiptSummary> = {}): PaperReceiptSumm
     confirmed_cent: 0,
     diff_cent: 4800,
     status: 'pending',
+    receipt_ids: [],
     ...overrides,
   }
 }

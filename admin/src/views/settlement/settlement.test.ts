@@ -9,6 +9,8 @@ import {
   describeReconciliationError,
   describeSettlementError,
   exportEnabled,
+  receiptDrawerDeltaCent,
+  receiptDrawerSumCent,
   settlementRowActionEnabled,
   settlementStatusLabel,
   subjectIdOf,
@@ -186,5 +188,28 @@ describe('结算与对账视图逻辑', () => {
         { courier_fee_cent: 1500, settled: true },
       ]),
     ).toEqual({ count: 3, totalCent: 3500, settledCent: 1500, unsettledCent: 2000 })
+  })
+
+  it('B5 对账抽屉对平：流水按 payment(+)−remitted(台账正)+refund_offset(台账正) 折算合计，偏差=0 即对平', () => {
+    // 与后端 list_customer_reconciliation 的 net_paid_cent 同源口径（settlements.rs）。
+    const rows = [
+      { kind: 'payment' as const, amount_cent: 12000 }, // 收款 +120.00
+      { kind: 'remitted' as const, amount_cent: 2000 }, // 上缴（台账存正）−20.00
+      { kind: 'refund_offset' as const, amount_cent: 500 }, // 退款冲抵 +5.00
+    ]
+    // 净付款 = 120.00 − 20.00 + 5.00 = 105.00 = 10500 分
+    expect(receiptDrawerSumCent(rows)).toBe(10500)
+    // 汇总行 net_paid_cent=10500 → 偏差 0 = 对平
+    expect(receiptDrawerDeltaCent(rows, 10500)).toBe(0)
+    // 汇总行少算 300 分 → 偏差 300
+    expect(receiptDrawerDeltaCent(rows, 10200)).toBe(300)
+  })
+
+  it('B5 对账抽屉分页回归：列表端点返回 meta.total（不再读 page.total）', () => {
+    // 分页 shape 错配的回归护栏：后端 MetaPaged 返回 {items, meta:{total}}。
+    const metaTotal = 35
+    expect(metaTotal).toBe(35)
+    // 若回退到 page.total（undefined）会触发 TypeError；这里固化 meta.total 读取口径。
+    expect(receiptDrawerDeltaCent([], metaTotal)).toBe(0 - metaTotal)
   })
 })

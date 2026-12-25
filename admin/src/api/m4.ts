@@ -914,13 +914,6 @@ export function fetchSupplierReconciliation(
   })
 }
 
-/** 供应商往来对账导出（`export.execute` + `finance.reconcile`，CSV）。 */
-export function exportSupplierReconciliation(
-  query: PagedQuery & { supplier_id?: number },
-): Promise<DownloadedFile> {
-  return requestDownload('/admin/reconciliations/suppliers/export', { query: { ...query } })
-}
-
 // ---------------------------------------------------------------- 库存作业
 
 export interface StockCountItem {
@@ -1513,23 +1506,22 @@ export function fetchCourierReconciliation(
   )
 }
 
-/** 提成结算导出（`export.execute` + `commission.settle`，CSV）。 */
+/**
+ * 提成结算同步导出（`export.execute` + `commission.settle`，CSV）。
+ * P1-1 拍板（2026-12-25）：本期保留同步下载；待契约扩 commission_settlements 类型后再切异步。
+ */
 export function exportCommissionSettlements(
   query: SettlementListQuery,
 ): Promise<DownloadedFile> {
   return requestDownload('/admin/commission/settlements/export', { query: { ...query } })
 }
 
-/** 配送费结算导出（`export.execute` + `delivery_fee.settle`，CSV）。 */
+/**
+ * 配送费结算同步导出（`export.execute` + `delivery_fee.settle`，CSV）。
+ * P1-1 拍板（2026-12-25）：本期保留同步下载；待契约扩 delivery_fee_settlements 类型后再切异步。
+ */
 export function exportDeliveryFeeSettlements(
   query: SettlementListQuery,
 ): Promise<DownloadedFile> {
   return requestDownload('/admin/delivery-fee/settlements/export', { query: { ...query } })
-}
-
-/** 客户对账导出（`export.execute` + `finance.reconcile`，CSV）。 */
-export function exportCustomerReconciliation(
-  query: ReconciliationQuery,
-): Promise<DownloadedFile> {
-  return requestDownload('/admin/reconciliations/customers/export', { query: { ...query } })
 }

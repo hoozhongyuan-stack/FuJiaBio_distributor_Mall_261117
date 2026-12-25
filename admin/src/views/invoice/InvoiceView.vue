@@ -703,12 +703,6 @@ onMounted(search)
 </template>
 
 <style scoped>
-.m4-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--layout-section-gap);
-}
-
 .detail-title {
   margin: 16px 0 8px;
   color: var(--color-text-primary);

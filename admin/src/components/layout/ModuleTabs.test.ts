@@ -84,7 +84,7 @@ describe('ModuleTabs 溢出收纳（真实渲染行为）', () => {
     expect(trigger.classes()).not.toContain('el-button--primary')
     expect(wrapper.find('[data-test="module-tabs-more-current"]').exists()).toBe(false)
 
-    // 路由切到溢出区内的协议管理（设置模块 13 页签，可用宽度 360 → 前 2 展示，剩 11 个）
+    // 路由切到溢出区内的协议管理（设置模块 14 页签，可用宽度 360 → 前 2 展示，剩 12 个）
     await router.push('/agreements')
     await flushPromises()
     // 页签集合变化后重算（happy-dom 无真实布局，重新为新的测量节点注入宽度）
@@ -93,7 +93,7 @@ describe('ModuleTabs 溢出收纳（真实渲染行为）', () => {
     await nextTick()
     expect(wrapper.findAll('.module-tabs .el-tabs__item')).toHaveLength(2)
     const triggerAfterRoute = wrapper.find('[data-test="module-tabs-more"]')
-    expect(triggerAfterRoute.text()).toContain('更多 +11')
+    expect(triggerAfterRoute.text()).toContain('更多 +12')
     expect(triggerAfterRoute.classes()).not.toContain('el-button--primary')
     expect(wrapper.find('[data-test="module-tabs-more-current"]').text()).toContain('协议管理')
     expect(triggerAfterRoute.attributes('aria-label')).toContain('当前：协议管理')
@@ -122,20 +122,21 @@ describe('ModuleTabs 溢出收纳（真实渲染行为）', () => {
     mockOverflowLayout(wrapper, { tabWidth: 100, available: 500, moreWidth: 80 })
     await flushPromises()
     await nextTick()
-    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +10')
+    // 预算 360-80-8=272...（设置模块 14 页签：可用 500 → 前 3 展示（300+80+8=388 ≤ 500），剩 11 个）
+    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +11')
 
-    // 宽度变宽到 700：预算 612 → 5 个（500+96=596），剩 8 个
+    // 宽度变宽到 700：预算 612 → 5 个（500+96=596），剩 9 个
     mockOverflowLayout(wrapper, { tabWidth: 100, available: 700, moreWidth: 80 })
     await flushPromises()
     await nextTick()
     expect(wrapper.findAll('.module-tabs .el-tabs__item')).toHaveLength(5)
-    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +8')
+    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +9')
 
     // 路由变化触发重算：当前页在溢出区时仍保持「更多 +N」与当前页次级标记
     await router.push('/agreements')
     await flushPromises()
     await nextTick()
-    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +8')
+    expect(wrapper.find('[data-test="module-tabs-more"]').text()).toContain('更多 +9')
     expect(wrapper.find('[data-test="module-tabs-more-current"]').text()).toContain('协议管理')
   })
 })

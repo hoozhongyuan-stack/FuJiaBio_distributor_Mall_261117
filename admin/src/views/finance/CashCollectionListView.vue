@@ -115,9 +115,13 @@ function openConfirm(row: CashCollectionSummary): void {
   dialogVisible.value = true
 }
 
-function copyRequestId(requestId: string): void {
-  void navigator.clipboard?.writeText(requestId)
-  ElMessage.success('request_id 已复制')
+async function copyRequestId(requestId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(requestId)
+    ElMessage.success('request_id 已复制')
+  } catch {
+    ElMessage.warning(`复制失败，请手工记录：${requestId}`)
+  }
 }
 
 onMounted(load)

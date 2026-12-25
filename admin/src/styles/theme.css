@@ -749,6 +749,13 @@ body {
   box-shadow: var(--shadow-popover);
 }
 
+/* ---- 页面骨架：页头与卡片之间的统一纵向间距（B5 P1-1，全局提一层） ---- */
+.m4-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}
+
 /* ---- 空数据态三段式：主文案（图标与辅助句由 el-empty 提供） ---- */
 .empty-title {
   margin: 0;
@@ -765,3 +772,25 @@ body {
   line-height: var(--font-caption-line-height);
 }
 
+/* ---- P2-6：success/warning 按钮语义色映射（避免被基类覆盖成描边灰） ----
+ * P1-3：直接引用品牌 token（--color-pc-success-500/600、warning-500/600，白字对比
+ * 4.6:1 / 4.9:1 达 AA）。不引 --el-color-*（tokens 测试要求 theme.css 引用必须落在 tokens.css）。
+ * 不再铺 Ant 第二套色板（#52c41a/#faad14 白字仅 2.3:1 / 1.9:1，不达 AA）。
+ */
+.el-button--success {
+  --el-button-bg-color: var(--color-pc-success-500);
+  --el-button-border-color: var(--color-pc-success-500);
+  --el-button-hover-bg-color: var(--color-pc-success-500);
+  --el-button-hover-border-color: var(--color-pc-success-500);
+  --el-button-active-bg-color: var(--color-pc-success-600);
+  --el-button-active-border-color: var(--color-pc-success-600);
+}
+
+.el-button--warning {
+  --el-button-bg-color: var(--color-pc-warning-500);
+  --el-button-border-color: var(--color-pc-warning-500);
+  --el-button-hover-bg-color: var(--color-pc-warning-500);
+  --el-button-hover-border-color: var(--color-pc-warning-500);
+  --el-button-active-bg-color: var(--color-pc-warning-600);
+  --el-button-active-border-color: var(--color-pc-warning-600);
+}

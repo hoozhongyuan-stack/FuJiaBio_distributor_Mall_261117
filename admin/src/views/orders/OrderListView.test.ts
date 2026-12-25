@@ -13,6 +13,7 @@ const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const endpoints = vi.hoisted(() => ({
   fetchAdminOrders: vi.fn(),
   cancelOrder: vi.fn(),
+  createExportJob: vi.fn(async () => ({ job_no: 'EX0001' })),
 }))
 
 vi.mock('@/stores/session', () => ({
@@ -204,5 +205,122 @@ describe('订单列表页（组件）', () => {
     expect(wrapper.find('.table-skeleton').exists()).toBe(false)
     expect(wrapper.find('.el-table').exists()).toBe(true)
     expect(wrapper.find('.el-table .el-loading-mask').exists()).toBe(true)
+  })
+
+  // ---- B5 第二批：导出所选行（order_selected） ----
+
+  it('导出所选行：空选时按钮禁用', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const btn = wrapper.find('[data-test="export-selected"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('disabled')).toBeDefined()
+  })
+
+  it('导出所选行：勾选 N 行 → createExportJob({export_type:order_selected, filters.ids:order_no[]})', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(
+      paged([
+        order({ order_no: 'XS202612210001' }),
+        order({ order_no: 'XS202612210002' }),
+      ]),
+    )
+    const { wrapper } = await mountView()
+    // 模拟勾选两行：直接调组件内部 selection-change 回调不易，改用 el-table 事件
+    // 通过找到 selection 列的 checkbox 并触发不现实（happy-dom），改为触发表格 selection-change
+    const table = wrapper.findComponent({ name: 'ElTable' })
+    expect(table.exists()).toBe(true)
+    // 直接 emit selection-change 模拟勾选两行
+    table.vm.$emit('selection-change', [
+      { order_no: 'XS202612210001' },
+      { order_no: 'XS202612210002' },
+    ])
+    await flushPromises()
+    // 按钮已启用
+    expect(wrapper.find('[data-test="export-selected"]').attributes('disabled')).toBeUndefined()
+    // 点击创建任务
+    await wrapper.find('[data-test="export-selected"]').trigger('click')
+    await flushPromises()
+    expect(endpoints.createExportJob).toHaveBeenCalledTimes(1)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const body = (endpoints.createExportJob as any).mock.calls[0][0]
+    expect(body.export_type).toBe('order_selected')
+    expect(body.filters.ids).toEqual(['XS202612210001', 'XS202612210002'])
+  })
+
+  it('导出所选行：勾选 >200 行 → 前端拦截，createExportJob 不被调用', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+    const rows = Array.from({ length: 201 }, (_, i) => ({ order_no: `XS20261221${String(i + 1).padStart(4, '0')}` }))
+    table.vm.$emit('selection-change', rows)
+    await flushPromises()
+    await wrapper.find('[data-test="export-selected"]').trigger('click')
+    await flushPromises()
+    expect(endpoints.createExportJob).not.toHaveBeenCalled()
+  })
+
+  // P1-2 复核：clearSelection 必须真的调到表格实例的 clearSelection()。
+  // 之前用 :ref="orderTableRef"（动态绑定）在 <script setup> 下 proxyRefs 解包成 null，
+  // 运行时根本不回写，orderTableRef.value 永远 null，clearSelection() 调用 0 次。
+  // 改成静态 ref="orderTableRef" 后回写生效。这里对 wrapper.vm.orderTableRef.clearSelection 做 spy，
+  // 点清空后断言恰好调用 1 次——这条用例在回退到 :ref="..." 时会失败（spy 调用 0 次）。
+  it('清空选择：调表格实例 clearSelection 恰好 1 次', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(true)
+
+    // 拿到组件 ref 绑定的表格实例，spy 它的 clearSelection
+    const vm = wrapper.vm as unknown as { orderTableRef: { clearSelection: () => void } | null }
+    expect(vm.orderTableRef).not.toBeNull()
+    const clearSpy = vi.spyOn(vm.orderTableRef!, 'clearSelection')
+
+    await wrapper.find('[data-test="clear-selection"]').trigger('click')
+    await flushPromises()
+    expect(clearSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+  })
+
+  it('清空后再勾选不会复活旧行（内部集已清）', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    // 勾第一行
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').text()).toContain('已选 1')
+
+    // 清空
+    await wrapper.find('[data-test="clear-selection"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
+
+    // 再勾第二行——旧行 XS202612210001 不应复活
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210002' }])
+    await flushPromises()
+    const barText = wrapper.find('[data-test="selection-bar"]').text()
+    expect(barText).toContain('已选 1')
+    expect(barText).not.toContain('XS202612210001')
+  })
+
+  it('查询/重置筛选时清空选择（避免跨筛选保留的歧义）', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+
+    table.vm.$emit('selection-change', [{ order_no: 'XS202612210001' }])
+    await flushPromises()
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(true)
+
+    // 触发查询（OrderFilterBar 已桩，直接调组件 search）
+    const vm = wrapper.vm as unknown as { search: () => Promise<void> }
+    await vm.search()
+    await flushPromises()
+    // 筛选变化后选择应清空
+    expect(wrapper.find('[data-test="selection-bar"]').exists()).toBe(false)
   })
 })

@@ -4,6 +4,7 @@
 
 import { request } from './http'
 import type {
+  BatchActionResult,
   CashCollectionListResponse,
   CashCollectionQuery,
   MetaPaged,
@@ -60,6 +61,22 @@ export function receivePaperReceipt(
 ): Promise<PaperReceiptSummary> {
   return request<PaperReceiptSummary>('POST', `/paper-receipts/${receiptId}/receive`, {
     body,
+    idempotencyKey,
+  })
+}
+
+/**
+ * 批量核对回单（`POST /paper-receipts/batch-confirm`，S15/P1-1）。
+ * 入参为逐页行 `receipt_ids[]`（前端由各行 `receipt_ids` 展平去重得到）；
+ * 单次上限 200（后端 422，前端先拦截）；逐条独立事务，单条失败进 `failed[]`
+ * 不整批回滚；命中 5xx/锁超时由 `request` 抛 ApiError（整批中止，非业务失败）。
+ */
+export function batchConfirmReceipts(
+  receiptIds: number[],
+  idempotencyKey: string,
+): Promise<BatchActionResult> {
+  return request<BatchActionResult>('POST', '/paper-receipts/batch-confirm', {
+    body: { receipt_ids: receiptIds },
     idempotencyKey,
   })
 }

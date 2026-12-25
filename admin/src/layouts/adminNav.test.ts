@@ -198,6 +198,54 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     expect(stockTab?.permissionsAll).toEqual(['cost.view', 'price.view'])
   })
 
+  it('B5 财务三页与操作日志菜单项按对应 view 权限渲染，路径可解析', () => {
+    const financeTabs = ADMIN_MODULES.find((item) => item.key === '财务')?.tabs ?? []
+    const settingsTabs = ADMIN_MODULES.find((item) => item.key === '设置')?.tabs ?? []
+
+    const receipts = financeTabs.find((tab) => tab.key === 'finance-sales-receipts')
+    expect(receipts).toMatchObject({
+      label: '销售收款流水',
+      path: '/finance/sales-receipts',
+      permission: 'finance.reconcile',
+    })
+    expect(resolveActiveNav(route('/finance/sales-receipts'))).toEqual({
+      moduleKey: '财务',
+      tabKey: 'finance-sales-receipts',
+      pageTitle: '销售收款流水',
+    })
+
+    const recovery = financeTabs.find((tab) => tab.key === 'finance-recovery-records')
+    expect(recovery?.permission).toBe('finance.reconcile')
+    expect(resolveActiveNav(route('/finance/recovery-records')).tabKey).toBe('finance-recovery-records')
+
+    const variance = financeTabs.find((tab) => tab.key === 'finance-variance-register')
+    expect(variance?.permission).toBe('finance.reconcile')
+    expect(resolveActiveNav(route('/finance/variance-register')).tabKey).toBe('finance-variance-register')
+
+    const audit = settingsTabs.find((tab) => tab.key === 'settings-audit-logs')
+    expect(audit).toMatchObject({
+      label: '操作日志',
+      path: '/settings/audit-logs',
+      permission: 'audit.view',
+    })
+    expect(resolveActiveNav(route('/settings/audit-logs'))).toEqual({
+      moduleKey: '设置',
+      tabKey: 'settings-audit-logs',
+      pageTitle: '操作日志',
+    })
+  })
+
+  it('B5 采购模块新增「手工入库」页签，位于退货单之后、付款之前', () => {
+    const purchaseTabs = ADMIN_MODULES.find((item) => item.key === '采购')?.tabs ?? []
+    const labels = purchaseTabs.map((tab) => tab.label)
+    expect(labels).toContain('手工入库')
+    expect(labels.indexOf('退货单')).toBeLessThan(labels.indexOf('手工入库'))
+    expect(labels.indexOf('手工入库')).toBeLessThan(labels.indexOf('付款/收回退款'))
+    expect(purchaseTabs.find((tab) => tab.key === 'purchase-manual-stock-in')).toMatchObject({
+      label: '手工入库',
+    })
+  })
+
   it('B4 新增页签：商品管理/商品分类/业务员档案/权限组/设置三段与凭据/协议', () => {
     const labels = ADMIN_MODULES.flatMap((item) => item.tabs.map((tab) => tab.label))
     for (const label of [

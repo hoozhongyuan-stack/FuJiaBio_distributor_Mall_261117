@@ -1,14 +1,17 @@
 <script setup lang="ts">
 /** 营销装修与素材库；S8 口径：不做店铺主题色配置，视觉走设计 token。 */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   changeSlotStatus,
+  createMaterialGroup,
   createPage,
   createSlot,
   deleteMaterial,
+  deleteMaterialGroup,
   fetchMaterialPreview,
+  fetchMaterialGroups,
   fetchMaterials,
   fetchPages,
   fetchSlots,
@@ -17,12 +20,20 @@ import {
   rollbackPage,
   savePageDraft,
   updateMaterial,
+  updateMaterialGroup,
   updateSlot,
   uploadMaterial,
 } from '@/api/endpoints'
 import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
-import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
+import type {
+  DecorationSlot,
+  Material,
+  MaterialGroup,
+  PageItem,
+  PageRollbackResult,
+  PageVersion,
+} from '@/api/types'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
@@ -293,30 +304,61 @@ async function loadTab(tab: DecorationTab): Promise<void> {
   if (tab === 'pages') {
     await loadPages()
   } else if (tab === 'materials') {
-    await loadMaterials()
+    await reloadMaterialsAndGroups()
   } else {
     await loadSlots()
   }
 }
 
-// ------------------------------ 素材库（M5-02） ------------------------------
+// ------------------------------ 素材库（M5-02；B5 扩视频 + 分组 S9/0027） ------------------------------
+const MATERIAL_PAGE_SIZE = 50
 const materials = ref<Material[]>([])
 const materialsTotal = ref(0)
+const materialsPage = ref(1)
 const materialsLoading = ref(false)
 const materialFile = ref<File | null>(null)
 const materialFileInput = ref<HTMLInputElement | null>(null)
 const materialName = ref('')
-const materialKind = ref<'image' | 'file'>('image')
+const materialKind = ref<'image' | 'video' | 'file'>('image')
 const materialUploading = ref(false)
 const materialDialogVisible = ref(false)
 const materialEditing = ref<Material | null>(null)
 const materialEditError = ref('')
-const materialEditForm = reactive({ name: '', kind: 'image' as 'image' | 'file' })
+const materialEditForm = reactive({ name: '', kind: 'image' as 'image' | 'video' | 'file' })
+
+/** 分组列表与筛选：'all' 全部 / 'none' 未分组 / number 具体分组 id。 */
+const materialGroups = ref<MaterialGroup[]>([])
+const materialGroupFilter = ref<'all' | 'none' | number>('all')
+const materialNewGroupVisible = ref(false)
+const materialNewGroupName = ref('')
+/** P1-4 写动作防重：建组/删组/入组各自独立 loading。 */
+const materialGroupSaving = ref(false)
+const materialGroupDeletingId = ref<number | null>(null)
+const materialAssignSavingId = ref<number | null>(null)
+
+function materialGroupQuery(): { group_id?: number; ungrouped?: boolean } {
+  if (materialGroupFilter.value === 'none') return { ungrouped: true }
+  if (typeof materialGroupFilter.value === 'number') return { group_id: materialGroupFilter.value }
+  return {}
+}
+
+async function loadMaterialGroups(): Promise<void> {
+  try {
+    const res = await fetchMaterialGroups()
+    materialGroups.value = res.items
+    forbidden.value = false
+  } catch (caught) {
+    // P1-6：分组接口失败不阻断素材列表——清空分组并统一走 showError 提示
+    // （此前注释写「静默留空」但实际调了 showError，已把注释与行为对齐）
+    materialGroups.value = []
+    void showError(caught)
+  }
+}
 
 async function loadMaterials(): Promise<void> {
   materialsLoading.value = true
   try {
-    const res = await fetchMaterials({ page: 1, page_size: 50 })
+    const res = await fetchMaterials({ ...materialGroupQuery(), page: materialsPage.value, page_size: MATERIAL_PAGE_SIZE })
     materials.value = res.items
     materialsTotal.value = res.page.total
     forbidden.value = false
@@ -325,6 +367,112 @@ async function loadMaterials(): Promise<void> {
   } finally {
     materialsLoading.value = false
   }
+}
+
+async function reloadMaterialsAndGroups(): Promise<void> {
+  await Promise.all([loadMaterials(), loadMaterialGroups()])
+}
+
+/** P1-5 素材分页器：翻页与筛选切换都走 loadMaterials（筛选切换回到第 1 页）。 */
+async function changeMaterialsPage(next: number): Promise<void> {
+  materialsPage.value = next
+  await loadMaterials()
+}
+
+function materialGroupLabel(id: number): string {
+  return materialGroups.value.find((group) => group.group_id === id)?.name ?? `分组 #${id}`
+}
+
+async function createGroupAction(): Promise<void> {
+  const name = materialNewGroupName.value.trim()
+  if (!name) {
+    ElMessage.warning('请填写分组名称')
+    return
+  }
+  if (materialGroupSaving.value) return // P1-4 防重：提交中忽略重复点击
+  materialGroupSaving.value = true
+  try {
+    await createMaterialGroup({ name })
+    materialNewGroupName.value = ''
+    materialNewGroupVisible.value = false
+    ElMessage.success('分组已创建')
+    await loadMaterialGroups()
+  } catch (caught) {
+    showError(caught)
+  } finally {
+    materialGroupSaving.value = false
+  }
+}
+
+/** P1-4 删组走确认框：明确「素材仅解绑、不删文件」；确认期间防重。 */
+async function removeGroupAction(group: MaterialGroup): Promise<void> {
+  if (materialGroupDeletingId.value !== null) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除分组「${group.name}」吗？分组内素材仅解绑、不会删除素材文件；被引用或仍有素材时服务端会拒绝。`,
+      '删除素材分组',
+      { confirmButtonText: '删除分组', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch (caught) {
+    // 用户点取消/关闭不算错误
+    if (caught !== 'cancel' && caught !== 'close') showError(caught)
+    return
+  }
+  materialGroupDeletingId.value = group.group_id
+  try {
+    await deleteMaterialGroup(group.group_id)
+    ElMessage.success('分组已删除（素材仅解绑）')
+    if (materialGroupFilter.value === group.group_id) materialGroupFilter.value = 'all'
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    showError(caught)
+  } finally {
+    materialGroupDeletingId.value = null
+  }
+}
+
+/** P1-5：分组改名（updateMaterialGroup 此前无 UI 调用点）。 */
+async function renameGroupAction(group: MaterialGroup): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入新的分组名称', '重命名分组', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: group.name,
+      inputValidator: (v: string) => (v.trim() ? true : '分组名称不能为空'),
+    })
+    await updateMaterialGroup(group.group_id, { name: value.trim() })
+    ElMessage.success('分组已重命名')
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    // 用户点取消不算错误；其余报错走统一提示。
+    if (caught !== 'cancel' && caught !== 'close') showError(caught)
+  }
+}
+
+async function assignMaterialGroup(item: Material, groupId: number | null): Promise<void> {
+  if (materialAssignSavingId.value !== null) return // P1-4 防重：入组提交中忽略重复变更
+  materialAssignSavingId.value = item.material_id
+  try {
+    const saved = await updateMaterial(item.material_id, {
+      name: item.name,
+      kind: item.kind,
+      group_id: groupId,
+    })
+    const index = materials.value.findIndex((row) => row.material_id === saved.material_id)
+    if (index >= 0) materials.value.splice(index, 1, saved)
+    ElMessage.success(groupId === null ? '已移出分组' : '已入组')
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    showError(caught)
+  } finally {
+    materialAssignSavingId.value = null
+  }
+}
+
+function materialKindLabel(kind: Material['kind']): string {
+  if (kind === 'image') return '图片'
+  if (kind === 'video') return '视频'
+  return '文件'
 }
 
 function onMaterialFileChange(event: Event): void {
@@ -346,11 +494,14 @@ async function uploadMaterialAction(): Promise<void> {
   }
   materialUploading.value = true
   try {
+    // 当前筛选了具体分组时，新上传素材直接归入该分组（'all'/'none' 不带 group_id）
+    const groupId = typeof materialGroupFilter.value === 'number' ? materialGroupFilter.value : undefined
     const saved = await uploadMaterial(
       materialFile.value,
       materialName.value.trim(),
       materialKind.value,
       newIdempotencyKey('material'),
+      groupId,
     )
     const index = materials.value.findIndex((item) => item.material_id === saved.material_id)
     if (index >= 0) {
@@ -659,6 +810,12 @@ watch(
   },
   { immediate: true },
 )
+
+// P1-5：分组筛选切换时回到第 1 页再重新拉取，避免残留旧页偏移。
+watch(materialGroupFilter, () => {
+  materialsPage.value = 1
+  void loadMaterials()
+})
 </script>
 
 <template>
@@ -742,27 +899,77 @@ watch(
       <el-card shadow="never" class="list-card">
         <div class="blockhead">
           <span class="blockhead__title">素材库</span>
-          <span class="blockhead__hint">仅公开文件可被装修引用；支持图片与文件素材</span>
+          <span class="blockhead__hint">仅公开文件可被装修引用；支持图片、视频与文件素材，按分组筛选与入组</span>
         </div>
         <div class="card-toolbar">
           <input
             ref="materialFileInput"
             type="file"
-            accept="image/png,image/jpeg,application/pdf"
+            accept="image/png,image/jpeg,application/pdf,video/mp4,video/webm,video/quicktime,video/ogg,video/x-msvideo,video/mpeg,video/x-matroska,video/3gpp"
             class="material-file-input"
             @change="onMaterialFileChange"
           />
           <el-button @click="materialFileInput?.click()">选择文件</el-button>
           <span v-if="materialFile" class="material-file-name">{{ materialFile.name }}</span>
           <el-input v-model="materialName" placeholder="素材名称" style="width: 220px" maxlength="100" />
-          <el-select v-model="materialKind" style="width: 120px">
+          <el-select v-model="materialKind" style="width: 120px" data-test="material-kind">
             <el-option label="图片" value="image" />
+            <el-option label="视频" value="video" />
             <el-option label="文件" value="file" />
           </el-select>
-          <el-button type="primary" :loading="materialUploading" @click="uploadMaterialAction">
+          <el-button type="primary" :loading="materialUploading" data-test="upload-material" @click="uploadMaterialAction">
             上传素材
           </el-button>
-          <el-button @click="loadMaterials">刷新</el-button>
+          <el-select v-model="materialGroupFilter" style="width: 180px" data-test="material-group-filter">
+            <el-option label="全部分组" value="all" />
+            <el-option label="未分组" value="none" />
+            <el-option
+              v-for="group in materialGroups"
+              :key="group.group_id"
+              :label="`${group.name}（${group.material_count}）`"
+              :value="group.group_id"
+            />
+          </el-select>
+          <el-button data-test="open-new-group" @click="materialNewGroupVisible = true">新建分组</el-button>
+          <el-button @click="reloadMaterialsAndGroups">刷新</el-button>
+        </div>
+        <div v-if="materialGroups.length > 0" class="card-toolbar material-group-bar">
+          <template v-for="group in materialGroups" :key="group.group_id">
+            <!-- P1-4：chip 是真筛选 toggle（此前假样式、内嵌删除链接不可用）；改名/删除为独立按钮 -->
+            <span
+              class="material-group-chip"
+              :class="{ 'material-group-chip--active': materialGroupFilter === group.group_id }"
+              role="button"
+              :aria-pressed="materialGroupFilter === group.group_id"
+              tabindex="0"
+              data-test="group-filter-chip"
+              @click="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+              @keydown.enter.prevent="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+              @keydown.space.prevent="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+            >
+              {{ group.name }}（{{ group.material_count }}）
+            </span>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              data-test="rename-group"
+              @click="renameGroupAction(group)"
+            >
+              改名
+            </el-button>
+            <el-button
+              link
+              type="danger"
+              size="small"
+              data-test="remove-group"
+              :loading="materialGroupDeletingId === group.group_id"
+              :disabled="materialGroupDeletingId !== null && materialGroupDeletingId !== group.group_id"
+              @click="removeGroupAction(group)"
+            >
+              删除
+            </el-button>
+          </template>
         </div>
         <div class="card-pad">
           <el-alert
@@ -780,25 +987,56 @@ watch(
           <el-empty>
             <template #description>
               <p>还没有素材</p>
-              <p class="el-empty__desc">在上方上传图片或文件素材后，可在装修组件中引用</p>
+              <p class="el-empty__desc">在上方上传图片、视频或文件素材后，可在装修组件中引用</p>
             </template>
-            <el-button type="primary" @click="loadMaterials">刷新</el-button>
+            <el-button type="primary" @click="reloadMaterialsAndGroups">刷新</el-button>
           </el-empty>
         </div>
         <template v-else>
-          <el-table :data="materials" v-loading="materialsLoading" row-key="material_id">
+          <el-table :data="materials" v-loading="materialsLoading" row-key="material_id" data-test="materials-table">
             <el-table-column prop="material_id" label="ID" min-width="70" />
             <el-table-column prop="name" label="名称" min-width="160" />
             <el-table-column label="类型" min-width="90">
-              <template #default="{ row }">{{ row.kind === 'image' ? '图片' : '文件' }}</template>
+              <template #default="{ row }">{{ materialKindLabel(row.kind) }}</template>
             </el-table-column>
             <el-table-column prop="file_id" label="文件 ID" min-width="90" />
-            <el-table-column prop="mime" label="MIME" min-width="130" />
+            <el-table-column prop="mime" label="MIME" min-width="140" />
             <el-table-column label="大小" min-width="100">
               <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
             </el-table-column>
-            <el-table-column label="可见性" min-width="90">
-              <template #default="{ row }">{{ row.visibility }}</template>
+            <el-table-column label="所属分组" min-width="150">
+              <template #default="{ row }">
+                <!-- P1-6：分组列表失败/为空时，裸 id 兜底为「分组 #id」，不再与同行分组名自相矛盾 -->
+                {{ row.group_name || (row.group_id ? materialGroupLabel(row.group_id) : '未分组') }}
+              </template>
+            </el-table-column>
+            <el-table-column label="入组" min-width="200">
+              <template #default="{ row }">
+                <el-select
+                  :model-value="row.group_id ?? undefined"
+                  placeholder="选择分组"
+                  size="small"
+                  clearable
+                  data-test="assign-group"
+                  :disabled="materialAssignSavingId !== null"
+                  @change="(value: number | undefined) => assignMaterialGroup(row, value ?? null)"
+                >
+                  <!-- P1-6：未知分组 id（分组加载失败/已删）兜底一个不可用项，避免 select 显示裸数字 -->
+                  <el-option
+                    v-if="row.group_id && !materialGroups.some((group) => group.group_id === row.group_id)"
+                    :value="row.group_id"
+                    :label="materialGroupLabel(row.group_id)"
+                    disabled
+                  />
+                  <el-option
+                    v-for="group in materialGroups"
+                    :key="group.group_id"
+                    :label="group.name"
+                    :value="group.group_id"
+                  />
+                </el-select>
+                <span v-if="materialAssignSavingId === row.material_id" class="assign-hint">保存中…</span>
+              </template>
             </el-table-column>
             <el-table-column label="操作" width="150" fixed="right">
               <template #default="{ row }">
@@ -808,10 +1046,31 @@ watch(
             </el-table-column>
           </el-table>
           <div class="list-pager">
-            <span class="pager-note">共 {{ materialsTotal }} 个素材</span>
+            <el-pagination
+              :current-page="materialsPage"
+              :page-size="MATERIAL_PAGE_SIZE"
+              :total="materialsTotal"
+              layout="total, prev, pager, next"
+              size="small"
+              @current-change="changeMaterialsPage"
+            />
           </div>
         </template>
       </el-card>
+
+      <el-dialog v-model="materialNewGroupVisible" title="新建素材分组" width="420px">
+        <el-form label-width="80px">
+          <el-form-item label="分组名称">
+            <el-input v-model="materialNewGroupName" placeholder="如：首页 Banner" data-test="new-group-name" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="materialNewGroupVisible = false">取消</el-button>
+          <el-button type="primary" :loading="materialGroupSaving" data-test="submit-new-group" @click="createGroupAction">
+            创建
+          </el-button>
+        </template>
+      </el-dialog>
     </template>
 
     <template v-else>
@@ -1115,6 +1374,41 @@ watch(
   line-height: var(--font-caption-line-height);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* B5 素材分组：chip 行（S9/0027） */
+.material-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.material-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  background: var(--color-bg-selected);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.material-group-chip--active {
+  background: var(--color-bg-container);
+  border-color: var(--color-border-default);
+  font-weight: 600;
+}
+
+.assign-hint {
+  margin-left: 6px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

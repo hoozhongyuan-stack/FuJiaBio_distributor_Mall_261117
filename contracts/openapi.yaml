@@ -14106,6 +14106,14 @@ components:
           type: integer
           format: int64
           description: 差异 = 应收 − 已交（欠款为正）
+        receipt_ids:
+          type: array
+          description: |
+            该送货单当前 active 版本里**待核对**（回单行状态 `pending`）的行 id 列表。
+            已交回（`received`）与缺联（`missing`）行不重复计入——批量核对
+            （`POST /paper-receipts/batch-confirm`）只需核销待收行；前端列表勾选后
+            把各行的 `receipt_ids` 展平去重直接传给批量端点。无 active 版本时为空数组。
+          items: { type: integer, format: int64 }
         status:
           type: string
           enum: [pending, partial, received, missing]
