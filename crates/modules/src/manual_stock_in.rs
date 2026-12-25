@@ -12,6 +12,25 @@ use b2b_core::{AppError, BoxFuture, TransactionHandle};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 
+/// 单行基础单位数量上限（工程保守默认值，业务确认后可改常量）：
+/// 1 亿基础单位；按 200 行估算单行金额 ≤ 1e16 分，留足 i64 安全余量。
+pub const MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE: i64 = 100_000_000;
+/// 单行成本单价上限（分/基础单位）：100 万元/基础单位。
+pub const MAX_MANUAL_STOCK_IN_UNIT_COST_CENT: i64 = 100_000_000;
+/// 单个「仓库 × SKU」库存数量上限（过账事务内保护）：1 万亿基础单位。
+pub const MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU: i64 = 1_000_000_000_000;
+
+/// 手工入库单号格式预检（`SG` + 8 位业务日 + 4~6 位序号；
+/// `next_document_no` 最小宽度 4、上限 999999，故数字位为 12~14 位）。
+/// 非法格式直接 404，不落 SQL（与 0026 闭集预检同基线）。
+#[must_use]
+pub fn is_valid_manual_stock_in_doc_no(doc_no: &str) -> bool {
+    let Some(rest) = doc_no.strip_prefix("SG") else {
+        return false;
+    };
+    (12..=14).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// 手工入库明细记录（契约 `ManualStockInItem`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualStockInItemRecord {

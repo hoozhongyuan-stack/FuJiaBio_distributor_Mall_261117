@@ -686,10 +686,28 @@ impl InventoryFacade {
                     "入库数量必须大于 0",
                 )]));
             }
+            if line.qty_base > crate::manual_stock_in::MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "qty_base",
+                    format!(
+                        "单行入库数量不能超过 {}",
+                        crate::manual_stock_in::MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE
+                    ),
+                )]));
+            }
             if line.unit_cost_cent <= 0 {
                 return Err(AppError::Validation(vec![b2b_core::FieldError::new(
                     "unit_cost_cent",
                     "成本单价必填且必须大于 0",
+                )]));
+            }
+            if line.unit_cost_cent > crate::manual_stock_in::MAX_MANUAL_STOCK_IN_UNIT_COST_CENT {
+                return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                    "unit_cost_cent",
+                    format!(
+                        "单行成本单价不能超过 {}",
+                        crate::manual_stock_in::MAX_MANUAL_STOCK_IN_UNIT_COST_CENT
+                    ),
                 )]));
             }
             if line.amount_cent <= 0 {

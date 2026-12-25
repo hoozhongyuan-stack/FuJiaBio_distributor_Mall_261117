@@ -2013,6 +2013,13 @@ for (const path of M5_05_PATHS) {
     'ManualStockIn',
     'amount_cent = qty_base × unit_cost_cent',
     'Idempotency-Key',
+    'SQLSTATE 22003',
+    'VALIDATION_FAILED',
+    'U+0000',
+    '100000000',
+    '1000000000000',
+    'on_hand',
+    '按当前会话重读',
   ]) {
     check(raw.includes(marker), `B3/S13 手工入库契约缺少口径标记 ${marker}`)
   }
@@ -2040,6 +2047,14 @@ for (const path of M5_05_PATHS) {
       Array.isArray(itemSchema?.required) && itemSchema.required.includes('unit_cost_cent'),
       'B3/S13 POST /admin/manual-stock-ins 明细入参必须要求 unit_cost_cent',
     )
+    check(
+      itemSchema?.properties?.qty_base?.maximum === 100000000,
+      'B3/S13 POST /admin/manual-stock-ins qty_base 必须声明 maximum=100000000',
+    )
+    check(
+      itemSchema?.properties?.unit_cost_cent?.maximum === 100000000,
+      'B3/S13 POST /admin/manual-stock-ins unit_cost_cent 必须声明 maximum=100000000',
+    )
   }
   const detailGet = doc?.paths?.['/admin/manual-stock-ins/{doc_no}']?.get
   check(Boolean(detailGet), 'B3/S13 GET /admin/manual-stock-ins/{doc_no} 缺失')
@@ -2056,6 +2071,13 @@ for (const path of M5_05_PATHS) {
     )
     check(Boolean(confirmPost.responses?.['409']), 'B3/S13 手工入库确认未声明 409')
     check(Boolean(confirmPost.responses?.['200']), 'B3/S13 手工入库确认未声明 200')
+  }
+  for (const [label, op] of [['detail', detailGet], ['confirm', confirmPost]]) {
+    const docParam = (op?.parameters ?? []).find((p) => p.name === 'doc_no')
+    check(
+      String(docParam?.schema?.pattern ?? '').includes('^SG[0-9]{12,14}$'),
+      `B3/S13 手工入库 ${label} doc_no 必须声明格式预检 pattern`,
+    )
   }
   for (const path of S13_PATHS) {
     check(

@@ -18,10 +18,10 @@ use sqlx::Row;
 
 use b2b_modules::{
     ActiveReservation, AfterSaleRestockLine, BalanceSnapshot, ConsumedOutboundLine, CountPostLine,
-    CountPostResult, ManualStockInLine, OutboundCostLine, OutboundCostPlan, PurchaseInLine,
-    PurchaseReturnOutCost, PurchaseReturnOutLine, ReservationLine, ReservationRepository,
-    ReservationTake, ReturnRestockLine, StockOutboundPostCost, StockOutboundPostLine,
-    TransferInLine, TransferOutCost, TransferOutLine,
+    CountPostResult, MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU, ManualStockInLine, OutboundCostLine,
+    OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost, PurchaseReturnOutLine,
+    ReservationLine, ReservationRepository, ReservationTake, ReturnRestockLine,
+    StockOutboundPostCost, StockOutboundPostLine, TransferInLine, TransferOutCost, TransferOutLine,
 };
 
 use crate::cost::{COST_SCALE, allocate};
@@ -647,7 +647,7 @@ impl ReservationRepository for PgReservations {
                 let unit_cost = Decimal::new(line.unit_cost_cent, 2);
                 let amount = Decimal::new(line.amount_cent, 2);
 
-                sqlx::query(
+                let updated = sqlx::query(
                     r#"
                     INSERT INTO stock_balances
                       (warehouse_id, sku_id, on_hand, reserved, cost_value, version)
@@ -657,15 +657,28 @@ impl ReservationRepository for PgReservations {
                            cost_value = stock_balances.cost_value + EXCLUDED.cost_value,
                            version = stock_balances.version + 1,
                            updated_at = now()
+                     WHERE stock_balances.on_hand + EXCLUDED.on_hand <= $5
                     "#,
                 )
                 .bind(warehouse_id.get())
                 .bind(line.sku_id.get())
                 .bind(line.qty_base)
                 .bind(amount)
+                .bind(MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU)
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
+                if updated.rows_affected() != 1 {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "qty_base",
+                        format!(
+                            "入库后库存数量超过上限 {}（仓库 {} 规格 {}）",
+                            MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU,
+                            warehouse_id.get(),
+                            line.sku_id.get()
+                        ),
+                    )]));
+                }
 
                 // `ux_movements_manual_stock_in_item (ref_id)` 兜底：同一手工入库明细只过账一次。
                 // 使用既有 `adjust_in` 入库类型，不改 stock_movements.kind 闭集。

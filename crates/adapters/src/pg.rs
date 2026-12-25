@@ -27,6 +27,14 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
         match db.code().as_deref() {
             Some("55P03") => return AppError::DbLockTimeout,
             Some("57014") => return AppError::DbStatementTimeout,
+            // 数值越界（numeric_value_out_of_range）统一收敛为 422 字段级校验错误，
+            // 不得冒 500 INTERNAL（B3/S13 返工）。
+            Some("22003") => {
+                return AppError::Validation(vec![b2b_core::FieldError::new(
+                    "value",
+                    "数值超出允许范围",
+                )]);
+            }
             _ => {}
         }
     }
@@ -528,6 +536,11 @@ mod tests {
         assert_eq!(timeout.http_status(), 503);
         assert_eq!(timeout.retry_after_seconds(), Some(1));
         assert!(matches!(timeout, AppError::DbStatementTimeout));
+
+        let overflow = map_sqlx_error(sqlx::Error::Database(Box::new(FakeDbError("22003"))));
+        assert_eq!(overflow.code(), "VALIDATION_FAILED");
+        assert_eq!(overflow.http_status(), 422);
+        assert!(matches!(overflow, AppError::Validation(_)));
     }
 
     #[test]

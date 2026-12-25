@@ -130,8 +130,10 @@ pub use invoice::{
     invoice_title_json,
 };
 pub use manual_stock_in::{
-    ManualStockInFacade, ManualStockInFilter, ManualStockInItemRecord, ManualStockInOrderRecord,
-    ManualStockInRepository, NewManualStockInItem, NewManualStockInOrder,
+    MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE, MAX_MANUAL_STOCK_IN_UNIT_COST_CENT,
+    MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU, ManualStockInFacade, ManualStockInFilter,
+    ManualStockInItemRecord, ManualStockInOrderRecord, ManualStockInRepository,
+    NewManualStockInItem, NewManualStockInOrder, is_valid_manual_stock_in_doc_no,
     manual_stock_in_item_json, manual_stock_in_json,
 };
 pub use marketing::{

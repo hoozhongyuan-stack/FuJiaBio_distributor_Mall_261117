@@ -319,6 +319,7 @@ async fn cleanup(tag: &str) {
         for sql in [
             "DELETE FROM stock_movements WHERE warehouse_id = ANY($1)",
             "DELETE FROM stock_balances WHERE warehouse_id = ANY($1)",
+            "DELETE FROM report_daily_stock WHERE warehouse_id = ANY($1)",
             "DELETE FROM manual_stock_in_orders WHERE warehouse_id = ANY($1)",
         ] {
             sqlx::query(sql)
@@ -533,6 +534,70 @@ async fn manual_stock_in_lifecycle_stock_cost_required_idempotency_and_audit() {
         "缺幂等键应 422：{body}"
     );
     assert_eq!(body["details"][0]["field"], "Idempotency-Key");
+
+    // P2：remark 含 U+0000 → 422 field=remark；非法 doc_no 格式（含 %00）→ 404 且不落 SQL。
+    let (status, body) = create_order(
+        &router,
+        &manager_token,
+        &format!("msi-remark-nul-{tag}"),
+        json!({
+            "warehouse_id": fx.warehouse_id,
+            "business_date": BUSINESS_DATE,
+            "remark": "bad\u{0000}remark",
+            "items": [{"sku_unit_id": fx.unit1_id, "qty_base": 1, "unit_cost_cent": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "remark 含 NUL 应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "remark");
+    for (label, method, uri) in [
+        (
+            "detail_nul_suffix",
+            Method::GET,
+            "/api/v1/admin/manual-stock-ins/SG202612250001%00".to_owned(),
+        ),
+        (
+            "detail_nul_only",
+            Method::GET,
+            "/api/v1/admin/manual-stock-ins/%00".to_owned(),
+        ),
+        (
+            "detail_bad_format",
+            Method::GET,
+            "/api/v1/admin/manual-stock-ins/not-a-doc".to_owned(),
+        ),
+        (
+            "confirm_nul_suffix",
+            Method::POST,
+            "/api/v1/admin/manual-stock-ins/SG202612250001%00/confirm".to_owned(),
+        ),
+        (
+            "confirm_nul_only",
+            Method::POST,
+            "/api/v1/admin/manual-stock-ins/%00/confirm".to_owned(),
+        ),
+    ] {
+        let (status, body) = call_with_key(
+            &router,
+            method,
+            &uri,
+            Some(&manager_token),
+            None,
+            Some(&format!("msi-invalid-{label}-{tag}")),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{label} 应 404 而非 500：{body}"
+        );
+        assert_eq!(body["code"], "NOT_FOUND", "{label} 错误码：{body}");
+    }
 
     // ---- 2) 基线：库存/流水/供应商往来/采购入库均为空 ----
     let ledger_before: i64 =
@@ -876,6 +941,101 @@ async fn manual_stock_in_lifecycle_stock_cost_required_idempotency_and_audit() {
         );
     }
 
+    // ---- 9) S13 日库存报表覆盖：adjust_in 进 report_daily_stock；跨日确认按确认日记账 ----
+    let (today, day_before): (String, String) = sqlx::query_as(
+        "SELECT to_char((now() AT TIME ZONE 'Asia/Shanghai')::date, 'YYYY-MM-DD'),
+                to_char((now() AT TIME ZONE 'Asia/Shanghai')::date - 1, 'YYYY-MM-DD')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("取店铺时区业务日");
+    let (status, cross_created) = create_order(
+        &router,
+        &manager_token,
+        &format!("msi-crossday-{tag}"),
+        json!({
+            "warehouse_id": fx.warehouse_id,
+            "business_date": day_before,
+            "remark": "跨日确认",
+            "items": [{"sku_unit_id": fx.unit2_id, "qty_base": 4, "unit_cost_cent": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "跨日单建单失败：{cross_created}"
+    );
+    let cross_doc = cross_created["doc_no"].as_str().expect("cross doc_no");
+    let (status, cross_confirmed) = confirm_order(
+        &router,
+        &manager_token,
+        cross_doc,
+        &format!("msi-crossday-confirm-{tag}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跨日单确认失败：{cross_confirmed}");
+
+    let (_report_group, _report_user, _report_identity, report_login) = add_staff(
+        &pool,
+        tag,
+        "report",
+        &["report.manage", "report.view", "cost.view"],
+        true,
+    )
+    .await;
+    let report_token = staff_login(&router, &report_login).await;
+    let (status, rebuilt) = call_with_key(
+        &router,
+        Method::POST,
+        "/api/v1/admin/reports/rebuild",
+        Some(&report_token),
+        Some(json!({
+            "report_type": "daily_stock",
+            "date_from": day_before,
+            "date_to": today
+        })),
+        Some(&format!("msi-report-{tag}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "日库存报表重建失败：{rebuilt}");
+    let (status, report) = call(
+        &router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/reports/daily-stock?date_from={day_before}&date_to={today}&warehouse_id={}",
+            fx.warehouse_id
+        ),
+        Some(&report_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "日库存报表查询失败：{report}");
+    let rows = report["items"].as_array().expect("report items");
+    let today_row = rows
+        .iter()
+        .find(|row| row["business_date"] == today.as_str())
+        .unwrap_or_else(|| panic!("日库存报表应含确认日行：{report}"));
+    assert_eq!(
+        today_row["in_qty"], 24,
+        "adjust_in 应计入 in_qty：{today_row}"
+    );
+    assert_eq!(today_row["out_qty"], 0);
+    assert_eq!(today_row["net_qty"], 24);
+    assert_eq!(
+        today_row["closing_qty"], 24,
+        "期末数量应覆盖手工入库：{today_row}"
+    );
+    assert_eq!(
+        today_row["closing_cost_value"], "56.00000000",
+        "期末成本应覆盖手工入库成本：{today_row}"
+    );
+    assert!(
+        rows.iter()
+            .all(|row| row["business_date"] != day_before.as_str()),
+        "跨日确认必须按确认日记账，不得记在 business_date 当天：{report}"
+    );
+
     cleanup(tag).await;
 }
 
@@ -890,6 +1050,14 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     cleanup(tag).await;
     let router = build_router(&url).await;
     let fx = seed_catalog(&pool, tag).await;
+    let other_warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default)
+         VALUES ($1, 'B3 手工入库仓乙', false) RETURNING id",
+    )
+    .bind(format!("M28W2{tag}"))
+    .fetch_one(&pool)
+    .await
+    .expect("种第二仓库");
 
     let (_manager_group, manager_user, _manager_identity, manager_login) = add_staff(
         &pool,
@@ -1347,6 +1515,470 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     assert_eq!(visible["after_data"]["total_cost_cent"], 1500);
     assert_eq!(visible["after_data"]["items"][0]["unit_cost_cent"], 250);
     assert_eq!(visible["after_data"]["items"][0]["line_cost_cent"], 1500);
+
+    // ---- 6) 幂等重放不得绕过成本红线与当前仓库范围 ----
+    let (replay_group_id, replay_user, _replay_identity, replay_login) = add_staff(
+        &pool,
+        tag,
+        "replay",
+        &["stock.operate", "purchase.view", "cost.view"],
+        true,
+    )
+    .await;
+    let replay_token = staff_login(&router, &replay_login).await;
+    let replay_body = create_body(fx.warehouse_id, fx.unit1_id, 3, Some(200), None);
+    let replay_create_key = format!("msi-replay-create-{tag}");
+    let replay_confirm_key = format!("msi-replay-confirm-{tag}");
+    let (status, replay_created) = create_order(
+        &router,
+        &replay_token,
+        &replay_create_key,
+        replay_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "重放夹具建单失败：{replay_created}"
+    );
+    let replay_doc = replay_created["doc_no"]
+        .as_str()
+        .expect("replay doc_no")
+        .to_owned();
+    let (status, replay_confirmed) =
+        confirm_order(&router, &replay_token, &replay_doc, &replay_confirm_key).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "重放夹具确认失败：{replay_confirmed}"
+    );
+    assert_eq!(replay_confirmed["total_cost_cent"], 600);
+
+    // 撤 cost.view 后重放 create / confirm：200 且成本字段置 null
+    sqlx::query(
+        "UPDATE permission_groups SET permissions = ARRAY['stock.operate','purchase.view'] WHERE id = $1",
+    )
+    .bind(replay_group_id)
+    .execute(&pool)
+    .await
+    .expect("撤 cost.view");
+    let (status, replayed_create) = create_order(
+        &router,
+        &replay_token,
+        &replay_create_key,
+        replay_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "撤 cost.view 后建单重放应 200：{replayed_create}"
+    );
+    assert_eq!(replayed_create["doc_no"], replay_doc);
+    assert!(
+        replayed_create["total_cost_cent"].is_null()
+            && replayed_create["items"][0]["unit_cost_cent"].is_null()
+            && replayed_create["items"][0]["amount_cent"].is_null(),
+        "撤 cost.view 后重放不得回显成本：{replayed_create}"
+    );
+    let (status, replayed_confirm) =
+        confirm_order(&router, &replay_token, &replay_doc, &replay_confirm_key).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "撤 cost.view 后确认重放应 200：{replayed_confirm}"
+    );
+    assert!(
+        replayed_confirm["total_cost_cent"].is_null()
+            && replayed_confirm["items"][0]["unit_cost_cent"].is_null()
+            && replayed_confirm["items"][0]["amount_cent"].is_null(),
+        "撤 cost.view 后确认重放不得回显成本：{replayed_confirm}"
+    );
+
+    // 仅把 can_view_cost 改 false（保留 cost.view）后重放：200 且成本字段置 null
+    sqlx::query(
+        "UPDATE permission_groups
+            SET permissions = ARRAY['stock.operate','purchase.view','cost.view'],
+                can_view_cost = false
+          WHERE id = $1",
+    )
+    .bind(replay_group_id)
+    .execute(&pool)
+    .await
+    .expect("改 can_view_cost=false");
+    let (status, replayed_create_view_off) = create_order(
+        &router,
+        &replay_token,
+        &replay_create_key,
+        replay_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "can_view_cost=false 后建单重放应 200：{replayed_create_view_off}"
+    );
+    assert!(
+        replayed_create_view_off["total_cost_cent"].is_null()
+            && replayed_create_view_off["items"][0]["unit_cost_cent"].is_null()
+            && replayed_create_view_off["items"][0]["amount_cent"].is_null(),
+        "can_view_cost=false 后重放不得回显成本：{replayed_create_view_off}"
+    );
+    let (status, replayed_confirm_view_off) =
+        confirm_order(&router, &replay_token, &replay_doc, &replay_confirm_key).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "can_view_cost=false 后确认重放应 200：{replayed_confirm_view_off}"
+    );
+    assert!(
+        replayed_confirm_view_off["total_cost_cent"].is_null()
+            && replayed_confirm_view_off["items"][0]["unit_cost_cent"].is_null()
+            && replayed_confirm_view_off["items"][0]["amount_cent"].is_null(),
+        "can_view_cost=false 后确认重放不得回显成本：{replayed_confirm_view_off}"
+    );
+
+    // 仓库范围由 [W1] 收窄为 [W2] 后重放旧单：403 且不带单据体
+    sqlx::query(
+        "UPDATE permission_groups
+            SET permissions = ARRAY['stock.operate','purchase.view','cost.view'],
+                can_view_cost = true,
+                all_warehouses = false,
+                warehouse_ids = ARRAY[$2]
+          WHERE id = $1",
+    )
+    .bind(replay_group_id)
+    .bind(other_warehouse_id)
+    .execute(&pool)
+    .await
+    .expect("收窄仓库范围");
+    for (label, replayed) in [
+        (
+            "create",
+            create_order(
+                &router,
+                &replay_token,
+                &replay_create_key,
+                replay_body.clone(),
+            )
+            .await,
+        ),
+        (
+            "confirm",
+            confirm_order(&router, &replay_token, &replay_doc, &replay_confirm_key).await,
+        ),
+    ] {
+        assert_eq!(
+            replayed.0,
+            StatusCode::FORBIDDEN,
+            "收窄仓库范围后 {label} 重放应 403：{}",
+            replayed.1
+        );
+        assert_eq!(replayed.1["code"], "FORBIDDEN");
+        assert!(
+            replayed.1.get("doc_no").is_none(),
+            "403 不得携带单据体（{label}）：{}",
+            replayed.1
+        );
+    }
+    // 重放 403 不得重复写审计/流水
+    assert_eq!(
+        audit_count(&pool, replay_user, "manual_stock_in.created").await,
+        1,
+        "重放不得重复写创建审计"
+    );
+    assert_eq!(
+        audit_count(&pool, replay_user, "manual_stock_in.confirmed").await,
+        1,
+        "重放不得重复写确认审计"
+    );
+    let replay_movements: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM stock_movements
+          WHERE ref_type = 'manual_stock_in_item' AND ref_no = $1",
+    )
+    .bind(&replay_doc)
+    .fetch_one(&pool)
+    .await
+    .expect("查重放单流水");
+    assert_eq!(replay_movements, 1, "重放不得重复写库存流水");
+
+    cleanup(tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn manual_stock_in_bounds_concurrency_and_double_confirm() {
+    let _guard = MANUAL_STOCK_IN_TEST_LOCK.lock().await;
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = suffix.as_str();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(tag).await;
+    let router = build_router(&url).await;
+    let fx = seed_catalog(&pool, tag).await;
+    let (_group, _user, _identity, manager_login) = add_staff(
+        &pool,
+        tag,
+        "bounds",
+        &["stock.operate", "purchase.view", "cost.view"],
+        true,
+    )
+    .await;
+    let token = staff_login(&router, &manager_login).await;
+
+    // ---- 1) 顶界值拒绝（422 精确 field）与顶界值本身可用 ----
+    let (status, body) = create_order(
+        &router,
+        &token,
+        &format!("msi-max-qty-{tag}"),
+        create_body(fx.warehouse_id, fx.unit1_id, 100_000_001, Some(1), None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "qty_base 超限应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "qty_base");
+    assert_eq!(body["details"][0]["index"], 0);
+    let (status, body) = create_order(
+        &router,
+        &token,
+        &format!("msi-max-cost-{tag}"),
+        create_body(fx.warehouse_id, fx.unit1_id, 1, Some(100_000_001), None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unit_cost_cent 超限应 422：{body}"
+    );
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    assert_eq!(body["details"][0]["field"], "unit_cost_cent");
+    assert_eq!(body["details"][0]["index"], 0);
+
+    let (status, max_qty) = create_order(
+        &router,
+        &token,
+        &format!("msi-max-qty-ok-{tag}"),
+        create_body(fx.warehouse_id, fx.unit1_id, 100_000_000, Some(1), None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "qty_base 顶界值应可建单：{max_qty}"
+    );
+    let max_qty_doc = max_qty["doc_no"].as_str().expect("max qty doc").to_owned();
+    let (status, confirmed) = confirm_order(
+        &router,
+        &token,
+        &max_qty_doc,
+        &format!("msi-max-qty-ok-c-{tag}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "qty_base 顶界值应可确认：{confirmed}"
+    );
+    assert_eq!(
+        stock_state(&pool, fx.warehouse_id, fx.sku1_id).await,
+        (100_000_000, "1000000.00000000".to_owned())
+    );
+    let (status, max_cost) = create_order(
+        &router,
+        &token,
+        &format!("msi-max-cost-ok-{tag}"),
+        create_body(fx.warehouse_id, fx.unit1_id, 1, Some(100_000_000), None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "unit_cost_cent 顶界值应可建单：{max_cost}"
+    );
+    let max_cost_doc = max_cost["doc_no"]
+        .as_str()
+        .expect("max cost doc")
+        .to_owned();
+    let (status, confirmed) = confirm_order(
+        &router,
+        &token,
+        &max_cost_doc,
+        &format!("msi-max-cost-ok-c-{tag}"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unit_cost_cent 顶界值应可确认：{confirmed}"
+    );
+    assert_eq!(
+        stock_state(&pool, fx.warehouse_id, fx.sku1_id).await,
+        (100_000_001, "2000000.00000000".to_owned())
+    );
+
+    // ---- 2) on_hand 接近上限：两笔各自合法但合计超限的并发确认 ----
+    sqlx::query(
+        "UPDATE stock_balances
+            SET on_hand = 999_950_000_000, cost_value = 1000.00000000
+          WHERE warehouse_id = $1 AND sku_id = $2",
+    )
+    .bind(fx.warehouse_id)
+    .bind(fx.sku1_id)
+    .execute(&pool)
+    .await
+    .expect("设置接近上限库存");
+    let near_body = create_body(fx.warehouse_id, fx.unit1_id, 40_000_000, Some(1), None);
+    let (status, created_a) = create_order(
+        &router,
+        &token,
+        &format!("msi-near-a-{tag}"),
+        near_body.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "近上限单 A 建单失败：{created_a}"
+    );
+    let (status, created_b) =
+        create_order(&router, &token, &format!("msi-near-b-{tag}"), near_body).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "近上限单 B 建单失败：{created_b}"
+    );
+    let doc_a = created_a["doc_no"].as_str().expect("doc_a").to_owned();
+    let doc_b = created_b["doc_no"].as_str().expect("doc_b").to_owned();
+    let key_near_a = format!("msi-near-ca-{tag}");
+    let key_near_b = format!("msi-near-cb-{tag}");
+    let (res_a, res_b) = tokio::join!(
+        confirm_order(&router, &token, &doc_a, &key_near_a),
+        confirm_order(&router, &token, &doc_b, &key_near_b),
+    );
+    let mut statuses = [res_a.0, res_b.0];
+    statuses.sort_by_key(|status| status.as_u16());
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY],
+        "并发超限应一成一败且败方受控 422（无 500）：a={res_a:?} b={res_b:?}"
+    );
+    let failed = if res_a.0 == StatusCode::UNPROCESSABLE_ENTITY {
+        &res_a.1
+    } else {
+        &res_b.1
+    };
+    assert_eq!(failed["code"], "VALIDATION_FAILED");
+    assert_eq!(failed["details"][0]["field"], "qty_base");
+    assert_eq!(
+        stock_state(&pool, fx.warehouse_id, fx.sku1_id).await,
+        (999_990_000_000, "401000.00000000".to_owned()),
+        "并发超限不得回绕或留半截库存"
+    );
+    let near_moves: Vec<String> = sqlx::query_scalar(
+        "SELECT ref_no FROM stock_movements WHERE ref_no = ANY($1) ORDER BY ref_no",
+    )
+    .bind(vec![doc_a.clone(), doc_b.clone()])
+    .fetch_all(&pool)
+    .await
+    .expect("查并发超限流水");
+    assert_eq!(near_moves.len(), 1, "并发超限只能过账一笔：{near_moves:?}");
+    let near_orders: Vec<(String, String)> = sqlx::query_as(
+        "SELECT doc_no, status FROM manual_stock_in_orders
+          WHERE doc_no = ANY($1) ORDER BY doc_no",
+    )
+    .bind(vec![doc_a.clone(), doc_b.clone()])
+    .fetch_all(&pool)
+    .await
+    .expect("查并发超限单据状态");
+    assert_eq!(
+        near_orders
+            .iter()
+            .filter(|(_, status)| status == "confirmed")
+            .count(),
+        1
+    );
+    assert_eq!(
+        near_orders
+            .iter()
+            .filter(|(_, status)| status == "draft")
+            .count(),
+        1
+    );
+    assert_eq!(
+        near_moves[0],
+        near_orders
+            .iter()
+            .find(|(_, status)| status == "confirmed")
+            .expect("应有确认单")
+            .0,
+        "流水与确认单必须一致"
+    );
+
+    // ---- 3) 同一单并发双确认（tokio::join 同刻两路）：恰好一个成功、只过一次账 ----
+    let (status, double_created) = create_order(
+        &router,
+        &token,
+        &format!("msi-double-{tag}"),
+        create_body(fx.warehouse_id, fx.unit2_id, 6, Some(250), None),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "双确认夹具建单失败：{double_created}"
+    );
+    let double_doc = double_created["doc_no"]
+        .as_str()
+        .expect("double doc")
+        .to_owned();
+    let key_double_1 = format!("msi-double-c1-{tag}");
+    let key_double_2 = format!("msi-double-c2-{tag}");
+    let (d1, d2) = tokio::join!(
+        confirm_order(&router, &token, &double_doc, &key_double_1),
+        confirm_order(&router, &token, &double_doc, &key_double_2),
+    );
+    let mut statuses = [d1.0, d2.0];
+    statuses.sort_by_key(|status| status.as_u16());
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "并发双确认应恰好一个成功：d1={d1:?} d2={d2:?}"
+    );
+    let conflict = if d1.0 == StatusCode::CONFLICT {
+        &d1.1
+    } else {
+        &d2.1
+    };
+    assert_eq!(conflict["code"], "RECEIPT_ALREADY_CONFIRMED");
+    assert_eq!(conflict["current_status"], "confirmed");
+    assert_eq!(conflict["allowed_actions"], json!([]));
+    assert_eq!(
+        stock_state(&pool, fx.warehouse_id, fx.sku2_id).await,
+        (6, "15.00000000".to_owned()),
+        "并发双确认只过一次账"
+    );
+    let double_moves: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM stock_movements
+          WHERE ref_type = 'manual_stock_in_item' AND ref_no = $1",
+    )
+    .bind(&double_doc)
+    .fetch_one(&pool)
+    .await
+    .expect("查双确认流水");
+    assert_eq!(double_moves, 1, "并发双确认不得重复写库存流水");
+    let double_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE action = 'manual_stock_in.confirmed' AND after_data->>'doc_no' = $1",
+    )
+    .bind(&double_doc)
+    .fetch_one(&pool)
+    .await
+    .expect("查双确认审计");
+    assert_eq!(double_audits, 1, "并发双确认不得重复写确认审计");
 
     cleanup(tag).await;
 }

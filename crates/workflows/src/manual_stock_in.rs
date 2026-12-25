@@ -24,8 +24,10 @@ use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone, SkuId, TransactionHandle, WarehouseId};
 use b2b_modules::{
     AuditEntry, AuditResult, CatalogFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
-    ManualStockInFacade, ManualStockInFilter, ManualStockInLine, ManualStockInOrderRecord,
-    NewManualStockInItem, NewManualStockInOrder, PlatformFacade, SessionView, manual_stock_in_json,
+    MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE, MAX_MANUAL_STOCK_IN_UNIT_COST_CENT, ManualStockInFacade,
+    ManualStockInFilter, ManualStockInLine, ManualStockInOrderRecord, NewManualStockInItem,
+    NewManualStockInOrder, PlatformFacade, SessionView, is_valid_manual_stock_in_doc_no,
+    manual_stock_in_json,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -169,7 +171,7 @@ impl ManualStockInWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, PURCHASE_VIEW)?;
         let doc_no = doc_no.trim();
-        if doc_no.is_empty() {
+        if !is_valid_manual_stock_in_doc_no(doc_no) {
             return Err(AppError::NotFound);
         }
         let cost_visible = session.group.cost_visible();
@@ -214,6 +216,9 @@ impl ManualStockInWorkflow {
         if remark.chars().count() > 500 {
             errors.push(FieldError::new("remark", "备注不超过 500 字"));
         }
+        if remark.contains('\0') {
+            errors.push(FieldError::new("remark", "备注不得包含空字符"));
+        }
         if request.items.is_empty() {
             errors.push(FieldError::new("items", "手工入库至少需要一行商品"));
         }
@@ -248,6 +253,14 @@ impl ManualStockInWorkflow {
                     continue;
                 }
             };
+            if qty_base > MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE {
+                errors.push(FieldError::at(
+                    index,
+                    "qty_base",
+                    format!("单行入库数量不能超过 {MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE}"),
+                ));
+                continue;
+            }
             let Some(unit_cost_cent) = item.unit_cost_cent.filter(|cost| *cost > 0) else {
                 errors.push(FieldError::at(
                     index,
@@ -256,6 +269,14 @@ impl ManualStockInWorkflow {
                 ));
                 continue;
             };
+            if unit_cost_cent > MAX_MANUAL_STOCK_IN_UNIT_COST_CENT {
+                errors.push(FieldError::at(
+                    index,
+                    "unit_cost_cent",
+                    format!("单行成本单价不能超过 {MAX_MANUAL_STOCK_IN_UNIT_COST_CENT}"),
+                ));
+                continue;
+            }
             if let Some(first) = seen_units.insert(sku_unit_id, index) {
                 errors.push(FieldError::at(
                     index,
@@ -317,9 +338,12 @@ impl ManualStockInWorkflow {
                 .await?
             {
                 IdempotencyOutcome::Replay { response_body, .. } => {
+                    let response = self
+                        .replay_response(&mut *tx, session, &response_body)
+                        .await?;
                     return Ok(ManualStockInResult {
                         replayed: true,
-                        response: response_body,
+                        response,
                     });
                 }
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
@@ -459,7 +483,7 @@ impl ManualStockInWorkflow {
         ensure_staff_permission(session, STOCK_OPERATE)?;
         validate_idempotency_key(&request.idempotency_key, "确认手工入库")?;
         let doc_no = request.doc_no.trim();
-        if doc_no.is_empty() {
+        if !is_valid_manual_stock_in_doc_no(doc_no) {
             return Err(AppError::NotFound);
         }
         let now = self.clock.now();
@@ -481,9 +505,12 @@ impl ManualStockInWorkflow {
                 .await?
             {
                 IdempotencyOutcome::Replay { response_body, .. } => {
+                    let response = self
+                        .replay_response(&mut *tx, session, &response_body)
+                        .await?;
                     return Ok(ManualStockInResult {
                         replayed: true,
-                        response: response_body,
+                        response,
                     });
                 }
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
@@ -572,6 +599,34 @@ impl ManualStockInWorkflow {
         }
         .await;
         finish(tx, result).await
+    }
+
+    /// 幂等重放：不得原样回吐首次缓存体（会绕过当前成本可见性与仓库范围）。
+    /// 按缓存单据 `id + doc_no` 在当前事务内重读，再用当前会话 `cost_visible()` 重新序列化，
+    /// 并在返回前重新执行 `ensure_warehouse_scope`；越出当前范围直接 403 且不带单据体。
+    async fn replay_response(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+        cached: &Value,
+    ) -> Result<Value, AppError> {
+        let doc_no = cached
+            .get("doc_no")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AppError::Internal("幂等缓存缺少单号".to_owned()))?;
+        let cached_id = cached.get("id").and_then(Value::as_i64);
+        let order = self
+            .manual_stock_ins
+            .find_order_by_no(tx, doc_no)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if cached_id.is_some_and(|id| id != order.id) {
+            return Err(AppError::Internal(
+                "幂等缓存单据与库内单据不一致".to_owned(),
+            ));
+        }
+        ensure_warehouse_scope(session, order.warehouse_id)?;
+        Ok(manual_stock_in_json(&order, session.group.cost_visible()))
     }
 
     async fn ensure_active_warehouse(
