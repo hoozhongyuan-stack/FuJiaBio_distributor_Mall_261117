@@ -20,7 +20,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { errorSummary } from '@/utils/errors'
+import { errorSummary, technicalDetail } from '@/utils/errors'
 import { formatDateTime } from '@/views/customers/customers'
 import {
   PERMISSION_SAVED_NOTE,
@@ -131,6 +131,7 @@ async function openDrawer(row: AdminPermissionGroup): Promise<void> {
 const confirmVisible = ref(false)
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmSaving = ref(false)
 const pendingSave = ref<{ groupId: number; groupName: string; permissions: string[] } | null>(null)
 
@@ -150,6 +151,7 @@ function submitDrawer(): void {
   }
   confirmChanges.value = changes
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmVisible.value = true
 }
 
@@ -158,6 +160,7 @@ async function confirmSave(): Promise<void> {
   if (!pending) return
   confirmSaving.value = true
   confirmError.value = ''
+  confirmDetail.value = ''
   try {
     const result = await updatePermissionGroupPermissions(
       pending.groupId,
@@ -173,6 +176,7 @@ async function confirmSave(): Promise<void> {
   } catch (caught) {
     if (caught instanceof ApiError) {
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -251,18 +255,17 @@ onMounted(() => {
                 v-if="permissionPreview(row.permissions).rest.length > 0"
                 placement="top"
                 :width="380"
-                trigger="hover"
+                trigger="click"
               >
                 <template #reference>
-                  <el-tag
-                    size="small"
-                    type="info"
-                    disable-transitions
+                  <button
+                    type="button"
                     class="perm-more"
+                    :aria-label="`展开其余 ${permissionPreview(row.permissions).rest.length} 个授权项`"
                     data-test="permission-more"
                   >
                     +{{ permissionPreview(row.permissions).rest.length }}
-                  </el-tag>
+                  </button>
                 </template>
                 <div class="perm-popover-title">全部已授权项</div>
                 <div class="perm-popover-tags">
@@ -384,6 +387,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmSaving"
       :error="confirmError"
+      :error-detail="confirmDetail"
       confirm-text="确认保存"
       :note="`保存后${PERMISSION_SAVED_NOTE}，需重新登录；非员工身份的目标组，或授予当前账号没有的授权项，会被拒绝。`"
       @confirm="confirmSave"
@@ -413,7 +417,29 @@ onMounted(() => {
 }
 
 .perm-more {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-tag);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
   cursor: pointer;
+}
+
+.perm-more:hover,
+.perm-more:focus-visible {
+  border-color: var(--color-border-focus);
+  color: var(--color-text-link);
+  outline: none;
+}
+
+.perm-more:focus-visible {
+  box-shadow: var(--shadow-focus-ring);
 }
 
 .perm-popover-title {
@@ -427,6 +453,8 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
 }
 
 .muted {

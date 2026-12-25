@@ -546,11 +546,10 @@ export function draftPriceChanged(beforeDraft: ProductDraft, draft: ProductDraft
 
 /** 批量上下架单条失败原因中文化（不展示原始错误码）。 */
 export function batchFailureText(code: string, reason: string): string {
-  if (code === 'NOT_FOUND') return '商品不存在或已被删除'
-  if (code === 'VALIDATION_FAILED') {
-    return humanizeReason(reason) || '状态值不合法'
-  }
-  return '处理失败，请稍后重试'
+  const humanized = humanizeReason(reason)
+  if (code === 'NOT_FOUND') return humanized || '商品不存在或已被删除'
+  if (code === 'VALIDATION_FAILED') return humanized || '状态值不合法'
+  return humanized || '处理失败，请稍后重试'
 }
 
 /** 批量上下架确认清单（逐条 old → new）。 */

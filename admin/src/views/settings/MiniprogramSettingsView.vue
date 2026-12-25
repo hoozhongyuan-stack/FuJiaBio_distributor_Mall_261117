@@ -17,7 +17,7 @@ import ChangeConfirmDialog from '@/components/ChangeConfirmDialog.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { errorSummary, humanizeReason } from '@/utils/errors'
+import { errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import { formatDateTime } from '@/views/customers/customers'
 import {
   buildMiniprogramUpdate,
@@ -72,6 +72,7 @@ async function load(): Promise<void> {
 const confirmVisible = ref(false)
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmSaving = ref(false)
 const pendingPayload = ref<UpdateMiniprogramPayload | null>(null)
 
@@ -87,6 +88,7 @@ function submit(): void {
   pendingPayload.value = built.payload
   confirmChanges.value = built.changes
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmVisible.value = true
 }
 
@@ -95,6 +97,7 @@ async function confirmSave(): Promise<void> {
   if (!payload) return
   confirmSaving.value = true
   confirmError.value = ''
+  confirmDetail.value = ''
   try {
     const res = await updateMiniprogramSettings(
       payload,
@@ -110,6 +113,7 @@ async function confirmSave(): Promise<void> {
         for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -199,6 +203,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmSaving"
       :error="confirmError"
+      :error-detail="confirmDetail"
       note="服务端加密存储；响应只回掩码或已配置状态，不回明文。"
       confirm-text="确认保存"
       @confirm="confirmSave"

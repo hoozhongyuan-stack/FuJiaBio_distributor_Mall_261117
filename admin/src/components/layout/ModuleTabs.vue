@@ -5,6 +5,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ADMIN_MODULES, resolveActiveNav } from '@/layouts/adminNav'
 import type { AdminTab } from '@/layouts/adminNav'
 import { hasPermission } from '@/stores/session'
+import {
+  DEFAULT_MORE_WIDTH_PX,
+  computeVisibleTabCount,
+  moreTriggerText,
+} from './tabOverflow'
 
 const route = useRoute()
 const router = useRouter()
@@ -49,19 +54,16 @@ const overflowTabs = computed<AdminTab[]>(() => {
   return visibleTabs.value.slice(renderedTabs.value.length)
 })
 
-const activeInOverflow = computed(() =>
-  overflowTabs.value.some((tab) => tab.key === activeKey.value),
+const activeOverflowTab = computed<AdminTab | null>(() =>
+  overflowTabs.value.find((tab) => tab.key === activeKey.value) ?? null,
 )
 
-const moreLabel = computed(() => {
-  if (activeInOverflow.value) {
-    const current = overflowTabs.value.find((tab) => tab.key === activeKey.value)
-    return current ? `更多 · ${current.label}` : '更多'
-  }
-  return `更多 +${overflowTabs.value.length}`
-})
-
-const MORE_RESERVED_WIDTH = 96
+const moreLabel = computed(() => moreTriggerText(overflowTabs.value.length))
+const moreAriaLabel = computed(() =>
+  activeOverflowTab.value
+    ? `更多页签（当前：${activeOverflowTab.value.label}）`
+    : `更多页签（${overflowTabs.value.length} 个）`,
+)
 
 function recomputeShownCount(): void {
   const root = rootRef.value
@@ -85,21 +87,12 @@ function recomputeShownCount(): void {
     shownCount.value = null
     return
   }
-  // 与主题 .el-tabs__item 对齐：文字宽度 + 左右 2px 内边距 + 24px 右间距
-  const widths = items.map((item) => item.getBoundingClientRect().width + 28)
-  const total = widths.reduce((sum, width) => sum + width, 0)
-  if (total <= available) {
-    shownCount.value = tabs.length
-    return
-  }
-  let used = 0
-  let count = 0
-  for (const width of widths) {
-    if (used + width > available - MORE_RESERVED_WIDTH) break
-    used += width
-    count += 1
-  }
-  shownCount.value = Math.max(1, count)
+  // 与主题 .el-tabs__item 对齐：span 已含左右 2px 内边距；间距 24px 由纯函数按末项无右间距处理
+  const widths = items.map((item) => item.getBoundingClientRect().width)
+  const moreMeasure = measure.querySelector<HTMLElement>('[data-measure-more]')
+  const measuredMore = moreMeasure?.getBoundingClientRect().width ?? 0
+  const moreWidth = measuredMore > 0 ? measuredMore : DEFAULT_MORE_WIDTH_PX
+  shownCount.value = computeVisibleTabCount(widths, available, moreWidth)
 }
 
 async function fitTabs(): Promise<void> {
@@ -161,6 +154,9 @@ watch(
       >
         {{ tab.label }}
       </span>
+      <el-button size="small" class="module-tabs__more-measure" data-measure-more>
+        {{ moreTriggerText(visibleTabs.length) }}
+      </el-button>
     </div>
     <el-tabs :model-value="activeKey" class="module-tabs__tabs" @tab-change="onTabChange">
       <el-tab-pane
@@ -175,15 +171,24 @@ watch(
     <el-dropdown
       v-if="overflowTabs.length > 0"
       trigger="click"
+      popper-class="module-tabs__more-popper"
       class="module-tabs__more"
       @command="onTabChange"
     >
       <el-button
         size="small"
-        :type="activeInOverflow ? 'primary' : 'default'"
+        class="module-tabs__more-button"
+        :aria-label="moreAriaLabel"
         data-test="module-tabs-more"
       >
-        {{ moreLabel }}
+        <span>{{ moreLabel }}</span>
+        <span
+          v-if="activeOverflowTab"
+          class="module-tabs__more-current"
+          data-test="module-tabs-more-current"
+        >
+          · {{ activeOverflowTab.label }}
+        </span>
       </el-button>
       <template #dropdown>
         <el-dropdown-menu>
@@ -191,9 +196,15 @@ watch(
             v-for="tab in overflowTabs"
             :key="tab.key"
             :command="tab.key"
-            :disabled="tab.key === activeKey"
+            class="module-tabs__more-item"
+            :class="{ 'is-current': tab.key === activeKey }"
+            :aria-current="tab.key === activeKey ? 'page' : undefined"
+            :data-test="`module-tabs-more-item-${tab.key}`"
           >
-            {{ tab.label }}
+            <span class="module-tabs__more-check" aria-hidden="true">
+              {{ tab.key === activeKey ? '✓' : '' }}
+            </span>
+            <span>{{ tab.label }}</span>
           </el-dropdown-item>
         </el-dropdown-menu>
       </template>
@@ -210,7 +221,8 @@ watch(
 }
 
 .module-tabs__tabs {
-  flex: 1;
+  /* 按内容宽度收缩，让「更多」按钮紧跟末签，而不是被 flex:1 推到最右 */
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -219,11 +231,26 @@ watch(
   margin-bottom: var(--space-2);
 }
 
+.module-tabs__more-current {
+  margin-left: var(--space-1);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-regular);
+}
+
+.module-tabs__more-check {
+  display: inline-block;
+  width: 14px;
+  color: var(--color-action-primary-bg);
+  font-weight: var(--font-weight-semibold);
+}
+
 .module-tabs__measure {
   position: absolute;
   top: 0;
   left: 0;
   display: flex;
+  align-items: center;
+  gap: var(--space-2);
   visibility: hidden;
   pointer-events: none;
   white-space: nowrap;
@@ -231,7 +258,6 @@ watch(
 
 .module-tabs__measure-item {
   padding: 0 2px;
-  margin-right: 24px;
   font-size: var(--font-body-size);
   font-weight: var(--font-body-strong-weight);
   line-height: var(--font-body-line-height);
@@ -249,5 +275,10 @@ watch(
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+:global(.module-tabs__more-popper .el-dropdown-menu__item.is-current) {
+  color: var(--color-action-primary-bg);
+  font-weight: var(--font-weight-semibold);
 }
 </style>

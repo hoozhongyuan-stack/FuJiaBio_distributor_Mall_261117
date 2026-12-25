@@ -149,12 +149,18 @@ export function describeConflict(error: unknown): ConflictInfo | null {
   }
   const allowedActions = [...error.allowedActions]
   const actionText = allowedActions
-    .map((action) => ACTION_LABELS[action] ?? '继续处理')
+    .map((action) => ACTION_LABELS[action] ?? action)
     .join('、')
   const suffix = actionText ? `，可执行：${actionText}` : ''
-  const statusLabel = error.currentStatus
-    ? STATUS_LABELS[error.currentStatus] ?? '已变化'
-    : '已变化'
+  if (!error.currentStatus) {
+    return {
+      currentStatus: undefined,
+      allowedActions,
+      message: `当前状态已发生变化，请刷新后重试${suffix}`,
+    }
+  }
+  // 未知状态回显原始值（B5/B6 复用同一口径），不产出无信息量的「已变化」
+  const statusLabel = STATUS_LABELS[error.currentStatus] ?? error.currentStatus
   return {
     currentStatus: error.currentStatus,
     allowedActions,

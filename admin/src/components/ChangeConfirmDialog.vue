@@ -15,6 +15,7 @@ const props = withDefaults(
     confirmType?: 'primary' | 'danger' | 'warning'
     loading?: boolean
     error?: string
+    errorDetail?: string
     note?: string
     width?: string
   }>(),
@@ -23,6 +24,7 @@ const props = withDefaults(
     confirmType: 'primary',
     loading: false,
     error: '',
+    errorDetail: '',
     note: '',
     width: '600px',
   },
@@ -72,6 +74,9 @@ function confirm(): void {
         class="change-error"
         data-test="change-error"
       />
+      <p v-if="errorDetail" class="change-error-detail" data-test="change-error-detail">
+        {{ errorDetail }}
+      </p>
     </div>
     <template #footer>
       <el-button :disabled="loading" @click="close">取消</el-button>
@@ -140,5 +145,14 @@ function confirm(): void {
 
 .change-error {
   margin-top: var(--space-1);
+}
+
+.change-error-detail {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-mono-size);
+  line-height: var(--font-mono-line-height);
+  word-break: break-all;
 }
 </style>

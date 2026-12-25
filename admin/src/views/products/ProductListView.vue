@@ -30,7 +30,7 @@ import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { hasPermission } from '@/stores/session'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import { formatCent } from '@/utils/money'
 import {
   MAX_BATCH_STATUS_ITEMS,
@@ -207,6 +207,7 @@ const editFieldErrors = reactive<Record<string, string>>({})
 const editConfirmVisible = ref(false)
 const editConfirmChanges = ref<ChangeItem[]>([])
 const editConfirmError = ref('')
+const editConfirmDetail = ref('')
 const editSaving = ref(false)
 const pendingEditPayload = ref<ProductUpdatePayload | null>(null)
 
@@ -235,6 +236,7 @@ async function openEdit(row: AdminProduct): Promise<void> {
   clearEditFieldErrors()
   editConfirmVisible.value = false
   editConfirmError.value = ''
+  editConfirmDetail.value = ''
   try {
     await ensureLevels()
     const product = await fetchAdminProduct(row.product_id)
@@ -323,6 +325,7 @@ function submitEdit(): void {
   pendingEditPayload.value = validation.payload
   editConfirmChanges.value = changes
   editConfirmError.value = ''
+  editConfirmDetail.value = ''
   editConfirmVisible.value = true
 }
 
@@ -332,6 +335,7 @@ async function confirmEdit(): Promise<void> {
   if (!target || !payload) return
   editSaving.value = true
   editConfirmError.value = ''
+  editConfirmDetail.value = ''
   try {
     const saved = await updateAdminProduct(
       target.product_id,
@@ -352,6 +356,7 @@ async function confirmEdit(): Promise<void> {
           ? draftPriceChanged(editOriginalDraft.value, editDraft.value)
           : false
       editConfirmError.value = apiErrorText(caught, { priceChanged })
+      editConfirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -365,6 +370,7 @@ async function confirmEdit(): Promise<void> {
 const selectedRows = ref<AdminProduct[]>([])
 const batchConfirmVisible = ref(false)
 const batchConfirmError = ref('')
+const batchConfirmDetail = ref('')
 const batchSaving = ref(false)
 const pendingBatch = ref<{
   status: ProductStatus
@@ -430,6 +436,7 @@ function openBatch(status: ProductStatus): void {
     key: newIdempotencyKey('product-batch-status'),
   }
   batchConfirmError.value = ''
+  batchConfirmDetail.value = ''
   batchConfirmVisible.value = true
 }
 
@@ -438,12 +445,12 @@ async function confirmBatch(): Promise<void> {
   if (!pending) return
   batchSaving.value = true
   batchConfirmError.value = ''
+  batchConfirmDetail.value = ''
   try {
     const result = await batchProductStatus(pending.items, pending.key)
     batchResult.value = result
     batchConfirmVisible.value = false
     batchResultVisible.value = true
-    ElMessage.success(batchResultText(result))
     await load()
   } catch (caught) {
     if (caught instanceof ApiError) {
@@ -455,9 +462,11 @@ async function confirmBatch(): Promise<void> {
         if (caught.code === 'STATE_CONFLICT') {
           ElMessage.warning('该批次仍在处理中，请稍后重试')
         }
+        batchConfirmDetail.value = technicalDetail(caught)
         return
       }
       batchConfirmError.value = apiErrorText(caught)
+      batchConfirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -573,6 +582,7 @@ onMounted(() => {
         </template>
         <el-button
           v-if="hasActiveFilters"
+          type="primary"
           data-test="product-empty-reset"
           @click="resetFilters"
         >
@@ -831,6 +841,7 @@ onMounted(() => {
       :changes="editConfirmChanges"
       :loading="editSaving"
       :error="editConfirmError"
+      :error-detail="editConfirmDetail"
       confirm-text="确认保存"
       note="保存后立即生效；若价格发生实际变更，后端会额外校验 price.edit 授权。"
       @confirm="confirmEdit"
@@ -842,6 +853,7 @@ onMounted(() => {
       :changes="pendingBatch?.changes ?? []"
       :loading="batchSaving"
       :error="batchConfirmError"
+      :error-detail="batchConfirmDetail"
       confirm-text="确认批量提交"
       note="逐条独立事务、部分成功；单条失败不影响其余条目生效。"
       width="720px"

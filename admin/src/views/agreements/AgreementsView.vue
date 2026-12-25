@@ -29,7 +29,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import { formatDateTime } from '@/views/customers/customers'
 import {
   agreementStatusLabel,
@@ -180,6 +180,7 @@ function submitCreateForm(): void {
     createForm.contentHtml,
   )
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = '确认新建草稿'
   confirmType.value = 'primary'
   confirmNote.value = '新建后为 draft，草稿不影响小程序当前生效版本；正文保存时服务端白名单清洗。'
@@ -198,6 +199,7 @@ const confirmVisible = ref(false)
 const confirmTitle = ref('')
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmSaving = ref(false)
 const confirmText = ref('确认提交')
 const confirmType = ref<'primary' | 'danger'>('primary')
@@ -213,6 +215,7 @@ function askPublish(version: AgreementVersionSummary): void {
   confirmTitle.value = `确认发布 ${activeName.value} v${version.version_no}`
   confirmChanges.value = publishChanges(activeName.value, version)
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = '确认发布'
   confirmType.value = 'primary'
   confirmNote.value =
@@ -230,6 +233,7 @@ function askOffline(version: AgreementVersionSummary): void {
   confirmTitle.value = `确认下线 ${activeName.value} v${version.version_no}`
   confirmChanges.value = offlineChanges(activeName.value, version)
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = '确认下线'
   confirmType.value = 'danger'
   confirmNote.value =
@@ -242,6 +246,7 @@ async function confirmSubmit(): Promise<void> {
   if (!action) return
   confirmSaving.value = true
   confirmError.value = ''
+  confirmDetail.value = ''
   try {
     if (action.kind === 'create') {
       const created = await createAgreementVersion(
@@ -275,6 +280,7 @@ async function confirmSubmit(): Promise<void> {
       if (caught.status === 409) {
         const conflict = describeConflict(caught)
         confirmError.value = conflict ? conflict.message : errorText(caught)
+        confirmDetail.value = technicalDetail(caught)
         await refresh()
         return
       }
@@ -282,6 +288,7 @@ async function confirmSubmit(): Promise<void> {
         for (const item of caught.details) createFieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -541,6 +548,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmSaving"
       :error="confirmError"
+      :error-detail="confirmDetail"
       :confirm-text="confirmText"
       :confirm-type="confirmType"
       :note="confirmNote"

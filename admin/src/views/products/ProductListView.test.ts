@@ -158,7 +158,7 @@ describe('ProductListView 商品管理', () => {
     expect(resultTable).toContain('失败')
     expect(resultTable).toContain('非法状态')
     expect(resultTable).not.toContain('VALIDATION_FAILED')
-    expect(ElMessage.success).toHaveBeenCalled()
+    expect(ElMessage.success).not.toHaveBeenCalled()
   })
 
   it('筛选无结果显示清空筛选；加载失败显示主文案 + 技术详情折叠 + 重新加载', async () => {

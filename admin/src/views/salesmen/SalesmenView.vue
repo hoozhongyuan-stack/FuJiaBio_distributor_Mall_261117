@@ -21,7 +21,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import { formatDateTime } from '@/views/customers/customers'
 import {
   assignDisabledReason,
@@ -149,6 +149,7 @@ const confirmVisible = ref(false)
 const confirmTitle = ref('')
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmLoading = ref(false)
 const confirmText = ref('确认提交')
 const confirmType = ref<'primary' | 'danger'>('primary')
@@ -179,6 +180,7 @@ function submitForm(): void {
   confirmTitle.value = editing.value ? '确认保存业务员档案变更' : '确认新建业务员档案'
   confirmChanges.value = changes
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = editing.value ? '确认保存' : '确认新建'
   confirmType.value = 'primary'
   confirmNote.value = editing.value
@@ -193,6 +195,7 @@ function askToggleStatus(row: Salesperson): void {
   confirmTitle.value = next === 'disabled' ? '确认停用业务员档案' : '确认启用业务员档案'
   confirmChanges.value = salesmanStatusChanges(row, next)
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = next === 'disabled' ? '确认停用' : '确认启用'
   confirmType.value = next === 'disabled' ? 'danger' : 'primary'
   confirmNote.value =
@@ -207,6 +210,7 @@ async function confirmAction(): Promise<void> {
   if (!action) return
   confirmLoading.value = true
   confirmError.value = ''
+  confirmDetail.value = ''
   try {
     if (action.kind === 'save') {
       const key = newIdempotencyKey('salesman-save')
@@ -234,6 +238,7 @@ async function confirmAction(): Promise<void> {
       if (caught.status === 409) {
         const conflict = describeConflict(caught)
         confirmError.value = conflict ? conflict.message : errorText(caught)
+        confirmDetail.value = technicalDetail(caught)
         await load()
         return
       }
@@ -241,6 +246,7 @@ async function confirmAction(): Promise<void> {
         for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -436,6 +442,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmLoading"
       :error="confirmError"
+      :error-detail="confirmDetail"
       :confirm-text="confirmText"
       :confirm-type="confirmType"
       :note="confirmNote"

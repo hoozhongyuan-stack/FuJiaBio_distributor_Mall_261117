@@ -20,7 +20,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ChangeItem } from '@/utils/changes'
-import { describeConflict, errorSummary, humanizeReason } from '@/utils/errors'
+import { describeConflict, errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import {
   buildCategoryTree,
   categoryChanges,
@@ -118,6 +118,7 @@ const confirmVisible = ref(false)
 const confirmTitle = ref('')
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmLoading = ref(false)
 const confirmText = ref('确认提交')
 const confirmType = ref<'primary' | 'danger'>('primary')
@@ -147,6 +148,7 @@ function submitForm(): void {
   confirmTitle.value = editing.value ? '确认保存分类变更' : '确认新建分类'
   confirmChanges.value = changes
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = editing.value ? '确认保存' : '确认新建'
   confirmType.value = 'primary'
   confirmNote.value = editing.value
@@ -166,6 +168,7 @@ function askDelete(row: AdminCategory): void {
     },
   ]
   confirmError.value = ''
+  confirmDetail.value = ''
   confirmText.value = '确认删除'
   confirmType.value = 'danger'
   confirmNote.value = '仅无子分类且无商品引用时允许删除；被占用时会提示无法删除。'
@@ -177,6 +180,7 @@ async function confirmAction(): Promise<void> {
   if (!action) return
   confirmLoading.value = true
   confirmError.value = ''
+  confirmDetail.value = ''
   try {
     if (action.kind === 'save') {
       const key = newIdempotencyKey('category-save')
@@ -200,6 +204,7 @@ async function confirmAction(): Promise<void> {
       if (caught.status === 409) {
         const conflict = describeConflict(caught)
         confirmError.value = conflict ? conflict.message : errorText(caught)
+        confirmDetail.value = technicalDetail(caught)
         await load()
         return
       }
@@ -207,6 +212,7 @@ async function confirmAction(): Promise<void> {
         for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -356,6 +362,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmLoading"
       :error="confirmError"
+      :error-detail="confirmDetail"
       :confirm-text="confirmText"
       :confirm-type="confirmType"
       :note="confirmNote"

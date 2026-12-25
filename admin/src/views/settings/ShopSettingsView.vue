@@ -25,7 +25,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
 import type { ChangeItem } from '@/utils/changes'
-import { errorSummary, humanizeReason } from '@/utils/errors'
+import { errorSummary, humanizeReason, technicalDetail } from '@/utils/errors'
 import { formatDateTime } from '@/views/customers/customers'
 import {
   buildPaymentUpdate,
@@ -146,6 +146,7 @@ const confirmTitle = ref('')
 const confirmChanges = ref<ChangeItem[]>([])
 const confirmNote = ref('')
 const confirmError = ref('')
+const confirmDetail = ref('')
 const confirmSaving = ref(false)
 const currentPassword = ref('')
 const pendingGroup = ref<ShopSettingsGroup | null>(null)
@@ -162,6 +163,7 @@ function openConfirm(
   confirmChanges.value = changes
   confirmNote.value = note
   confirmError.value = ''
+  confirmDetail.value = ''
   currentPassword.value = ''
   pendingPayload.value = payload ?? null
   confirmVisible.value = true
@@ -243,6 +245,7 @@ async function confirmSave(): Promise<void> {
     return
   }
   confirmSaving.value = true
+  confirmDetail.value = ''
   try {
     const body: UpdateShopSettingsPayload =
       group === 'payment'
@@ -269,6 +272,7 @@ async function confirmSave(): Promise<void> {
         for (const item of caught.details) fieldErrors[item.field] = humanizeReason(item.reason)
       }
       confirmError.value = errorText(caught)
+      confirmDetail.value = technicalDetail(caught)
       return
     }
     throw caught
@@ -512,6 +516,7 @@ onMounted(() => {
       :changes="confirmChanges"
       :loading="confirmSaving"
       :error="confirmError"
+      :error-detail="confirmDetail"
       :note="confirmNote"
       confirm-text="确认保存"
       @confirm="confirmSave"
