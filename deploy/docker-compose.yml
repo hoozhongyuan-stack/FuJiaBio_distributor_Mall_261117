@@ -104,6 +104,8 @@ services:
     restart: unless-stopped
 
   nginx:
+    # 入口上传上限：deploy/nginx/nginx.conf 的 /api/v1/ 显式 client_max_body_size 6m，
+    # 必须 ≥ 后端 body limit（/files 6 MiB、/admin/materials 5 MiB），禁止依赖 nginx 默认 1m。
     build:
       context: ..
       dockerfile: deploy/nginx.Dockerfile

@@ -1028,16 +1028,22 @@ jobs:
           echo "schema_migrations = $versions"
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26' ] || { echo "::error::版本表应为 1..26，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0026_upgrade_assert.sql
-          # 4t) 0026 → 0027：先种「0027 升级前夹具」（普通权限组 + 存量 image 素材），再只执行 0027
-          #     （materials.kind 扩 video + material_groups + group_id/索引 + 授权），并跑 0027 升级断言
-          #     （验证存量素材 kind/group_id 不变、索引/约束存在、不回填 material.manage）
+          # 4t) 0026 → 0027：先种「0027 升级前夹具」（普通权限组 + 存量 image/file 素材 +
+          #     升级前行数快照），再只执行 0027（materials.kind 扩 video + material_groups +
+          #     group_id/索引 + 授权），并跑 0027 升级断言（验证存量素材 kind/group_id 不变、
+          #     总行数与未分组行数守恒、索引/约束存在、不回填 material.manage）
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO permission_groups (name, permissions)
           VALUES ('0027升级普通组', ARRAY['order.view']);
           INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
-          VALUES ('0027-upgrade-file', 'public', 'image/png', 1, repeat('a', 64));
+          VALUES ('0027-upgrade-file', 'public', 'image/png', 1, repeat('a', 64)),
+                 ('0027-upgrade-file-file', 'public', 'application/pdf', 1, repeat('c', 64));
           INSERT INTO materials (file_id, name, kind)
           SELECT id, '0027升级存量素材', 'image' FROM files WHERE storage_key = '0027-upgrade-file';
+          INSERT INTO materials (file_id, name, kind)
+          SELECT id, '0027升级存量文件素材', 'file' FROM files WHERE storage_key = '0027-upgrade-file-file';
+          CREATE TABLE _0027_upgrade_counts AS
+          SELECT count(*)::bigint AS total_rows FROM materials;
           SQL
           mkdir -p /tmp/migrations-0027
           cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-7]_*.sql /tmp/migrations-0027/

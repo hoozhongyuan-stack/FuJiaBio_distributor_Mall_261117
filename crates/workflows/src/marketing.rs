@@ -18,9 +18,9 @@ use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::{
     AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
-    DecorationSlotView, IdempotencyOutcome, InvoiceFacade, MaterialGroupChange, MaterialGroupView,
-    MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, NewOutboxEvent, PageComponentView,
-    PageVersionView, PageView, PlatformFacade, PublishedPageView, SessionView,
+    DecorationSlotView, IdempotencyOutcome, IdentityKind, InvoiceFacade, MaterialGroupChange,
+    MaterialGroupView, MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, NewOutboxEvent,
+    PageComponentView, PageVersionView, PageView, PlatformFacade, PublishedPageView, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -1055,9 +1055,7 @@ impl MarketingWorkflow {
         request_id: Option<&str>,
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let name = name.trim();
         let mut errors = Vec::new();
         if let Some(error) = validate_material_name(name) {
@@ -1275,14 +1273,18 @@ impl MarketingWorkflow {
     }
 
     /// 素材列表（S9：`kind` 支持 image/video/file，`group_id` / `ungrouped` 筛选）。
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_materials(
         &self,
+        session: Option<&SessionView>,
         kind: Option<&str>,
         group_id: Option<i64>,
         ungrouped: bool,
         page: i64,
         page_size: i64,
     ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
         if let Some(kind) = kind {
             if !matches!(kind, "image" | "video" | "file") {
                 return Err(AppError::Validation(vec![FieldError::new(
@@ -1321,7 +1323,13 @@ impl MarketingWorkflow {
     }
 
     /// 素材详情。
-    pub async fn material_detail(&self, material_id: i64) -> Result<Value, AppError> {
+    pub async fn material_detail(
+        &self,
+        session: Option<&SessionView>,
+        material_id: i64,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
         let mut tx = self.uow.begin().await?;
         let material = self.coupons.find_material(&mut *tx, material_id).await?;
         commit(tx).await?;
@@ -1341,9 +1349,7 @@ impl MarketingWorkflow {
         group_change: MaterialGroupChange,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let name = name.trim();
         let mut errors = Vec::new();
         if let Some(error) = validate_material_name(name) {
@@ -1428,9 +1434,7 @@ impl MarketingWorkflow {
         material_id: i64,
     ) -> Result<(), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let Some((view, storage_key)) =
@@ -1480,7 +1484,14 @@ impl MarketingWorkflow {
     }
 
     /// 素材分组分页列表（S9；含组内素材数，与素材列表 group_id 筛选口径一致）。
-    pub async fn list_material_groups(&self, page: i64, page_size: i64) -> Result<Value, AppError> {
+    pub async fn list_material_groups(
+        &self,
+        session: Option<&SessionView>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
         let page = page.max(1);
         let page_size = page_size.clamp(1, 50);
         let mut tx = self.uow.begin().await?;
@@ -1505,9 +1516,7 @@ impl MarketingWorkflow {
         sort_no: Option<i32>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let name = name.trim();
         let sort_no = sort_no.unwrap_or(0);
         let mut errors = Vec::new();
@@ -1570,9 +1579,7 @@ impl MarketingWorkflow {
         sort_no: Option<i32>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let trimmed_name = name.map(str::trim);
         let mut errors = Vec::new();
         if trimmed_name.is_none() && sort_no.is_none() {
@@ -1640,9 +1647,7 @@ impl MarketingWorkflow {
         group_id: i64,
     ) -> Result<(), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("material.manage") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let Some((view, unbound_count)) = self
@@ -1847,6 +1852,32 @@ fn material_group_json(view: &MaterialGroupView) -> Value {
         "created_by": view.created_by,
         "created_at": as_utc(view.created_at),
     })
+}
+
+/// 素材读权限守卫：仅 Staff 身份 +（`material.manage` 或装修引用侧 `marketing.decorate`）。
+fn ensure_material_read(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind != IdentityKind::Staff {
+        return Err(AppError::Forbidden);
+    }
+    if session.group.has_permission("material.manage")
+        || session.group.has_permission("marketing.decorate")
+    {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+/// 素材/分组写权限守卫：仅 Staff 身份 + `material.manage`。
+fn ensure_material_write(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind != IdentityKind::Staff {
+        return Err(AppError::Forbidden);
+    }
+    if session.group.has_permission("material.manage") {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 /// 素材/分组名称：去首尾空白后 1..=100 字，拒绝控制字符与路径穿越。

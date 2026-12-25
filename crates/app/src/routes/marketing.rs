@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use b2b_core::{AppError, FieldError};
 use b2b_modules::{
     AccessEntry, DecorationComponentInput, DecorationPageInput, DecorationSlotInput,
-    DecorationSlotKind, MaterialGroupChange, NewCouponConfig,
+    DecorationSlotKind, IdentityKind, MaterialGroupChange, NewCouponConfig,
 };
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -914,18 +914,11 @@ pub struct UpdateMaterialGroupBody {
     pub sort_no: Option<i32>,
 }
 
-/// 素材读入口（S9）：`material.manage` 或装修引用侧 `marketing.decorate` 任一即可读；
-/// 拒绝仍写 `access.denied`（按 `material.manage` 留痕）。
-async fn require_material_read(
+async fn record_material_denied(
     state: &AppState,
     view: &b2b_modules::SessionView,
     entry: AccessEntry,
-) -> Result<(), ApiError> {
-    if view.group.has_permission("material.manage")
-        || view.group.has_permission("marketing.decorate")
-    {
-        return Ok(());
-    }
+) -> ApiError {
     let request_id = request_id::current();
     state
         .access_denied_workflow()
@@ -936,14 +929,35 @@ async fn require_material_read(
             request_id.as_deref(),
         )
         .await;
-    Err(ApiError(AppError::Forbidden))
+    ApiError(AppError::Forbidden)
 }
 
-/// 素材/分组写入口（S9）：仅 `material.manage`（不再复用 `marketing.decorate`）。
+/// 素材读入口（S9）：仅 Staff 身份 +（`material.manage` 或装修引用侧 `marketing.decorate`）；
+/// 非 Staff 即使组内持有权限也 403 并写 `access.denied`（按 `material.manage` 留痕）。
+async fn require_material_read(
+    state: &AppState,
+    view: &b2b_modules::SessionView,
+    entry: AccessEntry,
+) -> Result<(), ApiError> {
+    if view.session.identity_kind != IdentityKind::Staff {
+        return Err(record_material_denied(state, view, entry).await);
+    }
+    if view.group.has_permission("material.manage")
+        || view.group.has_permission("marketing.decorate")
+    {
+        return Ok(());
+    }
+    Err(record_material_denied(state, view, entry).await)
+}
+
+/// 素材/分组写入口（S9）：仅 Staff 身份 + `material.manage`（不再复用 `marketing.decorate`）。
 async fn require_material_write(
     state: &AppState,
     view: &b2b_modules::SessionView,
 ) -> Result<(), ApiError> {
+    if view.session.identity_kind != IdentityKind::Staff {
+        return Err(record_material_denied(state, view, AccessEntry::Detail).await);
+    }
     require_permission_with_entry(
         state,
         view,
@@ -964,6 +978,7 @@ pub async fn admin_materials_list(
     let body = state
         .marketing_workflow()
         .list_materials(
+            Some(&view),
             query.kind.as_deref(),
             query.group_id,
             query.ungrouped.unwrap_or(false),
@@ -1027,7 +1042,7 @@ pub async fn admin_materials_detail(
     require_material_read(&state, &view, AccessEntry::Detail).await?;
     let body = state
         .marketing_workflow()
-        .material_detail(material_id)
+        .material_detail(Some(&view), material_id)
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
@@ -1083,7 +1098,11 @@ pub async fn admin_material_groups_list(
     require_material_read(&state, &view, AccessEntry::List).await?;
     let body = state
         .marketing_workflow()
-        .list_material_groups(query.page.unwrap_or(1), query.page_size.unwrap_or(20))
+        .list_material_groups(
+            Some(&view),
+            query.page.unwrap_or(1),
+            query.page_size.unwrap_or(20),
+        )
         .await
         .map_err(ApiError)?;
     Ok(Json(body))

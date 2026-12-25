@@ -3,7 +3,8 @@
 -- material_groups + materials.group_id/索引 + 授权；不回填 material.manage，
 -- 存量素材 kind/group_id 不变）
 -- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0027_upgrade_assert.sql
--- 依赖 CI 升级步骤预种的夹具：「0027升级普通组」「0027升级存量素材」。
+-- 依赖 CI 升级步骤预种的夹具：「0027升级普通组」「0027升级存量素材」
+-- 「0027升级存量文件素材」与升级前快照表「_0027_upgrade_counts」。
 -- =============================================================================
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -13,6 +14,7 @@
 DO $$
 DECLARE
   v_count    bigint;
+  v_expected bigint;
   v_versions text;
   v_perms    text[];
 BEGIN
@@ -51,7 +53,32 @@ BEGIN
                   WHERE name = '0027升级存量素材'
                     AND kind = 'image'
                     AND group_id IS NULL) THEN
-    RAISE EXCEPTION '0027 升级断言失败：存量素材 kind/group_id 被改动';
+    RAISE EXCEPTION '0027 升级断言失败：存量 image 素材 kind/group_id 被改动';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM materials
+                  WHERE name = '0027升级存量文件素材'
+                    AND kind = 'file'
+                    AND group_id IS NULL) THEN
+    RAISE EXCEPTION '0027 升级断言失败：存量 file 素材 kind/group_id 被改动';
+  END IF;
+
+  -- 升级前后 materials 总行数与 group_id IS NULL 行数守恒（存量行均未分组）
+  IF to_regclass('public._0027_upgrade_counts') IS NULL THEN
+    RAISE EXCEPTION '0027 升级断言失败：缺少升级前快照表 _0027_upgrade_counts';
+  END IF;
+  SELECT total_rows INTO v_expected FROM _0027_upgrade_counts LIMIT 1;
+  IF v_expected IS NULL THEN
+    RAISE EXCEPTION '0027 升级断言失败：升级前快照表为空';
+  END IF;
+  SELECT count(*) INTO v_count FROM materials;
+  IF v_count <> v_expected THEN
+    RAISE EXCEPTION '0027 升级断言失败：materials 总行数不守恒（升级前 %，升级后 %）',
+      v_expected, v_count;
+  END IF;
+  SELECT count(*) INTO v_count FROM materials WHERE group_id IS NULL;
+  IF v_count <> v_expected THEN
+    RAISE EXCEPTION '0027 升级断言失败：materials 未分组行数不守恒（升级前 %，升级后 group_id IS NULL %）',
+      v_expected, v_count;
   END IF;
 
   -- 升级后 kind 闭集应已允许 video

@@ -1196,6 +1196,11 @@ async fn material_video_group_lifecycle_rbac_and_audit() {
                 "应记录入组 group_id：{after}"
             );
             saw_storage_key = true;
+        } else {
+            assert!(
+                !text.contains("storage_key"),
+                "审计 {action} 不得包含 storage_key：{text}"
+            );
         }
     }
     assert!(saw_storage_key, "material.created 审计应包含受控存储路径");
@@ -1215,6 +1220,153 @@ async fn material_video_group_lifecycle_rbac_and_audit() {
             .unwrap_or(0)
             >= 1,
         "删组审计应记录解绑素材数：{group_delete_audit}"
+    );
+
+    // ---- 9) 非 Staff 身份挂含 material.manage 的组：读写全 403、access.denied 逐次 +1、库内无变化 ----
+    let (_ns_group, ns_user, ns_identity, ns_login) =
+        add_staff(&pool, tag, "nonstaff", &["material.manage"]).await;
+    sqlx::query("UPDATE identities SET kind = 'salesperson' WHERE id = $1")
+        .bind(ns_identity)
+        .execute(&pool)
+        .await
+        .expect("把夹具身份改为非 Staff");
+    let ns_token = staff_login(&router, &ns_login).await;
+    assert_eq!(
+        denied_count(&pool, ns_user, "material.manage", None).await,
+        0,
+        "非 Staff 越权审计基线应为 0"
+    );
+    let materials_before_ns: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM materials")
+        .fetch_one(&pool)
+        .await
+        .expect("查素材数");
+    let groups_before_ns: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM material_groups")
+        .fetch_one(&pool)
+        .await
+        .expect("查分组数");
+    let video_before_ns: (String, Option<i64>) =
+        sqlx::query_as("SELECT name, group_id FROM materials WHERE id = $1")
+            .bind(video_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查视频素材");
+    let group_b_before_ns: (String, i32) =
+        sqlx::query_as("SELECT name, sort_no FROM material_groups WHERE id = $1")
+            .bind(group_b_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查分组 B");
+    let ns_endpoints: [(&str, Method, String, Option<Value>); 9] = [
+        (
+            "list_materials",
+            Method::GET,
+            "/api/v1/admin/materials".to_owned(),
+            None,
+        ),
+        (
+            "detail_material",
+            Method::GET,
+            format!("/api/v1/admin/materials/{video_id}"),
+            None,
+        ),
+        (
+            "create_material",
+            Method::POST,
+            format!("/api/v1/admin/materials?name=S9非Staff{tag}.mp4&kind=video"),
+            Some(json!({})),
+        ),
+        (
+            "update_material",
+            Method::PUT,
+            format!("/api/v1/admin/materials/{video_id}"),
+            Some(json!({"name": video_name, "kind": "video"})),
+        ),
+        (
+            "delete_material",
+            Method::DELETE,
+            format!("/api/v1/admin/materials/{video_id}"),
+            None,
+        ),
+        (
+            "list_groups",
+            Method::GET,
+            "/api/v1/admin/material-groups".to_owned(),
+            None,
+        ),
+        (
+            "create_group",
+            Method::POST,
+            "/api/v1/admin/material-groups".to_owned(),
+            Some(json!({"name": format!("S9非Staff组{tag}")})),
+        ),
+        (
+            "update_group",
+            Method::PUT,
+            format!("/api/v1/admin/material-groups/{group_b_id}"),
+            Some(json!({"name": format!("S9非Staff改名{tag}")})),
+        ),
+        (
+            "delete_group",
+            Method::DELETE,
+            format!("/api/v1/admin/material-groups/{group_b_id}"),
+            None,
+        ),
+    ];
+    for (index, (label, method, uri, payload)) in ns_endpoints.into_iter().enumerate() {
+        let (status, body) = call_full(&router, method, &uri, Some(&ns_token), payload).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "非 Staff 调用 {label} 应 403：{body}"
+        );
+        assert_eq!(
+            denied_count(&pool, ns_user, "material.manage", None).await,
+            i64::try_from(index).expect("index") + 1,
+            "非 Staff 每次被拒应写一条 access.denied（{label}）"
+        );
+    }
+    assert_eq!(
+        denied_count(&pool, ns_user, "material.manage", Some("list")).await,
+        2,
+        "素材/分组列表越权应各写 entry=list"
+    );
+    assert_eq!(
+        denied_count(&pool, ns_user, "material.manage", Some("detail")).await,
+        7,
+        "其余读写端点越权应各写 entry=detail"
+    );
+    let materials_after_ns: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM materials")
+        .fetch_one(&pool)
+        .await
+        .expect("查素材数");
+    let groups_after_ns: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM material_groups")
+        .fetch_one(&pool)
+        .await
+        .expect("查分组数");
+    let video_after_ns: (String, Option<i64>) =
+        sqlx::query_as("SELECT name, group_id FROM materials WHERE id = $1")
+            .bind(video_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查视频素材");
+    let group_b_after_ns: (String, i32) =
+        sqlx::query_as("SELECT name, sort_no FROM material_groups WHERE id = $1")
+            .bind(group_b_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查分组 B");
+    assert_eq!(
+        materials_before_ns, materials_after_ns,
+        "非 Staff 403 不得增删素材"
+    );
+    assert_eq!(
+        groups_before_ns, groups_after_ns,
+        "非 Staff 403 不得增删分组"
+    );
+    assert_eq!(video_before_ns, video_after_ns, "非 Staff 403 不得改素材");
+    assert_eq!(
+        group_b_before_ns, group_b_after_ns,
+        "非 Staff 403 不得改分组"
     );
 
     // 未登录 401 与客户会话 403（后台素材接口不对外）。

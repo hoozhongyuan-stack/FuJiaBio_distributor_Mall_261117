@@ -5478,7 +5478,7 @@ paths:
         素材为公开营销文件登记（`materials` 关联 `files`，仅 `visibility='public'`）；`kind` 可筛 `image` / `video` / `file`；
         `group_id` 可筛分组（`group_id=0` 或 `ungrouped=true` 表示未分组）；按创建时间倒序；
         读权限 `material.manage` 或装修引用侧 `marketing.decorate` 任一即可（R12 全店，不受仓库维度约束；
-        `customer_target` 仅做角色门禁），未授权 403 并写 `access.denied`。
+        `customer_target` 仅做角色门禁），仅 Staff 身份可访问；未授权/非 Staff 403 并写 `access.denied`。
       security:
         - pcSession: []
       parameters:
@@ -5536,7 +5536,8 @@ paths:
         服务端写入 `files.visibility='public'` 与 `materials` 登记（`file_id` 唯一、归属上传人），返回 `Material`；
         产物可被 M5-01 运营位/组件引用。`Idempotency-Key` 必填（`material.create`，按 actor 隔离；同键同参重放首次 200，
         同键异参 409；成功首次 201）。写审计 `material.created`（含 file_id/name/kind/group_id/mime/size/sha256/visibility=public
-        与受控存储路径 storage_key；不记完整 URL/查询串与密钥）。
+        与受控存储路径 storage_key；`name` 为展示名、会原样入审计，前端不得传带隐私的原生文件名；不记完整 URL/查询串与密钥）。
+        仅 Staff 身份可访问（非 Staff 即使组内有 `material.manage` 也 403 并写 `access.denied`）。
         写权限 `material.manage`（不再复用 `marketing.decorate`；R12 全店，不受仓库维度约束；`customer_target` 仅做角色门禁）。
       security:
         - pcSession: []
@@ -5639,7 +5640,8 @@ paths:
       description: |
         权限 `material.manage`。仅改名称/类型/分组；`kind` 与文件类型必须兼容（`image` 须图片、`video` 须 `video/*`，
         否则 422 `kind`）；`group_id` 缺省保持原分组、显式 `null` 移到未分组、数字移入指定分组（不存在 422 `group_id`）；
-        `name` 拒绝控制字符与路径穿越；写审计 `material.updated`（含 group_id/before_group_id，不记完整 URL/查询串与密钥）。
+        `name` 拒绝控制字符与路径穿越；写审计 `material.updated`（含 group_id/before_group_id，不含 `storage_key`；
+        `name` 展示名原样入审计；不记完整 URL/查询串与密钥）。
       security:
         - pcSession: []
       parameters:
@@ -5682,7 +5684,7 @@ paths:
         权限 `material.manage`。仍被运营位（Banner/导航/弹窗 `image_file_id`）或页面组件（`config.file_id`/
         `config.image_file_id`/`image` 组件 `ref_ids`）引用时 422 `details[].field=material_id`，要求先解除引用；
         成功时同事务删除 `materials` 与未归属的 `visibility='public'` 文件记录，提交后清理磁盘文件；
-        写审计 `material.deleted`（含 group_id，不记完整 URL/查询串与密钥）。
+        写审计 `material.deleted`（含 group_id，不含 `storage_key`；`name` 展示名原样入审计；不记完整 URL/查询串与密钥）。
       security:
         - pcSession: []
       parameters:
