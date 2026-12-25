@@ -367,6 +367,11 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
       row_count: 0,
     })
     api.createExportJob.mockResolvedValue(created)
+    // P1-2：创建后显式 loadExports() 拉到新 job——
+    // 让每次 fetchExportJobs 都返回包含 created 的列表（初始 1 次 + 创建后 1 次）
+    api.fetchExportJobs.mockResolvedValue(
+      exportList([created, exportJob({ job_no: 'EXFAIL0001', status: 'failed', error: '模拟导出失败' })]),
+    )
     api.retryExportJob.mockResolvedValue(exportJob({ job_no: 'EXFAIL0001', status: 'pending', error: null }))
 
     const wrapper = await mountView()
@@ -394,6 +399,10 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
     })
     expect((key ?? '').length).toBeGreaterThan(0)
     expect(wrapper.find('[data-test="export-notice"]').text()).toContain('EX202612210002')
+
+    // P1-2：创建后显式 loadExports()——新 job_no 应出现在导出表（不只 notice 文案）
+    expect(api.fetchExportJobs.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.text()).toContain('EX202612210002')
 
     const callsBeforeRetry = api.fetchExportJobs.mock.calls.length
     await clickByTest(wrapper, 'retry-job')
@@ -487,5 +496,44 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
     const emptyWrapper = await mountView()
     expect(emptyWrapper.find('.el-empty').exists()).toBe(true)
     expect(emptyWrapper.find('.list-pager').exists()).toBe(false)
+  })
+
+  it('B5 第二批：导出类型下拉渲染 9 类（P2-2）', async () => {
+    session.permissions = ['export.execute']
+    const wrapper = await mountView()
+    await switchTab(wrapper, '导出任务')
+    const options = wrapper.findAll('[data-test="export-type"] option')
+    const values = options.map((o) => o.attributes('value'))
+    expect(values).toEqual([
+      'daily_orders',
+      'daily_stock',
+      'order',
+      'order_selected',
+      'reconciliation_customers',
+      'reconciliation_suppliers',
+      'variance_register',
+      'sales_receipts',
+      'recovery_records',
+    ])
+  })
+
+  it('B5 第二批：非 daily 类型创建路径（order 不传日期也能创建，P2-2）', async () => {
+    session.permissions = ['export.execute']
+    api.fetchExportJobs.mockResolvedValue(exportList([]))
+    api.createExportJob.mockResolvedValue(
+      exportJob({ job_no: 'EXORDER0001', export_type: 'order', status: 'pending' }),
+    )
+    const wrapper = await mountView()
+    await switchTab(wrapper, '导出任务')
+    // 选 order 类型、不填日期
+    await wrapper.find('[data-test="export-type"]').setValue('order')
+    await clickByTest(wrapper, 'create-export')
+    await flushPromises()
+    expect(api.createExportJob).toHaveBeenCalledTimes(1)
+    const [body] = api.createExportJob.mock.calls[0] ?? []
+    expect(body.export_type).toBe('order')
+    // 非 daily 不传 date_from/date_to
+    expect(body.filters).not.toHaveProperty('date_from')
+    expect(body.filters).not.toHaveProperty('date_to')
   })
 })

@@ -360,7 +360,13 @@ async function createExportNow(): Promise<void> {
     ElMessage.success(exportNotice.value)
     // 创建后切到导出任务页签（route.query.tab）；若已在 exports 页签则 watch 不触发，
     // 必须显式 loadExports() 拉服务端最新列表（P1-2：服务端权威覆盖本地）。
-    await router.replace({ query: { ...route.query, tab: 'exports' } })
+    // 注：router.replace 与 loadExports 解耦——即使 replace 失败（如测试无 router），
+    // 列表刷新仍执行。
+    try {
+      await router.replace({ query: { ...route.query, tab: 'exports' } })
+    } catch {
+      // 无 router 环境（单测桩）下 replace 抛错，忽略；列表刷新仍走下方 loadExports
+    }
     await loadExports()
   } catch (caught) {
     const text = describeExportError(caught)

@@ -16,6 +16,8 @@ import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   confirmSettlement,
   createSettlement,
+  exportCommissionSettlements,
+  exportDeliveryFeeSettlements,
   fetchCommissionItems,
   fetchCommissionSettlementDetail,
   fetchCommissionSettlements,
@@ -30,6 +32,7 @@ import {
 import type { PaySettlementBody, Settlement } from '@/api/m4'
 import { createExportJob } from '@/api/endpoints'
 import { hasPermission } from '@/stores/session'
+import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import { fetchSalesReceipts } from '@/api/endpoints'
@@ -612,21 +615,39 @@ async function openDetail(row: Row): Promise<void> {
 async function exportCurrent(): Promise<void> {
   exporting.value = true
   try {
-    // B5 第二批：统一导出入口——创建异步任务，到「报表与导出 → 导出任务」页签下载。
-    // 注意：openapi 9 类仅含 reconciliation_customers / reconciliation_suppliers，
-    // 提成结算与配送费结算暂未接入统一导出，对应按钮已在模板禁用（见下方 v-if）。
-    const job = await createExportJob(
-      {
-        export_type: 'reconciliation_customers',
-        filters: {
-          period_start: filters.periodStart || undefined,
-          period_end: filters.periodEnd || undefined,
-          subject_id: positiveInt(filters.subjectId),
+    if (activeTab.value === 'customers') {
+      // 客户对账：统一异步入口（9 类契约已含 reconciliation_customers）
+      const job = await createExportJob(
+        {
+          export_type: 'reconciliation_customers',
+          filters: {
+            period_start: filters.periodStart || undefined,
+            period_end: filters.periodEnd || undefined,
+            subject_id: positiveInt(filters.subjectId),
+          },
         },
-      },
-      newIdempotencyKey('export-settlement'),
-    )
-    ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
+        newIdempotencyKey('export-settlement'),
+      )
+      ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
+    } else {
+      // 提成/配送费结算：P1-1 拍板保留同步下载（契约 9 类暂未承接，待扩类型后再切异步）
+      const file =
+        kind.value === 'commission'
+          ? await exportCommissionSettlements({
+              status: filters.status || undefined,
+              subject_id: positiveInt(filters.subjectId),
+              page: 1,
+              page_size: 1000,
+            })
+          : await exportDeliveryFeeSettlements({
+              status: filters.status || undefined,
+              subject_id: positiveInt(filters.subjectId),
+              page: 1,
+              page_size: 1000,
+            })
+      saveBlob(file.blob, file.fileName)
+      ElMessage.success('导出已生成')
+    }
   } catch (caught) {
     ElMessage.warning(describe(caught).message)
   } finally {
@@ -682,10 +703,9 @@ onMounted(load)
             type="warning"
             :loading="exporting"
             data-test="export-settlements"
-            disabled
-            title="提成/配送费结算暂未接入统一导出，待契约扩类型后开放"
+            @click="exportCurrent"
           >
-            导出结算单（暂未开放）
+            导出结算单
           </el-button>
           <el-button
             v-if="activeTab === 'customers' && exportEnabled(canExport(), canReconcile())"

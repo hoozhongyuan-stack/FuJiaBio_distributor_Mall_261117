@@ -342,6 +342,19 @@ describe('采购与供应商页（组件）', () => {
     expect(allowed.find('[data-test="export-reconciliation"]').exists()).toBe(true)
   })
 
+  it('供应商对账导出走统一入口 createExportJob（reconciliation_suppliers）', async () => {
+    session.permissions = [...session.permissions, 'export.execute']
+    api.fetchSupplierReconciliation.mockResolvedValue(paged([]))
+    const { createExportJob } = await import('@/api/endpoints')
+    const wrapper = await mountView()
+    await switchTab(wrapper, '往来对账')
+    await wrapper.find('[data-test="export-reconciliation"]').trigger('click')
+    await flushPromises()
+    expect(createExportJob).toHaveBeenCalledTimes(1)
+    const [body] = (createExportJob as ReturnType<typeof vi.fn>).mock.calls[0] ?? []
+    expect(body.export_type).toBe('reconciliation_suppliers')
+  })
+
   it('采购单详情抽屉渲染明细', async () => {
     api.fetchPurchaseOrders.mockResolvedValue(paged([purchaseOrder()]))
     api.fetchPurchaseOrderDetail.mockResolvedValue(

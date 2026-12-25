@@ -22,6 +22,9 @@ const api = vi.hoisted(() => ({
   confirmSettlement: vi.fn(),
   paySettlement: vi.fn(),
   voidSettlement: vi.fn(),
+  exportCommissionSettlements: vi.fn(),
+  exportDeliveryFeeSettlements: vi.fn(),
+  exportCustomerReconciliation: vi.fn(),
 }))
 
 vi.mock('@/api/endpoints', () => ({
@@ -110,7 +113,18 @@ beforeEach(() => {
   api.fetchDeliveryFeeSettlementDetail.mockResolvedValue(
     settlement({ settlement_no: 'JZ202612210001', courier_id: 9 }),
   )
-  // B5 第二批：同步导出函数已删，统一走 /admin/export-jobs（createExportJob 在 endpoints mock 中）
+  const csvBlob = new Blob(['a,b'])
+  api.exportCommissionSettlements.mockResolvedValue({
+    blob: csvBlob,
+    contentType: 'text/csv',
+    fileName: 'commission-settlements.csv',
+  })
+  api.exportDeliveryFeeSettlements.mockResolvedValue({
+    blob: csvBlob,
+    contentType: 'text/csv',
+    fileName: 'delivery-fee-settlements.csv',
+  })
+  // 客户对账走异步（createExportJob 在 endpoints mock 中），不再 mock 同步函数
 })
 
 describe('结算与对账页（组件）', () => {
@@ -265,11 +279,26 @@ describe('结算与对账页（组件）', () => {
     expect(body.export_type).toBe('reconciliation_customers')
   })
 
-  it('提成/配送费结算导出按钮按 B5 契约 9 类禁用（暂未开放）', async () => {
+  it('提成/配送费结算导出按钮走同步下载（P1-1 拍板），不误走 createExportJob', async () => {
     session.permissions = ['commission.settle', 'export.execute']
     api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
     const wrapper = await mountView()
-    expect(wrapper.find('[data-test="export-settlements"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-test="export-settlements"]').trigger('click')
+    await flushPromises()
+    // 走同步导出函数
+    expect(api.exportCommissionSettlements).toHaveBeenCalledTimes(1)
+    // 不误走异步入口
+    const { createExportJob } = await import('@/api/endpoints')
+    expect(createExportJob).not.toHaveBeenCalled()
+  })
+
+  it('配送费结算导出按钮走同步下载（delivery-fee）', async () => {
+    session.permissions = ['delivery_fee.settle', 'export.execute']
+    api.fetchDeliveryFeeSettlements.mockResolvedValue(paged([settlement()]))
+    const wrapper = await mountViewWithTab('delivery-fee')
+    await wrapper.find('[data-test="export-settlements"]').trigger('click')
+    await flushPromises()
+    expect(api.exportDeliveryFeeSettlements).toHaveBeenCalledTimes(1)
   })
 
   it('配送员对账展示结算付款列与台账口径说明', async () => {

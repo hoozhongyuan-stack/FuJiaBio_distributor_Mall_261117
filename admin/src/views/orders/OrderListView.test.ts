@@ -206,4 +206,56 @@ describe('订单列表页（组件）', () => {
     expect(wrapper.find('.el-table').exists()).toBe(true)
     expect(wrapper.find('.el-table .el-loading-mask').exists()).toBe(true)
   })
+
+  // ---- B5 第二批：导出所选行（order_selected） ----
+
+  it('导出所选行：空选时按钮禁用', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const btn = wrapper.find('[data-test="export-selected"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('disabled')).toBeDefined()
+  })
+
+  it('导出所选行：勾选 N 行 → createExportJob({export_type:order_selected, filters.ids:order_no[]})', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(
+      paged([
+        order({ order_no: 'XS202612210001' }),
+        order({ order_no: 'XS202612210002' }),
+      ]),
+    )
+    const { wrapper } = await mountView()
+    // 模拟勾选两行：直接调组件内部 selection-change 回调不易，改用 el-table 事件
+    // 通过找到 selection 列的 checkbox 并触发不现实（happy-dom），改为触发表格 selection-change
+    const table = wrapper.findComponent({ name: 'ElTable' })
+    expect(table.exists()).toBe(true)
+    // 直接 emit selection-change 模拟勾选两行
+    table.vm.$emit('selection-change', [
+      { order_no: 'XS202612210001' },
+      { order_no: 'XS202612210002' },
+    ])
+    await flushPromises()
+    // 按钮已启用
+    expect(wrapper.find('[data-test="export-selected"]').attributes('disabled')).toBeUndefined()
+    // 点击创建任务
+    await wrapper.find('[data-test="export-selected"]').trigger('click')
+    await flushPromises()
+    expect(endpoints.createExportJob).toHaveBeenCalledTimes(1)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const body = (endpoints.createExportJob as any).mock.calls[0][0]
+    expect(body.export_type).toBe('order_selected')
+    expect(body.filters.ids).toEqual(['XS202612210001', 'XS202612210002'])
+  })
+
+  it('导出所选行：勾选 >200 行 → 前端拦截，createExportJob 不被调用', async () => {
+    endpoints.fetchAdminOrders.mockResolvedValue(paged([order()]))
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent({ name: 'ElTable' })
+    const rows = Array.from({ length: 201 }, (_, i) => ({ order_no: `XS20261221${String(i + 1).padStart(4, '0')}` }))
+    table.vm.$emit('selection-change', rows)
+    await flushPromises()
+    await wrapper.find('[data-test="export-selected"]').trigger('click')
+    await flushPromises()
+    expect(endpoints.createExportJob).not.toHaveBeenCalled()
+  })
 })
