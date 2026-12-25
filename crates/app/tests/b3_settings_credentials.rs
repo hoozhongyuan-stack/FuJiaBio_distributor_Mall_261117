@@ -42,6 +42,43 @@ const SECRET_NAMES: [&str; 4] = [
 
 static SETTINGS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// 测试用日志捕获器：把 tracing 输出写入内存缓冲，用于断言告警日志（如历史密钥版本缺失）。
+#[derive(Clone)]
+struct CapturedLogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("日志缓冲锁").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLogWriter {
+    type Writer = CapturedLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+fn capture_logs() -> (
+    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    tracing::subscriber::DefaultGuard,
+) {
+    let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(CapturedLogWriter(std::sync::Arc::clone(&buffer)))
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    (buffer, guard)
+}
+
 fn database_url() -> String {
     match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
@@ -144,6 +181,16 @@ async fn add_staff(
     role: &str,
     permissions: &[&str],
 ) -> (i64, i64, String) {
+    add_staff_with_password(pool, tag, role, permissions, PASSWORD).await
+}
+
+async fn add_staff_with_password(
+    pool: &PgPool,
+    tag: &str,
+    role: &str,
+    permissions: &[&str],
+    password: &str,
+) -> (i64, i64, String) {
     let group_id: i64 = sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
@@ -180,7 +227,7 @@ async fn add_staff(
     )
     .bind(identity_id)
     .bind(&login_name)
-    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(hash_password(password).expect("口令摘要"))
     .bind(group_id)
     .execute(pool)
     .await
@@ -200,6 +247,23 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     .await;
     assert_eq!(status, StatusCode::OK, "后台登录失败：{body}");
     body["token"].as_str().expect("token").to_owned()
+}
+
+async fn staff_login_with_password(
+    router: &Router,
+    login_name: &str,
+    password: &str,
+) -> StatusCode {
+    let (status, _) = call(
+        router,
+        Method::POST,
+        "/api/v1/auth/staff/login",
+        None,
+        None,
+        Some(json!({"login_name": login_name, "password": password})),
+    )
+    .await;
+    status
 }
 
 async fn cleanup(tag: &str) {
@@ -838,7 +902,9 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
     assert_eq!(status, StatusCode::CONFLICT, "同键异参应 409：{conflict}");
     assert_eq!(conflict["code"], "IDEMPOTENCY_KEY_REUSED");
 
-    // 未显式确认 422。
+    // 未显式确认 422；直查库确认 shop_settings / app_secrets 均未被改动。
+    let settings_before_noconfirm = snapshot_settings(&pool).await;
+    let secrets_before_noconfirm = snapshot_secrets(&pool).await;
     let (status, body) = put_key(
         &router,
         "/api/v1/admin/settings/shop",
@@ -877,8 +943,20 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
         !rejected.to_string().contains(&format!("B3设置店{tag}")),
         "confirm 失败拒绝审计不得写入设置值：{rejected}"
     );
+    assert_eq!(
+        snapshot_settings(&pool).await,
+        settings_before_noconfirm,
+        "confirm=false 不得改动 shop_settings"
+    );
+    assert_eq!(
+        snapshot_secrets(&pool).await,
+        secrets_before_noconfirm,
+        "confirm=false 不得改动 app_secrets"
+    );
 
     // 2) 交易设置：非法值 422；改关单时长不影响既有 pending_payment 订单。
+    let settings_before_invalid_trade = snapshot_settings(&pool).await;
+    let secrets_before_invalid_trade = snapshot_secrets(&pool).await;
     let (status, body) = put_key(
         &router,
         "/api/v1/admin/settings/shop",
@@ -921,6 +999,16 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
     assert_eq!(
         body["values"]["pay_timeout_minutes"], original_settings["pay_timeout_minutes"],
         "422 不得改库"
+    );
+    assert_eq!(
+        snapshot_settings(&pool).await,
+        settings_before_invalid_trade,
+        "非法交易值 422 不得改动 shop_settings"
+    );
+    assert_eq!(
+        snapshot_secrets(&pool).await,
+        secrets_before_invalid_trade,
+        "非法交易值 422 不得改动 app_secrets"
     );
 
     let (status, saved_trade) = put_key(
@@ -1147,6 +1235,8 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
     );
 
     // 输入校验收紧：notify_url 仅 https/合法公网地址；mch_id 字符集；文本拒 U+0000 → 422。
+    let settings_before_bad_inputs = snapshot_settings(&pool).await;
+    let secrets_before_bad_inputs = snapshot_secrets(&pool).await;
     for (label, bad_url) in [
         ("http", "http://mall.example.com/cb"),
         ("loopback", "https://127.0.0.1/cb"),
@@ -1243,6 +1333,16 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
             .iter()
             .any(|item| item["field"] == "notice"),
         "422 应指向 notice：{body}"
+    );
+    assert_eq!(
+        snapshot_settings(&pool).await,
+        settings_before_bad_inputs,
+        "非法 notify_url/mch_id/NUL 422 不得改动 shop_settings"
+    );
+    assert_eq!(
+        snapshot_secrets(&pool).await,
+        secrets_before_bad_inputs,
+        "非法输入 422 不得改动 app_secrets"
     );
 
     let pay_secret = format!("pay-api-v3-{tag}-ABCD");
@@ -1970,14 +2070,25 @@ async fn old_key_missing_degrades_reads_writes_and_clear_without_500() {
         add_staff(&pool, tag, "admin", &["settings.manage"]).await;
     let admin_token = staff_login(&router, &admin_login).await;
 
-    // readiness 密钥环完备性：库内存在密钥环外版本（v1）时 secrets 检查必须 down（503）。
+    // readiness 密钥环完备性（B3-3 返工回退）：app_secrets 每行都是当前生效凭据，
+    // 任何现存行 key_version 不在密钥环内即判 down（503），并记录带 active/missing 的告警日志。
+    let (log_buffer, log_guard) = capture_logs();
     let (ready_status, secrets_down, ready_body) = readiness_has_secrets_down(&router).await;
+    drop(log_guard);
     assert_eq!(
         ready_status,
         StatusCode::SERVICE_UNAVAILABLE,
         "存在密钥环外 key_version 时 readiness 应 503：{ready_body}"
     );
     assert!(secrets_down, "readiness 应包含 secrets=down：{ready_body}");
+    let logs = String::from_utf8_lossy(&log_buffer.lock().expect("日志缓冲锁")).to_string();
+    assert!(
+        logs.contains("missing_key_versions")
+            && logs.contains("[1]")
+            && logs.contains("active_key_version")
+            && logs.contains("2"),
+        "密钥环外版本应记录含 active_key_version 与 missing_key_versions 的告警日志：{logs}"
+    );
 
     // 内部解密路径会失败（旧钥缺失），但后台读接口必须降级 200 且不泄漏明文。
     assert!(
@@ -2344,6 +2455,8 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     let (admin_user_id, _admin_identity, admin_login) =
         add_staff(&pool, tag, "admin", &["settings.manage"]).await;
     let admin_token = staff_login(&router, &admin_login).await;
+    let settings_before_rl = snapshot_settings(&pool).await;
+    let secrets_before_rl = snapshot_secrets(&pool).await;
 
     for attempt in 0..10 {
         let (status, body) = put_key(
@@ -2390,6 +2503,16 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
             .as_u64()
             .is_some_and(|value| value > 0),
         "429 应带 retry_after_seconds：{body}"
+    );
+    assert_eq!(
+        snapshot_settings(&pool).await,
+        settings_before_rl,
+        "限频 429 不得改动 shop_settings"
+    );
+    assert_eq!(
+        snapshot_secrets(&pool).await,
+        secrets_before_rl,
+        "限频 429 不得改动 app_secrets"
     );
 
     let mismatch_audits: i64 = sqlx::query_scalar(
@@ -2783,5 +2906,183 @@ async fn settings_manage_forbidden_and_bootstrap_grant() {
         "customer 被拒应写 access.denied 留痕"
     );
 
+    cleanup(tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn password_confirm_does_not_trim_leading_or_trailing_spaces() {
+    let _guard = SETTINGS_TEST_LOCK.lock().await;
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = suffix.as_str();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(tag).await;
+    let original_settings = snapshot_settings(&pool).await;
+    let original_secrets = snapshot_secrets(&pool).await;
+    let (router, _state) = build_state(&url, test_cipher()).await;
+
+    let spaced = "  B3 space pass  ";
+    let trimmed = "B3 space pass";
+    let (admin_user_id, _admin_identity, admin_login) =
+        add_staff_with_password(&pool, tag, "space", &["settings.manage"], spaced).await;
+
+    // 登录口径：口令不 trim —— 原样（含首尾空格）可登录，去空格后登录失败。
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/auth/staff/login",
+        None,
+        None,
+        Some(json!({"login_name": admin_login, "password": spaced})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "含首尾空格口令原样登录应成功：{body}"
+    );
+    let admin_token = body["token"].as_str().expect("token").to_owned();
+    assert_eq!(
+        staff_login_with_password(&router, &admin_login, trimmed).await,
+        StatusCode::UNAUTHORIZED,
+        "去空格口令不得登录成功"
+    );
+
+    // 支付段二次确认：原样口令通过。
+    let (status, body) = put_key(
+        &router,
+        "/api/v1/admin/settings/shop",
+        &admin_token,
+        &format!("space-pass-ok-{tag}"),
+        json!({
+            "group": "payment",
+            "values": {"cod_enabled": true},
+            "confirm": true,
+            "current_password": spaced
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "含首尾空格口令原样二次确认应通过：{body}"
+    );
+    let settings_after_ok = snapshot_settings(&pool).await;
+    let secrets_after_ok = snapshot_secrets(&pool).await;
+
+    // 去空格口令必须失败（若实现 trim 则会误通过），且库内未被改动。
+    for (label, submitted) in [("trimmed", trimmed), ("extra-space", "  B3 space pass   ")] {
+        let (status, body) = put_key(
+            &router,
+            "/api/v1/admin/settings/shop",
+            &admin_token,
+            &format!("space-pass-bad-{tag}-{label}"),
+            json!({
+                "group": "payment",
+                "values": {"cod_enabled": false},
+                "confirm": true,
+                "current_password": submitted
+            }),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{label}口令应 422：{body}"
+        );
+        assert!(
+            body["details"]
+                .as_array()
+                .expect("details")
+                .iter()
+                .any(|item| item["field"] == "current_password"),
+            "422 应指向 current_password（{label}）：{body}"
+        );
+        assert_eq!(
+            snapshot_settings(&pool).await,
+            settings_after_ok,
+            "{label}口令失败不得改动 shop_settings"
+        );
+        assert_eq!(
+            snapshot_secrets(&pool).await,
+            secrets_after_ok,
+            "{label}口令失败不得改动 app_secrets"
+        );
+    }
+    let mismatch_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'
+            AND after_data->>'reason' = 'password_mismatch'",
+    )
+    .bind(admin_user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查口令不匹配拒绝审计");
+    assert_eq!(mismatch_audits, 2, "两次口令不匹配应各写一条脱敏审计");
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_logs
+          WHERE actor_user_id = $1
+            AND (COALESCE(before_data::text, '') LIKE $2
+                 OR COALESCE(after_data::text, '') LIKE $2)",
+    )
+    .bind(admin_user_id)
+    .bind(format!("%{spaced}%"))
+    .fetch_one(&pool)
+    .await
+    .expect("查拒绝审计口令泄漏");
+    assert_eq!(leaked, 0, "拒绝审计不得记录口令（含首尾空格原样）");
+
+    restore_secrets(&pool, &original_secrets).await;
+    restore_settings(&pool, &original_settings).await;
+    cleanup(tag).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn readiness_secrets_check_is_200_when_keyring_covers_all_versions() {
+    let _guard = SETTINGS_TEST_LOCK.lock().await;
+    let url = database_url();
+    let suffix = run_suffix();
+    let tag = suffix.as_str();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(tag).await;
+    let original_secrets = snapshot_secrets(&pool).await;
+
+    // 先清空 app_secrets（密钥环完整时无行应 200）。
+    for name in SECRET_NAMES {
+        sqlx::query("DELETE FROM app_secrets WHERE name = $1")
+            .bind(name)
+            .execute(&pool)
+            .await
+            .expect("清空凭据");
+    }
+    let cipher_v2 = SecretCipher::from_single_key(2, [7u8; 32]).expect("v2 主密钥");
+    let (router, _state) = build_state(&url, cipher_v2.clone()).await;
+    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "密钥环完整且无凭据行时 readiness 应 200：{body}"
+    );
+    assert!(!secrets_down, "secrets 检查应 up：{body}");
+
+    // 写入一行 v2 密文（key_version 在密钥环内）→ 仍 200。
+    seed_old_version_secret(&pool, &cipher_v2, "amap_key", "v2-secret-1234").await;
+    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "现存行 key_version 均在密钥环内时 readiness 应 200：{body}"
+    );
+    assert!(!secrets_down, "secrets 检查应 up：{body}");
+    let secrets_up = body["checks"].as_array().is_some_and(|checks| {
+        checks
+            .iter()
+            .any(|check| check["name"] == "secrets" && check["status"] == "up")
+    });
+    assert!(secrets_up, "readiness 应包含 secrets=up：{body}");
+
+    restore_secrets(&pool, &original_secrets).await;
     cleanup(tag).await;
 }

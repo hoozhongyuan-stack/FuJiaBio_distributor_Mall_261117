@@ -985,7 +985,8 @@ impl SettingsAdminWorkflow {
             }
         }
 
-        let Some(password) = password.map(str::trim).filter(|value| !value.is_empty()) else {
+        // 与登录口径对齐：口令不做 trim（首尾空白属于口令本身）。
+        let Some(password) = password.filter(|value| !value.is_empty()) else {
             self.audit_rejected(
                 session,
                 "settings.confirm.denied",
@@ -1482,12 +1483,11 @@ fn validate_notify_url(raw: &str) -> Result<(), String> {
     };
     match host {
         url::Host::Domain(domain) => {
-            let lowered = domain.trim_end_matches('.').to_ascii_lowercase();
-            if lowered.is_empty()
-                || lowered == "localhost"
-                || lowered.ends_with(".localhost")
-                || !lowered.contains('.')
-            {
+            // 尾点域名统一口径：去尾点、小写、拒绝空标签/连续点（`localhost.` 与 `localhost` 同判）。
+            let Some(lowered) = normalize_domain_host(domain) else {
+                return Err("回调地址域名不合法".to_owned());
+            };
+            if lowered == "localhost" || lowered.ends_with(".localhost") || !lowered.contains('.') {
                 return Err("回调地址不得指向本机或内网域名".to_owned());
             }
         }
@@ -1505,6 +1505,19 @@ fn validate_notify_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 域名统一口径：去尾点（含多个）、小写；空串、首点、连续空标签一律视为非法。
+fn normalize_domain_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.starts_with('.') || lowered.contains("..") {
+        return None;
+    }
+    Some(lowered)
+}
+
 fn is_blocked_ipv4(ip: std::net::Ipv4Addr) -> bool {
     let octets = ip.octets();
     ip.is_loopback()
@@ -1515,6 +1528,7 @@ fn is_blocked_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || ip.is_multicast()
         || octets[0] == 0
         || (octets[0] == 100 && (64..=127).contains(&octets[1])) // CGNAT 100.64.0.0/10
+        || (octets[0] == 198 && (18..=19).contains(&octets[1])) // 基准测试 198.18.0.0/15
 }
 
 fn is_blocked_ipv6(ip: std::net::Ipv6Addr) -> bool {
@@ -1524,9 +1538,21 @@ fn is_blocked_ipv6(ip: std::net::Ipv6Addr) -> bool {
         || ip.is_multicast()
         || (segments[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
         || (segments[0] & 0xffc0) == 0xfe80 // fe80::/10 link local
-        || ip
-            .to_ipv4_mapped()
-            .is_some_and(is_blocked_ipv4)
+        || (segments[0] & 0xffc0) == 0xfec0 // fec0::/10 site-local（已弃用保留段）
+        || segments[0] == 0x2002 // 6to4 2002::/16（内嵌 IPv4）
+        || (segments[0] == 0x0064
+            && segments[1] == 0xff9b
+            && segments[2..6].iter().all(|segment| *segment == 0)) // NAT64 64:ff9b::/96
+        || (segments[0] == 0x0064
+            && segments[1] == 0xff9b
+            && segments[2] == 0x0001) // RFC 8215 本地翻译前缀 64:ff9b:1::/48
+        // RFC 8215 / RFC 2765 IPv4-translated 前缀 ::ffff:0:0:0/96（内嵌 IPv4 位于末 32 位）
+        || (segments[..4].iter().all(|segment| *segment == 0)
+            && segments[4] == 0xffff
+            && segments[5] == 0)
+        // ::a.b.c.d（IPv4-compatible）与 ::ffff:a.b.c.d（IPv4-mapped）统一按内嵌 IPv4 判定
+        // （`to_ipv4()` 同时覆盖两者，不只 `to_ipv4_mapped()`）。
+        || ip.to_ipv4().is_some_and(is_blocked_ipv4)
 }
 
 fn validate_optional_secret(field: &str, raw: Option<&str>) -> Result<Option<String>, AppError> {
@@ -1646,6 +1672,10 @@ fn mask_notify_url_host(raw: &str) -> String {
     url::Url::parse(raw)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
+        .map(|host| {
+            // 与校验同口径：尾点域名去尾点并小写，避免审计里同一 host 出现两种写法。
+            host.trim_end_matches('.').to_ascii_lowercase()
+        })
         .unwrap_or_else(|| "***".to_owned())
 }
 
@@ -1744,20 +1774,55 @@ mod tests {
     fn notify_url_only_accepts_public_https() {
         assert!(validate_notify_url("").is_ok());
         assert!(validate_notify_url("https://mall.example.com/api/v1/cb").is_ok());
+        // 尾点域名与无尾点同判（公网域名通过、localhost. 拒绝）
+        assert!(validate_notify_url("https://mall.example.com./api/v1/cb").is_ok());
+        assert!(validate_notify_url("https://LOCALHOST./cb").is_err());
+        assert!(validate_notify_url("https://mall..example.com/cb").is_err());
         for bad in [
             "http://mall.example.com/cb",
             "https://127.0.0.1/cb",
             "https://10.0.0.1/cb",
             "https://192.168.1.10/cb",
             "https://169.254.169.254/latest",
+            "https://198.18.0.1/cb",
+            "https://198.19.255.254/cb",
             "https://[::1]/cb",
             "https://localhost/cb",
             "https://singlelabel/cb",
             "https://mall.example.com/\u{0000}",
             "https://mall.example.com/cb?x=1 2",
+            // IPv6 内嵌 IPv4 与保留段
+            "https://[::127.0.0.1]/cb",
+            "https://[::10.0.0.1]/cb",
+            "https://[::ffff:127.0.0.1]/cb",
+            "https://[::ffff:192.168.1.10]/cb",
+            "https://[::ffff:0:127.0.0.1]/cb",
+            "https://[64:ff9b::127.0.0.1]/cb",
+            "https://[64:ff9b::10.0.0.1]/cb",
+            "https://[64:ff9b:1::127.0.0.1]/cb",
+            "https://[2002:7f00:1::]/cb",
+            "https://[2002:a00:1::]/cb",
+            "https://[fec0::1]/cb",
         ] {
             assert!(validate_notify_url(bad).is_err(), "应拒绝：{bad}");
         }
+        // 公网 IPv6 仍允许（不误伤全局单播）
+        assert!(validate_notify_url("https://[2001:4860:4860::8888]/cb").is_ok());
+    }
+
+    #[test]
+    fn trailing_dot_domain_normalization_is_uniform() {
+        assert_eq!(
+            normalize_domain_host("Mall.Example.COM."),
+            Some("mall.example.com".to_owned())
+        );
+        assert_eq!(
+            normalize_domain_host("mall.example.com.."),
+            Some("mall.example.com".to_owned())
+        );
+        assert_eq!(normalize_domain_host("."), None);
+        assert_eq!(normalize_domain_host(".example.com"), None);
+        assert_eq!(normalize_domain_host("a..b.com"), None);
     }
 
     #[test]

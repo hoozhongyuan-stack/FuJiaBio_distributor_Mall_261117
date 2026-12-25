@@ -56,8 +56,9 @@ pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
     };
 
     let mut checks = checks;
-    // 凭据主密钥环完备性检查（B3/S7）：只查 app_secrets 的 key_version 是否都在密钥环内，
-    // 不解密；数据库/schema 已 up 且注入了主密钥时执行。
+    // 凭据主密钥环完备性检查（B3/S7；B3-3 返工回退）：只查 app_secrets 的 key_version
+    // 是否都在密钥环内，不解密；任何现存行版本缺失即判 down（每行都是当前生效凭据）。
+    // 数据库/schema 已 up 且注入了主密钥时执行。
     if state.secret_key_versions().is_some()
         && checks.iter().all(|check| check.status == CheckStatus::Up)
     {

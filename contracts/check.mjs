@@ -1730,6 +1730,156 @@ for (const path of M5_05_PATHS) {
       && mapPutBody?.properties?.amap_security_code?.maxLength === 1024,
     'B3 凭据写入字段 maxLength 必须为 1024（与用例层校验一致）',
   )
+  // B3-2/B3-3 契约补全：PUT /admin/settings/shop 必须声明 429（支付段当前密码限频），
+  // 且不得声明 503（普通事务无 lock_timeout/statement_timeout，池超时按 500 呈现）。
+  check(
+    Boolean(shopPut?.responses?.['429']),
+    'B3 PUT /admin/settings/shop 未声明 429（支付段当前密码二次确认限频）',
+  )
+  check(
+    !shopPut?.responses?.['503'],
+    'B3 PUT /admin/settings/shop 不得声明 503（普通事务无锁/语句超时，池超时按 500 呈现）',
+  )
+  // `*_masked` 字段必须说明 configured=true 且 masked=null 的含义（旧钥缺失降级）。
+  const maskedFields = [
+    ['ShopSettingsPayment', 'wechatpay_api_v3_key_masked'],
+    ['MiniprogramSettings', 'app_secret_masked'],
+    ['MapSettings', 'amap_key_masked'],
+    ['MapSettings', 'amap_security_code_masked'],
+  ]
+  for (const [schema, field] of maskedFields) {
+    const desc = doc?.components?.schemas?.[schema]?.properties?.[field]?.description
+    check(
+      typeof desc === 'string' && desc.includes('configured=true') && desc.includes('masked=null'),
+      `B3 契约 ${schema}.${field} 说明缺少「configured=true 且 masked=null 表示密文存在但当前密钥环无法解密」`,
+    )
+  }
+  // notify_url 字段注明仅 https://。
+  for (const [schema, field] of [
+    ['ShopSettingsPayment', 'notify_url'],
+    ['ShopSettingsPaymentInput', 'notify_url'],
+  ]) {
+    const desc = doc?.components?.schemas?.[schema]?.properties?.[field]?.description
+    check(
+      typeof desc === 'string' && desc.includes('https://'),
+      `B3 契约 ${schema}.${field} 未注明仅允许 https://`,
+    )
+  }
+}
+
+// ---------- 3p. B3/S10 协议管理（0026：/admin/agreements* + 小程序 GET /agreements/{code} + agreement.manage） ----------
+{
+  const AGREEMENT_PATHS = [
+    '/agreements/{code}',
+    '/admin/agreements',
+    '/admin/agreements/{code}',
+    '/admin/agreements/{code}/versions',
+    '/admin/agreements/{code}/versions/{version_no}',
+    '/admin/agreements/{code}/versions/{version_no}/publish',
+    '/admin/agreements/{code}/versions/{version_no}/offline',
+  ]
+  for (const path of AGREEMENT_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B3 协议端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'agreement.manage',
+    'agreement.version_created',
+    'agreement.published',
+    'agreement.offlined',
+    '迁移不回填',
+    'BOOTSTRAP_GRANTABLE_PERMISSIONS',
+    '仅含 Staff 身份',
+    'sanitize_detail_html',
+    'sanitize_detail_html_readonly',
+    'ux_agreement_published',
+    '仅 `status`/`published_at` 可写，正文与标题不可改',
+    'current_status="exists"',
+    '409 拒绝不写审计',
+    'SHA-256',
+    '清洗后正文',
+    'Cache-Control',
+    'ETag',
+    '公开表示的版本元数据 + 正文',
+    'If-None-Match',
+    'draft`/`published`/`archived`',
+  ]) {
+    check(raw.includes(marker), `B3 协议契约缺少口径标记 ${marker}`)
+  }
+  check(
+    !raw.includes('current_status="changed"') && !raw.includes('current_status: changed'),
+    'B3 协议契约不得出现不可达的 current_status=changed',
+  )
+  for (const field of [
+    'version_id',
+    'code',
+    'version_no',
+    'title',
+    'content_html',
+    'status',
+    'published_at',
+    'created_at',
+  ]) {
+    check(
+      schemaProperties('AgreementVersion').has(field),
+      `B3 契约 schema AgreementVersion 缺少字段 ${field}`,
+    )
+  }
+  for (const field of ['code', 'name', 'version_no', 'title', 'content_html', 'published_at']) {
+    check(
+      schemaProperties('PublicAgreement').has(field),
+      `B3 契约 schema PublicAgreement 缺少字段 ${field}`,
+    )
+  }
+  const publicGet = doc?.paths?.['/agreements/{code}']?.get
+  check(Boolean(publicGet), 'B3 GET /agreements/{code} 缺失')
+  if (publicGet) {
+    check(
+      Array.isArray(publicGet.security) && publicGet.security.length === 0,
+      'B3 GET /agreements/{code} 必须匿名可读（security: []）',
+    )
+    const okSchema =
+      publicGet.responses?.['200']?.content?.['application/json']?.schema
+    check(
+      okSchema?.$ref === '#/components/schemas/PublicAgreement',
+      'B3 GET /agreements/{code} 响应必须引用 PublicAgreement（只含当前生效版本）',
+    )
+    check(
+      Boolean(publicGet.responses?.['404']),
+      'B3 GET /agreements/{code} 未声明无生效版本 404',
+    )
+    check(
+      Boolean(publicGet.responses?.['304']),
+      'B3 GET /agreements/{code} 未声明 If-None-Match 304',
+    )
+  }
+  const adminList = doc?.paths?.['/admin/agreements']?.get
+  check(Boolean(adminList), 'B3 GET /admin/agreements 缺失')
+  const versionsPost = doc?.paths?.['/admin/agreements/{code}/versions']?.post
+  check(Boolean(versionsPost), 'B3 POST /admin/agreements/{code}/versions 缺失')
+  if (versionsPost) {
+    check(
+      Boolean(versionsPost.responses?.['201']),
+      'B3 POST /admin/agreements/{code}/versions 未声明 201',
+    )
+    check(
+      Boolean(versionsPost.responses?.['409']),
+      'B3 POST /admin/agreements/{code}/versions 未声明 409（current_status="exists"）',
+    )
+    const bodySchema = versionsPost.requestBody?.content?.['application/json']?.schema
+    check(
+      Boolean(bodySchema?.properties?.title) && Boolean(bodySchema?.properties?.content_html),
+      'B3 POST /admin/agreements/{code}/versions 入参缺少 title/content_html',
+    )
+  }
+  const publish = doc?.paths?.['/admin/agreements/{code}/versions/{version_no}/publish']?.post
+  const offline = doc?.paths?.['/admin/agreements/{code}/versions/{version_no}/offline']?.post
+  check(Boolean(publish) && Boolean(offline), 'B3 协议发布/下线端点缺失')
+  for (const [label, op] of [['publish', publish], ['offline', offline]]) {
+    if (!op) continue
+    check(Boolean(op.responses?.['403']), `B3 协议 ${label} 未声明 403`)
+    check(Boolean(op.responses?.['404']), `B3 协议 ${label} 未声明 404`)
+    check(Boolean(op.responses?.['409']), `B3 协议 ${label} 未声明 409`)
+  }
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）

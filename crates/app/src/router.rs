@@ -18,10 +18,10 @@ use tower_http::trace::TraceLayer;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::{
-    admin, admin_m1, admin_m2, admin_m3, after_sales, archive, auth, callbacks, cart, catalog,
-    customer, dashboard, delivery, documents, finance, fulfillment, health, invoice, marketing,
-    monitoring, notifications, orders, payments, platform, purchase, quotes, refunds, reports,
-    sales, salesman, salesmen, settings, settlement, stock_ops,
+    admin, admin_m1, admin_m2, admin_m3, after_sales, agreements, archive, auth, callbacks, cart,
+    catalog, customer, dashboard, delivery, documents, finance, fulfillment, health, invoice,
+    marketing, monitoring, notifications, orders, payments, platform, purchase, quotes, refunds,
+    reports, sales, salesman, salesmen, settings, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -174,6 +174,29 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/settings/map",
             get(settings::get_map_settings).put(settings::update_map_settings),
+        )
+        // 协议管理（B3/S10）：后台版本列表/详情/新建/发布/下线 + 小程序匿名读取
+        .route("/agreements/{code}", get(agreements::public_agreement))
+        .route("/admin/agreements", get(agreements::list_agreements))
+        .route(
+            "/admin/agreements/{code}",
+            get(agreements::agreement_detail),
+        )
+        .route(
+            "/admin/agreements/{code}/versions",
+            get(agreements::list_agreement_versions).post(agreements::create_agreement_version),
+        )
+        .route(
+            "/admin/agreements/{code}/versions/{version_no}",
+            get(agreements::agreement_version_detail),
+        )
+        .route(
+            "/admin/agreements/{code}/versions/{version_no}/publish",
+            post(agreements::publish_agreement_version),
+        )
+        .route(
+            "/admin/agreements/{code}/versions/{version_no}/offline",
+            post(agreements::offline_agreement_version),
         )
         // 财务（M3-10）：代收交款确认/列表、纸质回单聚合/明细/交回登记
         .route(

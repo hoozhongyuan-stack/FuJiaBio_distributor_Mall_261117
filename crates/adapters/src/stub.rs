@@ -1703,6 +1703,131 @@ impl b2b_modules::SalespersonRepository for StubRepositories {
     }
 }
 
+impl b2b_modules::AgreementRepository for StubRepositories {
+    fn list_agreements<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::AgreementRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::list_agreements")) })
+    }
+
+    fn find_agreement_by_code<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::AgreementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "agreements::find_agreement_by_code",
+            ))
+        })
+    }
+
+    fn lock_agreement_by_code<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::AgreementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "agreements::lock_agreement_by_code",
+            ))
+        })
+    }
+
+    fn list_versions<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<b2b_modules::AgreementVersionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::list_versions")) })
+    }
+
+    fn find_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+        _version_no: i32,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::AgreementVersionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::find_version")) })
+    }
+
+    fn lock_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+        _version_no: i32,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::AgreementVersionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::lock_version")) })
+    }
+
+    fn find_published<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::AgreementVersionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::find_published")) })
+    }
+
+    fn next_version_no<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+    ) -> BoxFuture<'a, Result<i32, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::next_version_no")) })
+    }
+
+    fn create_version<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+        _version_no: i32,
+        _title: &'a str,
+        _content_html: &'a str,
+        _created_by: Option<i64>,
+    ) -> BoxFuture<'a, Result<b2b_modules::AgreementVersionRecord, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::create_version")) })
+    }
+
+    fn archive_published<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+    ) -> BoxFuture<'a, Result<u64, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::archive_published")) })
+    }
+
+    fn mark_published<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+        _version_no: i32,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::mark_published")) })
+    }
+
+    fn mark_archived<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _agreement_id: i64,
+        _version_no: i32,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("agreements::mark_archived")) })
+    }
+
+    fn find_public_published<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::PublicAgreementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "agreements::find_public_published",
+            ))
+        })
+    }
+}
+
 impl b2b_modules::SettingsRepository for StubRepositories {
     fn load_shop_settings<'a>(
         &'a self,
