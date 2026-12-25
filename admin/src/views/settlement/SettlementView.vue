@@ -35,6 +35,13 @@ import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
+import { fetchSalesReceipts } from '@/api/endpoints'
+import type { SalesReceiptRow } from '@/api/types'
+import { formatCent } from '@/utils/money'
+import {
+  receiptKindLabel,
+  receiptMethodLabel,
+} from '@/views/finance/finance'
 import {
   PAY_CLOSING_NOT_ALLOWED_TEXT,
   SETTLEMENT_PERMISSIONS,
@@ -150,6 +157,73 @@ const payForm = reactive({
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<Settlement | null>(null)
+
+// ---------------------------------------------------------------- B5 按流水展开（S12 销售收款）
+
+/** 一次最多拉取多少页流水用于抽屉合计（与明细合计同口径，超出截断提示）。 */
+const RECEIPT_DRAWER_MAX_PAGES = 50
+const RECEIPT_DRAWER_PAGE_SIZE = 100
+
+const receiptDrawerVisible = ref(false)
+const receiptDrawerLoading = ref(false)
+const receiptDrawerRows = ref<SalesReceiptRow[]>([])
+const receiptDrawerTotal = ref(0)
+const receiptDrawerAggregated = ref(0)
+const receiptDrawerTruncated = ref(false)
+const receiptDrawerSettlementId = ref<number | null>(null)
+/** 抽屉行的带符号金额合计（分）。 */
+const receiptDrawerSumCent = ref(0)
+/** 汇总行上的净付款金额（分），用于抽屉里对照「合计 = 汇总」。 */
+const receiptDrawerSummaryCent = ref(0)
+
+/** 抽屉合计与汇总数的偏差（分）；0 表示对平。 */
+const receiptDrawerDeltaCent = computed(() => receiptDrawerSumCent.value - receiptDrawerSummaryCent.value)
+
+async function openReceiptDrawer(row: Row): Promise<void> {
+  const rawSettlementId = row.settlement_id ?? row.id
+  const settlementId = Number(rawSettlementId)
+  const summaryRaw = rowCent(row, 'net_paid_cent') ?? rowCent(row, 'paid_cent') ?? 0
+  const summaryCent = typeof summaryRaw === 'number' ? summaryRaw : 0
+  receiptDrawerSettlementId.value =
+    typeof rawSettlementId === 'number' && Number.isFinite(settlementId) && settlementId > 0
+      ? settlementId
+      : null
+  receiptDrawerSummaryCent.value = summaryCent
+  receiptDrawerVisible.value = true
+  receiptDrawerLoading.value = true
+  receiptDrawerRows.value = []
+  receiptDrawerTotal.value = 0
+  receiptDrawerAggregated.value = 0
+  receiptDrawerTruncated.value = false
+  receiptDrawerSumCent.value = 0
+  try {
+    if (receiptDrawerSettlementId.value === null) {
+      throw new Error('该行缺少 settlement_id，无法展开流水')
+    }
+    const all: SalesReceiptRow[] = []
+    let reportedTotal = 0
+    for (let pageNo = 1; pageNo <= RECEIPT_DRAWER_MAX_PAGES; pageNo += 1) {
+      const res = await fetchSalesReceipts({
+        settlement_id: receiptDrawerSettlementId.value,
+        page: pageNo,
+        page_size: RECEIPT_DRAWER_PAGE_SIZE,
+      })
+      reportedTotal = res.page.total
+      all.push(...res.items)
+      if (all.length >= reportedTotal || res.items.length === 0) break
+    }
+    receiptDrawerRows.value = all
+    receiptDrawerTotal.value = reportedTotal
+    receiptDrawerAggregated.value = all.length
+    receiptDrawerTruncated.value = reportedTotal > all.length
+    receiptDrawerSumCent.value = all.reduce((acc, item) => acc + item.amount_cent, 0)
+  } catch (caught) {
+    ElMessage.warning(describe(caught).message)
+    receiptDrawerVisible.value = false
+  } finally {
+    receiptDrawerLoading.value = false
+  }
+}
 
 const isSettlementTab = computed(
   () => activeTab.value === 'commission' || activeTab.value === 'delivery-fee',
@@ -858,6 +932,13 @@ onMounted(load)
               <strong class="num">{{ money(rowCent(row, 'net_paid_cent')) }}</strong>
             </template>
           </el-table-column>
+          <el-table-column label="操作" width="170" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" data-test="open-receipt-drawer" @click="openReceiptDrawer(row)">
+                按流水展开
+              </el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <el-table v-else :data="items" v-loading="loading" data-test="couriers-table">
@@ -897,6 +978,55 @@ onMounted(load)
         </div>
       </template>
     </el-card>
+
+    <!-- B5 按流水展开抽屉（S12 销售收款；合计须与净付款汇总对平） -->
+    <el-drawer v-model="receiptDrawerVisible" title="按流水展开：销售收款" size="820px">
+      <TableSkeleton v-if="receiptDrawerLoading" :rows="12" :columns="detailSkeletonColumns" />
+      <template v-else>
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          data-test="receipt-drawer-summary"
+          :title="`汇总净付款 ${formatCent(receiptDrawerSummaryCent)} 元 · 流水合计 ${formatCent(receiptDrawerSumCent)} 元 · 偏差 ${formatCent(receiptDrawerDeltaCent)} 元`"
+        />
+        <el-alert
+          v-if="receiptDrawerTruncated"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="drawer-gap"
+          :title="`已聚合 ${receiptDrawerAggregated} 条 / 共 ${receiptDrawerTotal} 条，超出单次上限的部分未计入`"
+        />
+        <el-table
+          :data="receiptDrawerRows"
+          size="small"
+          class="detail-items"
+          data-test="receipt-drawer-table">
+          <el-table-column label="发生时间" min-width="160">
+            <template #default="{ row }">{{ row.occurred_at?.replace('T', ' ').slice(0, 16) || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="类型" min-width="110">
+            <template #default="{ row }">{{ receiptKindLabel(row.kind) }}</template>
+          </el-table-column>
+          <el-table-column label="方向" min-width="80">
+            <template #default="{ row }">{{ row.direction === 'in' ? '收入' : '付出' }}</template>
+          </el-table-column>
+          <el-table-column label="金额" min-width="120" align="right">
+            <template #default="{ row }"><span class="num">{{ formatCent(row.amount_cent) }}</span></template>
+          </el-table-column>
+          <el-table-column label="方式" min-width="110">
+            <template #default="{ row }">{{ receiptMethodLabel(row.method) }}</template>
+          </el-table-column>
+          <el-table-column label="订单号" min-width="150">
+            <template #default="{ row }">{{ row.order_no || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="客户" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.customer_name || '—' }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
 
     <!-- 结算单详情 -->
     <el-drawer v-model="detailVisible" title="结算单详情" size="820px">

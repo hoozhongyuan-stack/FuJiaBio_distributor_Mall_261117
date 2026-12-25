@@ -53,6 +53,12 @@ import type {
 import { hasPermission, useSession } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
+import {
+  confirmManualStockIn,
+  createManualStockIn,
+  fetchManualStockIn,
+  fetchManualStockIns,
+} from '@/api/endpoints'
 import { money } from '@/views/m4/common'
 import {
   PURCHASE_ORDER_ACTIONS,
@@ -81,6 +87,7 @@ type Tab =
   | 'orders'
   | 'receipts'
   | 'returns'
+  | 'manualStockIn'
   | 'payments'
   | 'settlements'
   | 'suppliers'
@@ -101,6 +108,7 @@ const TAB_TITLES: Record<Tab, string> = {
   orders: '采购与供应商',
   receipts: '入库单',
   returns: '退货单',
+  manualStockIn: '手工入库',
   payments: '付款/收回退款',
   settlements: '供应商对账单',
   suppliers: '供应商档案',
@@ -135,6 +143,7 @@ const PURCHASE_TAB_KEYS: readonly Tab[] = [
   'orders',
   'receipts',
   'returns',
+  'manualStockIn',
   'payments',
   'settlements',
   'suppliers',
@@ -228,6 +237,79 @@ const settlementForm = reactive({
   expectedClosingYuan: '',
 })
 
+// ---------------------------------------------------------------- B5 手工入库（S13/0028）
+
+const manualVisible = ref(false)
+const manualForm = reactive({ warehouseId: '', businessDate: '', remark: '' })
+const manualLines = ref<LineForm[]>([newLine()])
+const canOperateStock = () => hasPermission('stock.operate')
+
+function manualLineEmpty(line: LineForm): boolean {
+  return !line.first.trim() && !line.second.trim() && !line.third.trim()
+}
+
+function openManualCreate(): void {
+  manualForm.warehouseId = ''
+  manualForm.businessDate = new Date().toISOString().slice(0, 10)
+  manualForm.remark = ''
+  manualLines.value = [newLine()]
+  manualVisible.value = true
+}
+
+function addManualLine(): void {
+  manualLines.value = [...manualLines.value, newLine()]
+}
+
+function removeManualLine(key: number): void {
+  if (manualLines.value.length <= 1) return
+  manualLines.value = manualLines.value.filter((line) => line.key !== key)
+}
+
+async function submitManualCreate(): Promise<void> {
+  let warehouseId = 0
+  let businessDate: string | null = null
+  try {
+    warehouseId = requireInt(manualForm.warehouseId, '仓库 id')
+    const date = manualForm.businessDate.trim()
+    businessDate = date || null
+    const items = manualLines.value
+      .filter((line) => !manualLineEmpty(line))
+      .map((line) => {
+        const skuUnitId = requireInt(line.first, '规格单位 id')
+        const qtyBase = requireInt(line.second, '基础数量')
+        const unitCostCent = requireYuan(line.third, '成本单价（元/基础单位）')
+        if (unitCostCent <= 0) throw new Error('成本单价必须为正')
+        return { sku_unit_id: skuUnitId, qty_base: qtyBase, unit_cost_cent: unitCostCent }
+      })
+    if (items.length === 0) throw new Error('至少填写一行入库明细')
+    await submitDialog(
+      () =>
+        createManualStockIn(
+          {
+            warehouse_id: warehouseId,
+            business_date: businessDate,
+            remark: manualForm.remark.trim(),
+            items,
+          },
+          newIdempotencyKey('manual-stock-in'),
+        ),
+      '手工入库单已建（草稿）',
+      () => {
+        manualVisible.value = false
+      },
+    )
+  } catch (caught) {
+    ElMessage.warning(errorOf(caught))
+  }
+}
+
+async function confirmManual(row: Row): Promise<void> {
+  await run(
+    () => confirmManualStockIn(rowText(row, 'doc_no'), newIdempotencyKey('manual-stock-in-confirm')),
+    '手工入库已确认过账',
+  )
+}
+
 // ---------------------------------------------------------------- 取值与校验
 
 function positiveInt(raw: string): number | undefined {
@@ -304,6 +386,15 @@ async function load(): Promise<void> {
           ...paged,
         })) as unknown as { items: Row[]; page: { total: number } }
         break
+      case 'manualStockIn': {
+        const manualStatus = filters.status === 'draft' || filters.status === 'confirmed' ? filters.status : undefined
+        data = (await fetchManualStockIns({
+          status: manualStatus,
+          warehouse_id: positiveInt(filters.warehouseId),
+          ...paged,
+        })) as unknown as { items: Row[]; page: { total: number } }
+        break
+      }
       case 'payments':
         data = (await fetchSupplierPayments({
           status: filters.status || undefined,
@@ -420,6 +511,10 @@ async function openDetail(row: Row): Promise<void> {
         break
       case 'returns':
         record = (await fetchPurchaseReturnDetail(rowText(row, 'return_no'))) as unknown as Row
+        detailItems.value = (record.items as Row[] | undefined) ?? []
+        break
+      case 'manualStockIn':
+        record = (await fetchManualStockIn(rowText(row, 'doc_no'))) as unknown as Row
         detailItems.value = (record.items as Row[] | undefined) ?? []
         break
       default:
@@ -850,6 +945,14 @@ onMounted(load)
             新建退货单
           </el-button>
           <el-button
+            v-if="activeTab === 'manualStockIn' && canOperateStock()"
+            type="success"
+            data-test="open-manual-create"
+            @click="openManualCreate()"
+          >
+            新建手工入库单
+          </el-button>
+          <el-button
             v-if="activeTab === 'payments' && canPay()"
             type="success"
             data-test="open-payment"
@@ -1112,6 +1215,53 @@ onMounted(load)
                 "
               >
                 确认退货
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <!-- B5 手工入库（S13/0028）：成本列双条件缺一展示「—」 -->
+        <el-table
+ v-else-if="activeTab === 'manualStockIn'"
+ :data="items" v-loading="loading"
+ data-test="manual-stock-in-table">
+          <el-table-column label="入库单号" min-width="170">
+            <template #default="{ row }">{{ rowText(row, 'doc_no') }}</template>
+          </el-table-column>
+          <el-table-column label="仓库 id" min-width="100">
+            <template #default="{ row }">{{ rowNumber(row, 'warehouse_id') }}</template>
+          </el-table-column>
+          <el-table-column label="业务日" min-width="120">
+            <template #default="{ row }">{{ rowText(row, 'business_date') }}</template>
+          </el-table-column>
+          <el-table-column label="数量（基础单位）" min-width="130" align="right">
+            <template #default="{ row }"><span class="num">{{ rowNumber(row, 'total_qty_base') }}</span></template>
+          </el-table-column>
+          <el-table-column v-if="costVisible()" label="成本合计" min-width="130" align="right">
+            <template #default="{ row }">
+              <span class="num">{{ rowCent(row, 'total_cost_cent') === null ? '—' : money(rowCent(row, 'total_cost_cent')) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" min-width="100">
+            <template #default="{ row }">
+              <el-tag size="small" disable-transitions>{{ docStatusLabel(rowStatus(row)) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ rowText(row, 'remark') }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="180" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" data-test="open-manual" @click="openDetail(row)">详情</el-button>
+              <el-button
+                v-if="rowStatus(row) === 'draft' && canOperateStock()"
+                link
+                type="primary"
+                size="small"
+                data-test="confirm-manual"
+                @click="confirmManual(row)"
+              >
+                确认过账
               </el-button>
             </template>
           </el-table-column>
@@ -1385,6 +1535,17 @@ onMounted(load)
             <el-descriptions-item v-if="costVisible()" label="价差">
               {{ rowCent(detail, 'price_diff_cent') === null ? '—' : money(rowCent(detail, 'price_diff_cent')) }}
             </el-descriptions-item>
+          </template>
+          <template v-else-if="detailTab === 'manualStockIn'">
+            <el-descriptions-item label="入库单号">{{ rowText(detail, 'doc_no') }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ docStatusLabel(rowStatus(detail)) }}</el-descriptions-item>
+            <el-descriptions-item label="仓库 id">{{ rowNumber(detail, 'warehouse_id') }}</el-descriptions-item>
+            <el-descriptions-item label="业务日">{{ rowText(detail, 'business_date') }}</el-descriptions-item>
+            <el-descriptions-item label="数量（基础单位）">{{ rowNumber(detail, 'total_qty_base') }}</el-descriptions-item>
+            <el-descriptions-item v-if="costVisible()" label="成本合计">
+              {{ rowCent(detail, 'total_cost_cent') === null ? '—' : money(rowCent(detail, 'total_cost_cent')) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ rowText(detail, 'remark') }}</el-descriptions-item>
           </template>
           <template v-else-if="detailTab === 'payments'">
             <el-descriptions-item label="付款单号">{{ rowText(detail, 'payment_no') }}</el-descriptions-item>
@@ -1719,6 +1880,36 @@ onMounted(load)
         <el-button type="primary" data-test="submit-settlement" @click="submitSettlement">生成</el-button>
       </template>
     </el-dialog>
+
+    <!-- B5 新建手工入库单（S13/0028；建单幂等键由前端每次提交新生成） -->
+    <el-dialog v-model="manualVisible" title="新建手工入库单" width="720px">
+      <el-form :model="manualForm" label-width="110px">
+        <el-form-item label="仓库 id">
+          <el-input v-model="manualForm.warehouseId" placeholder="目标仓库 id" data-test="manual-warehouse" />
+        </el-form-item>
+        <el-form-item label="业务日">
+          <el-input v-model="manualForm.businessDate" placeholder="YYYY-MM-DD（可空）" data-test="manual-date" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="manualForm.remark" data-test="manual-remark" />
+        </el-form-item>
+        <el-form-item label="入库明细">
+          <div class="manual-lines">
+            <div v-for="line in manualLines" :key="line.key" class="manual-line">
+              <el-input v-model="line.first" placeholder="规格单位 id" style="width: 170px" data-test="manual-sku-unit" />
+              <el-input v-model="line.second" placeholder="基础数量" style="width: 130px" data-test="manual-qty" />
+              <el-input v-model="line.third" placeholder="成本单价（元/基础单位）" style="width: 220px" data-test="manual-unit-cost" />
+              <el-button link type="danger" size="small" data-test="manual-remove-line" @click="removeManualLine(line.key)">删除行</el-button>
+            </div>
+            <el-button link type="primary" size="small" class="add-line" data-test="manual-add-line" @click="addManualLine">增加一行</el-button>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="manualVisible = false">取消</el-button>
+        <el-button type="primary" data-test="submit-manual-create" @click="submitManualCreate">建单（草稿）</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1735,5 +1926,17 @@ onMounted(load)
 
 .add-line {
   margin-top: 8px;
+}
+
+.manual-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manual-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 </style>

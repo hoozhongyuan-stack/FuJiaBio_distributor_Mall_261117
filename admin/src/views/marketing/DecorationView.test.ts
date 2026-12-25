@@ -144,6 +144,7 @@ function material(overrides: Partial<Material> = {}): Material {
     file_id: 77,
     name: '首页Banner',
     kind: 'image',
+    group_id: null,
     visibility: 'public',
     mime: 'image/png',
     size_bytes: 2048,

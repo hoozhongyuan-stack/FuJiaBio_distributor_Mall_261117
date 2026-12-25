@@ -5,10 +5,13 @@ import { ElMessage } from 'element-plus'
 
 import {
   changeSlotStatus,
+  createMaterialGroup,
   createPage,
   createSlot,
   deleteMaterial,
+  deleteMaterialGroup,
   fetchMaterialPreview,
+  fetchMaterialGroups,
   fetchMaterials,
   fetchPages,
   fetchSlots,
@@ -22,7 +25,14 @@ import {
 } from '@/api/endpoints'
 import type { SlotPayload, SlotResource } from '@/api/endpoints'
 import { newIdempotencyKey } from '@/api/http'
-import type { DecorationSlot, Material, PageItem, PageRollbackResult, PageVersion } from '@/api/types'
+import type {
+  DecorationSlot,
+  Material,
+  MaterialGroup,
+  PageItem,
+  PageRollbackResult,
+  PageVersion,
+} from '@/api/types'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { useQueryTab } from '@/composables/useQueryTab'
@@ -293,30 +303,54 @@ async function loadTab(tab: DecorationTab): Promise<void> {
   if (tab === 'pages') {
     await loadPages()
   } else if (tab === 'materials') {
-    await loadMaterials()
+    await reloadMaterialsAndGroups()
   } else {
     await loadSlots()
   }
 }
 
-// ------------------------------ 素材库（M5-02） ------------------------------
+// ------------------------------ 素材库（M5-02；B5 扩视频 + 分组 S9/0027） ------------------------------
 const materials = ref<Material[]>([])
 const materialsTotal = ref(0)
 const materialsLoading = ref(false)
 const materialFile = ref<File | null>(null)
 const materialFileInput = ref<HTMLInputElement | null>(null)
 const materialName = ref('')
-const materialKind = ref<'image' | 'file'>('image')
+const materialKind = ref<'image' | 'video' | 'file'>('image')
 const materialUploading = ref(false)
 const materialDialogVisible = ref(false)
 const materialEditing = ref<Material | null>(null)
 const materialEditError = ref('')
-const materialEditForm = reactive({ name: '', kind: 'image' as 'image' | 'file' })
+const materialEditForm = reactive({ name: '', kind: 'image' as 'image' | 'video' | 'file' })
+
+/** 分组列表与筛选：'all' 全部 / 'none' 未分组 / number 具体分组 id。 */
+const materialGroups = ref<MaterialGroup[]>([])
+const materialGroupFilter = ref<'all' | 'none' | number>('all')
+const materialNewGroupVisible = ref(false)
+const materialNewGroupName = ref('')
+
+function materialGroupQuery(): { group_id?: number | 'none' } {
+  if (materialGroupFilter.value === 'none') return { group_id: 'none' }
+  if (typeof materialGroupFilter.value === 'number') return { group_id: materialGroupFilter.value }
+  return {}
+}
+
+async function loadMaterialGroups(): Promise<void> {
+  try {
+    const res = await fetchMaterialGroups()
+    materialGroups.value = res.items
+    forbidden.value = false
+  } catch (caught) {
+    // 分组接口失败不阻断素材列表：仅静默留空（错误提示已在 loadMaterials 处理）
+    materialGroups.value = []
+    void showError(caught)
+  }
+}
 
 async function loadMaterials(): Promise<void> {
   materialsLoading.value = true
   try {
-    const res = await fetchMaterials({ page: 1, page_size: 50 })
+    const res = await fetchMaterials({ ...materialGroupQuery(), page: 1, page_size: 50 })
     materials.value = res.items
     materialsTotal.value = res.page.total
     forbidden.value = false
@@ -325,6 +359,60 @@ async function loadMaterials(): Promise<void> {
   } finally {
     materialsLoading.value = false
   }
+}
+
+async function reloadMaterialsAndGroups(): Promise<void> {
+  await Promise.all([loadMaterials(), loadMaterialGroups()])
+}
+
+async function createGroupAction(): Promise<void> {
+  const name = materialNewGroupName.value.trim()
+  if (!name) {
+    ElMessage.warning('请填写分组名称')
+    return
+  }
+  try {
+    await createMaterialGroup({ name })
+    materialNewGroupName.value = ''
+    materialNewGroupVisible.value = false
+    ElMessage.success('分组已创建')
+    await loadMaterialGroups()
+  } catch (caught) {
+    showError(caught)
+  }
+}
+
+async function removeGroupAction(group: MaterialGroup): Promise<void> {
+  try {
+    await deleteMaterialGroup(group.group_id)
+    ElMessage.success('分组已删除（素材仅解绑）')
+    if (materialGroupFilter.value === group.group_id) materialGroupFilter.value = 'all'
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    showError(caught)
+  }
+}
+
+async function assignMaterialGroup(item: Material, groupId: number | null): Promise<void> {
+  try {
+    const saved = await updateMaterial(item.material_id, {
+      name: item.name,
+      kind: item.kind,
+      group_id: groupId,
+    })
+    const index = materials.value.findIndex((row) => row.material_id === saved.material_id)
+    if (index >= 0) materials.value.splice(index, 1, saved)
+    ElMessage.success(groupId === null ? '已移出分组' : '已入组')
+    await reloadMaterialsAndGroups()
+  } catch (caught) {
+    showError(caught)
+  }
+}
+
+function materialKindLabel(kind: Material['kind']): string {
+  if (kind === 'image') return '图片'
+  if (kind === 'video') return '视频'
+  return '文件'
 }
 
 function onMaterialFileChange(event: Event): void {
@@ -346,11 +434,14 @@ async function uploadMaterialAction(): Promise<void> {
   }
   materialUploading.value = true
   try {
+    // 当前筛选了具体分组时，新上传素材直接归入该分组（'all'/'none' 不带 group_id）
+    const groupId = typeof materialGroupFilter.value === 'number' ? materialGroupFilter.value : undefined
     const saved = await uploadMaterial(
       materialFile.value,
       materialName.value.trim(),
       materialKind.value,
       newIdempotencyKey('material'),
+      groupId,
     )
     const index = materials.value.findIndex((item) => item.material_id === saved.material_id)
     if (index >= 0) {
@@ -742,27 +833,53 @@ watch(
       <el-card shadow="never" class="list-card">
         <div class="blockhead">
           <span class="blockhead__title">素材库</span>
-          <span class="blockhead__hint">仅公开文件可被装修引用；支持图片与文件素材</span>
+          <span class="blockhead__hint">仅公开文件可被装修引用；支持图片、视频与文件素材，按分组筛选与入组</span>
         </div>
         <div class="card-toolbar">
           <input
             ref="materialFileInput"
             type="file"
-            accept="image/png,image/jpeg,application/pdf"
+            accept="image/png,image/jpeg,application/pdf,video/mp4,video/webm,video/quicktime,video/ogg,video/x-msvideo,video/mpeg,video/x-matroska,video/3gpp"
             class="material-file-input"
             @change="onMaterialFileChange"
           />
           <el-button @click="materialFileInput?.click()">选择文件</el-button>
           <span v-if="materialFile" class="material-file-name">{{ materialFile.name }}</span>
           <el-input v-model="materialName" placeholder="素材名称" style="width: 220px" maxlength="100" />
-          <el-select v-model="materialKind" style="width: 120px">
+          <el-select v-model="materialKind" style="width: 120px" data-test="material-kind">
             <el-option label="图片" value="image" />
+            <el-option label="视频" value="video" />
             <el-option label="文件" value="file" />
           </el-select>
-          <el-button type="primary" :loading="materialUploading" @click="uploadMaterialAction">
+          <el-button type="primary" :loading="materialUploading" data-test="upload-material" @click="uploadMaterialAction">
             上传素材
           </el-button>
-          <el-button @click="loadMaterials">刷新</el-button>
+          <el-select v-model="materialGroupFilter" style="width: 180px" data-test="material-group-filter">
+            <el-option label="全部分组" value="all" />
+            <el-option label="未分组" value="none" />
+            <el-option
+              v-for="group in materialGroups"
+              :key="group.group_id"
+              :label="`${group.name}（${group.material_count}）`"
+              :value="group.group_id"
+            />
+          </el-select>
+          <el-button data-test="open-new-group" @click="materialNewGroupVisible = true">新建分组</el-button>
+          <el-button @click="reloadMaterialsAndGroups">刷新</el-button>
+        </div>
+        <div v-if="materialGroups.length > 0" class="card-toolbar material-group-bar">
+          <span v-for="group in materialGroups" :key="group.group_id" class="material-group-chip">
+            {{ group.name }}（{{ group.material_count }}）
+            <el-button
+              link
+              type="danger"
+              size="small"
+              data-test="remove-group"
+              @click="removeGroupAction(group)"
+            >
+              删除
+            </el-button>
+          </span>
         </div>
         <div class="card-pad">
           <el-alert
@@ -780,25 +897,44 @@ watch(
           <el-empty>
             <template #description>
               <p>还没有素材</p>
-              <p class="el-empty__desc">在上方上传图片或文件素材后，可在装修组件中引用</p>
+              <p class="el-empty__desc">在上方上传图片、视频或文件素材后，可在装修组件中引用</p>
             </template>
-            <el-button type="primary" @click="loadMaterials">刷新</el-button>
+            <el-button type="primary" @click="reloadMaterialsAndGroups">刷新</el-button>
           </el-empty>
         </div>
         <template v-else>
-          <el-table :data="materials" v-loading="materialsLoading" row-key="material_id">
+          <el-table :data="materials" v-loading="materialsLoading" row-key="material_id" data-test="materials-table">
             <el-table-column prop="material_id" label="ID" min-width="70" />
             <el-table-column prop="name" label="名称" min-width="160" />
             <el-table-column label="类型" min-width="90">
-              <template #default="{ row }">{{ row.kind === 'image' ? '图片' : '文件' }}</template>
+              <template #default="{ row }">{{ materialKindLabel(row.kind) }}</template>
             </el-table-column>
             <el-table-column prop="file_id" label="文件 ID" min-width="90" />
-            <el-table-column prop="mime" label="MIME" min-width="130" />
+            <el-table-column prop="mime" label="MIME" min-width="140" />
             <el-table-column label="大小" min-width="100">
               <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
             </el-table-column>
-            <el-table-column label="可见性" min-width="90">
-              <template #default="{ row }">{{ row.visibility }}</template>
+            <el-table-column label="所属分组" min-width="150">
+              <template #default="{ row }">{{ row.group_name || '未分组' }}</template>
+            </el-table-column>
+            <el-table-column label="入组" min-width="200">
+              <template #default="{ row }">
+                <el-select
+                  :model-value="row.group_id ?? undefined"
+                  placeholder="选择分组"
+                  size="small"
+                  clearable
+                  data-test="assign-group"
+                  @change="(value: number | undefined) => assignMaterialGroup(row, value ?? null)"
+                >
+                  <el-option
+                    v-for="group in materialGroups"
+                    :key="group.group_id"
+                    :label="group.name"
+                    :value="group.group_id"
+                  />
+                </el-select>
+              </template>
             </el-table-column>
             <el-table-column label="操作" width="150" fixed="right">
               <template #default="{ row }">
@@ -812,6 +948,18 @@ watch(
           </div>
         </template>
       </el-card>
+
+      <el-dialog v-model="materialNewGroupVisible" title="新建素材分组" width="420px">
+        <el-form label-width="80px">
+          <el-form-item label="分组名称">
+            <el-input v-model="materialNewGroupName" placeholder="如：首页 Banner" data-test="new-group-name" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="materialNewGroupVisible = false">取消</el-button>
+          <el-button type="primary" data-test="submit-new-group" @click="createGroupAction">创建</el-button>
+        </template>
+      </el-dialog>
     </template>
 
     <template v-else>
@@ -1115,6 +1263,26 @@ watch(
   line-height: var(--font-caption-line-height);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* B5 素材分组：chip 行（S9/0027） */
+.material-group-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.material-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  background: var(--color-bg-selected);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

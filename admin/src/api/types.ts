@@ -756,17 +756,164 @@ export interface DecorationSlot {
   updated_at: string
 }
 
-/** 公开营销素材（`Material`，M5-02）。 */
+/** 公开营销素材（`Material`，M5-02/S9）。 */
 export interface Material {
   material_id: number
   file_id: number
   name: string
-  kind: 'image' | 'file'
+  /** B5（S9/0027）：`video` 已并入 kind 闭集（image/video/file）。 */
+  kind: 'image' | 'video' | 'file'
+  /** 所属素材分组 id；null 表示未分组（S9/0027）。 */
+  group_id: number | null
+  /** 所属素材分组名称；未分组为 null。 */
+  group_name?: string | null
   visibility: 'public'
-  mime: 'image/png' | 'image/jpeg' | 'application/pdf'
+  mime:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'application/pdf'
+    | 'video/mp4'
+    | 'video/webm'
+    | 'video/quicktime'
+    | 'video/ogg'
+    | 'video/x-msvideo'
+    | 'video/mpeg'
+    | 'video/x-matroska'
+    | 'video/3gpp'
   size_bytes: number
   sha256: string
   created_by: number | null
+  created_at: string
+}
+
+/** 素材分组（S9/0027；删除分组仅解绑素材，不删素材）。 */
+export interface MaterialGroup {
+  group_id: number
+  /** 与 group_id 相同的别名（契约双字段下发）。 */
+  id: number
+  name: string
+  sort_no: number
+  material_count: number
+  created_by: number | null
+  created_at: string
+}
+
+/** 销售收款流水行（S12；金额为台账原生带符号分）。 */
+export interface SalesReceiptRow {
+  entry_id: number
+  kind: 'payment' | 'remitted' | 'refund_offset'
+  method: 'online' | 'cod' | 'refund'
+  direction: 'in' | 'out'
+  amount_cent: number
+  occurred_at: string
+  order_id: number | null
+  order_no: string | null
+  customer_id: number | null
+  customer_name: string | null
+  task_no: string | null
+  source_type: string
+  source_no: string | null
+  note: string
+}
+
+/** 回收记录行（S12；单价为签收时快照）。 */
+export interface RecoveryRecordRow {
+  recovery_item_id: number
+  sign_id: number
+  order_id: number
+  order_no: string
+  order_status: string
+  task_no: string | null
+  customer_id: number
+  customer_name: string
+  recovery_product_id: number
+  product_name: string
+  unit_name: string
+  unit_price_cent: number
+  qty: number
+  amount_cent: number
+  signed_at: string | null
+  warehouse_id: number
+}
+
+/** 差异核对登记行（S11；amount 为成本金额字符串，成本双条件不满足时为 null）。 */
+export interface VarianceRegisterRow {
+  variance_id: number
+  transfer_id: number
+  transfer_no: string
+  transfer_item_id: number
+  kind: 'loss' | 'return'
+  qty: number
+  amount: string | null
+  reason: string
+  reverse_transfer_id: number | null
+  reverse_transfer_no: string | null
+  outbound_id: number | null
+  outbound_no: string | null
+  from_warehouse_id: number
+  to_warehouse_id: number
+  sku_id: number
+  sku_code: string
+  product_name: string
+  created_by: number | null
+  created_at: string
+}
+
+/** 手工入库单行（S13/0028；成本字段双条件缺一为 null）。 */
+export interface ManualStockInItem {
+  id: number
+  sku_unit_id: number
+  sku_id: number
+  sku_code: string
+  unit_name: string
+  qty_base: number
+  /** 成本单价（分/基础单位）；cost.view + can_view_cost 缺一为 null。 */
+  unit_cost_cent: number | null
+  /** 行成本金额（分）= qty_base × unit_cost_cent；双条件缺一为 null。 */
+  amount_cent: number | null
+}
+
+/** 手工入库单（S13/0028；单号前缀 SG）。 */
+export interface ManualStockIn {
+  id: number
+  doc_no: string
+  warehouse_id: number
+  business_date: string | null
+  status: 'draft' | 'confirmed'
+  total_qty_base: number
+  /** 成本合计（分）；双条件缺一为 null。 */
+  total_cost_cent: number | null
+  remark: string
+  operator_id: number | null
+  confirmed_by: number | null
+  confirmed_at: string | null
+  created_at: string
+  updated_at: string
+  version: number
+  items: ManualStockInItem[]
+}
+
+/** 手工入库建单请求（unit_cost_cent 必填且 > 0；幂等键由 http 层携带）。 */
+export interface ManualStockInCreateBody {
+  warehouse_id: number
+  business_date?: string | null
+  remark?: string
+  items: Array<{ sku_unit_id: number; qty_base: number; unit_cost_cent: number }>
+}
+
+/** 操作日志行（S18；列表默认省略 before_data/after_data，仅详情返回）。 */
+export interface AuditLog {
+  id: number
+  actor_user_id: number | null
+  actor_identity: string | null
+  action: string
+  object_type: string
+  object_id: number | null
+  /** 仅详情返回；列表为 null/缺省。 */
+  before_data?: unknown
+  after_data?: unknown
+  result: 'ok' | 'failed'
+  request_id: string | null
   created_at: string
 }
 
