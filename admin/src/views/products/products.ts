@@ -388,7 +388,7 @@ export function buildProductUpdatePayload(draft: ProductDraft): DraftValidationR
   return { errors, payload }
 }
 
-function skuSignatureFromDraft(draft: ProductDraft): string {
+function skuStructureSignatureFromDraft(draft: ProductDraft): string {
   const built = buildProductUpdatePayload(draft)
   if (!built.payload) return ''
   return JSON.stringify(
@@ -402,12 +402,10 @@ function skuSignatureFromDraft(draft: ProductDraft): string {
         sku_unit_id: unit.sku_unit_id ?? null,
         unit_name: unit.unit_name,
         factor_to_base: unit.factor_to_base,
-        base_price_cent: unit.base_price_cent,
         min_order_qty: unit.min_order_qty ?? 1,
         sellable: unit.sellable ?? true,
         level_prices: (unit.level_prices ?? []).map((price) => ({
           level_id: price.level_id,
-          amount_cent: price.amount_cent,
           coupon_allowed: price.coupon_allowed ?? true,
         })),
       })),
@@ -417,6 +415,62 @@ function skuSignatureFromDraft(draft: ProductDraft): string {
 
 /**
  * 商品编辑 old → new 变更清单（基本字段 + 规格/单位/等级价摘要）。
+ * `beforeDraft` 与 `draft` 用同一套 level 列表生成，避免等级价默认空值造成假差异。
+ */
+function parseYuanSafe(text: string): number | null {
+  if (!text.trim()) return null
+  try {
+    return yuanToFen(text)
+  } catch {
+    return null
+  }
+}
+
+/** 规格/单位/等级价发生实际变化时，逐项给出 old → new（价格走 formatCent）。 */
+function unitValueChanges(beforeDraft: ProductDraft, draft: ProductDraft): ChangeItem[] {
+  const changes: ChangeItem[] = []
+  draft.skus.forEach((sku, skuIndex) => {
+    const beforeSku =
+      (sku.sku_id !== undefined
+        ? beforeDraft.skus.find((item) => item.sku_id === sku.sku_id)
+        : undefined) ?? beforeDraft.skus[skuIndex]
+    if (!beforeSku) return
+    const skuLabel = sku.spec_text.trim() || sku.code.trim() || `规格 ${skuIndex + 1}`
+    sku.units.forEach((unit, unitIndex) => {
+      const beforeUnit =
+        (unit.sku_unit_id !== undefined
+          ? beforeSku.units.find((item) => item.sku_unit_id === unit.sku_unit_id)
+          : undefined) ?? beforeSku.units[unitIndex]
+      if (!beforeUnit) return
+      const unitLabel = unit.unit_name.trim() || `单位 ${unitIndex + 1}`
+      const oldPrice = parseYuanSafe(beforeUnit.priceYuan)
+      const newPrice = parseYuanSafe(unit.priceYuan)
+      if (oldPrice !== null && newPrice !== null && oldPrice !== newPrice) {
+        changes.push({
+          label: `基础价（${skuLabel} / ${unitLabel}）`,
+          oldValue: `${formatCent(oldPrice)} 元`,
+          newValue: `${formatCent(newPrice)} 元`,
+        })
+      }
+      for (const level of unit.level_prices) {
+        const beforeLevel = beforeUnit.level_prices.find((item) => item.level_id === level.level_id)
+        if (!beforeLevel) continue
+        const oldAmount = parseYuanSafe(beforeLevel.amountYuan)
+        const newAmount = parseYuanSafe(level.amountYuan)
+        if (oldAmount === newAmount) continue
+        changes.push({
+          label: `等级价（${level.level_name} · ${unitLabel}）`,
+          oldValue: oldAmount === null ? '按等级折扣' : `${formatCent(oldAmount)} 元`,
+          newValue: newAmount === null ? '按等级折扣' : `${formatCent(newAmount)} 元`,
+        })
+      }
+    })
+  })
+  return changes
+}
+
+/**
+ * 商品编辑 old → new 变更清单（基本字段 + 规格/单位/等级价逐项差异）。
  * `beforeDraft` 与 `draft` 用同一套 level 列表生成，避免等级价默认空值造成假差异。
  */
 export function productChanges(
@@ -431,7 +485,13 @@ export function productChanges(
   }
   push('商品名称', before.name, draft.name.trim())
   push('商品编号', before.code, draft.code.trim() || before.code)
-  push('商品分类', before.category_name, categoryLabel(categories, draft.category_id))
+  // 分类只在真正改挂时列出变更；旧值优先按分类树展示，避免「膨化 → 零食 / 膨化」假差异
+  if (draft.category_id !== before.category_id) {
+    const oldCategory =
+      categoryOptions(categories).find((item) => item.id === before.category_id)?.label ??
+      before.category_name
+    push('商品分类', oldCategory, categoryLabel(categories, draft.category_id))
+  }
   push('状态', productStatusLabel(before.status), productStatusLabel(draft.status))
   push(
     '主图键',
@@ -439,10 +499,11 @@ export function productChanges(
     parseImageKeys(draft.image_keys_text).join(', ') || '—',
   )
   push('商品详情', truncateText(before.detail_html) || '—', truncateText(draft.detail_html) || '—')
-  if (skuSignatureFromDraft(beforeDraft) !== skuSignatureFromDraft(draft)) {
+  changes.push(...unitValueChanges(beforeDraft, draft))
+  if (skuStructureSignatureFromDraft(beforeDraft) !== skuStructureSignatureFromDraft(draft)) {
     const draftUnits = draft.skus.reduce((sum, sku) => sum + sku.units.length, 0)
     changes.push({
-      label: '规格 / 单位 / 等级价',
+      label: '规格 / 单位 / 等级价结构',
       oldValue: `${before.skus.length} 规格 / ${before.skus.reduce((sum, sku) => sum + sku.units.length, 0)} 单位`,
       newValue: `${draft.skus.length} 规格 / ${draftUnits} 单位（已调整）`,
     })

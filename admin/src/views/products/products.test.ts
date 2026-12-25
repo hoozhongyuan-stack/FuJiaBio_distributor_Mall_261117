@@ -159,6 +159,31 @@ describe('商品管理纯逻辑', () => {
     ])
     expect(changes).toContainEqual({ label: '商品名称', oldValue: '矿泉水', newValue: '矿泉水（新）' })
     expect(changes).toContainEqual({ label: '状态', oldValue: '已上架', newValue: '已下架' })
+
+    const priceChanged = productToDraft(before, levels)
+    priceChanged.skus[0]!.units[0]!.priceYuan = '2.50'
+    priceChanged.skus[0]!.units[0]!.level_prices[0]!.amountYuan = ''
+    const priceChanges = productChanges(
+      before,
+      beforeDraft,
+      priceChanged,
+      [
+        category({ id: 1, category_id: 1, name: '饮料', parent_id: null }),
+        category({ id: 2, category_id: 2, name: '水', parent_id: 1 }),
+      ],
+    )
+    expect(priceChanges).toContainEqual({
+      label: '基础价（550ml / 瓶）',
+      oldValue: '2.00 元',
+      newValue: '2.50 元',
+    })
+    expect(priceChanges).toContainEqual({
+      label: '等级价（金牌 · 瓶）',
+      oldValue: '1.80 元',
+      newValue: '按等级折扣',
+    })
+    expect(priceChanges.some((item) => item.label === '商品分类')).toBe(false)
+    expect(priceChanges.some((item) => item.label.includes('结构'))).toBe(false)
   })
 
   it('分类表单校验与 old → new 清单', () => {
