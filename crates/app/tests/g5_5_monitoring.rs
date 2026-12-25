@@ -220,7 +220,8 @@ async fn metrics_endpoint_exposes_actionable_signals() {
     }
     sqlx::query(
         "INSERT INTO notification_untouched (customer_id, node, reason)
-         VALUES ($1, 'order_submitted', 'send_failed')",
+         VALUES ($1, 'order_submitted', 'send_failed'),
+                ($1, 'order_submitted', 'not_authorized')",
     )
     .bind(customer_id)
     .execute(&pool)
