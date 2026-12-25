@@ -3,7 +3,7 @@
 # 快检（每次 push 到 main / feat/** / fix/** / chore/** 都跑，约 6 计费分钟）
 #   rust：rustfmt + clippy + 单测（SQLX_OFFLINE）+ 契约校验 + 库存表名越层检查
 #   web ：admin 与 miniprogram 合并为一个 job（typecheck / test / build），减少计费取整
-# 全量（main 有代码变更 / workflow_dispatch / 标题行含 [ci-full]，约 16 计费分钟）
+# 全量（main 有代码变更 / workflow_dispatch / 标题行含 [ci-full]）
 #   sqlx  ：真库迁移 + 行为断言 + M2/M3 端到端 + 升级路径 + .sqlx 漂移
 #   docker：compose 渲染与断言 + Dockerfile 断言 + buildx 构建镜像并校验镜像内容
 # 门禁：ci-gate 汇总所有 job（含被跳过的），作为分支保护唯一必需项。
@@ -211,7 +211,13 @@ jobs:
         run: npm run test
 
   sqlx:
-    name: 迁移+断言 / .sqlx 漂移（全量）
+    name: PostgreSQL 全量 / ${{ matrix.suite }}
+    # 每个 runner 独享 PostgreSQL。公共引导和迁移先执行，组内保持原顺序。
+    # modules 跑 M3-15、M4、M5 和漂移检查，integration 跑后台、升级及跨模块回归。
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [modules, integration]
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
@@ -230,6 +236,9 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci
+      # 缩小真库测试二进制，保留断言和溢出检查。
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       # 这个 job 要连库，显式关掉离线模式
       SQLX_OFFLINE: "false"
     steps:
@@ -316,6 +325,7 @@ jobs:
 
       # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
       - name: secure_ops 安全审计与范围端到端（真库，干净库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -323,6 +333,7 @@ jobs:
 
       # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
       - name: M3-15 端到端与账实核对（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -330,6 +341,7 @@ jobs:
 
       # M3-15 配送与售后边界端到端（真库，默认 #[ignore]）。
       - name: M3-15 配送与售后边界（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -337,6 +349,7 @@ jobs:
 
       # M3-15 并发正确性（真库，默认 #[ignore]；--test-threads=1 串行，避免多夹具并行互相干扰）。
       - name: M3-15 并发正确性（真库，串行）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -344,6 +357,7 @@ jobs:
 
       # M3-15 §5.10 延迟门禁：独立二进制、顺序采样、只统计 2xx 服务延迟（409/422 单列）。
       - name: M3-15 §5.10 延迟门禁（真库，独立二进制）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -353,6 +367,7 @@ jobs:
       # 位置：M3-15 套件置于本 job 最前（紧接迁移与行为断言），使全库核对面对的是
       # 干净的 M3-15 数据；历史分片夹具受 append-only 权限影响会留残留数据，排在其后。
       - name: M3-15 §5.9 全库账实核对（psql 断言）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -361,6 +376,7 @@ jobs:
 
       # M4-00 底座：契约缺口 / 9 个授权项 / 22 个错误码（0009 迁移之后跑，不依赖真库）。
       - name: M4-00 底座（契约缺口 + 授权项 + 错误码）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
         run: cargo test -p b2b-app --test m4_00_contract -- --nocapture
@@ -368,6 +384,7 @@ jobs:
       # M4-02 售后申请与审核（真库）：U127–U130 / U143 / U181 / U186 + M4-10 举证下载鉴权（U144）/ 原子认领。
       # FILE_STORAGE_DIR 必须注入：举证下载断言真实字节（未设置时 U144 用例跳过）。
       - name: M4-02 售后申请与审核（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -378,6 +395,7 @@ jobs:
 
       # M4-03 售后收货与退货回库成本（真库）：U131 / U133 / U146 / U184 / U26。
       - name: M4-03 售后收货与退货回库（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -386,6 +404,7 @@ jobs:
       # M4-05 发票与附件（真库）：U139 / U147–U154 / U185–U186 + 上传端点端到端。
       # FILE_STORAGE_DIR 必须注入：附件下载断言真实字节，读失败按 404/500 判定。
       - name: M4-05 发票与附件（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -396,6 +415,7 @@ jobs:
 
       # M4-06 结算与对账（真库）：U155–U160 / U162 / U158 / U159。
       - name: M4-06 结算与对账（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -403,6 +423,7 @@ jobs:
 
       # M4-07 采购与供应商（真库）：U161–U170 / U183 / U184 / U185 / U186 / U190。
       - name: M4-07 采购与供应商（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -410,12 +431,14 @@ jobs:
 
       # M4-08 库存作业（真库）：U171–U180 + 权限 / 幂等 / 并发 / 停用规格。
       - name: M4-08 库存作业（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-app --test m4_08_stock_ops -- --nocapture --test-threads=1
 
       - name: M4-04 退款执行（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -424,6 +447,7 @@ jobs:
       # M4-11 验收片（真库）：U135/U137/U185 已在上一步随 m4_04 的 --include-ignored 执行；
       # 本步骤单列 U188/U189/U190（fail-closed：用例内缺 B2B_TEST_DATABASE_URL 直接 panic）。
       - name: M4-11 验收片：账实/迁移矩阵/越权矩阵（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -434,6 +458,7 @@ jobs:
 
       # M5-00 定向发券批次（真库）：U191–U196（fail-closed：用例内缺 DB 直接 panic）。
       - name: M5-00 定向发券批次（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -441,6 +466,7 @@ jobs:
 
       # M5-01 营销装修（真库）：U197–U199（fail-closed：用例内缺 DB 直接 panic）。
       - name: M5-01 营销装修（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -448,6 +474,7 @@ jobs:
 
       # M5-02 营销素材与小程序展示（真库）：U200–U201 + M5-01 遗留收口。
       - name: M5-02 营销素材与小程序展示（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -458,6 +485,7 @@ jobs:
 
       # M5-03 通知中心与订阅（真库）：U202–U204（9 节点/模板/开关/订阅/发送记录/重发）。
       - name: M5-03 通知中心与订阅（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -465,6 +493,7 @@ jobs:
 
       # M5-04 经营报表与异步导出（真库）：U205–U207（日报/成本双条件/快照/导出任务/CSV/鉴权）。
       - name: M5-04 经营报表与异步导出（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -473,6 +502,7 @@ jobs:
 
       # M5-05 归档冷表与工作台（真库）：U208–U209（归档批次/冷查询/失败不半写/工作台四维范围与成本双条件）。
       - name: M5-05 归档冷表与工作台（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -481,6 +511,7 @@ jobs:
 
       # M5-06 验收片（真库）：U210 端到端与账实、U215 独立账实查询、U212 权限矩阵、U213 幂等跨操作者、U214 非法迁移矩阵。
       - name: M5-06 验收片：端到端 / 权限 / 幂等 / 非法迁移矩阵（真库）
+        if: matrix.suite == 'modules'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -489,6 +520,7 @@ jobs:
 
       # 契约阻塞四项（真库，fail-closed）：公告槽位 / 订单筛选 / 商品详情与加购 / 配送分页与收益口径单笔配送费。
       - name: 契约阻塞四项：公告 / 订单筛选 / 商品详情与加购 / 配送分页与单笔配送费（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -496,6 +528,7 @@ jobs:
 
       # PC 后台客户模块（真库，fail-closed）：客户列表/详情/编辑/启停、注册审核留痕、客户等级归属与等级价引用。
       - name: PC 后台客户模块（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -504,6 +537,7 @@ jobs:
       # 客户模块安全返工回归（真库）：跨范围 403 + access.denied(object_id)、自审阻断、
       # salesperson/level 校验、审计补齐、停用/改等级报价订单回归。
       - name: 客户模块安全返工回归（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -512,6 +546,7 @@ jobs:
       # B2 PC 后台返工（真库）：批量上下架幂等/部分成功/上限、分类删除 409 双分支、
       # 财务 amount 成本双条件、销售收款与客户对账净额一致、商品 PUT 价格权限、并发连接池。
       - name: B2 PC 后台返工（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -520,6 +555,7 @@ jobs:
       # B3/S3 业务员档案（真库，0024）：创建→列表（分页/范围）→详情→修改→停用全链路、
       # 重复建档 409、停用后指派拒绝且归属保留、无权限/越范围 403 写 access.denied。
       - name: B3 业务员档案（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -529,6 +565,7 @@ jobs:
       # B3/S6、S7 后台设置与加密凭据（真库，0025）：设置三段写入/读回/审计、支付段当前密码二次确认、
       # 改关单时长不影响进行中订单、凭据库内密文/接口掩码/内部解密、权限 403 与引导授予。
       - name: B3 设置与加密凭据（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -538,6 +575,7 @@ jobs:
       # B3/S10 协议管理（真库，0026）：草稿→发布→新版→下线全链路、HTML 白名单清洗、
       # 审计不含正文、403/access.denied、引导账号真实 PUT 授予 agreement.manage。
       - name: B3 协议管理（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -547,6 +585,7 @@ jobs:
       # B3/S9 视频素材与素材分组（真库，0027）：分组/素材生命周期、视频上传与类型/大小/文件名拒绝、
       # 权限 403 + access.denied、引导账号真实 PUT 授予 material.manage、审计脱敏与受控 storage_key。
       - name: B3 视频素材与分组（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -559,6 +598,7 @@ jobs:
       # B3/S13 手工入库单（真库，0028）：建单→确认库存/流水、成本必填 422、成本红线四组合、
       # 幂等重放与 409、权限 403 + access.denied + 引导账号真实授予、审计脱敏。
       - name: B3 手工入库单（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -567,6 +607,7 @@ jobs:
 
       # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
       - name: G5-5 监控指标与告警信号（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -575,6 +616,7 @@ jobs:
       # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
       # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。
       - name: M4-09 门禁：上传落盘清理与授权项/限频/配额（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -586,6 +628,7 @@ jobs:
       # M4-09 门禁 B1（真库）：G1 对账历史期间可复现、G2 结算付款记录、G3 台账接入与同事务回滚，
       # 外加上传 413 / 幂等键 / rename 失败清理。
       - name: M4-09 门禁：台账接入 / 对账可复现 / 结算付款记录（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -596,12 +639,14 @@ jobs:
 
       # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
       - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
         run: cargo test -p b2b-app --test m3_00_contract -- --nocapture
 
       # M3-02 出库消费与成本结转：U73/U87/U110/U115/U125 + 账实核对三条 SQL。
       - name: M3-02 出库（U73/U87/U110/U115/U125）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -609,6 +654,7 @@ jobs:
 
       # M3-11 档案：默认 #[ignore]（无库时不静默假通过），此处显式带库运行。
       - name: M3-11 配送员与回收商品档案（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -616,6 +662,7 @@ jobs:
 
       # M3-12 履约通知：默认 #[ignore]（无库时不静默假通过），此处显式带库运行。
       - name: M3-12 履约通知节点 4/5/6（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -623,6 +670,7 @@ jobs:
 
       # M3-13 PC 后台接口：打印设置 / 任务详情 / 订单详情履约段 / 订单打印轴筛选（真库）。
       - name: M3-13 PC 后台接口（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -630,6 +678,7 @@ jobs:
 
       # M3-14 小程序配送端后端依赖：任务详情 / 待确认转单 / 我的配送费 / 配送员小程序登录（真库）。
       - name: M3-14 小程序配送端（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -637,6 +686,7 @@ jobs:
 
       # 业务员端补齐切片（真库）：小程序业务员登录矩阵 + 我的提成（仅本人/退货冲减/月份边界/空数据）。
       - name: 业务员登录与我的提成（真库）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -645,6 +695,7 @@ jobs:
       # 升级路径：0005 → 0006 → 0007 → 0008 → 0009，逐跳只新增一版，不重放历史迁移。
       # 每跳各自断言版本表闭集；0008 升级前先落一条旧节点通知，验证旧值兼容。
       - name: 0009 升级库：逐跳 0005→0006→0007→0008→0009
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           UPGRADE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci_upgrade
@@ -1172,6 +1223,7 @@ jobs:
       # M2 交易主链入口：多券/报价版本/在途支付/通知四类基线（0004 迁移 + 契约一致性）。
       # 未设置 B2B_TEST_DATABASE_URL 时测试自行跳过，这里显式注入以保证真实执行。
       - name: M2 交易主链入口（0004 基线 + 错误码渲染）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -1180,6 +1232,7 @@ jobs:
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
       # 该命令会重跑全部真库二进制（含 m4_05_invoice），因此同样注入 FILE_STORAGE_DIR。
       - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
@@ -1191,14 +1244,17 @@ jobs:
       # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
       # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
       - name: 适配器真库写路径（预留 / 券）
+        if: matrix.suite == 'integration'
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-adapters --test reservations_pg --test coupons_pg -- --nocapture
 
       - name: 安装 sqlx-cli
+        if: matrix.suite == 'modules'
         run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features postgres,rustls --locked
       - name: .sqlx 漂移检查
+        if: matrix.suite == 'modules'
         run: cargo sqlx prepare --check --workspace -- --all-targets
 
   docker:
@@ -1282,6 +1338,10 @@ jobs:
             echo "- 重 job：\`$heavy\`（$reason）"
             echo "- 失败/取消的 job 数：\`$bad\`"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$heavy" = "true" ] && ! jq -e '.sqlx.result == "success" and .docker.result == "success"' <<< "$NEEDS" >/dev/null; then
+            echo "::error::全量检查要求所有数据库分组及 Docker 成功"
+            exit 1
+          fi
           if [ "$bad" != "0" ]; then
             echo "::error::存在失败或取消的 job，门禁不通过"
             exit 1
