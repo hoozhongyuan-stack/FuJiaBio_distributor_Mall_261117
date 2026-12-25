@@ -2120,6 +2120,14 @@ impl SessionRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("identity::load_session")) })
     }
 
+    fn load_staff_data_scope<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _user_id: UserId,
+    ) -> BoxFuture<'a, Result<Option<b2b_modules::StaffDataScope>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::load_staff_data_scope")) })
+    }
+
     fn auth_version<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

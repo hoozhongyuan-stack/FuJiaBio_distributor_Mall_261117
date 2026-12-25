@@ -112,7 +112,7 @@ pub use identity::{
     DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
     PERMISSION_CODES, PermissionGroupSummary, PermissionGroupView, PhoneIdentityRecord,
     SalespersonScope, SalespersonTarget, SessionChannel, SessionRepository, SessionSnapshot,
-    SessionView, StaffLogin, WarehouseTarget,
+    SessionView, StaffDataScope, StaffLogin, WarehouseTarget,
 };
 pub use inventory::{
     ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,

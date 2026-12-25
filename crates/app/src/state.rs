@@ -1081,6 +1081,11 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.reports),
             Arc::clone(&self.invoices),
+            Arc::clone(&self.identity),
+            Arc::clone(&self.trade),
+            Arc::clone(&self.settlements),
+            Arc::clone(&self.purchases),
+            Arc::clone(&self.finance_read),
         )
     }
 

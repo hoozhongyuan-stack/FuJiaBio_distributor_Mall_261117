@@ -15,7 +15,7 @@ use sqlx::{FromRow, Row};
 use b2b_modules::{
     CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupSummary,
     PermissionGroupView, PhoneIdentityRecord, SalespersonScope, SessionRepository, SessionSnapshot,
-    SessionView, StaffLogin,
+    SessionView, StaffDataScope, StaffLogin,
 };
 
 /// 权限组摘要投影（S4 只读组列表/详情，含成员数）。
@@ -206,6 +206,54 @@ impl SessionRepository for PgSessions {
                 identity_status: status,
                 current_auth_version: row.current_version,
                 group,
+            }))
+        })
+    }
+
+    fn load_staff_data_scope<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        user_id: UserId,
+    ) -> BoxFuture<'a, Result<Option<StaffDataScope>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                r#"
+                SELECT i.id AS identity_id,
+                       pg.warehouse_ids, pg.all_warehouses, pg.salesperson_scope,
+                       pg.customer_scope, pg.months_limit
+                  FROM staff_credentials sc
+                  JOIN identities i ON i.id = sc.identity_id
+                  JOIN permission_groups pg ON pg.id = sc.group_id
+                 WHERE i.user_id = $1 AND i.kind = 'staff'
+                 ORDER BY i.id DESC
+                 LIMIT 1
+                "#,
+            )
+            .bind(user_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let salesperson_scope: String =
+                row.try_get("salesperson_scope").map_err(map_sqlx_error)?;
+            let customer_scope: String = row.try_get("customer_scope").map_err(map_sqlx_error)?;
+            let data = DataScope {
+                warehouse_ids: row.try_get("warehouse_ids").map_err(map_sqlx_error)?,
+                all_warehouses: row.try_get("all_warehouses").map_err(map_sqlx_error)?,
+                salesperson_scope: SalespersonScope::from_literal(&salesperson_scope).ok_or_else(
+                    || bad_literal("permission_groups.salesperson_scope", &salesperson_scope),
+                )?,
+                customer_scope: CustomerScope::from_literal(&customer_scope).ok_or_else(|| {
+                    bad_literal("permission_groups.customer_scope", &customer_scope)
+                })?,
+                months_limit: row.try_get("months_limit").map_err(map_sqlx_error)?,
+            };
+            Ok(Some(StaffDataScope {
+                identity_id: IdentityId::new(row.try_get("identity_id").map_err(map_sqlx_error)?),
+                data,
             }))
         })
     }

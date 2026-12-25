@@ -800,7 +800,9 @@ impl InvoiceRepository for PgInvoices {
                        ao.warehouse_id AS after_sale_warehouse_id,
                        acu.salesperson_id AS after_sale_salesperson_id,
                        ao.placed_at AS after_sale_placed_at,
-                       ej.created_by AS export_job_created_by
+                       ej.created_by AS export_job_created_by,
+                       ej.id AS export_job_id,
+                       ej.job_no AS export_job_no
                   FROM files f
                   LEFT JOIN LATERAL (
                     SELECT i.id, i.customer_id, o.warehouse_id,
@@ -867,6 +869,8 @@ impl InvoiceRepository for PgInvoices {
                     export_job_created_by: row
                         .try_get("export_job_created_by")
                         .map_err(map_sqlx_error)?,
+                    export_job_id: row.try_get("export_job_id").map_err(map_sqlx_error)?,
+                    export_job_no: row.try_get("export_job_no").map_err(map_sqlx_error)?,
                 })
             })
             .transpose()
