@@ -13,6 +13,7 @@ const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const endpoints = vi.hoisted(() => ({
   fetchAdminOrders: vi.fn(),
   cancelOrder: vi.fn(),
+  createExportJob: vi.fn(async () => ({ job_no: 'EX0001' })),
 }))
 
 vi.mock('@/stores/session', () => ({

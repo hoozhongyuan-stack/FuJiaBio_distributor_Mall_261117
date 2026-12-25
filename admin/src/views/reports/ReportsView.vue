@@ -358,8 +358,10 @@ async function createExportNow(): Promise<void> {
     )
     exportNotice.value = `导出任务已创建：${job.job_no}（后台异步生成，完成后可下载）`
     ElMessage.success(exportNotice.value)
-    // 创建后自动跳到导出任务页签（route.query.tab），便于查看进度/下载（统一入口默认路径）
+    // 创建后切到导出任务页签（route.query.tab）；若已在 exports 页签则 watch 不触发，
+    // 必须显式 loadExports() 拉服务端最新列表（P1-2：服务端权威覆盖本地）。
     await router.replace({ query: { ...route.query, tab: 'exports' } })
+    await loadExports()
   } catch (caught) {
     const text = describeExportError(caught)
     exportError.value = text
@@ -428,8 +430,8 @@ watch(
           </div>
           <div class="card-toolbar">
             <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
-              <option value="daily_orders">日订单</option>
-              <option value="daily_stock">日库存</option>
+              <option value="daily_orders">{{ REPORT_TYPE_LABELS.daily_orders }}</option>
+              <option value="daily_stock">{{ REPORT_TYPE_LABELS.daily_stock }}</option>
             </select>
             <el-input
               v-model="filters.dateFrom"

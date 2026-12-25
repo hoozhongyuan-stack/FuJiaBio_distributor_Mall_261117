@@ -621,6 +621,7 @@ async function exportCurrent(): Promise<void> {
         filters: {
           period_start: filters.periodStart || undefined,
           period_end: filters.periodEnd || undefined,
+          subject_id: positiveInt(filters.subjectId),
         },
       },
       newIdempotencyKey('export-settlement'),

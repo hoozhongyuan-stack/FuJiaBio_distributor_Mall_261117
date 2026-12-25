@@ -1084,7 +1084,6 @@ export interface ExportJobFilters {
   method?: 'online' | 'cod' | 'refund'
   /** recovery_records。 */
   recovery_product_id?: number
-  status_recovery?: string
 }
 
 /** 异步导出任务（M5-04/0029；产物为私有文件，仅创建人 + export.execute 可下载）。 */
