@@ -1523,9 +1523,10 @@ async fn p1_detail_html_single_sanitize_url_and_tag_stack_true_db() {
     cleanup(&pool, &suffix).await;
 }
 
+/// B6 下线收口：三个旧同步导出端点净删除（有权限也 404）；两个 P1-1 保留端点仍 200。
 #[tokio::test]
 #[ignore]
-async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
+async fn b6_removed_sync_exports_are_404_and_retained_exports_work_true_db() {
     let url = database_url();
     let suffix = run_suffix();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
@@ -1536,122 +1537,40 @@ async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
         &pool,
         "export",
         &suffix,
-        &["finance.reconcile", "export.execute"],
+        &[
+            "finance.reconcile",
+            "export.execute",
+            "commission.settle",
+            "delivery_fee.settle",
+        ],
         true,
     )
     .await;
     let token = staff_login(&router, &login).await;
-    let warehouse_id = seed_warehouse(&pool, &format!("B2-EXPW-{suffix}")).await;
-    let (customer_id, _first_order_id) =
-        seed_customer_with_order(&pool, &suffix, warehouse_id).await;
-    let customer_user_id: i64 = sqlx::query_scalar(
-        "SELECT i.user_id FROM customers c JOIN identities i ON i.id = c.identity_id WHERE c.id = $1",
-    )
-    .bind(customer_id)
-    .fetch_one(&pool)
-    .await
-    .expect("客户用户 id");
 
-    // 另造 1002 笔订单 + 台账；page_size=1000、page=2 的 OFFSET 应为 1000，只剩 2 行。
-    sqlx::query(
-        r#"
-        WITH q AS (
-            INSERT INTO quotes
-              (customer_id, acting_user_id, channel, warehouse_id,
-               goods_amount_cent, discount_cent, payable_cent, price_snapshot, expires_at)
-            SELECT $1, $2, 'self', $3, 10000, 0, 10000, '{}'::jsonb, now() + interval '1 hour'
-              FROM generate_series(1, 1002)
-            RETURNING id
-        ), qn AS (
-            SELECT id, row_number() OVER (ORDER BY id) AS rn FROM q
-        ), o AS (
-            INSERT INTO orders
-              (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
-               payment_method, status, goods_amount_cent, discount_cent, payable_cent,
-               receiver, receiver_phone, receiver_address)
-            SELECT 'B2-EXP-' || $4 || '-' || lpad(rn::text, 4, '0'),
-                   qn.id, $1, $2, 'self', $3, 'online', 'completed',
-                   10000, 0, 10000, '批量收货人', '13800000000', '批量地址'
-              FROM qn
-            RETURNING id, order_no
-        )
-        INSERT INTO cash_ledger_entries
-          (subject_type, customer_id, order_id, warehouse_id, business_date,
-           kind, amount_cent, direction, source_type, note, event_key)
-        SELECT 'customer', $1, o.id, $3, current_date, 'payment', 10000, 'in',
-               'manual', 'B2 exp ' || $4, 'b2exp:' || $4 || ':' || o.order_no
-          FROM o
-        "#,
-    )
-    .bind(customer_id)
-    .bind(customer_user_id)
-    .bind(warehouse_id)
-    .bind(&suffix)
-    .execute(&pool)
-    .await
-    .expect("批量种订单与台账");
-
-    let expected_ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
-          WHERE e.event_key LIKE $1
-          ORDER BY o.id DESC LIMIT 2 OFFSET 1000",
-    )
-    .bind(format!("b2exp:{suffix}:%"))
-    .fetch_all(&pool)
-    .await
-    .expect("直查导出第三页期望 id");
-    assert_eq!(expected_ids.len(), 2);
-
-    let (status, csv) = get_text(
-        &router,
-        &format!(
-            "/api/v1/admin/reconciliations/customers/export?subject_id={customer_id}&page=2&page_size=1000"
-        ),
-        Some(&token),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "客户对账导出失败：{csv}");
-    let rows: Vec<&str> = csv.lines().filter(|line| !line.trim().is_empty()).collect();
-    assert_eq!(
-        rows.len(),
-        3,
-        "表头 + 2 行（OFFSET=1000），不得按 100 偏移：{csv}"
-    );
-    let actual_ids: Vec<i64> = rows[1..]
-        .iter()
-        .map(|line| {
-            line.split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .trim_matches('"')
-                .parse::<i64>()
-                .unwrap_or_else(|_| panic!("无法解析导出行：{line}"))
-        })
-        .collect();
-    assert_eq!(
-        actual_ids, expected_ids,
-        "page=2/page_size=1000 必须与 LIMIT/OFFSET 口径一致"
-    );
-
-    // 导出侧补 page 上限：超过 MAX_PAGE 返回受控 422，不静默错页。
-    let (status, over_page) = call(
-        &router,
-        Method::GET,
-        &format!(
-            "/api/v1/admin/reconciliations/customers/export?subject_id={customer_id}&page=10001&page_size=1000"
-        ),
-        Some(&token),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "超页码导出必须 422：{over_page}"
-    );
-    assert_eq!(over_page["code"], "VALIDATION_FAILED");
+    for uri in [
+        "/api/v1/admin/orders/export",
+        "/api/v1/admin/reconciliations/customers/export",
+        "/api/v1/admin/reconciliations/suppliers/export",
+    ] {
+        let (status, body) = get_text(&router, uri, Some(&token)).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "B6 已下线 {uri} 必须 404：{body}"
+        );
+    }
+    for uri in [
+        "/api/v1/admin/commission/settlements/export",
+        "/api/v1/admin/delivery-fee/settlements/export",
+    ] {
+        let (status, csv) = get_text(&router, uri, Some(&token)).await;
+        assert_eq!(status, StatusCode::OK, "P1-1 保留的 {uri} 应 200：{csv}");
+        assert!(
+            csv.starts_with("settlement_no,subject_id,period_start,period_end,status"),
+            "{uri} CSV 表头不符：{csv}"
+        );
+    }
 
     cleanup(&pool, &suffix).await;
 }

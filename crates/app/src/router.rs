@@ -743,10 +743,6 @@ pub fn build_router(state: AppState) -> Router {
             get(settlement::customer_reconciliation),
         )
         .route(
-            "/admin/reconciliations/customers/export",
-            get(settlement::export_customer_reconciliation),
-        )
-        .route(
             "/admin/reconciliations/couriers",
             get(settlement::courier_reconciliation),
         )
@@ -834,10 +830,6 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/reconciliations/suppliers",
             get(purchase::supplier_reconciliation),
-        )
-        .route(
-            "/admin/reconciliations/suppliers/export",
-            get(purchase::export_supplier_reconciliation),
         )
         // 库存作业（M4-08）：盘点 / 缺货工单 / 调拨 / 报损与其他出库 / 损耗指标
         .route(

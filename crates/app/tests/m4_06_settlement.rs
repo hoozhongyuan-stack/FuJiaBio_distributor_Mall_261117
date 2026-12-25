@@ -773,23 +773,49 @@ async fn u158_u159_u160_separated_permissions_exports_and_reconciliation() {
     .await;
     assert_eq!(status, StatusCode::OK, "提成页应正常：{own}");
 
-    // U159：导出独立授权——无 export.execute 一律 403 且不生成文件
+    // U159：导出独立授权——无 export.execute 一律 403 且不生成文件（仅 P1-1 保留的两个同步导出）
     for uri in [
         "/api/v1/admin/commission/settlements/export",
         "/api/v1/admin/delivery-fee/settlements/export",
-        "/api/v1/admin/reconciliations/customers/export",
     ] {
         let (status, _) = get_text(&fx.router, uri, &fx.no_export).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri} 未授权导出必须 403");
     }
+    // B6：三个旧同步导出端点净删除（有权限也 404）；两个保留端点仍 200 返回 CSV。
+    for uri in [
+        "/api/v1/admin/orders/export",
+        "/api/v1/admin/reconciliations/customers/export",
+        "/api/v1/admin/reconciliations/suppliers/export",
+    ] {
+        let (status, body) = get_text(&fx.router, uri, &fx.settle_finance).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "B6 已下线 {uri} 必须 404：{body}"
+        );
+    }
     let (status, csv) = get_text(
         &fx.router,
-        "/api/v1/admin/reconciliations/customers/export",
+        "/api/v1/admin/commission/settlements/export",
         &fx.settle_finance,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "授权账号导出应 200");
-    assert!(csv.starts_with("order_id,order_no,customer_id"), "{csv}");
+    assert_eq!(status, StatusCode::OK, "保留的提成结算导出应 200：{csv}");
+    assert!(
+        csv.starts_with("settlement_no,subject_id,period_start,period_end,status"),
+        "{csv}"
+    );
+    let (status, csv) = get_text(
+        &fx.router,
+        "/api/v1/admin/delivery-fee/settlements/export",
+        &fx.settle_finance,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "保留的配送费结算导出应 200：{csv}");
+    assert!(
+        csv.starts_with("settlement_no,subject_id,period_start,period_end,status"),
+        "{csv}"
+    );
 
     // U160：客户净付款 = 在线成功 + COD 已代收 − 成功退款；配送员待上交 = 代收 − 已交
     let (status, customers) = call(
@@ -1571,9 +1597,9 @@ async fn draft_void_releases_period_and_confirmed_or_paid_cannot_void() {
     assert_eq!(status, StatusCode::CREATED, "配送费应可重新生成：{again}");
 }
 
-/// 导出：显式分页（不再静默截断）、超限 422、状态枚举校验、导出审计与 CSV 注入转义。
+/// 保留的同步导出：显式分页（不再静默截断）、超限 422、状态枚举校验与导出审计。
 #[tokio::test]
-async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
+async fn export_paginates_explicitly_writes_audit_and_rejects_invalid_params() {
     let tag = format!("m406g{}", run_suffix());
     let Some(fx) = fixture(&tag).await else {
         return;
@@ -1643,69 +1669,6 @@ async fn export_paginates_explicitly_writes_audit_and_escapes_csv() {
     .await
     .expect("读导出审计");
     assert!(exported >= 1, "导出必须写审计");
-
-    // CSV 注入：订单号以 `=` 开头时单元格前置 `'`。
-    let quote_id: i64 = sqlx::query_scalar(
-        "INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
-         VALUES ($1, 'self', $2, 0, 0, now() + interval '1 day') RETURNING id",
-    )
-    .bind(fx.customer_id)
-    .bind(fx.warehouse_id)
-    .fetch_one(&fx.pool)
-    .await
-    .expect("种注入报价");
-    sqlx::query(
-        "INSERT INTO orders
-           (order_no, quote_id, customer_id, placed_by_user_id, channel, salesperson_id, warehouse_id,
-            payment_method, status, goods_amount_cent, payable_cent, paid_cent,
-            receiver, receiver_phone, receiver_address)
-         VALUES ($1, $2, $3,
-                 (SELECT user_id FROM identities WHERE id =
-                    (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
-                 $4, 'online', 'completed', 0, 0, 0, '丁老板', '13900005555', '上海市 M4 结算路 6 号')",
-    )
-    .bind(format!("=1+1{tag}"))
-    .bind(quote_id)
-    .bind(fx.customer_id)
-    .bind(fx.warehouse_id)
-    .execute(&fx.pool)
-    .await
-    .expect("种注入订单");
-    let injected_order_id: i64 = sqlx::query_scalar("SELECT id FROM orders WHERE order_no = $1")
-        .bind(format!("=1+1{tag}"))
-        .fetch_one(&fx.pool)
-        .await
-        .expect("读注入订单 id");
-    sqlx::query(
-        "INSERT INTO cash_ledger_entries
-           (subject_type, customer_id, order_id, warehouse_id, business_date, occurred_at,
-            kind, direction, amount_cent, source_type, source_no, event_key, note)
-         VALUES ('customer', $1, $2, $3, CURRENT_DATE, now(), 'payment', 'in', 0 + 1,
-                 'payment', $4, $5, 'M4-06 夹具：CSV 注入订单台账行')",
-    )
-    .bind(fx.customer_id)
-    .bind(injected_order_id)
-    .bind(fx.warehouse_id)
-    .bind(format!("=1+1{tag}"))
-    .bind(format!("m406:inject:{tag}"))
-    .execute(&fx.pool)
-    .await
-    .expect("种注入订单台账行");
-    let (status, csv) = get_text(
-        &fx.router,
-        &format!(
-            "/api/v1/admin/reconciliations/customers/export?subject_id={}",
-            fx.customer_id
-        ),
-        &fx.settle_finance,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        csv.contains(&format!("'=1+1{tag}")),
-        "CSV 注入必须被转义：{csv}"
-    );
 }
 
 // ---------------------------------------------------------------------------

@@ -417,9 +417,6 @@ const M4_PATHS = [
   '/admin/stock-outbounds/{outbound_no}',
   '/admin/stock-outbounds/{outbound_no}/confirm',
   '/admin/loss-summary',
-  '/admin/orders/export',
-  '/admin/reconciliations/customers/export',
-  '/admin/reconciliations/suppliers/export',
   '/admin/commission/settlements/export',
   '/admin/delivery-fee/settlements/export',
 ]
@@ -2217,8 +2214,17 @@ for (const path of M5_05_PATHS) {
     '/admin/reconciliations/suppliers/export',
   ]) {
     check(
+      !raw.includes(path),
+      `B6 下线收口：旧同步导出路径 ${path} 必须净删除（契约路径与引用均不得残留）`,
+    )
+  }
+  for (const path of [
+    '/admin/commission/settlements/export',
+    '/admin/delivery-fee/settlements/export',
+  ]) {
+    check(
       raw.includes(`\n  ${path}:\n`),
-      `B3/S17 0029 只扩类型：旧同步导出路径 ${path} 必须保留（净删除归 B6）`,
+      `B6 保留口径：P1-1 拍板保留的同步导出路径 ${path} 不得删除`,
     )
   }
   const filtersSchema = doc?.components?.schemas?.ExportJobFilters

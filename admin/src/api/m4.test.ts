@@ -4,6 +4,8 @@
  * 页面单测里 `@/api/m4` 整体被替换成 mock，因此这里用真实实现 + 假 fetch 守住
  * 「写操作必须带幂等键、附件上传必须是原始字节、导出/下载走二进制响应」。
  */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -237,5 +239,45 @@ describe('M4 接口拼装', () => {
     expect(file.contentType).toContain('text/csv')
     // B5 第二批：同步导出（提成/客户对账）已删，统一走 /admin/export-jobs 异步任务，
     // 此处不再断言同步 CSV 端点调用。
+  })
+})
+
+describe('B6 下线收口（前端残留断言）', () => {
+  const srcRoot = join(process.cwd(), 'src')
+
+  function sourceFiles(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) return sourceFiles(full)
+      if (!/\.(ts|vue)$/.test(entry.name) || /\.test\.ts$/.test(entry.name)) return []
+      return [full]
+    })
+  }
+
+  it('三个已下线同步导出路径与对应下载函数在源码中无残留引用', () => {
+    const forbidden = [
+      '/admin/orders/export',
+      '/admin/reconciliations/customers/export',
+      '/admin/reconciliations/suppliers/export',
+      'exportCustomerReconciliation',
+      'exportSupplierReconciliation',
+      'exportOrders',
+    ]
+    const hits: string[] = []
+    for (const file of sourceFiles(srcRoot)) {
+      const text = readFileSync(file, 'utf8')
+      for (const needle of forbidden) {
+        if (text.includes(needle)) hits.push(`${file}: ${needle}`)
+      }
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('P1-1 保留的提成/配送费同步导出函数与 saveBlob 仍在', () => {
+    const api = readFileSync(join(srcRoot, 'api/m4.ts'), 'utf8')
+    expect(api).toContain('export function exportCommissionSettlements')
+    expect(api).toContain('export function exportDeliveryFeeSettlements')
+    const download = readFileSync(join(srcRoot, 'utils/download.ts'), 'utf8')
+    expect(download).toContain('export function saveBlob')
   })
 })

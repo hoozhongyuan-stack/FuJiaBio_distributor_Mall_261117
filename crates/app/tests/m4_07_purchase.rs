@@ -38,7 +38,6 @@ struct Fixture {
     buyer: String,
     buyer_cost: String,
     finance: String,
-    no_export: String,
     viewer: String,
     restricted: String,
     outsider: String,
@@ -289,16 +288,6 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         false,
     )
     .await;
-    let no_export_login = add_staff(
-        &pool,
-        tag,
-        "noexp",
-        vec!["finance.reconcile".to_owned(), "purchase.view".to_owned()],
-        true,
-        Vec::new(),
-        false,
-    )
-    .await;
     let viewer_login = add_staff(
         &pool,
         tag,
@@ -340,7 +329,6 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let buyer = staff_login(&router, &buyer_login).await;
     let buyer_cost = staff_login(&router, &buyer_cost_login).await;
     let finance = staff_login(&router, &finance_login).await;
-    let no_export = staff_login(&router, &no_export_login).await;
     let viewer = staff_login(&router, &viewer_login).await;
     let restricted = staff_login(&router, &restricted_login).await;
     let outsider = staff_login(&router, &outsider_login).await;
@@ -356,7 +344,6 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         buyer,
         buyer_cost,
         finance,
-        no_export,
         viewer,
         restricted,
         outsider,
@@ -1718,32 +1705,18 @@ async fn u170_permissions_scope_and_time_window() {
         "超出 24 个月不得进列表：{recent}"
     );
 
-    // 导出：未授权 403 且不生成文件；授权账号可导出
-    let (status, _) = get_text(
-        &fx.router,
-        "/api/v1/admin/reconciliations/suppliers/export",
-        &fx.no_export,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "导出未授权必须 403");
-    let (status, csv) = get_text(
+    // B6 下线收口：供应商对账同步导出已净删除（有权限也 404），由异步导出任务承接。
+    let (status, body) = get_text(
         &fx.router,
         "/api/v1/admin/reconciliations/suppliers/export",
         &fx.finance,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "授权导出应 200：{csv}");
-    assert!(
-        csv.starts_with("supplier_id,code,name,balance_cent"),
-        "{csv}"
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "B6 已下线供应商对账同步导出必须 404：{body}"
     );
-    let exported: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs WHERE action = 'reconciliation.exported'",
-    )
-    .fetch_one(&fx.pool)
-    .await
-    .expect("读导出审计");
-    assert!(exported >= 1, "导出必须写审计");
 
     // 供应商档案：新建 / 编辑 / 启停
     let (status, supplier) = call(

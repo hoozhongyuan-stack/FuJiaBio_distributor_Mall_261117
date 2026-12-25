@@ -1,6 +1,6 @@
 //! M4-00 底座断言（R10 契约先行）。
 //!
-//! 用 `serde_yaml` 解析契约（不靠换行/字面量匹配）：守住 M4 83 条路径、
+//! 用 `serde_yaml` 解析契约（不靠换行/字面量匹配）：守住 M4 路径清单、
 //! 全部 M4 2xx 响应均有 content.schema、通用 required ⊆ properties、
 //! 9 个授权项、22 个错误码及 403/409/422 渲染形状。
 
@@ -196,9 +196,6 @@ const M4_PATHS: &[&str] = &[
     "/admin/stock-outbounds/{outbound_no}",
     "/admin/stock-outbounds/{outbound_no}/confirm",
     "/admin/loss-summary",
-    "/admin/orders/export",
-    "/admin/reconciliations/customers/export",
-    "/admin/reconciliations/suppliers/export",
     "/admin/commission/settlements/export",
     "/admin/delivery-fee/settlements/export",
 ];
@@ -206,6 +203,28 @@ const M4_PATHS: &[&str] = &[
 fn m4_contract_paths_are_present() {
     for path in M4_PATHS {
         assert!(has_path(path), "契约缺少 M4 端点 {path}（R10）");
+    }
+}
+
+/// B6 下线收口：三个旧同步导出端点必须从契约净删除；P1-1 拍板保留的两个同步导出仍在。
+#[test]
+fn b6_removed_sync_export_paths_are_absent_and_retained_paths_remain() {
+    for path in [
+        "/admin/orders/export",
+        "/admin/reconciliations/customers/export",
+        "/admin/reconciliations/suppliers/export",
+    ] {
+        assert!(!has_path(path), "B6 已下线路径不得残留在契约：{path}");
+        assert!(
+            !CONTRACT.contains(path),
+            "B6 已下线路径不得在契约中残留任何引用：{path}"
+        );
+    }
+    for path in [
+        "/admin/commission/settlements/export",
+        "/admin/delivery-fee/settlements/export",
+    ] {
+        assert!(has_path(path), "P1-1 保留的同步导出路径不得删除：{path}");
     }
 }
 

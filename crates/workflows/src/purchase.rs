@@ -22,7 +22,6 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 
-use crate::csv::csv_text;
 use b2b_modules::{
     AuditEntry, AuditResult, CatalogFacade, IdempotencyOutcome, IdentityKind, InventoryFacade,
     InvoiceFacade, NewDocStatusLog, NewLedgerEntry, NewPurchaseOrder, NewPurchaseOrderItem,
@@ -65,8 +64,6 @@ pub const PURCHASE_MANAGE: &str = "purchase.manage";
 pub const PURCHASE_PAY: &str = "purchase.pay";
 /// 对账授权项。
 pub const RECONCILE_PERMISSION: &str = "finance.reconcile";
-/// 导出独立授权项（T-07）。
-pub const EXPORT_PERMISSION: &str = "export.execute";
 
 /// D-M4-18：采购列表时间范围默认近 24 个月，由后端查询注入。
 const DEFAULT_MONTHS_BACK: u32 = 24;
@@ -3189,66 +3186,6 @@ impl PurchaseWorkflow {
         finish(tx, result).await
     }
 
-    /// 供应商对账导出（`export.execute` + `finance.reconcile`，T-07 独立授权）。
-    pub async fn export_supplier_reconciliation(
-        &self,
-        session: Option<&SessionView>,
-        request: &ListSupplierReconciliationRequest,
-    ) -> Result<String, AppError> {
-        let session = session.ok_or(AppError::AuthRequired)?;
-        // 导出必须同时持有导出授权与对账授权；未授权 403 且不生成文件。
-        ensure_finance_permission(session, EXPORT_PERMISSION)?;
-        ensure_finance_permission(session, RECONCILE_PERMISSION)?;
-        let (page, page_size) = export_page(request.page, request.page_size)?;
-        let filter = b2b_modules::SupplierReconciliationFilter {
-            supplier_id: request.supplier_id,
-            page,
-            page_size,
-        };
-        let mut tx = self.uow.begin().await?;
-        let result = async {
-            let (items, total) = self
-                .purchases
-                .list_supplier_reconciliation(&mut *tx, &filter)
-                .await?;
-            let mut csv = String::from(
-                "supplier_id,code,name,balance_cent,receipt_cent,return_cent,payment_cent,supplier_refund_cent\n",
-            );
-            for row in &items {
-                csv.push_str(&format!(
-                    "{},{},{},{},{},{},{},{}\n",
-                    row.supplier_id,
-                    csv_text(&row.code),
-                    csv_text(&row.name),
-                    row.balance_cent,
-                    row.receipt_cent,
-                    row.return_cent,
-                    row.payment_cent,
-                    row.supplier_refund_cent,
-                ));
-            }
-            self.append_audit(
-                &mut *tx,
-                session,
-                "reconciliation.exported",
-                "supplier_reconciliation",
-                None,
-                json!({
-                    "supplier_id": request.supplier_id,
-                    "page": page,
-                    "page_size": page_size,
-                    "total": total,
-                    "rows": items.len(),
-                }),
-                None,
-            )
-            .await?;
-            Ok(csv)
-        }
-        .await;
-        finish(tx, result).await
-    }
-
     // ---------------------------------------------------------------- 内部
 
     /// 采购数据范围：仓库集合 + 时间下限（D-M4-18 默认近 24 个月，与权限组近 N 月取更晚者）。
@@ -3538,33 +3475,6 @@ fn validate_settlement_status(status: Option<&str>) -> Result<(), AppError> {
         }
     }
     Ok(())
-}
-
-/// 导出分页：单页上限 1000，超限 422（与 M4-06 同口径）。
-fn export_page(page: i64, page_size: i64) -> Result<(i64, i64), AppError> {
-    const MAX_EXPORT_PAGE_SIZE: i64 = 1000;
-    if page_size > MAX_EXPORT_PAGE_SIZE {
-        return Err(AppError::Validation(vec![FieldError::new(
-            "page_size",
-            format!("导出单页上限 {MAX_EXPORT_PAGE_SIZE} 行，请收窄筛选或按 page 分页导出"),
-        )]));
-    }
-    let page = page.max(1);
-    if page > b2b_core::pagination::MAX_PAGE {
-        return Err(AppError::Validation(vec![FieldError::new(
-            "page",
-            format!(
-                "导出页码上限 {}，请收窄筛选条件",
-                b2b_core::pagination::MAX_PAGE
-            ),
-        )]));
-    }
-    let page_size = if page_size <= 0 {
-        MAX_EXPORT_PAGE_SIZE
-    } else {
-        page_size
-    };
-    Ok((page, page_size))
 }
 
 fn page_response(items: Vec<Value>, page: i64, page_size: i64, total: i64) -> Value {
