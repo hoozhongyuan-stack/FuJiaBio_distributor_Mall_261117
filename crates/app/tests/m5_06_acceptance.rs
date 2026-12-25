@@ -2296,7 +2296,7 @@ async fn u212_cross_role_permission_matrix() {
     }
 
     // 越权无业务副作用：业务单据/资金/库存/通知/快照零新增，业务审计不变；
-    // 403 按设计写 access.denied 安全审计：49 个越权请求中 48 个由路由 require_permission 拒绝并落安全审计，
+    // 403 按设计写 access.denied 安全审计：48 个越权请求中 47 个由路由 require_permission 拒绝并落安全审计，
     // 另 1 个为客户端访问 /admin/dashboard 由工作台用例层拒绝（非授权项入口，不落 access.denied）。
     assert_eq!(
         count("SELECT count(*)::bigint FROM coupon_batches").await,
@@ -2351,8 +2351,8 @@ async fn u212_cross_role_permission_matrix() {
         count("SELECT count(*)::bigint FROM audit_logs WHERE action = 'access.denied'").await;
     assert_eq!(
         access_denied_after - access_denied_before,
-        48,
-        "48 次路由授权拒绝各写 1 条 access.denied 安全审计（/admin/dashboard 客户 403 由用例层拒绝）"
+        47,
+        "47 次路由授权拒绝各写 1 条 access.denied 安全审计（/admin/dashboard 客户 403 由用例层拒绝）"
     );
     let business_audit_after =
         count("SELECT count(*)::bigint FROM audit_logs WHERE action <> 'access.denied'").await;
@@ -2361,7 +2361,7 @@ async fn u212_cross_role_permission_matrix() {
         "越权不得新增业务审计（仅允许安全审计 access.denied）"
     );
     println!(
-        "U212 跨角色越权矩阵：六向隔离 + 客户 403 + 匿名 401 + 业务零副作用 + access.denied 安全审计 48 条均通过"
+        "U212 跨角色越权矩阵：六向隔离 + 客户 403 + 匿名 401 + 业务零副作用 + access.denied 安全审计 47 条均通过"
     );
 }
 
