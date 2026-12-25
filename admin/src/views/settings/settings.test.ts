@@ -7,6 +7,7 @@ import type {
   ShopSettingsShop,
   ShopSettingsTrade,
 } from '@/api/settings'
+import { truncateText } from '@/utils/changes'
 import { buildMapUpdate, buildMiniprogramUpdate, mapFormFrom, miniprogramFormFrom } from './secrets'
 import {
   buildPaymentUpdate,
@@ -150,6 +151,26 @@ describe('店铺/交易/支付设置纯逻辑', () => {
     const noChange = buildPaymentUpdate(payment, paymentFormFrom(payment))
     expect(noChange.payload).toBeUndefined()
     expect(noChange.errors.values).toContain('没有需要保存的变更')
+  })
+
+  it('支付回调地址差异落在 80 字之后仍列出，且仅长文本变化可正常保存', () => {
+    const prefix = `https://pay.example.com/${'a'.repeat(70)}`
+    const oldUrl = `${prefix}old-tail`
+    const newUrl = `${prefix}new-tail`
+    expect(oldUrl.length).toBeGreaterThan(80)
+    const before: ShopSettingsPayment = { ...payment, notify_url: oldUrl }
+    const form = paymentFormFrom(before)
+    form.notify_url = newUrl
+    const built = buildPaymentUpdate(before, form)
+    expect(built.errors).toEqual({})
+    expect(built.changes).toEqual([
+      {
+        label: '支付回调地址',
+        oldValue: truncateText(oldUrl),
+        newValue: truncateText(newUrl),
+      },
+    ])
+    expect(built.payload?.values.notify_url).toBe(newUrl)
   })
 
   it('小程序设置：掩码 + 重新录入 + clear；AppID 变化与凭据变化可分别提交', () => {

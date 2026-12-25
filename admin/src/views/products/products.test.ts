@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AdminCategory, AdminProduct } from '@/api/products'
+import { truncateText } from '@/utils/changes'
 import {
   MAX_BATCH_STATUS_ITEMS,
   batchSelectionError,
@@ -184,6 +185,28 @@ describe('商品管理纯逻辑', () => {
     })
     expect(priceChanges.some((item) => item.label === '商品分类')).toBe(false)
     expect(priceChanges.some((item) => item.label.includes('结构'))).toBe(false)
+  })
+
+  it('长文本差异落在 80 字之后仍列入确认清单，且仅长文本变化可正常保存', () => {
+    const prefix = '甲'.repeat(90)
+    const oldHtml = `${prefix}旧尾`
+    const newHtml = `${prefix}新尾`
+    const before = product({ detail_html: oldHtml })
+    const beforeDraft = productToDraft(before, [])
+    const draft = productToDraft(before, [])
+    draft.detail_html = newHtml
+
+    const changes = productChanges(before, beforeDraft, draft, [])
+    expect(changes).toEqual([
+      {
+        label: '商品详情',
+        oldValue: truncateText(oldHtml),
+        newValue: truncateText(newHtml),
+      },
+    ])
+    const built = buildProductUpdatePayload(draft)
+    expect(built.errors).toEqual({})
+    expect(built.payload?.detail_html).toBe(newHtml)
   })
 
   it('分类表单校验与 old → new 清单', () => {

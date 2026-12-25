@@ -498,7 +498,14 @@ export function productChanges(
     before.image_keys.join(', ') || '—',
     parseImageKeys(draft.image_keys_text).join(', ') || '—',
   )
-  push('商品详情', truncateText(before.detail_html) || '—', truncateText(draft.detail_html) || '—')
+  // 比较用原始值，截断只用于展示：避免差异落在 80 字之后被漏报（载荷仍会提交该变更）
+  if (before.detail_html !== draft.detail_html) {
+    changes.push({
+      label: '商品详情',
+      oldValue: truncateText(before.detail_html) || '—',
+      newValue: truncateText(draft.detail_html) || '—',
+    })
+  }
   changes.push(...unitValueChanges(beforeDraft, draft))
   if (skuStructureSignatureFromDraft(beforeDraft) !== skuStructureSignatureFromDraft(draft)) {
     const draftUnits = draft.skus.reduce((sum, sku) => sum + sku.units.length, 0)

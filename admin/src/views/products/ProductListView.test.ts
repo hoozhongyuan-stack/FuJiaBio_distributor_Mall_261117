@@ -155,6 +155,29 @@ describe('ProductListView 商品管理', () => {
     expect(ElMessage.success).toHaveBeenCalled()
   })
 
+  it('仅长文本详情变化：确认清单列出差异并正常提交，不被「没有需要保存的变更」拦住', async () => {
+    const longOld = `${'甲'.repeat(90)}旧尾`
+    const longNew = `${'甲'.repeat(90)}新尾`
+    const before = product({ detail_html: longOld })
+    api.fetchAdminProduct.mockResolvedValue(before)
+    api.updateAdminProduct.mockResolvedValue({ ...before, detail_html: longNew })
+    const wrapper = mountView()
+    await flushPromises()
+    const editButton = wrapper.findAll('button').find((button) => button.text() === '编辑')
+    await editButton?.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="edit-product-detail"]').setValue(longNew)
+    await wrapper.find('[data-test="edit-product-submit"]').trigger('click')
+    await flushPromises()
+    expect(ElMessage.warning).not.toHaveBeenCalledWith('没有需要保存的变更')
+    const changes = wrapper.find('[data-test="change-list"]').text()
+    expect(changes).toContain('商品详情')
+    await wrapper.find('[data-test="change-confirm"]').trigger('click')
+    await flushPromises()
+    const [, payload] = api.updateAdminProduct.mock.calls[0] ?? []
+    expect(payload.detail_html).toBe(longNew)
+  })
+
   it('编辑商品：二次确认列出旧值 → 新值，带幂等键提交 PUT', async () => {
     api.updateAdminProduct.mockResolvedValue(product({ name: '矿泉水（新）' }))
     const wrapper = mountView()

@@ -134,6 +134,29 @@ describe('ShopSettingsView 店铺/交易/支付设置', () => {
     expect(key).toContain('settings-trade')
   })
 
+  it('支付回调地址仅 80 字之后变化：确认清单列出并正常提交，不被「没有需要保存的变更」拦住', async () => {
+    const longOld = `https://pay.example.com/${'a'.repeat(70)}old-tail`
+    const longNew = `https://pay.example.com/${'a'.repeat(70)}new-tail`
+    api.fetchShopSettings.mockImplementation(async (group: string) => ({
+      group,
+      values: { ...payment, notify_url: longOld },
+      updated_at: '2026-12-20T02:00:00Z',
+    }))
+    const wrapper = mountView('payment')
+    await flushPromises()
+    await wrapper.find('[data-test="payment-notify-url"]').setValue(longNew)
+    await wrapper.find('[data-test="settings-save-payment"]').trigger('click')
+    await flushPromises()
+    const changes = wrapper.find('[data-test="change-list"]').text()
+    expect(changes).toContain('支付回调地址')
+    await wrapper.find('[data-test="payment-current-password"]').setValue('login-pass')
+    await wrapper.find('[data-test="change-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api.updateShopSettings).toHaveBeenCalledTimes(1)
+    const [body] = api.updateShopSettings.mock.calls[0] ?? []
+    expect(body.values.notify_url).toBe(longNew)
+  })
+
   it('支付设置：二次确认列出变更；必须输入当前密码后才提交 current_password', async () => {
     const wrapper = mountView('payment')
     await flushPromises()

@@ -263,7 +263,14 @@ export function buildPaymentUpdate(
     next.online_pay_enabled ? '开启' : '关闭',
   )
   push('微信商户号', before.wechat_mch_id || '—', next.wechat_mch_id || '—')
-  push('支付回调地址', truncateText(before.notify_url) || '—', truncateText(next.notify_url) || '—')
+  // 比较用原始值，截断只用于展示：避免差异落在 80 字之后被漏报（载荷仍会提交该变更）
+  if (before.notify_url !== next.notify_url) {
+    changes.push({
+      label: '支付回调地址',
+      oldValue: truncateText(before.notify_url) || '—',
+      newValue: truncateText(next.notify_url) || '—',
+    })
+  }
   const keyStatus = secretStatusText(
     before.wechatpay_api_v3_key_configured,
     before.wechatpay_api_v3_key_masked,
