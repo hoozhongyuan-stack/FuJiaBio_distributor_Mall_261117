@@ -1153,3 +1153,110 @@ async fn b3_0029_export_types_create_poll_download_and_permissions() {
             .expect("查任务创建人");
     assert_eq!(created_by, Some(fx.exporter_user_id));
 }
+
+/// P2-1：客户对账异步导出跨页真库断言——`EXPORT_PAGE_SIZE=500` 翻页时
+/// page=2 必须按 500 偏移，三页（500+500+2）行集不重不漏。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
+async fn p2_customer_reconciliation_export_paginates_across_500_rows_true_db() {
+    let tag = format!("b3reconpg{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let bulk = run_suffix();
+
+    let customer_user_id: i64 = sqlx::query_scalar(
+        "SELECT i.user_id FROM customers c JOIN identities i ON i.id = c.identity_id WHERE c.id = $1",
+    )
+    .bind(fx.customer_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("客户用户 id");
+    let warehouse_id: i64 = sqlx::query_scalar("SELECT warehouse_id FROM orders WHERE id = $1")
+        .bind(fx.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("订单仓库 id");
+
+    // 夹具已有 1 笔支付台账，再补 1001 笔，共 1002 行 → 500/500/2 三页。
+    sqlx::query(
+        r#"
+        WITH q AS (
+            INSERT INTO quotes
+              (customer_id, acting_user_id, channel, warehouse_id,
+               goods_amount_cent, discount_cent, payable_cent, price_snapshot, expires_at)
+            SELECT $1, $2, 'self', $3, 10000, 0, 10000, '{}'::jsonb, now() + interval '1 hour'
+              FROM generate_series(1, 1001)
+            RETURNING id
+        ), qn AS (
+            SELECT id, row_number() OVER (ORDER BY id) AS rn FROM q
+        ), o AS (
+            INSERT INTO orders
+              (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+               payment_method, status, goods_amount_cent, discount_cent, payable_cent,
+               receiver, receiver_phone, receiver_address)
+            SELECT 'B3-RPG-' || $4 || '-' || lpad(rn::text, 4, '0'),
+                   qn.id, $1, $2, 'self', $3, 'online', 'completed',
+                   10000, 0, 10000, '分页收货人', '13800000000', '分页地址'
+              FROM qn
+            RETURNING id, order_no
+        )
+        INSERT INTO cash_ledger_entries
+          (subject_type, customer_id, order_id, warehouse_id, business_date,
+           kind, amount_cent, direction, source_type, note, event_key)
+        SELECT 'customer', $1, o.id, $3, current_date, 'payment', 10000, 'in',
+               'manual', 'B3 pg ' || $4, 'b3rpg:' || $4 || ':' || o.order_no
+          FROM o
+        "#,
+    )
+    .bind(fx.customer_id)
+    .bind(customer_user_id)
+    .bind(warehouse_id)
+    .bind(&bulk)
+    .execute(&fx.pool)
+    .await
+    .expect("批量种对账订单与台账");
+
+    let expected_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
+          WHERE e.customer_id = $1
+            AND e.kind IN ('payment','remitted','refund_offset')
+          ORDER BY o.id DESC",
+    )
+    .bind(fx.customer_id)
+    .fetch_all(&fx.pool)
+    .await
+    .expect("直查客户对账全量期望 id");
+    assert_eq!(expected_ids.len(), 1002, "应为夹具 1 条 + 批量 1001 条");
+
+    let job_no = create_job(
+        &fx,
+        &fx.exporter,
+        "reconciliation_customers",
+        json!({"subject_id": fx.customer_id}),
+        "reconpg",
+        &tag,
+    )
+    .await;
+    let csv = run_and_download(&fx, &job_no, &fx.exporter).await;
+    let lines: Vec<&str> = csv.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1003, "表头 + 1002 行（500/500/2 三页）");
+    assert_eq!(
+        lines[0],
+        "order_id,order_no,customer_id,paid_cent,refunded_cent,net_paid_cent"
+    );
+    let actual_ids: Vec<i64> = lines[1..]
+        .iter()
+        .map(|line| {
+            line.split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .parse::<i64>()
+                .unwrap_or_else(|_| panic!("无法解析导出行：{line}"))
+        })
+        .collect();
+    assert_eq!(
+        actual_ids, expected_ids,
+        "500 翻页的跨页行集必须与 SQL ORDER BY id DESC 一致，不得重复/遗漏"
+    );
+}

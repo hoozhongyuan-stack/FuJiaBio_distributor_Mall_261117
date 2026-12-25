@@ -5,8 +5,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
 use b2b_core::AppError;
 use b2b_workflows::{
     ClosePurchaseOrderRequest, ConfirmPurchaseDocRequest, ConfirmSupplierSettlementRequest,
@@ -207,20 +206,6 @@ fn docs_request(query: PurchaseDocsQuery) -> ListPurchaseDocsRequest {
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     }
-}
-
-fn csv_response(file_name: &str, csv: String) -> Response {
-    let disposition = format!("attachment; filename=\"{file_name}\"");
-    let mut response = csv.into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/csv; charset=utf-8"),
-    );
-    if let Ok(value) = HeaderValue::from_str(&disposition) {
-        headers.insert(header::CONTENT_DISPOSITION, value);
-    }
-    response
 }
 
 // ---------------------------------------------------------------- 供应商
@@ -833,24 +818,4 @@ pub async fn supplier_reconciliation(
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
-}
-
-/// `GET /api/v1/admin/reconciliations/suppliers/export`
-pub async fn export_supplier_reconciliation(
-    State(state): State<AppState>,
-    AuthedSession(view): AuthedSession,
-    Query(query): Query<SupplierReconciliationQuery>,
-) -> Result<Response, ApiError> {
-    let request = ListSupplierReconciliationRequest {
-        supplier_id: query.supplier_id,
-        page: query.page.unwrap_or(1),
-        // 缺省交给用例层取导出上限（不静默截断）。
-        page_size: query.page_size.unwrap_or(0),
-    };
-    let csv = state
-        .purchase_workflow()
-        .export_supplier_reconciliation(Some(&view), &request)
-        .await
-        .map_err(ApiError)?;
-    Ok(csv_response("supplier-reconciliation.csv", csv))
 }

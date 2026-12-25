@@ -14,7 +14,7 @@
 | B3 | 后端主线·迁移段 | `0024`–`0029` | 无（只补表与端点） |
 | B4 | 前端接线一 | 无 | 商品管理、商品分类、业务员档案、子账号与权限组、店铺/交易/支付设置、小程序设置、协议管理 |
 | B5 | 前端接线二 | 无 | 素材视频与分组、手工入库单、销售收款、回收记录、差异核对登记、操作日志、批量动作条、导出统一 |
-| B6 | 下线与收口 | 无 | 下线三个同步导出入口 |
+| B6 | 下线与收口 | 无 | 下线三个同步导出入口（已完成，2026-12-26） |
 
 ## 1. 本期范围变化（相对旧口径）
 
@@ -36,7 +36,7 @@
 | S14 转单记录 | 仅在任务详情 | **维持现状**，不做独立页 | — |
 | S15 批量操作 | 无 | 批量派单/批量核对回单/批量导出所选行（端点） | B2（前两项）→ B5；第三项依赖 B3（`0029`） |
 | S16 商品/客户维度报表 | 无 | **维持现状**（只做日订单/日库存） | — |
-| S17 订单导出 | 3 个同步导出 + 异步任务并存 | 统一到导出任务，**下线同步导出** | B3（`0029`）→ B5 → B6 |
+| S17 订单导出 | 3 个同步导出 + 异步任务并存 | 统一到导出任务，**下线同步导出**（B6 已完成，提成/配送费两个同步导出按 P1-1 保留） | B3（`0029`）→ B5 → B6 |
 | S18 操作日志 | 无读端点、无内建超管角色 | 只给超管看（新增 `audit.view`，迁移不回填） | B2 端点 → B5 |
 
 ## 2. 现有页面盘点（14 模块 × 页签）
@@ -60,7 +60,7 @@
 | 采购 | 入库单 | `/purchase?tab=receipts` | `purchase.view` | 已上线（仅采购来源） | B5 增「手工入库」页签 |
 | 采购 | 退货单 / 付款 / 供应商对账单 / 供应商档案 / 往来对账 | `/purchase?tab=*` | `purchase.view` | 已上线 | B5 导出改任务 |
 | 仓库 | 库存作业 / 缺货工单 / 调拨单 / 报损出库 / 在途 / 损耗指标 | `/stock-ops?tab=*` | `stock.operate` | 已上线 | — |
-| 订单 | 订单管理 / 待打印队列 | `/orders(?tab=to_print)` | `order.view` | 已上线（含同步导出按钮） | B5 导出改任务 |
+| 订单 | 订单管理 / 待打印队列 | `/orders(?tab=to_print)` | `order.view` | 已上线（导出改走导出任务；同步导出已下线） | B5 导出改任务；B6 同步导出下线 |
 | 订单 | 打印工作台 | `/print/workbench` | `print.execute` | 已上线 | — |
 | 订单 | 配送任务 | `/delivery/tasks` | `delivery.manage` | 已上线 | B5 加批量派单 |
 | 订单 | 售后与退款 / 退款单 | `/aftersales?tab=*` | `after_sale.view` | 已上线 | — |
@@ -107,7 +107,7 @@
 | 视频素材/分组 | `/admin/materials` CRUD（仅 image/file） | `kind` 扩 video；分组 CRUD；列表分组筛选 | B3 | `0027` |
 | 手工入库 | 无（`purchase_receipts.po_id` NOT NULL） | 单据 CRUD + confirm | B3 | `0028` |
 | 批量 | 无 | 批量派单、批量核对回单（批量导出走导出任务） | B2 / B3 | 无（第三项依赖 `0029`） |
-| 导出 | 3 个同步导出 + `export-jobs`（2 类型） | 扩 `export_type`，删同步导出 | B3 → B6 | `0029` |
+| 导出 | 3 个同步导出 + `export-jobs`（2 类型） | 扩 `export_type`（9 类），删三个同步导出（已完成：`GET /admin/orders/export`、`GET /admin/reconciliations/customers/export`、`GET /admin/reconciliations/suppliers/export` 已下线 404；提成/配送费两个同步导出按 P1-1 保留） | B3 → B6（已完成） | `0029` |
 | 报表 | 日订单/日库存（现状） | 无（S16 不做商品/客户维度） | — | 无 |
 | 差异/收款/回收 | 无读端点 | 3 个只读列表端点 + 抽屉参数 | B2 | 无 |
 | 操作日志 | 无读端点 | 列表/详情（`audit.view`） | B2 | 无（索引视 `EXPLAIN` 再定 `0030`） |
@@ -131,7 +131,7 @@
 | S8 装修主题色 | **不做** | 走设计 token（`admin/src/styles/element-rgb.ts`），不新增字段与入口 |
 | S14 转单记录独立页 | **不做** | 保持任务详情内查看（`/delivery/tasks/:task_no`） |
 | S16 商品/客户维度报表 | **不做** | 报表只有日订单/日库存（`report_daily_orders`/`report_daily_stock`） |
-| S17 同步导出 | **下线** | 三个 `GET .../export` 路径删除，统一走 `export-jobs` |
+| S17 同步导出 | **已下线（B6，2026-12-26）** | `GET /admin/orders/export`、`GET /admin/reconciliations/customers/export`、`GET /admin/reconciliations/suppliers/export` 已删除（404），统一走 `export-jobs`；`GET /admin/commission/settlements/export` 与 `GET /admin/delivery-fee/settlements/export` 按 P1-1 拍板保留 |
 | S4 子账号管理动作 | **不开放** | 无新建/重置密码/改登录名；停用仍走既有 identity 端点 |
 | S5 编号规则编辑 | **不开放** | 只读静态页，规则变更需改代码与迁移 |
 | S11 差异登记写入口 | **不开放** | 只读，差异线下处理 |

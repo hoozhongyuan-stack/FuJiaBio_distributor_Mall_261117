@@ -1523,25 +1523,21 @@ async fn p1_detail_html_single_sanitize_url_and_tag_stack_true_db() {
     cleanup(&pool, &suffix).await;
 }
 
+/// P2-1：客户对账列表分页真库断言——`page=2` 的 OFFSET 与 SQL 绑定、跨页行集必须一致
+/// （`list_customer_reconciliation` 同时服务列表端点与异步导出 worker，不能只靠 helper 单测）。
 #[tokio::test]
 #[ignore]
-async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
+async fn customer_reconciliation_list_page_two_offset_and_cross_page_rows_true_db() {
     let url = database_url();
     let suffix = run_suffix();
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     cleanup(&pool, &suffix).await;
     let (_adapter, router) = build_router(&url, 8).await;
 
-    let (_user_id, _identity_id, login) = add_staff(
-        &pool,
-        "export",
-        &suffix,
-        &["finance.reconcile", "export.execute"],
-        true,
-    )
-    .await;
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "reconpage", &suffix, &["finance.reconcile"], true).await;
     let token = staff_login(&router, &login).await;
-    let warehouse_id = seed_warehouse(&pool, &format!("B2-EXPW-{suffix}")).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-RPW-{suffix}")).await;
     let (customer_id, _first_order_id) =
         seed_customer_with_order(&pool, &suffix, warehouse_id).await;
     let customer_user_id: i64 = sqlx::query_scalar(
@@ -1552,7 +1548,8 @@ async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
     .await
     .expect("客户用户 id");
 
-    // 另造 1002 笔订单 + 台账；page_size=1000、page=2 的 OFFSET 应为 1000，只剩 2 行。
+    // 造 1002 笔订单 + 台账：列表 page_size 归一化上限为 100，page=2 必须按 100 偏移（100 行），
+    // 末页 page=11 剩 2 行；同时验证 page_size=1000 被夹到 100 后 row 集仍与 OFFSET=100 口径一致。
     sqlx::query(
         r#"
         WITH q AS (
@@ -1591,55 +1588,69 @@ async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
     .await
     .expect("批量种订单与台账");
 
-    let expected_ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
-          WHERE e.event_key LIKE $1
-          ORDER BY o.id DESC LIMIT 2 OFFSET 1000",
-    )
-    .bind(format!("b2exp:{suffix}:%"))
-    .fetch_all(&pool)
-    .await
-    .expect("直查导出第三页期望 id");
-    assert_eq!(expected_ids.len(), 2);
+    let event_like = format!("b2exp:{suffix}:%");
+    let mut page2_expected: Vec<i64> = Vec::new();
+    let mut seen_ids: Vec<i64> = Vec::new();
+    for (page, offset, expected_len) in [(1_i64, 0_i64, 100_usize), (2, 100, 100), (11, 1000, 2)] {
+        let expected_ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
+              WHERE e.customer_id = $1 AND e.event_key LIKE $2
+              ORDER BY o.id DESC LIMIT $3 OFFSET $4",
+        )
+        .bind(customer_id)
+        .bind(&event_like)
+        .bind(100_i64)
+        .bind(offset)
+        .fetch_all(&pool)
+        .await
+        .expect("直查列表分页期望 id");
+        assert_eq!(expected_ids.len(), expected_len, "直查 page={page} 行数");
 
-    let (status, csv) = get_text(
-        &router,
-        &format!(
-            "/api/v1/admin/reconciliations/customers/export?subject_id={customer_id}&page=2&page_size=1000"
-        ),
-        Some(&token),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "客户对账导出失败：{csv}");
-    let rows: Vec<&str> = csv.lines().filter(|line| !line.trim().is_empty()).collect();
-    assert_eq!(
-        rows.len(),
-        3,
-        "表头 + 2 行（OFFSET=1000），不得按 100 偏移：{csv}"
-    );
-    let actual_ids: Vec<i64> = rows[1..]
-        .iter()
-        .map(|line| {
-            line.split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .trim_matches('"')
-                .parse::<i64>()
-                .unwrap_or_else(|_| panic!("无法解析导出行：{line}"))
-        })
-        .collect();
-    assert_eq!(
-        actual_ids, expected_ids,
-        "page=2/page_size=1000 必须与 LIMIT/OFFSET 口径一致"
-    );
+        let (status, body) = call(
+            &router,
+            Method::GET,
+            &format!(
+                "/api/v1/admin/reconciliations/customers?subject_id={customer_id}&page={page}&page_size=100"
+            ),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "客户对账列表 page={page} 失败：{body}"
+        );
+        assert_eq!(body["page"]["page"].as_i64(), Some(page));
+        assert_eq!(body["page"]["page_size"].as_i64(), Some(100));
+        assert_eq!(body["page"]["total"].as_i64(), Some(1002));
+        let actual_ids: Vec<i64> = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["order_id"].as_i64().expect("order_id"))
+            .collect();
+        assert_eq!(
+            actual_ids, expected_ids,
+            "page={page} 行集必须与 SQL LIMIT 100/OFFSET 一致"
+        );
+        if page == 2 {
+            page2_expected = expected_ids;
+        }
+        seen_ids.extend(actual_ids);
+    }
+    seen_ids.sort_unstable();
+    seen_ids.dedup();
+    assert_eq!(seen_ids.len(), 202, "跨页行集不得重复或遗漏");
 
-    // 导出侧补 page 上限：超过 MAX_PAGE 返回受控 422，不静默错页。
-    let (status, over_page) = call(
+    // 旧导出 URL 口径回归：列表收到 page_size=1000 会归一化到上限 100，
+    // OFFSET 必须按归一化后的 100 计算（若误按 1000 偏移只会返回 2 行）。
+    let (status, body) = call(
         &router,
         Method::GET,
         &format!(
-            "/api/v1/admin/reconciliations/customers/export?subject_id={customer_id}&page=10001&page_size=1000"
+            "/api/v1/admin/reconciliations/customers?subject_id={customer_id}&page=2&page_size=1000"
         ),
         Some(&token),
         None,
@@ -1648,10 +1659,74 @@ async fn p1_2_export_pagination_offset_matches_limit_and_page_cap_true_db() {
     .await;
     assert_eq!(
         status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "超页码导出必须 422：{over_page}"
+        StatusCode::OK,
+        "客户对账 page_size=1000 失败：{body}"
     );
-    assert_eq!(over_page["code"], "VALIDATION_FAILED");
+    assert_eq!(body["page"]["page"].as_i64(), Some(2));
+    assert_eq!(body["page"]["page_size"].as_i64(), Some(100));
+    assert_eq!(body["page"]["total"].as_i64(), Some(1002));
+    let actual_ids: Vec<i64> = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["order_id"].as_i64().expect("order_id"))
+        .collect();
+    assert_eq!(
+        actual_ids, page2_expected,
+        "page_size=1000 归一化为 100 后，page=2 必须按 100 偏移"
+    );
+
+    cleanup(&pool, &suffix).await;
+}
+
+/// B6 下线收口：三个旧同步导出端点净删除（有权限也 404）；两个 P1-1 保留端点仍 200。
+#[tokio::test]
+#[ignore]
+async fn b6_removed_sync_exports_are_404_and_retained_exports_work_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (_user_id, _identity_id, login) = add_staff(
+        &pool,
+        "export",
+        &suffix,
+        &[
+            "finance.reconcile",
+            "export.execute",
+            "commission.settle",
+            "delivery_fee.settle",
+        ],
+        true,
+    )
+    .await;
+    let token = staff_login(&router, &login).await;
+
+    for uri in [
+        "/api/v1/admin/orders/export",
+        "/api/v1/admin/reconciliations/customers/export",
+        "/api/v1/admin/reconciliations/suppliers/export",
+    ] {
+        let (status, body) = get_text(&router, uri, Some(&token)).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "B6 已下线 {uri} 必须 404：{body}"
+        );
+    }
+    for uri in [
+        "/api/v1/admin/commission/settlements/export",
+        "/api/v1/admin/delivery-fee/settlements/export",
+    ] {
+        let (status, csv) = get_text(&router, uri, Some(&token)).await;
+        assert_eq!(status, StatusCode::OK, "P1-1 保留的 {uri} 应 200：{csv}");
+        assert!(
+            csv.starts_with("settlement_no,subject_id,period_start,period_end,status"),
+            "{uri} CSV 表头不符：{csv}"
+        );
+    }
 
     cleanup(&pool, &suffix).await;
 }

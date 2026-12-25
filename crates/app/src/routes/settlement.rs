@@ -117,16 +117,6 @@ fn export_settlements_request(query: SettlementsQuery) -> ListSettlementsRequest
     }
 }
 
-fn export_reconciliation_request(query: ReconciliationQuery) -> ListReconciliationRequest {
-    ListReconciliationRequest {
-        subject_id: query.subject_id,
-        period_start: query.period_start,
-        period_end: query.period_end,
-        page: query.page.unwrap_or(1),
-        page_size: query.page_size.unwrap_or(0),
-    }
-}
-
 fn csv_response(file_name: &str, csv: String) -> Response {
     let disposition = format!("attachment; filename=\"{file_name}\"");
     let mut response = csv.into_response();
@@ -434,20 +424,6 @@ pub async fn export_delivery_fee_settlements(
         .await
         .map_err(ApiError)?;
     Ok(csv_response("delivery-fee-settlements.csv", csv))
-}
-
-/// `GET /api/v1/admin/reconciliations/customers/export`
-pub async fn export_customer_reconciliation(
-    State(state): State<AppState>,
-    AuthedSession(view): AuthedSession,
-    Query(query): Query<ReconciliationQuery>,
-) -> Result<Response, ApiError> {
-    let csv = state
-        .settlement_workflow()
-        .export_customer_reconciliation(Some(&view), &export_reconciliation_request(query))
-        .await
-        .map_err(ApiError)?;
-    Ok(csv_response("customer-reconciliation.csv", csv))
 }
 
 /// `POST /api/v1/admin/commission/settlements/{settlement_no}/void`

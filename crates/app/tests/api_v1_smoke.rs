@@ -60,3 +60,30 @@ async fn base_path_is_documented_in_contract() {
     );
     assert_eq!(b2b_app::router::API_PREFIX, "/api/v1");
 }
+
+/// B6 下线收口（路由级）：三个旧同步导出路径必须 404；P1-1 保留的两个同步导出路由仍在。
+#[tokio::test]
+async fn b6_removed_sync_export_routes_are_404_and_retained_routes_exist() {
+    for uri in [
+        "/api/v1/admin/orders/export",
+        "/api/v1/admin/reconciliations/customers/export",
+        "/api/v1/admin/reconciliations/suppliers/export",
+    ] {
+        let (status, body) = get(uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri} 必须 404：{body}");
+        assert_eq!(body["code"], "NOT_FOUND");
+    }
+    for uri in [
+        "/api/v1/admin/commission/settlements/export",
+        "/api/v1/admin/delivery-fee/settlements/export",
+    ] {
+        // 保留路由仍在：未带会话应 401（AUTH_REQUIRED），而不是路由缺失的 404。
+        let (status, body) = get(uri).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{uri} 路由必须保留：{body}"
+        );
+        assert_eq!(body["code"], "AUTH_REQUIRED");
+    }
+}
