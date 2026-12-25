@@ -176,6 +176,9 @@ pub struct FileAuthRecord {
     pub after_sale_placed_at: Option<DateTime<Utc>>,
     /// M5-04：导出产物归属（`export_jobs.file_id`），仅任务创建人且具 `export.execute` 可下载。
     pub export_job_created_by: Option<i64>,
+    /// 导出产物所属任务 id / 任务号（下载审计 `export.downloaded` 用）。
+    pub export_job_id: Option<i64>,
+    pub export_job_no: Option<String>,
 }
 
 /// 发票仓库端口（发票相关表的唯一写出口）。

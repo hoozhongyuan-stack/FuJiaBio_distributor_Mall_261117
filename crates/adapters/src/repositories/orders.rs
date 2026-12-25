@@ -1172,6 +1172,36 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
             .push(" AND o.status = ")
             .push_bind(status.to_owned());
     }
+    match (
+        filter.order_ids.as_deref().filter(|ids| !ids.is_empty()),
+        filter.order_nos.as_deref().filter(|nos| !nos.is_empty()),
+    ) {
+        (None, None) => {
+            if filter.order_ids.is_some() || filter.order_nos.is_some() {
+                builder.push(" AND FALSE");
+            }
+        }
+        (Some(ids), None) => {
+            builder
+                .push(" AND o.id = ANY(")
+                .push_bind(ids.to_vec())
+                .push("::bigint[])");
+        }
+        (None, Some(nos)) => {
+            builder
+                .push(" AND o.order_no = ANY(")
+                .push_bind(nos.to_vec())
+                .push("::text[])");
+        }
+        (Some(ids), Some(nos)) => {
+            builder
+                .push(" AND (o.id = ANY(")
+                .push_bind(ids.to_vec())
+                .push("::bigint[]) OR o.order_no = ANY(")
+                .push_bind(nos.to_vec())
+                .push("::text[]))");
+        }
+    }
     if let Some(print_status) = filter.print_status.as_deref() {
         match print_status {
             "pending" => {

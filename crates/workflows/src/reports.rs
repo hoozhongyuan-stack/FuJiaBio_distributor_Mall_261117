@@ -6,6 +6,8 @@
 //!   双条件同时满足时返回，否则字段为 `null`（导出 CSV 对应列为空）；
 //! - 导出任务：`pending → running → succeeded | failed`；产物为私有文件（`files`），
 //!   仅创建人且具备 `export.execute` 可下载；失败可由 retry 重置为 pending 后重试且不重复产物；
+//!   B3/S17 起 `export_type` 扩为 9 类（含 `order_selected`），filters/CSV 列按来源端点原样映射，
+//!   建任务校验 `export.execute` + 来源域权限，成本按任务固化 `cost_visible` 裁剪；
 //!   worker 循环认领 pending 任务，先把处理超时（`processing_at` 超过 N 秒）的 `running` 任务回收
 //!   （未达 `attempts` 上限回 `pending`，达到上限转 `failed` 并写终态审计），再认领 pending；
 //!   事务内不发外部 IO（仅本地文件落盘，沿用上传收尾模式）。
@@ -14,15 +16,20 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, Clock, FieldError, ShopTimeZone, TransactionHandle, UserId};
-use b2b_modules::{
-    AuditEntry, AuditResult, DailyOrderRow, DailyStockRow, ExportJobFilter, ExportJobRecord,
-    IdempotencyOutcome, IdentityKind, InvoiceFacade, NewExportJob, NewReportSnapshot,
-    PlatformFacade, ReportFacade, ReportFilter, ReportSnapshotRecord, SessionView, SnapshotFilter,
+use b2b_core::{
+    AppError, Clock, FieldError, IdentityId, ShopTimeZone, TransactionHandle, UserId, WarehouseId,
 };
-use chrono::{Duration as ChronoDuration, NaiveDate};
+use b2b_modules::{
+    AdminOrderFilter, AuditEntry, AuditResult, DailyOrderRow, DailyStockRow, ExportJobFilter,
+    ExportJobRecord, FinanceReadFacade, IdempotencyOutcome, IdentityFacade, IdentityKind,
+    InvoiceFacade, NewExportJob, NewReportSnapshot, OrderScope, PlatformFacade, PurchaseFacade,
+    ReconciliationFilter, RecoveryRecordFilter, ReportFacade, ReportFilter, ReportSnapshotRecord,
+    SalesReceiptFilter, SessionView, SettlementFacade, SnapshotFilter, StaffDataScope,
+    SupplierReconciliationFilter, TradeFacade, VarianceRegisterFilter,
+};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tracing::{info, warn};
 
 use crate::csv::csv_text;
@@ -36,6 +43,114 @@ pub const EXPORT_RETRY_SCOPE: &str = "export.job.retry";
 pub const EXPORT_JOB_PREFIX: &str = "EX";
 /// 导出 CSV 分页拉取大小。
 const EXPORT_PAGE_SIZE: i64 = 500;
+/// 后台订单列表仓库层单页上限为 50，导出按同口径翻页。
+const ORDER_EXPORT_PAGE_SIZE: i64 = 50;
+/// 订单导出列 = `GET /admin/orders` 返回 `OrderSummary` 字段与顺序（不新造字段）。
+const ORDER_CSV_COLUMNS: [&str; 25] = [
+    "order_no",
+    "status",
+    "customer_status",
+    "channel",
+    "company_name",
+    "customer_id",
+    "salesperson_id",
+    "warehouse_id",
+    "warehouse_name",
+    "payment_method",
+    "goods_amount_cent",
+    "discount_cent",
+    "payable_cent",
+    "paid_cent",
+    "cod_overdue",
+    "pay_deadline_at",
+    "placed_at",
+    "item_kind_count",
+    "total_qty",
+    "print_status",
+    "note_no",
+    "version_no",
+    "print_count",
+    "last_printed_at",
+    "allowed_actions",
+];
+/// 客户净付款对账导出列 = `GET /admin/reconciliations/customers` 的 `ReconciliationCustomer` 字段。
+const CUSTOMER_RECONCILIATION_CSV_COLUMNS: [&str; 6] = [
+    "order_id",
+    "order_no",
+    "customer_id",
+    "paid_cent",
+    "refunded_cent",
+    "net_paid_cent",
+];
+/// 供应商往来对账导出列 = `GET /admin/reconciliations/suppliers` 的 `ReconciliationSupplier` 字段。
+const SUPPLIER_RECONCILIATION_CSV_COLUMNS: [&str; 8] = [
+    "supplier_id",
+    "code",
+    "name",
+    "balance_cent",
+    "receipt_cent",
+    "return_cent",
+    "payment_cent",
+    "supplier_refund_cent",
+];
+/// 差异核对登记导出列 = `GET /admin/finance/variance-register` 的 `VarianceRegisterRow` 字段。
+const VARIANCE_REGISTER_CSV_COLUMNS: [&str; 19] = [
+    "variance_id",
+    "transfer_id",
+    "transfer_no",
+    "transfer_item_id",
+    "kind",
+    "qty",
+    "amount",
+    "reason",
+    "reverse_transfer_id",
+    "reverse_transfer_no",
+    "outbound_id",
+    "outbound_no",
+    "from_warehouse_id",
+    "to_warehouse_id",
+    "sku_id",
+    "sku_code",
+    "product_name",
+    "created_by",
+    "created_at",
+];
+/// 销售收款导出列 = `GET /admin/finance/sales-receipts` 的 `SalesReceiptRow` 字段。
+const SALES_RECEIPTS_CSV_COLUMNS: [&str; 14] = [
+    "entry_id",
+    "kind",
+    "method",
+    "direction",
+    "amount_cent",
+    "occurred_at",
+    "order_id",
+    "order_no",
+    "customer_id",
+    "customer_name",
+    "task_no",
+    "source_type",
+    "source_no",
+    "note",
+];
+/// 回收记录导出列 = `GET /admin/finance/recovery-records` 的 `RecoveryRecordRow` 字段。
+const RECOVERY_RECORDS_CSV_COLUMNS: [&str; 16] = [
+    "recovery_item_id",
+    "sign_id",
+    "order_id",
+    "order_no",
+    "order_status",
+    "task_no",
+    "customer_id",
+    "customer_name",
+    "recovery_product_id",
+    "product_name",
+    "unit_name",
+    "unit_price_cent",
+    "qty",
+    "amount_cent",
+    "signed_at",
+    "warehouse_id",
+];
 /// 单次重建/查询最大日期跨度（含首尾）。
 const MAX_RANGE_DAYS: i64 = 366;
 /// 导出 worker 默认 `running` 超时回收阈值（秒）与最大尝试次数（环境变量可覆盖）。
@@ -69,11 +184,17 @@ pub struct ReportWorkflow {
     platform: Arc<PlatformFacade>,
     reports: Arc<ReportFacade>,
     invoices: Arc<InvoiceFacade>,
+    identity: Arc<IdentityFacade>,
+    trade: Arc<TradeFacade>,
+    settlements: Arc<SettlementFacade>,
+    purchases: Arc<PurchaseFacade>,
+    finance_read: Arc<FinanceReadFacade>,
     export_policy: ExportWorkerPolicy,
 }
 
 impl ReportWorkflow {
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
         clock: Arc<dyn Clock>,
@@ -81,6 +202,11 @@ impl ReportWorkflow {
         platform: Arc<PlatformFacade>,
         reports: Arc<ReportFacade>,
         invoices: Arc<InvoiceFacade>,
+        identity: Arc<IdentityFacade>,
+        trade: Arc<TradeFacade>,
+        settlements: Arc<SettlementFacade>,
+        purchases: Arc<PurchaseFacade>,
+        finance_read: Arc<FinanceReadFacade>,
     ) -> Self {
         Self {
             uow,
@@ -89,6 +215,11 @@ impl ReportWorkflow {
             platform,
             reports,
             invoices,
+            identity,
+            trade,
+            settlements,
+            purchases,
+            finance_read,
             export_policy: ExportWorkerPolicy::default(),
         }
     }
@@ -511,7 +642,13 @@ impl ReportWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, "export.execute")?;
         let export_type = validate_export_type(export_type)?;
-        let canonical_filters = parse_export_filters(filters)?;
+        // 来源端点域权限：建任务时用创建者会话判定；worker 无会话不重判。
+        ensure_staff_permission(session, export_type_permission(export_type))?;
+        if matches!(export_type, "order" | "order_selected") {
+            // 订单来源端点在受限但空仓库集合上 fail-closed 403，建任务同口径。
+            let _ = crate::order::scope_of(session)?;
+        }
+        let canonical_filters = parse_export_filters(export_type, filters)?;
         let now = self.clock.now();
         let request_hash = quote_version_hash(&json!({
             "export_type": export_type,
@@ -566,6 +703,7 @@ impl ReportWorkflow {
                 "job_no": job.job_no,
                 "export_type": job.export_type,
                 "filters": job.filters,
+                "cost_visible": job.cost_visible,
             }));
             entry.result = AuditResult::Ok;
             self.platform.append_audit(&mut *tx, &entry).await?;
@@ -648,6 +786,9 @@ impl ReportWorkflow {
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, "export.execute")?;
+        if !validate_job_no_format(job_no) {
+            return Err(AppError::NotFound);
+        }
         let mut tx = self.uow.begin().await?;
         let result = self.reports.find_export_job(&mut *tx, job_no).await;
         finish(tx, Ok(())).await?;
@@ -667,6 +808,9 @@ impl ReportWorkflow {
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         ensure_staff_permission(session, "export.execute")?;
+        if !validate_job_no_format(job_no) {
+            return Err(AppError::NotFound);
+        }
         let now = self.clock.now();
         let request_hash = quote_version_hash(&json!({ "job_no": job_no }));
         let mut tx = self.uow.begin().await?;
@@ -896,6 +1040,7 @@ impl ReportWorkflow {
                     "export_type": job.export_type,
                     "file_id": file_id,
                     "row_count": row_count,
+                    "cost_visible": job.cost_visible,
                 }));
                 entry.result = AuditResult::Ok;
                 self.platform.append_audit(&mut *tx, &entry).await?;
@@ -956,24 +1101,24 @@ impl ReportWorkflow {
 
     /// 生成导出 CSV（分页拉取；成本列按任务创建时 `cost_visible` 决定是否填充）。
     async fn generate_export_csv(&self, job: &ExportJobRecord) -> Result<(Vec<u8>, i64), AppError> {
-        let filters = parse_export_filters(&job.filters)?;
-        let filter = ReportFilter {
-            date_from: filters["date_from"]
-                .as_str()
-                .map(|raw| parse_date(raw, "date_from"))
-                .transpose()?,
-            date_to: filters["date_to"]
-                .as_str()
-                .map(|raw| parse_date(raw, "date_to"))
-                .transpose()?,
-            warehouse_id: filters["warehouse_id"].as_i64(),
-        };
+        let filters = parse_export_filters(&job.export_type, &job.filters)?;
         let mut csv = String::new();
         let mut row_count = 0_i64;
         let mut tx = self.uow.begin().await?;
         let result: Result<(), AppError> = async {
             match job.export_type.as_str() {
                 "daily_orders" => {
+                    let filter = ReportFilter {
+                        date_from: filters["date_from"]
+                            .as_str()
+                            .map(|raw| parse_date(raw, "filters.date_from"))
+                            .transpose()?,
+                        date_to: filters["date_to"]
+                            .as_str()
+                            .map(|raw| parse_date(raw, "filters.date_to"))
+                            .transpose()?,
+                        warehouse_id: filters["warehouse_id"].as_i64(),
+                    };
                     csv.push_str(
                         "business_date,warehouse_code,warehouse_name,order_count,gross_amount_cent,discount_cent,net_received_cent,refund_cent,sale_cost,gross_profit\n",
                     );
@@ -1020,6 +1165,17 @@ impl ReportWorkflow {
                     }
                 }
                 "daily_stock" => {
+                    let filter = ReportFilter {
+                        date_from: filters["date_from"]
+                            .as_str()
+                            .map(|raw| parse_date(raw, "filters.date_from"))
+                            .transpose()?,
+                        date_to: filters["date_to"]
+                            .as_str()
+                            .map(|raw| parse_date(raw, "filters.date_to"))
+                            .transpose()?,
+                        warehouse_id: filters["warehouse_id"].as_i64(),
+                    };
                     csv.push_str(
                         "business_date,warehouse_code,warehouse_name,in_qty,out_qty,net_qty,closing_qty,closing_cost_value\n",
                     );
@@ -1058,6 +1214,391 @@ impl ReportWorkflow {
                         page += 1;
                     }
                 }
+                "order" | "order_selected" => {
+                    let selected = job.export_type.as_str() == "order_selected";
+                    let staff = self.load_staff_scope(&mut *tx, job).await?;
+                    let scope = order_scope_from_staff(&staff);
+                    let now = self.clock.now();
+                    let cod_overdue_before = crate::order::cod_overdue_before(self.shop_tz, now)?;
+                    let order_no = canonical_string(&filters, "order_no");
+                    let placed_from = canonical_datetime(&filters, "placed_from")?;
+                    let placed_to = canonical_datetime(&filters, "placed_to")?;
+                    let company = canonical_string(&filters, "company");
+                    let phone = canonical_string(&filters, "phone");
+                    let salesperson_id = filters["salesperson_id"].as_i64().map(IdentityId::new);
+                    let warehouse_id = filters["warehouse_id"].as_i64().map(WarehouseId::new);
+                    let payment_method = canonical_string(&filters, "payment_method");
+                    let status = canonical_string(&filters, "status");
+                    let print_status = canonical_string(&filters, "print_status");
+                    if let Some(value) = print_status.as_deref() {
+                        crate::order::validate_print_status(value)?;
+                    }
+                    let cod_overdue = filters["cod_overdue"].as_bool().unwrap_or(false);
+                    let (order_ids, order_nos) = if selected {
+                        let items = filters["ids"].as_array();
+                        let ids = items
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(Value::as_i64)
+                                    .collect::<Vec<i64>>()
+                            })
+                            .filter(|ids| !ids.is_empty());
+                        let nos = items
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect::<Vec<String>>()
+                            })
+                            .filter(|nos| !nos.is_empty());
+                        (ids, nos)
+                    } else {
+                        (None, None)
+                    };
+                    csv.push_str(&ORDER_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = AdminOrderFilter {
+                            order_no: order_no.clone(),
+                            placed_from,
+                            placed_to,
+                            company: company.clone(),
+                            phone: phone.clone(),
+                            salesperson_id,
+                            warehouse_id,
+                            payment_method: payment_method.clone(),
+                            status: status.clone(),
+                            print_status: print_status.clone(),
+                            cod_overdue,
+                            order_ids: order_ids.clone(),
+                            order_nos: order_nos.clone(),
+                            cod_overdue_before,
+                            scope: OrderScope {
+                                warehouse_ids: scope.warehouse_ids.clone(),
+                                owner_salesperson: scope.owner_salesperson.map(IdentityId::new),
+                                months_limit: scope.months_limit,
+                            },
+                            page,
+                            page_size: ORDER_EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total) =
+                            self.trade.list_admin_orders(&mut *tx, &filter).await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = crate::order::summary_json(row);
+                            csv.push_str(&csv_line(&csv_row(&ORDER_CSV_COLUMNS, &value)));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < ORDER_EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
+                "reconciliation_customers" => {
+                    let staff = self.load_staff_scope(&mut *tx, job).await?;
+                    let scope = finance_scope_from_staff(&staff, self.clock.now());
+                    csv.push_str(&CUSTOMER_RECONCILIATION_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    if scope.empty_warehouses {
+                        return Ok(());
+                    }
+                    let (from, to) = period_utc_range(
+                        self.shop_tz,
+                        canonical_date(&filters, "period_start")?,
+                        canonical_date(&filters, "period_end")?,
+                    )?;
+                    let subject_id = filters["subject_id"].as_i64();
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = ReconciliationFilter {
+                            subject_id,
+                            from,
+                            to,
+                            scope_warehouse_ids: scope.warehouse_ids.clone(),
+                            scope_owner_salesperson: scope.owner_salesperson,
+                            scope_after: scope.months_after,
+                            page,
+                            page_size: EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total) = self
+                            .settlements
+                            .list_customer_reconciliation(&mut *tx, &filter)
+                            .await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = b2b_modules::customer_reconciliation_json(row);
+                            csv.push_str(&csv_line(&csv_row(
+                                &CUSTOMER_RECONCILIATION_CSV_COLUMNS,
+                                &value,
+                            )));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
+                "reconciliation_suppliers" => {
+                    csv.push_str(&SUPPLIER_RECONCILIATION_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    let supplier_id = filters["supplier_id"].as_i64();
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = SupplierReconciliationFilter {
+                            supplier_id,
+                            page,
+                            page_size: EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total) = self
+                            .purchases
+                            .list_supplier_reconciliation(&mut *tx, &filter)
+                            .await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = b2b_modules::supplier_reconciliation_json(row);
+                            csv.push_str(&csv_line(&csv_row(
+                                &SUPPLIER_RECONCILIATION_CSV_COLUMNS,
+                                &value,
+                            )));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
+                "variance_register" => {
+                    let staff = self.load_staff_scope(&mut *tx, job).await?;
+                    let scope = finance_scope_from_staff(&staff, self.clock.now());
+                    csv.push_str(&VARIANCE_REGISTER_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    if scope.empty_warehouses {
+                        return Ok(());
+                    }
+                    let (from, to) = period_utc_range(
+                        self.shop_tz,
+                        canonical_date(&filters, "from")?,
+                        canonical_date(&filters, "to")?,
+                    )?;
+                    let warehouse_id = filters["warehouse_id"].as_i64();
+                    let kind = canonical_string(&filters, "kind");
+                    let transfer_no = canonical_string(&filters, "transfer_no");
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = VarianceRegisterFilter {
+                            warehouse_id,
+                            kind: kind.clone(),
+                            transfer_no: transfer_no.clone(),
+                            from,
+                            to,
+                            scope_warehouse_ids: scope.warehouse_ids.clone(),
+                            scope_after: scope.months_after,
+                            page,
+                            page_size: EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total) = self
+                            .finance_read
+                            .list_variance_register(&mut *tx, &filter)
+                            .await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = json!({
+                                "variance_id": row.variance_id,
+                                "transfer_id": row.transfer_id,
+                                "transfer_no": row.transfer_no,
+                                "transfer_item_id": row.transfer_item_id,
+                                "kind": row.kind,
+                                "qty": row.qty,
+                                "amount": if job.cost_visible { Some(row.amount.to_string()) } else { None },
+                                "reason": row.reason,
+                                "reverse_transfer_id": row.reverse_transfer_id,
+                                "reverse_transfer_no": row.reverse_transfer_no,
+                                "outbound_id": row.outbound_id,
+                                "outbound_no": row.outbound_no,
+                                "from_warehouse_id": row.from_warehouse_id,
+                                "to_warehouse_id": row.to_warehouse_id,
+                                "sku_id": row.sku_id,
+                                "sku_code": row.sku_code,
+                                "product_name": row.product_name,
+                                "created_by": row.created_by,
+                                "created_at": row.created_at,
+                            });
+                            csv.push_str(&csv_line(&csv_row(
+                                &VARIANCE_REGISTER_CSV_COLUMNS,
+                                &value,
+                            )));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
+                "sales_receipts" => {
+                    let staff = self.load_staff_scope(&mut *tx, job).await?;
+                    let scope = finance_scope_from_staff(&staff, self.clock.now());
+                    csv.push_str(&SALES_RECEIPTS_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    if scope.empty_warehouses {
+                        return Ok(());
+                    }
+                    let (from, to) = period_utc_range(
+                        self.shop_tz,
+                        canonical_date(&filters, "from")?,
+                        canonical_date(&filters, "to")?,
+                    )?;
+                    let customer_id = filters["customer_id"]
+                        .as_i64()
+                        .or_else(|| filters["settlement_id"].as_i64());
+                    let order_id = filters["order_id"].as_i64();
+                    let method = canonical_string(&filters, "method");
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = SalesReceiptFilter {
+                            customer_id,
+                            order_id,
+                            method: method.clone(),
+                            from,
+                            to,
+                            scope_warehouse_ids: scope.warehouse_ids.clone(),
+                            scope_owner_salesperson: scope.owner_salesperson,
+                            scope_after: scope.months_after,
+                            page,
+                            page_size: EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total, _summary) = self
+                            .finance_read
+                            .list_sales_receipts(&mut *tx, &filter)
+                            .await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = json!({
+                                "entry_id": row.entry_id,
+                                "kind": row.kind,
+                                "method": row.method,
+                                "direction": row.direction,
+                                "amount_cent": row.amount_cent,
+                                "occurred_at": row.occurred_at,
+                                "order_id": row.order_id,
+                                "order_no": row.order_no,
+                                "customer_id": row.customer_id,
+                                "customer_name": row.customer_name,
+                                "task_no": row.task_no,
+                                "source_type": row.source_type,
+                                "source_no": row.source_no,
+                                "note": row.note,
+                            });
+                            csv.push_str(&csv_line(&csv_row(
+                                &SALES_RECEIPTS_CSV_COLUMNS,
+                                &value,
+                            )));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
+                "recovery_records" => {
+                    let staff = self.load_staff_scope(&mut *tx, job).await?;
+                    let scope = finance_scope_from_staff(&staff, self.clock.now());
+                    csv.push_str(&RECOVERY_RECORDS_CSV_COLUMNS.join(","));
+                    csv.push('\n');
+                    if scope.empty_warehouses {
+                        return Ok(());
+                    }
+                    let (from, to) = period_utc_range(
+                        self.shop_tz,
+                        canonical_date(&filters, "from")?,
+                        canonical_date(&filters, "to")?,
+                    )?;
+                    let customer_id = filters["customer_id"].as_i64();
+                    let order_id = filters["order_id"].as_i64();
+                    let recovery_product_id = filters["recovery_product_id"].as_i64();
+                    let status = canonical_string(&filters, "status");
+                    let mut page = 1_i64;
+                    loop {
+                        let filter = RecoveryRecordFilter {
+                            customer_id,
+                            order_id,
+                            recovery_product_id,
+                            status: status.clone(),
+                            from,
+                            to,
+                            scope_warehouse_ids: scope.warehouse_ids.clone(),
+                            scope_owner_salesperson: scope.owner_salesperson,
+                            scope_after: scope.months_after,
+                            page,
+                            page_size: EXPORT_PAGE_SIZE,
+                        };
+                        let (rows, total) = self
+                            .finance_read
+                            .list_recovery_records(&mut *tx, &filter)
+                            .await?;
+                        if rows.is_empty() {
+                            break;
+                        }
+                        for row in &rows {
+                            let value = json!({
+                                "recovery_item_id": row.recovery_item_id,
+                                "sign_id": row.sign_id,
+                                "order_id": row.order_id,
+                                "order_no": row.order_no,
+                                "order_status": row.order_status,
+                                "task_no": row.task_no,
+                                "customer_id": row.customer_id,
+                                "customer_name": row.customer_name,
+                                "recovery_product_id": row.recovery_product_id,
+                                "product_name": row.product_name,
+                                "unit_name": row.unit_name,
+                                "unit_price_cent": row.unit_price_cent,
+                                "qty": row.qty,
+                                "amount_cent": row.amount_cent,
+                                "signed_at": row.signed_at,
+                                "warehouse_id": row.warehouse_id,
+                            });
+                            csv.push_str(&csv_line(&csv_row(
+                                &RECOVERY_RECORDS_CSV_COLUMNS,
+                                &value,
+                            )));
+                            row_count += 1;
+                        }
+                        if i64::try_from(rows.len()).unwrap_or(0) < EXPORT_PAGE_SIZE
+                            || row_count >= total
+                        {
+                            break;
+                        }
+                        page += 1;
+                    }
+                }
                 other => {
                     return Err(AppError::Internal(format!("未知导出类型：{other}")));
                 }
@@ -1075,6 +1616,22 @@ impl ReportWorkflow {
                 Err(error)
             }
         }
+    }
+
+    /// 异步导出无会话：按创建者 `user_id` 回读其 Staff 身份当前数据范围（只用于行过滤，
+    /// 不做权限重判）。
+    async fn load_staff_scope(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        job: &ExportJobRecord,
+    ) -> Result<StaffDataScope, AppError> {
+        let created_by = job
+            .created_by
+            .ok_or_else(|| AppError::Internal("导出任务缺少创建人".to_owned()))?;
+        self.identity
+            .load_staff_data_scope(tx, UserId::new(created_by))
+            .await?
+            .ok_or_else(|| AppError::Internal("导出任务创建人缺少员工数据范围".to_owned()))
     }
 }
 
@@ -1172,17 +1729,57 @@ fn validate_report_type(report_type: &str) -> Result<&str, AppError> {
 
 fn validate_export_type(export_type: &str) -> Result<&str, AppError> {
     match export_type.trim() {
-        value @ ("daily_orders" | "daily_stock") => Ok(value),
+        value @ ("daily_orders"
+        | "daily_stock"
+        | "order"
+        | "order_selected"
+        | "reconciliation_customers"
+        | "reconciliation_suppliers"
+        | "variance_register"
+        | "sales_receipts"
+        | "recovery_records") => Ok(value),
         _ => Err(AppError::Validation(vec![FieldError::new(
             "export_type",
-            "导出类型只支持 daily_orders / daily_stock",
+            "导出类型只支持 daily_orders / daily_stock / order / order_selected / reconciliation_customers / reconciliation_suppliers / variance_register / sales_receipts / recovery_records",
         )])),
     }
 }
 
+/// 来源端点域权限（建任务时与 `export.execute` 同时校验）。
+fn export_type_permission(export_type: &str) -> &'static str {
+    match export_type {
+        "daily_orders" | "daily_stock" => "report.view",
+        "order" | "order_selected" => "order.view",
+        _ => "finance.reconcile",
+    }
+}
+
 fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+    let date = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")])
+    })?;
+    validate_year(date.year(), field, "日期")?;
+    Ok(date)
+}
+
+fn validate_year(year: i32, field: &str, label: &str) -> Result<(), AppError> {
+    if !(1..=9999).contains(&year) {
+        return Err(AppError::Validation(vec![FieldError::new(
+            field,
+            format!("{label}年份须在 0001..9999 之间"),
+        )]));
+    }
+    Ok(())
+}
+
+/// 导出任务号格式预检：仅 ASCII 字母/数字/`-`/`_`，长度 1..=128。
+/// 非法格式（含 `%00`/NUL、控制字符、超长串）直接 404，不落 SQL。
+fn validate_job_no_format(job_no: &str) -> bool {
+    !job_no.is_empty()
+        && job_no.len() <= 128
+        && job_no
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 fn validate_range(from: NaiveDate, to: NaiveDate) -> Result<(), AppError> {
@@ -1230,14 +1827,31 @@ fn parse_filter(
     })
 }
 
-/// 导出筛选规范化：必须给出 date_from/date_to（闭区间）；warehouse_id 可选。
-fn parse_export_filters(filters: &Value) -> Result<Value, AppError> {
+/// 导出筛选规范化：每个类型的 filters 以对应来源端点查询参数为准（忽略未知键）。
+fn parse_export_filters(export_type: &str, filters: &Value) -> Result<Value, AppError> {
     let Some(object) = filters.as_object() else {
         return Err(AppError::Validation(vec![FieldError::new(
             "filters",
             "filters 必须为对象",
         )]));
     };
+    match export_type {
+        "daily_orders" | "daily_stock" => parse_daily_export_filters(object),
+        "order" => parse_order_export_filters(object, false),
+        "order_selected" => parse_order_export_filters(object, true),
+        "reconciliation_customers" => parse_customer_reconciliation_filters(object),
+        "reconciliation_suppliers" => parse_supplier_reconciliation_filters(object),
+        "variance_register" => parse_variance_register_filters(object),
+        "sales_receipts" => parse_sales_receipts_filters(object),
+        "recovery_records" => parse_recovery_records_filters(object),
+        other => Err(AppError::Validation(vec![FieldError::new(
+            "export_type",
+            format!("未知导出类型：{other}"),
+        )])),
+    }
+}
+
+fn parse_daily_export_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
     let date_from = object
         .get("date_from")
         .and_then(Value::as_str)
@@ -1256,15 +1870,7 @@ fn parse_export_filters(filters: &Value) -> Result<Value, AppError> {
     let from = parse_date(date_from, "filters.date_from")?;
     let to = parse_date(date_to, "filters.date_to")?;
     validate_range(from, to)?;
-    let warehouse_id = match object.get("warehouse_id") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(value.as_i64().filter(|id| *id > 0).ok_or_else(|| {
-            AppError::Validation(vec![FieldError::new(
-                "filters.warehouse_id",
-                "仓库 id 必须为正整数",
-            )])
-        })?),
-    };
+    let warehouse_id = optional_positive_i64(object, "warehouse_id", "filters.warehouse_id")?;
     let mut canonical = json!({
         "date_from": from.to_string(),
         "date_to": to.to_string(),
@@ -1273,6 +1879,524 @@ fn parse_export_filters(filters: &Value) -> Result<Value, AppError> {
         canonical["warehouse_id"] = json!(id);
     }
     Ok(canonical)
+}
+
+fn parse_order_export_filters(
+    object: &Map<String, Value>,
+    selected: bool,
+) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    insert_optional_string(
+        &mut out,
+        "order_no",
+        optional_string(object, "order_no", "filters.order_no")?,
+    );
+    if let Some(value) = optional_datetime(object, "placed_from", "filters.placed_from")? {
+        out.insert("placed_from".to_owned(), json!(value.to_rfc3339()));
+    }
+    if let Some(value) = optional_datetime(object, "placed_to", "filters.placed_to")? {
+        out.insert("placed_to".to_owned(), json!(value.to_rfc3339()));
+    }
+    insert_optional_string(
+        &mut out,
+        "company",
+        optional_string(object, "company", "filters.company")?,
+    );
+    insert_optional_string(
+        &mut out,
+        "phone",
+        optional_string(object, "phone", "filters.phone")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "salesperson_id",
+        optional_positive_i64(object, "salesperson_id", "filters.salesperson_id")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "warehouse_id",
+        optional_positive_i64(object, "warehouse_id", "filters.warehouse_id")?,
+    );
+    let payment_method = optional_string(object, "payment_method", "filters.payment_method")?;
+    if let Some(value) = payment_method.as_deref() {
+        if !matches!(value, "online" | "cod") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "filters.payment_method",
+                "支付方式只能是 online / cod",
+            )]));
+        }
+    }
+    insert_optional_string(&mut out, "payment_method", payment_method);
+    insert_optional_string(
+        &mut out,
+        "status",
+        optional_string(object, "status", "filters.status")?,
+    );
+    let print_status = optional_string(object, "print_status", "filters.print_status")?;
+    if let Some(value) = print_status.as_deref() {
+        crate::order::validate_print_status(value)?;
+    }
+    insert_optional_string(&mut out, "print_status", print_status);
+    if optional_bool(object, "cod_overdue", "filters.cod_overdue")? == Some(true) {
+        out.insert("cod_overdue".to_owned(), json!(true));
+    }
+    if selected {
+        let ids = parse_order_ids(object)?;
+        out.insert("ids".to_owned(), json!(ids));
+    }
+    Ok(Value::Object(out))
+}
+
+fn parse_order_ids(object: &Map<String, Value>) -> Result<Vec<Value>, AppError> {
+    let Some(value) = object.get("ids") else {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "ids",
+            "必须提供所选订单 id 或订单号数组",
+        )]));
+    };
+    let Some(items) = value.as_array() else {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "ids",
+            "ids 必须为订单 id 或订单号数组",
+        )]));
+    };
+    if items.is_empty() {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "ids",
+            "ids 不能为空",
+        )]));
+    }
+    if items.len() > 200 {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "ids",
+            "单次最多选择 200 条",
+        )]));
+    }
+    let mut ids = Vec::new();
+    let mut order_nos = Vec::new();
+    for item in items {
+        match item {
+            Value::Number(number) => {
+                let Some(id) = number.as_i64().filter(|id| *id > 0) else {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "ids",
+                        "ids 必须为订单 id（正整数）或非空订单号",
+                    )]));
+                };
+                ids.push(id);
+            }
+            Value::String(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.contains('\0') {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "ids",
+                        "ids 必须为订单 id（正整数）或非空订单号",
+                    )]));
+                }
+                order_nos.push(trimmed.to_owned());
+            }
+            _ => {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "ids",
+                    "ids 必须为订单 id（正整数）或非空订单号",
+                )]));
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    order_nos.sort();
+    order_nos.dedup();
+    let mut normalized: Vec<Value> = ids.into_iter().map(|id| json!(id)).collect();
+    normalized.extend(order_nos.into_iter().map(|no| json!(no)));
+    Ok(normalized)
+}
+
+fn parse_customer_reconciliation_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    insert_optional_i64(
+        &mut out,
+        "subject_id",
+        optional_positive_i64(object, "subject_id", "filters.subject_id")?,
+    );
+    if let Some(value) = optional_date(object, "period_start", "filters.period_start")? {
+        out.insert("period_start".to_owned(), json!(value.to_string()));
+    }
+    if let Some(value) = optional_date(object, "period_end", "filters.period_end")? {
+        out.insert("period_end".to_owned(), json!(value.to_string()));
+    }
+    Ok(Value::Object(out))
+}
+
+fn parse_supplier_reconciliation_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    insert_optional_i64(
+        &mut out,
+        "supplier_id",
+        optional_positive_i64(object, "supplier_id", "filters.supplier_id")?,
+    );
+    Ok(Value::Object(out))
+}
+
+fn parse_variance_register_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    let from = optional_date(object, "from", "filters.from")?;
+    let to = optional_date(object, "to", "filters.to")?;
+    validate_optional_date_range(from, to, "filters.to")?;
+    if let Some(value) = from {
+        out.insert("from".to_owned(), json!(value.to_string()));
+    }
+    if let Some(value) = to {
+        out.insert("to".to_owned(), json!(value.to_string()));
+    }
+    insert_optional_i64(
+        &mut out,
+        "warehouse_id",
+        optional_positive_i64(object, "warehouse_id", "filters.warehouse_id")?,
+    );
+    let kind = optional_string(object, "kind", "filters.kind")?;
+    if let Some(value) = kind.as_deref() {
+        if !matches!(value, "loss" | "return") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "filters.kind",
+                "差异类型只能是 loss / return",
+            )]));
+        }
+    }
+    insert_optional_string(&mut out, "kind", kind);
+    insert_optional_string(
+        &mut out,
+        "transfer_no",
+        optional_string(object, "transfer_no", "filters.transfer_no")?,
+    );
+    Ok(Value::Object(out))
+}
+
+fn parse_sales_receipts_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    let from = optional_date(object, "from", "filters.from")?;
+    let to = optional_date(object, "to", "filters.to")?;
+    validate_optional_date_range(from, to, "filters.to")?;
+    if let Some(value) = from {
+        out.insert("from".to_owned(), json!(value.to_string()));
+    }
+    if let Some(value) = to {
+        out.insert("to".to_owned(), json!(value.to_string()));
+    }
+    insert_optional_i64(
+        &mut out,
+        "customer_id",
+        optional_positive_i64(object, "customer_id", "filters.customer_id")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "settlement_id",
+        optional_positive_i64(object, "settlement_id", "filters.settlement_id")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "order_id",
+        optional_positive_i64(object, "order_id", "filters.order_id")?,
+    );
+    let method = optional_string(object, "method", "filters.method")?;
+    if let Some(value) = method.as_deref() {
+        if !matches!(value, "online" | "cod" | "refund") {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "filters.method",
+                "收款方式只能是 online / cod / refund",
+            )]));
+        }
+    }
+    insert_optional_string(&mut out, "method", method);
+    Ok(Value::Object(out))
+}
+
+fn parse_recovery_records_filters(object: &Map<String, Value>) -> Result<Value, AppError> {
+    let mut out = Map::new();
+    let from = optional_date(object, "from", "filters.from")?;
+    let to = optional_date(object, "to", "filters.to")?;
+    validate_optional_date_range(from, to, "filters.to")?;
+    if let Some(value) = from {
+        out.insert("from".to_owned(), json!(value.to_string()));
+    }
+    if let Some(value) = to {
+        out.insert("to".to_owned(), json!(value.to_string()));
+    }
+    insert_optional_i64(
+        &mut out,
+        "customer_id",
+        optional_positive_i64(object, "customer_id", "filters.customer_id")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "order_id",
+        optional_positive_i64(object, "order_id", "filters.order_id")?,
+    );
+    insert_optional_i64(
+        &mut out,
+        "recovery_product_id",
+        optional_positive_i64(object, "recovery_product_id", "filters.recovery_product_id")?,
+    );
+    insert_optional_string(
+        &mut out,
+        "status",
+        optional_string(object, "status", "filters.status")?,
+    );
+    Ok(Value::Object(out))
+}
+
+fn optional_string(
+    object: &Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<Option<String>, AppError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            if raw.contains('\0') {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    field,
+                    "不得包含 NUL 字符",
+                )]));
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+        Some(_) => Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "必须为字符串",
+        )])),
+    }
+}
+
+fn optional_positive_i64(
+    object: &Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<Option<i64>, AppError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .filter(|id| *id > 0)
+            .map(Some)
+            .ok_or_else(|| AppError::Validation(vec![FieldError::new(field, "必须为正整数")])),
+    }
+}
+
+fn optional_bool(
+    object: &Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<Option<bool>, AppError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "必须为布尔值",
+        )])),
+    }
+}
+
+fn optional_date(
+    object: &Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<Option<NaiveDate>, AppError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                parse_date(trimmed, field).map(Some)
+            }
+        }
+        Some(_) => Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "日期格式须为 YYYY-MM-DD",
+        )])),
+    }
+}
+
+fn optional_datetime(
+    object: &Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<Option<DateTime<Utc>>, AppError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            let parsed = DateTime::parse_from_rfc3339(trimmed)
+                .map_err(|_| {
+                    AppError::Validation(vec![FieldError::new(field, "时间格式须为 RFC3339")])
+                })?
+                .with_timezone(&Utc);
+            validate_year(parsed.year(), field, "时间")?;
+            Ok(Some(parsed))
+        }
+        Some(_) => Err(AppError::Validation(vec![FieldError::new(
+            field,
+            "时间格式须为 RFC3339",
+        )])),
+    }
+}
+
+fn validate_optional_date_range(
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    field: &str,
+) -> Result<(), AppError> {
+    if let (Some(from), Some(to)) = (from, to) {
+        if to < from {
+            return Err(AppError::Validation(vec![FieldError::new(
+                field,
+                "结束日期不得早于开始日期",
+            )]));
+        }
+    }
+    Ok(())
+}
+
+fn insert_optional_string(out: &mut Map<String, Value>, key: &str, value: Option<String>) {
+    if let Some(value) = value {
+        out.insert(key.to_owned(), json!(value));
+    }
+}
+
+fn insert_optional_i64(out: &mut Map<String, Value>, key: &str, value: Option<i64>) {
+    if let Some(value) = value {
+        out.insert(key.to_owned(), json!(value));
+    }
+}
+
+fn canonical_string(filters: &Value, key: &str) -> Option<String> {
+    filters.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn canonical_date(filters: &Value, key: &str) -> Result<Option<NaiveDate>, AppError> {
+    canonical_string(filters, key)
+        .map(|raw| parse_date(&raw, &format!("filters.{key}")))
+        .transpose()
+}
+
+fn canonical_datetime(filters: &Value, key: &str) -> Result<Option<DateTime<Utc>>, AppError> {
+    let Some(raw) = canonical_string(filters, key) else {
+        return Ok(None);
+    };
+    let parsed = DateTime::parse_from_rfc3339(&raw)
+        .map_err(|_| {
+            AppError::Validation(vec![FieldError::new(
+                format!("filters.{key}"),
+                "时间格式须为 RFC3339",
+            )])
+        })?
+        .with_timezone(&Utc);
+    validate_year(parsed.year(), &format!("filters.{key}"), "时间")?;
+    Ok(Some(parsed))
+}
+
+/// 异步导出数据范围快照（建任务时权限已判；worker 只按创建者当前数据范围过滤行）。
+struct ExportScope {
+    warehouse_ids: Option<Vec<i64>>,
+    owner_salesperson: Option<i64>,
+    months_limit: Option<i32>,
+    months_after: Option<DateTime<Utc>>,
+    empty_warehouses: bool,
+}
+
+fn finance_scope_from_staff(staff: &StaffDataScope, now: DateTime<Utc>) -> ExportScope {
+    let data = &staff.data;
+    let warehouse_ids = data.visible_warehouses().map(<[i64]>::to_vec);
+    let empty_warehouses = warehouse_ids.as_ref().is_some_and(Vec::is_empty);
+    let months_after = data.months_limit.and_then(|months| {
+        let limit = u32::try_from(months).unwrap_or(u32::MAX);
+        now.checked_sub_months(Months::new(limit))
+    });
+    ExportScope {
+        warehouse_ids,
+        owner_salesperson: data
+            .customer_owner_filter(staff.identity_id)
+            .map(IdentityId::get),
+        months_limit: data.months_limit,
+        months_after,
+        empty_warehouses,
+    }
+}
+
+fn order_scope_from_staff(staff: &StaffDataScope) -> ExportScope {
+    let data = &staff.data;
+    let warehouse_ids = data.visible_warehouses().map(<[i64]>::to_vec);
+    let empty_warehouses = warehouse_ids.as_ref().is_some_and(Vec::is_empty);
+    ExportScope {
+        warehouse_ids,
+        owner_salesperson: data
+            .customer_owner_filter(staff.identity_id)
+            .map(IdentityId::get),
+        months_limit: data.months_limit,
+        months_after: None,
+        empty_warehouses,
+    }
+}
+
+/// 业务日闭区间 → 店铺时区 UTC 半开区间 `[from_start, to_next_start)`。
+type UtcRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+fn period_utc_range(
+    shop_tz: ShopTimeZone,
+    start: Option<NaiveDate>,
+    end: Option<NaiveDate>,
+) -> Result<UtcRange, AppError> {
+    let from = match start {
+        Some(date) => Some(
+            shop_tz
+                .business_day_start_utc(date)
+                .ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?,
+        ),
+        None => None,
+    };
+    let to = match end {
+        Some(date) => {
+            let next = date
+                .succ_opt()
+                .ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?;
+            Some(
+                shop_tz
+                    .business_day_start_utc(next)
+                    .ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?,
+            )
+        }
+        None => None,
+    };
+    Ok((from, to))
+}
+
+/// 把 JSON 值转为 CSV 单元（文本走 `csv_text` 防公式注入，数字/布尔原样，数组/对象按 JSON 文本）。
+fn csv_value(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => csv_text(text),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(number) => number.to_string(),
+        other => csv_text(&other.to_string()),
+    }
+}
+
+fn csv_row(columns: &[&str], value: &Value) -> Vec<String> {
+    columns
+        .iter()
+        .map(|column| csv_value(value.get(*column).unwrap_or(&Value::Null)))
+        .collect()
 }
 
 fn daily_order_json(row: &DailyOrderRow, visible: bool) -> Value {
@@ -1497,31 +2621,189 @@ mod tests {
 
     #[test]
     fn export_filters_require_range_and_canonicalize_warehouse() {
-        let canonical = parse_export_filters(&json!({
-            "date_from": "2026-12-01",
-            "date_to": "2026-12-31",
-            "warehouse_id": 2,
-            "ignored": "x"
-        }))
+        let canonical = parse_export_filters(
+            "daily_orders",
+            &json!({
+                "date_from": "2026-12-01",
+                "date_to": "2026-12-31",
+                "warehouse_id": 2,
+                "ignored": "x"
+            }),
+        )
         .expect("合法筛选");
         assert_eq!(
             canonical,
             json!({"date_from": "2026-12-01", "date_to": "2026-12-31", "warehouse_id": 2})
         );
-        assert!(parse_export_filters(&json!({"date_from": "2026-12-01"})).is_err());
+        assert!(parse_export_filters("daily_orders", &json!({"date_from": "2026-12-01"})).is_err());
         assert!(
-            parse_export_filters(&json!({
-                "date_from": "2026-12-31",
-                "date_to": "2026-12-01"
-            }))
+            parse_export_filters(
+                "daily_orders",
+                &json!({"date_from": "2026-12-31", "date_to": "2026-12-01"})
+            )
             .is_err()
         );
         assert!(
-            parse_export_filters(&json!({
-                "date_from": "2026-01-01",
-                "date_to": "2027-12-31"
-            }))
+            parse_export_filters(
+                "daily_orders",
+                &json!({"date_from": "2026-01-01", "date_to": "2027-12-31"})
+            )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn export_filters_map_order_and_finance_params_without_new_fields() {
+        let order = parse_export_filters(
+            "order",
+            &json!({
+                "order_no": " XS1 ",
+                "placed_from": "2026-12-01T00:00:00Z",
+                "warehouse_id": 3,
+                "cod_overdue": true,
+                "print_status": "pending",
+                "ignored": "x"
+            }),
+        )
+        .expect("订单筛选");
+        assert_eq!(
+            order,
+            json!({
+                "order_no": "XS1",
+                "placed_from": "2026-12-01T00:00:00+00:00",
+                "warehouse_id": 3,
+                "print_status": "pending",
+                "cod_overdue": true
+            })
+        );
+        let selected = parse_export_filters(
+            "order_selected",
+            &json!({"ids": [3, 1, 2, 1], "status": "completed"}),
+        )
+        .expect("所选订单筛选");
+        assert_eq!(selected, json!({"ids": [1, 2, 3], "status": "completed"}));
+        let selected_by_no =
+            parse_export_filters("order_selected", &json!({"ids": [" XS2 ", "XS1", "XS1"]}))
+                .expect("按订单号选择");
+        assert_eq!(selected_by_no, json!({"ids": ["XS1", "XS2"]}));
+        let receipts = parse_export_filters(
+            "sales_receipts",
+            &json!({"from": "2026-12-01", "to": "2026-12-31", "settlement_id": 9, "method": "online"}),
+        )
+        .expect("销售收款筛选");
+        assert_eq!(
+            receipts,
+            json!({"from": "2026-12-01", "to": "2026-12-31", "settlement_id": 9, "method": "online"})
+        );
+        assert!(parse_export_filters("variance_register", &json!({"kind": "unknown"})).is_err());
+        assert!(
+            parse_export_filters(
+                "sales_receipts",
+                &json!({"from": "2026-12-31", "to": "2026-12-01"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn order_selected_ids_over_limit_is_422_with_field_ids() {
+        let ids: Vec<i64> = (1..=201).collect();
+        let error = parse_export_filters("order_selected", &json!({ "ids": ids }))
+            .expect_err("超过 200 条应拒绝");
+        match error {
+            AppError::Validation(details) => {
+                assert_eq!(details.len(), 1);
+                assert_eq!(details[0].field.as_str(), "ids");
+            }
+            other => panic!("期望 422 Validation，实际 {other:?}"),
+        }
+        let ids: Vec<i64> = (1..=200).collect();
+        let canonical =
+            parse_export_filters("order_selected", &json!({ "ids": ids })).expect("200 条应允许");
+        assert_eq!(canonical["ids"].as_array().map(Vec::len), Some(200));
+        assert!(parse_export_filters("order_selected", &json!({})).is_err());
+        assert!(parse_export_filters("order_selected", &json!({"ids": []})).is_err());
+        assert!(parse_export_filters("order_selected", &json!({"ids": ["  "]})).is_err());
+    }
+
+    #[test]
+    fn export_type_permissions_follow_source_endpoints() {
+        assert_eq!(export_type_permission("daily_orders"), "report.view");
+        assert_eq!(export_type_permission("daily_stock"), "report.view");
+        assert_eq!(export_type_permission("order"), "order.view");
+        assert_eq!(export_type_permission("order_selected"), "order.view");
+        for export_type in [
+            "reconciliation_customers",
+            "reconciliation_suppliers",
+            "variance_register",
+            "sales_receipts",
+            "recovery_records",
+        ] {
+            assert_eq!(export_type_permission(export_type), "finance.reconcile");
+        }
+    }
+
+    #[test]
+    fn export_filters_reject_nul_extreme_dates_and_invalid_payment_method() {
+        let cases = [
+            (
+                "order",
+                json!({"order_no": "XS\u{0000}1"}),
+                "filters.order_no",
+            ),
+            ("order_selected", json!({"ids": ["XS\u{0000}1"]}), "ids"),
+            (
+                "daily_orders",
+                json!({"date_from": "+262142-12-31", "date_to": "+262142-12-31"}),
+                "filters.date_from",
+            ),
+            (
+                "order",
+                json!({"placed_from": "+262142-12-31T00:00:00Z"}),
+                "filters.placed_from",
+            ),
+            (
+                "order",
+                json!({"payment_method": "cash"}),
+                "filters.payment_method",
+            ),
+        ];
+        for (export_type, filters, expected_field) in cases {
+            let error = parse_export_filters(export_type, &filters).expect_err("非法筛选应 422");
+            match error {
+                AppError::Validation(details) => {
+                    assert_eq!(details.len(), 1);
+                    assert_eq!(
+                        details[0].field.as_str(),
+                        expected_field,
+                        "{export_type} 字段定位"
+                    );
+                }
+                other => panic!("期望 422 Validation，实际 {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn job_no_format_precheck_rejects_nul_and_control_chars() {
+        assert!(validate_job_no_format("EX202612250001"));
+        assert!(validate_job_no_format("EX-NOT-EXIST-1"));
+        assert!(validate_job_no_format("EXFAIL1234"));
+        assert!(!validate_job_no_format(""));
+        assert!(!validate_job_no_format("EX\u{0000}1"));
+        assert!(!validate_job_no_format("EX 1"));
+        assert!(!validate_job_no_format(&"A".repeat(129)));
+    }
+
+    #[test]
+    fn csv_value_keeps_numbers_raw_and_escapes_text_and_arrays() {
+        assert_eq!(csv_value(&Value::Null), "");
+        assert_eq!(csv_value(&json!(-10)), "-10");
+        assert_eq!(csv_value(&json!("=1+1")), "'=1+1");
+        assert_eq!(csv_value(&json!(true)), "true");
+        assert_eq!(
+            csv_value(&json!(["assign", "publish"])),
+            "\"[\"\"assign\"\",\"\"publish\"\"]\""
         );
     }
 }

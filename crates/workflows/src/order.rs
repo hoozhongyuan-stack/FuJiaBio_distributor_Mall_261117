@@ -198,6 +198,8 @@ impl OrderWorkflow {
             status: request.status.clone(),
             print_status: request.print_status.clone(),
             cod_overdue: request.cod_overdue,
+            order_ids: None,
+            order_nos: None,
             cod_overdue_before,
             scope,
             page: request.page.max(1),
@@ -517,7 +519,7 @@ impl OrderWorkflow {
 }
 
 /// 会话四维范围 → 订单查询范围（受限但为空即 fail-closed 403）。
-fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
+pub(crate) fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
     let data = &session.group.data;
     let warehouse_ids = match data.visible_warehouses() {
         Some([]) => return Err(AppError::Forbidden),
@@ -701,7 +703,7 @@ fn list_response(items: &[OrderSummaryView], total: i64, page: i64, page_size: i
     })
 }
 
-fn summary_json(item: &OrderSummaryView) -> Value {
+pub(crate) fn summary_json(item: &OrderSummaryView) -> Value {
     json!({
         "order_no": item.order_no,
         "status": item.status,
@@ -731,7 +733,7 @@ fn summary_json(item: &OrderSummaryView) -> Value {
     })
 }
 
-fn validate_print_status(print_status: &str) -> Result<(), AppError> {
+pub(crate) fn validate_print_status(print_status: &str) -> Result<(), AppError> {
     const VALUES: [&str; 5] = ["pending", "printed", "failed", "reprint", "void"];
     if VALUES.contains(&print_status) {
         Ok(())
@@ -756,7 +758,7 @@ fn clamp_page_size(page_size: i64) -> i64 {
 ///
 /// 口径（D-11 / U27）：下单日算第 1 天，第 7 天不命中、第 8 天命中；
 /// 即业务日 D 的阈值是 `D − 6` 的 00:00，早于该时刻下单的 COD 单才标记超期。
-fn cod_overdue_before(
+pub(crate) fn cod_overdue_before(
     shop_tz: ShopTimeZone,
     now: chrono::DateTime<Utc>,
 ) -> Result<chrono::DateTime<Utc>, AppError> {
