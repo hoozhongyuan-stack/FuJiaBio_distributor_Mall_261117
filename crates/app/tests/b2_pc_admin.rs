@@ -1523,6 +1523,162 @@ async fn p1_detail_html_single_sanitize_url_and_tag_stack_true_db() {
     cleanup(&pool, &suffix).await;
 }
 
+/// P2-1：客户对账列表分页真库断言——`page=2` 的 OFFSET 与 SQL 绑定、跨页行集必须一致
+/// （`list_customer_reconciliation` 同时服务列表端点与异步导出 worker，不能只靠 helper 单测）。
+#[tokio::test]
+#[ignore]
+async fn customer_reconciliation_list_page_two_offset_and_cross_page_rows_true_db() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let pool = PgPool::connect(&url).await.expect("连接测试库");
+    cleanup(&pool, &suffix).await;
+    let (_adapter, router) = build_router(&url, 8).await;
+
+    let (_user_id, _identity_id, login) =
+        add_staff(&pool, "reconpage", &suffix, &["finance.reconcile"], true).await;
+    let token = staff_login(&router, &login).await;
+    let warehouse_id = seed_warehouse(&pool, &format!("B2-RPW-{suffix}")).await;
+    let (customer_id, _first_order_id) =
+        seed_customer_with_order(&pool, &suffix, warehouse_id).await;
+    let customer_user_id: i64 = sqlx::query_scalar(
+        "SELECT i.user_id FROM customers c JOIN identities i ON i.id = c.identity_id WHERE c.id = $1",
+    )
+    .bind(customer_id)
+    .fetch_one(&pool)
+    .await
+    .expect("客户用户 id");
+
+    // 造 1002 笔订单 + 台账：列表 page_size 归一化上限为 100，page=2 必须按 100 偏移（100 行），
+    // page=3 剩 2 行；同时验证 page_size=1000 被夹到 100 后 row 集仍与 OFFSET=100 口径一致。
+    sqlx::query(
+        r#"
+        WITH q AS (
+            INSERT INTO quotes
+              (customer_id, acting_user_id, channel, warehouse_id,
+               goods_amount_cent, discount_cent, payable_cent, price_snapshot, expires_at)
+            SELECT $1, $2, 'self', $3, 10000, 0, 10000, '{}'::jsonb, now() + interval '1 hour'
+              FROM generate_series(1, 1002)
+            RETURNING id
+        ), qn AS (
+            SELECT id, row_number() OVER (ORDER BY id) AS rn FROM q
+        ), o AS (
+            INSERT INTO orders
+              (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+               payment_method, status, goods_amount_cent, discount_cent, payable_cent,
+               receiver, receiver_phone, receiver_address)
+            SELECT 'B2-EXP-' || $4 || '-' || lpad(rn::text, 4, '0'),
+                   qn.id, $1, $2, 'self', $3, 'online', 'completed',
+                   10000, 0, 10000, '批量收货人', '13800000000', '批量地址'
+              FROM qn
+            RETURNING id, order_no
+        )
+        INSERT INTO cash_ledger_entries
+          (subject_type, customer_id, order_id, warehouse_id, business_date,
+           kind, amount_cent, direction, source_type, note, event_key)
+        SELECT 'customer', $1, o.id, $3, current_date, 'payment', 10000, 'in',
+               'manual', 'B2 exp ' || $4, 'b2exp:' || $4 || ':' || o.order_no
+          FROM o
+        "#,
+    )
+    .bind(customer_id)
+    .bind(customer_user_id)
+    .bind(warehouse_id)
+    .bind(&suffix)
+    .execute(&pool)
+    .await
+    .expect("批量种订单与台账");
+
+    let event_like = format!("b2exp:{suffix}:%");
+    let mut page2_expected: Vec<i64> = Vec::new();
+    let mut seen_ids: Vec<i64> = Vec::new();
+    for (page, expected_len) in [(1_i64, 100_usize), (2, 100), (3, 2)] {
+        let expected_ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT o.id FROM cash_ledger_entries e JOIN orders o ON o.id = e.order_id
+              WHERE e.customer_id = $1 AND e.event_key LIKE $2
+              ORDER BY o.id DESC LIMIT $3 OFFSET $4",
+        )
+        .bind(customer_id)
+        .bind(&event_like)
+        .bind(100_i64)
+        .bind((page - 1) * 100)
+        .fetch_all(&pool)
+        .await
+        .expect("直查列表分页期望 id");
+        assert_eq!(expected_ids.len(), expected_len, "直查 page={page} 行数");
+
+        let (status, body) = call(
+            &router,
+            Method::GET,
+            &format!(
+                "/api/v1/admin/reconciliations/customers?subject_id={customer_id}&page={page}&page_size=100"
+            ),
+            Some(&token),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "客户对账列表 page={page} 失败：{body}"
+        );
+        assert_eq!(body["page"]["page"].as_i64(), Some(page));
+        assert_eq!(body["page"]["page_size"].as_i64(), Some(100));
+        assert_eq!(body["page"]["total"].as_i64(), Some(1002));
+        let actual_ids: Vec<i64> = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["order_id"].as_i64().expect("order_id"))
+            .collect();
+        assert_eq!(
+            actual_ids, expected_ids,
+            "page={page} 行集必须与 SQL LIMIT 100/OFFSET 一致"
+        );
+        if page == 2 {
+            page2_expected = expected_ids;
+        }
+        seen_ids.extend(actual_ids);
+    }
+    seen_ids.sort_unstable();
+    seen_ids.dedup();
+    assert_eq!(seen_ids.len(), 202, "跨页行集不得重复或遗漏");
+
+    // 旧导出 URL 口径回归：列表收到 page_size=1000 会归一化到上限 100，
+    // OFFSET 必须按归一化后的 100 计算（若误按 1000 偏移只会返回 2 行）。
+    let (status, body) = call(
+        &router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/reconciliations/customers?subject_id={customer_id}&page=2&page_size=1000"
+        ),
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "客户对账 page_size=1000 失败：{body}"
+    );
+    assert_eq!(body["page"]["page"].as_i64(), Some(2));
+    assert_eq!(body["page"]["page_size"].as_i64(), Some(100));
+    assert_eq!(body["page"]["total"].as_i64(), Some(1002));
+    let actual_ids: Vec<i64> = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["order_id"].as_i64().expect("order_id"))
+        .collect();
+    assert_eq!(
+        actual_ids, page2_expected,
+        "page_size=1000 归一化为 100 后，page=2 必须按 100 偏移"
+    );
+
+    cleanup(&pool, &suffix).await;
+}
+
 /// B6 下线收口：三个旧同步导出端点净删除（有权限也 404）；两个 P1-1 保留端点仍 200。
 #[tokio::test]
 #[ignore]
