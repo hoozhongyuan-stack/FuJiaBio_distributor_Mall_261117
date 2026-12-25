@@ -871,27 +871,31 @@ async fn b3_0029_export_types_create_poll_download_and_permissions() {
     );
 
     // 2c) NUL / 极端日期 / 非法 payment_method：进 SQL 前 422 精确 field；job_no 预检 404
-    for (label, export_type, filters, expected_field) in [
+    for (label, key_suffix, export_type, filters, expected_field) in [
         (
             "filters 字符串含 NUL",
+            "nul-filter",
             "order",
             json!({"order_no": "XS\u{0000}1"}),
             "filters.order_no",
         ),
         (
             "ids 字符串含 NUL",
+            "nul-ids",
             "order_selected",
             json!({"ids": ["XS\u{0000}1"]}),
             "ids",
         ),
         (
             "日期年份越界",
+            "date-over",
             "daily_orders",
             json!({"date_from": "+262142-12-31", "date_to": "+262142-12-31"}),
             "filters.date_from",
         ),
         (
             "payment_method 非法",
+            "payment-method",
             "order",
             json!({"payment_method": "cash"}),
             "filters.payment_method",
@@ -901,7 +905,7 @@ async fn b3_0029_export_types_create_poll_download_and_permissions() {
             &fx.router,
             "/api/v1/admin/export-jobs",
             &fx.exporter,
-            Some(&format!("bad-input-{label}-{tag}")),
+            Some(&format!("bad-input-{key_suffix}-{tag}")),
             Some(json!({"export_type": export_type, "filters": filters})),
         )
         .await;
