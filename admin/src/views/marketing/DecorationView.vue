@@ -311,8 +311,10 @@ async function loadTab(tab: DecorationTab): Promise<void> {
 }
 
 // ------------------------------ 素材库（M5-02；B5 扩视频 + 分组 S9/0027） ------------------------------
+const MATERIAL_PAGE_SIZE = 50
 const materials = ref<Material[]>([])
 const materialsTotal = ref(0)
+const materialsPage = ref(1)
 const materialsLoading = ref(false)
 const materialFile = ref<File | null>(null)
 const materialFileInput = ref<HTMLInputElement | null>(null)
@@ -329,6 +331,10 @@ const materialGroups = ref<MaterialGroup[]>([])
 const materialGroupFilter = ref<'all' | 'none' | number>('all')
 const materialNewGroupVisible = ref(false)
 const materialNewGroupName = ref('')
+/** P1-4 写动作防重：建组/删组/入组各自独立 loading。 */
+const materialGroupSaving = ref(false)
+const materialGroupDeletingId = ref<number | null>(null)
+const materialAssignSavingId = ref<number | null>(null)
 
 function materialGroupQuery(): { group_id?: number; ungrouped?: boolean } {
   if (materialGroupFilter.value === 'none') return { ungrouped: true }
@@ -342,7 +348,8 @@ async function loadMaterialGroups(): Promise<void> {
     materialGroups.value = res.items
     forbidden.value = false
   } catch (caught) {
-    // 分组接口失败不阻断素材列表：仅静默留空（错误提示已在 loadMaterials 处理）
+    // P1-6：分组接口失败不阻断素材列表——清空分组并统一走 showError 提示
+    // （此前注释写「静默留空」但实际调了 showError，已把注释与行为对齐）
     materialGroups.value = []
     void showError(caught)
   }
@@ -351,7 +358,7 @@ async function loadMaterialGroups(): Promise<void> {
 async function loadMaterials(): Promise<void> {
   materialsLoading.value = true
   try {
-    const res = await fetchMaterials({ ...materialGroupQuery(), page: 1, page_size: 50 })
+    const res = await fetchMaterials({ ...materialGroupQuery(), page: materialsPage.value, page_size: MATERIAL_PAGE_SIZE })
     materials.value = res.items
     materialsTotal.value = res.page.total
     forbidden.value = false
@@ -366,12 +373,24 @@ async function reloadMaterialsAndGroups(): Promise<void> {
   await Promise.all([loadMaterials(), loadMaterialGroups()])
 }
 
+/** P1-5 素材分页器：翻页与筛选切换都走 loadMaterials（筛选切换回到第 1 页）。 */
+async function changeMaterialsPage(next: number): Promise<void> {
+  materialsPage.value = next
+  await loadMaterials()
+}
+
+function materialGroupLabel(id: number): string {
+  return materialGroups.value.find((group) => group.group_id === id)?.name ?? `分组 #${id}`
+}
+
 async function createGroupAction(): Promise<void> {
   const name = materialNewGroupName.value.trim()
   if (!name) {
     ElMessage.warning('请填写分组名称')
     return
   }
+  if (materialGroupSaving.value) return // P1-4 防重：提交中忽略重复点击
+  materialGroupSaving.value = true
   try {
     await createMaterialGroup({ name })
     materialNewGroupName.value = ''
@@ -380,10 +399,26 @@ async function createGroupAction(): Promise<void> {
     await loadMaterialGroups()
   } catch (caught) {
     showError(caught)
+  } finally {
+    materialGroupSaving.value = false
   }
 }
 
+/** P1-4 删组走确认框：明确「素材仅解绑、不删文件」；确认期间防重。 */
 async function removeGroupAction(group: MaterialGroup): Promise<void> {
+  if (materialGroupDeletingId.value !== null) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除分组「${group.name}」吗？分组内素材仅解绑、不会删除素材文件；被引用或仍有素材时服务端会拒绝。`,
+      '删除素材分组',
+      { confirmButtonText: '删除分组', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch (caught) {
+    // 用户点取消/关闭不算错误
+    if (caught !== 'cancel' && caught !== 'close') showError(caught)
+    return
+  }
+  materialGroupDeletingId.value = group.group_id
   try {
     await deleteMaterialGroup(group.group_id)
     ElMessage.success('分组已删除（素材仅解绑）')
@@ -391,6 +426,8 @@ async function removeGroupAction(group: MaterialGroup): Promise<void> {
     await reloadMaterialsAndGroups()
   } catch (caught) {
     showError(caught)
+  } finally {
+    materialGroupDeletingId.value = null
   }
 }
 
@@ -413,6 +450,8 @@ async function renameGroupAction(group: MaterialGroup): Promise<void> {
 }
 
 async function assignMaterialGroup(item: Material, groupId: number | null): Promise<void> {
+  if (materialAssignSavingId.value !== null) return // P1-4 防重：入组提交中忽略重复变更
+  materialAssignSavingId.value = item.material_id
   try {
     const saved = await updateMaterial(item.material_id, {
       name: item.name,
@@ -425,6 +464,8 @@ async function assignMaterialGroup(item: Material, groupId: number | null): Prom
     await reloadMaterialsAndGroups()
   } catch (caught) {
     showError(caught)
+  } finally {
+    materialAssignSavingId.value = null
   }
 }
 
@@ -769,6 +810,12 @@ watch(
   },
   { immediate: true },
 )
+
+// P1-5：分组筛选切换时回到第 1 页再重新拉取，避免残留旧页偏移。
+watch(materialGroupFilter, () => {
+  materialsPage.value = 1
+  void loadMaterials()
+})
 </script>
 
 <template>
@@ -887,8 +934,20 @@ watch(
           <el-button @click="reloadMaterialsAndGroups">刷新</el-button>
         </div>
         <div v-if="materialGroups.length > 0" class="card-toolbar material-group-bar">
-          <span v-for="group in materialGroups" :key="group.group_id" class="material-group-chip">
-            {{ group.name }}（{{ group.material_count }}）
+          <template v-for="group in materialGroups" :key="group.group_id">
+            <!-- P1-4：chip 是真筛选 toggle（此前假样式、内嵌删除链接不可用）；改名/删除为独立按钮 -->
+            <span
+              class="material-group-chip"
+              :class="{ 'material-group-chip--active': materialGroupFilter === group.group_id }"
+              role="button"
+              tabindex="0"
+              data-test="group-filter-chip"
+              @click="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+              @keydown.enter.prevent="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+              @keydown.space.prevent="materialGroupFilter = materialGroupFilter === group.group_id ? 'all' : group.group_id"
+            >
+              {{ group.name }}（{{ group.material_count }}）
+            </span>
             <el-button
               link
               type="primary"
@@ -903,11 +962,13 @@ watch(
               type="danger"
               size="small"
               data-test="remove-group"
+              :loading="materialGroupDeletingId === group.group_id"
+              :disabled="materialGroupDeletingId !== null && materialGroupDeletingId !== group.group_id"
               @click="removeGroupAction(group)"
             >
               删除
             </el-button>
-          </span>
+          </template>
         </div>
         <div class="card-pad">
           <el-alert
@@ -943,7 +1004,10 @@ watch(
               <template #default="{ row }">{{ materialSizeText(row.size_bytes) }}</template>
             </el-table-column>
             <el-table-column label="所属分组" min-width="150">
-              <template #default="{ row }">{{ row.group_name || '未分组' }}</template>
+              <template #default="{ row }">
+                <!-- P1-6：分组列表失败/为空时，裸 id 兜底为「分组 #id」，不再与同行分组名自相矛盾 -->
+                {{ row.group_name || (row.group_id ? materialGroupLabel(row.group_id) : '未分组') }}
+              </template>
             </el-table-column>
             <el-table-column label="入组" min-width="200">
               <template #default="{ row }">
@@ -953,8 +1017,16 @@ watch(
                   size="small"
                   clearable
                   data-test="assign-group"
+                  :disabled="materialAssignSavingId !== null"
                   @change="(value: number | undefined) => assignMaterialGroup(row, value ?? null)"
                 >
+                  <!-- P1-6：未知分组 id（分组加载失败/已删）兜底一个不可用项，避免 select 显示裸数字 -->
+                  <el-option
+                    v-if="row.group_id && !materialGroups.some((group) => group.group_id === row.group_id)"
+                    :value="row.group_id"
+                    :label="materialGroupLabel(row.group_id)"
+                    disabled
+                  />
                   <el-option
                     v-for="group in materialGroups"
                     :key="group.group_id"
@@ -962,6 +1034,7 @@ watch(
                     :value="group.group_id"
                   />
                 </el-select>
+                <span v-if="materialAssignSavingId === row.material_id" class="assign-hint">保存中…</span>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="150" fixed="right">
@@ -972,7 +1045,14 @@ watch(
             </el-table-column>
           </el-table>
           <div class="list-pager">
-            <span class="pager-note">共 {{ materialsTotal }} 个素材</span>
+            <el-pagination
+              :current-page="materialsPage"
+              :page-size="MATERIAL_PAGE_SIZE"
+              :total="materialsTotal"
+              layout="total, prev, pager, next"
+              size="small"
+              @current-change="changeMaterialsPage"
+            />
           </div>
         </template>
       </el-card>
@@ -985,7 +1065,9 @@ watch(
         </el-form>
         <template #footer>
           <el-button @click="materialNewGroupVisible = false">取消</el-button>
-          <el-button type="primary" data-test="submit-new-group" @click="createGroupAction">创建</el-button>
+          <el-button type="primary" :loading="materialGroupSaving" data-test="submit-new-group" @click="createGroupAction">
+            创建
+          </el-button>
         </template>
       </el-dialog>
     </template>
@@ -1311,6 +1393,21 @@ watch(
   border-radius: 999px;
   font-size: var(--font-caption-size);
   color: var(--color-text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.material-group-chip--active {
+  background: var(--color-bg-container);
+  border-color: var(--color-border-default);
+  font-weight: 600;
+}
+
+.assign-hint {
+  margin-left: 6px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

@@ -6,7 +6,7 @@
  * （见 `purchase.ts`）；后端仍是唯一判定（403 提示、409 读顶层状态后刷新）。
  */
 import { onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AttachmentField from '@/components/m4/AttachmentField.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
@@ -317,11 +317,29 @@ async function submitManualCreate(): Promise<void> {
 async function confirmManual(row: Row): Promise<void> {
   // P2-8：确认同样防连点 + 复用幂等键（同一次提交重复点击只过一次账）。
   if (confirmManualBusy.value) return
+  // P1-8：过账前二次确认，展示单号 + 成本合计 + 行数（成本不可见时给口径说明）。
+  const docNo = rowText(row, 'doc_no')
+  const costCent = rowCent(row, 'total_cost_cent')
+  const costText = costCent === null ? '—（当前账号无成本查看权限）' : money(costCent)
+  const totalQty = rowNumber(row, 'total_qty_base')
+  try {
+    await ElMessageBox.confirm(
+      `确认手工入库单「${docNo}」过账吗？过账后立即写库存台账，不可撤销。\n成本合计：${costText} 元 · 基础数量合计：${totalQty}`,
+      '确认过账',
+      { confirmButtonText: '确认过账', cancelButtonText: '再想想', type: 'warning' },
+    )
+  } catch (caught) {
+    // 用户点取消/关闭不算错误；其余异常走统一提示。
+    if (caught !== 'cancel' && caught !== 'close') {
+      ElMessage.warning(describePurchaseError(caught).message)
+    }
+    return
+  }
   confirmManualBusy.value = true
   const idemKey = newIdempotencyKey('manual-stock-in-confirm')
   try {
     await run(
-      () => confirmManualStockIn(rowText(row, 'doc_no'), idemKey),
+      () => confirmManualStockIn(docNo, idemKey),
       '手工入库已确认过账',
     )
   } finally {
@@ -927,7 +945,11 @@ onMounted(load)
       </div>
 
       <el-form :model="filters" inline class="card-toolbar">
-        <el-form-item label="供应商 id">
+        <!-- P1-7：手工入库接口无 supplier_id 参数，隐藏供应商 id 筛选（与仓库 id 同款 v-if 口径） -->
+        <el-form-item
+          v-if="activeTab !== 'manualStockIn'"
+          label="供应商 id"
+        >
           <el-input v-model="filters.supplierId" clearable style="width: 110px" />
         </el-form-item>
         <el-form-item v-if="activeTab !== 'settlements' && activeTab !== 'suppliers' && activeTab !== 'payments' && activeTab !== 'reconciliation'" label="仓库 id">
@@ -1934,12 +1956,6 @@ onMounted(load)
 </template>
 
 <style scoped>
-.m4-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--layout-section-gap);
-}
-
 .detail-items {
   margin-top: 12px;
 }

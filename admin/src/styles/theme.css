@@ -748,3 +748,10 @@ body {
   border-radius: var(--radius-button);
   box-shadow: var(--shadow-popover);
 }
+
+/* ---- 页面骨架：页头与卡片之间的统一纵向间距（B5 P1-1，全局提一层） ---- */
+.m4-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap);
+}

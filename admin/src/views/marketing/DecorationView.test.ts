@@ -652,7 +652,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
 
     expect(mockedFetchMaterials).toHaveBeenCalledTimes(1)
     expect(mockedFetchPages).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('共 1 个素材')
+    // P1-5：素材列表已接 el-pagination，卡底由「共 N 个」改为分页器 total（测试环境为英文 locale：Total 1）
+    expect(['共 1 条', 'Total 1']).toContain(wrapper.find('.list-pager .el-pagination__total').text())
     expect(wrapper.text()).not.toContain('共 1 个微页面')
   })
 
@@ -689,7 +690,8 @@ describe('DecorationView 营销装修页面（mount，M5-01）', () => {
     expect(fileInput.exists()).toBe(true)
     expect(fileInput.classes()).toContain('material-file-input')
     expect(card.findAll('button').some((item) => item.text() === '选择文件')).toBe(true)
-    expect(card.find('.list-pager .pager-note').text()).toBe('共 1 个素材')
+    // P1-5：素材卡底从 pager-note 计数改为 el-pagination（.list-pager 内渲染 total 文案；测试环境英文 locale）
+    expect(['共 1 条', 'Total 1']).toContain(card.find('.list-pager .el-pagination__total').text())
 
     // 空态隐藏卡底（含计数），与 B 片一致
     mockedFetchMaterials.mockResolvedValueOnce(paged([]))
