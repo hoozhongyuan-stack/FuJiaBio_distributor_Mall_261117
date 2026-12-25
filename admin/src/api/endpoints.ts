@@ -30,6 +30,7 @@ import type {
   ExportJob,
   ExportJobFilters,
   ExportJobList,
+  ExportJobType,
   CustomerPaymentMethodsResult,
   CustomerTransferResult,
   InventoryStockReport,
@@ -641,7 +642,7 @@ export function confirmReportSnapshot(
 /** 导出任务列表（export.execute；仅本人创建）。 */
 export function fetchExportJobs(
   query: {
-    export_type?: 'daily_orders' | 'daily_stock'
+    export_type?: ExportJobType
     status?: 'pending' | 'running' | 'succeeded' | 'failed'
     page?: number
     page_size?: number
@@ -652,7 +653,7 @@ export function fetchExportJobs(
 
 /** 创建异步导出任务（export.execute；幂等键必填；首次 201 / 重放 200）。 */
 export function createExportJob(
-  body: { export_type: 'daily_orders' | 'daily_stock'; filters: ExportJobFilters },
+  body: { export_type: ExportJobType; filters: ExportJobFilters },
   idempotencyKey: string,
 ): Promise<ExportJob> {
   return request<ExportJob>('POST', '/admin/export-jobs', {

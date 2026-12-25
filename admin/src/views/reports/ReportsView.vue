@@ -8,8 +8,9 @@
  * - 导出任务（独立授权 `export.execute`）：创建 pending 任务，后台 worker 异步生成 CSV 私有文件；
  *   仅本人任务可见，下载按创建人 + `export.execute` 鉴权；失败任务可重试且不重复产物。
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 
 import {
   confirmReportSnapshot,
@@ -46,11 +47,14 @@ import {
   reportTypeLabel,
   validateDateRange,
 } from './reports'
-import type { ReportType } from './reports'
+import { REPORT_TYPE_LABELS } from './reports'
+import type { DailyReportType, ReportType } from './reports'
 
 type Tab = 'reports' | 'snapshots' | 'exports'
 
 const REPORT_TAB_KEYS: readonly Tab[] = ['reports', 'snapshots', 'exports']
+const route = useRoute()
+const router = useRouter()
 const activeTab = useQueryTab<Tab>(REPORT_TAB_KEYS, 'reports')
 
 const orderSkeletonColumns = [
@@ -100,7 +104,7 @@ const exportSkeletonColumns = [
   { span: 160, bar: 48 },
 ]
 
-const reportType = ref<ReportType>('daily_orders')
+const reportType = ref<DailyReportType>('daily_orders')
 const filters = reactive({ dateFrom: '', dateTo: '', warehouseId: '' })
 const reportLoading = ref(false)
 const actionLoading = ref(false)
@@ -298,6 +302,9 @@ async function loadSnapshots(): Promise<void> {
   }
 }
 
+/** 哪些类型需要必填日期区间：只有 daily_orders/daily_stock（openapi ExportJobFilters 必填）。 */
+const needsDateRange = computed(() => exportForm.exportType === 'daily_orders' || exportForm.exportType === 'daily_stock')
+
 async function loadExports(): Promise<void> {
   exportLoading.value = true
   exportError.value = ''
@@ -322,11 +329,13 @@ async function loadExports(): Promise<void> {
 async function createExportNow(): Promise<void> {
   exportNotice.value = ''
   exportError.value = ''
-  const dateError = validateDateRange(exportForm.dateFrom, exportForm.dateTo, '导出开始日期', '导出结束日期')
-  if (dateError) {
-    exportError.value = dateError
-    ElMessage.error(dateError)
-    return
+  if (needsDateRange.value) {
+    const dateError = validateDateRange(exportForm.dateFrom, exportForm.dateTo, '导出开始日期', '导出结束日期')
+    if (dateError) {
+      exportError.value = dateError
+      ElMessage.error(dateError)
+      return
+    }
   }
   const warehouseError = warehouseInputError(exportForm.warehouseId)
   if (warehouseError) {
@@ -334,9 +343,10 @@ async function createExportNow(): Promise<void> {
     ElMessage.error(warehouseError)
     return
   }
-  const filtersPayload: ExportJobFilters = {
-    date_from: exportForm.dateFrom.trim(),
-    date_to: exportForm.dateTo.trim(),
+  const filtersPayload: ExportJobFilters = {}
+  if (needsDateRange.value) {
+    filtersPayload.date_from = exportForm.dateFrom.trim()
+    filtersPayload.date_to = exportForm.dateTo.trim()
   }
   const warehouseId = positiveInt(exportForm.warehouseId)
   if (warehouseId !== undefined) filtersPayload.warehouse_id = warehouseId
@@ -348,7 +358,8 @@ async function createExportNow(): Promise<void> {
     )
     exportNotice.value = `导出任务已创建：${job.job_no}（后台异步生成，完成后可下载）`
     ElMessage.success(exportNotice.value)
-    await loadExports()
+    // 创建后自动跳到导出任务页签（route.query.tab），便于查看进度/下载（统一入口默认路径）
+    await router.replace({ query: { ...route.query, tab: 'exports' } })
   } catch (caught) {
     const text = describeExportError(caught)
     exportError.value = text
@@ -660,19 +671,18 @@ watch(
           </div>
           <div class="card-toolbar">
             <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
-              <option value="daily_orders">日订单</option>
-              <option value="daily_stock">日库存</option>
+              <option v-for="(label, value) in REPORT_TYPE_LABELS" :key="value" :value="value">{{ label }}</option>
             </select>
             <el-input
               v-model="exportForm.dateFrom"
               data-test="export-date-from"
-              placeholder="导出开始日期 YYYY-MM-DD"
+              :placeholder="needsDateRange ? '导出开始日期 YYYY-MM-DD' : '开始日期（可选）'"
               style="width: 190px"
             />
             <el-input
               v-model="exportForm.dateTo"
               data-test="export-date-to"
-              placeholder="导出结束日期 YYYY-MM-DD"
+              :placeholder="needsDateRange ? '导出结束日期 YYYY-MM-DD' : '结束日期（可选）'"
               style="width: 190px"
             />
             <el-input

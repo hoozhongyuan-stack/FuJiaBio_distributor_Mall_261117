@@ -1031,17 +1031,66 @@ export interface ReportSnapshotList {
   page: ReportPageMeta
 }
 
-/** 导出筛选（M5-04；date_from/date_to 必填闭区间）。 */
+/** 导出类型闭集（S17/0029；9 类）。 */
+export type ExportJobType =
+  | 'daily_orders'
+  | 'daily_stock'
+  | 'order'
+  | 'order_selected'
+  | 'reconciliation_customers'
+  | 'reconciliation_suppliers'
+  | 'variance_register'
+  | 'sales_receipts'
+  | 'recovery_records'
+
+/**
+ * 导出筛选（按 `export_type` 取对应来源端点查询参数原样映射，见 openapi `ExportJobFilters`）。
+ * 全部字段可选；`ids` 仅 `order_selected` 必填（1..200，订单 id 或订单号）。
+ */
 export interface ExportJobFilters {
-  date_from: string
-  date_to: string
+  /** daily_orders/daily_stock 必填闭区间（YYYY-MM-DD）。 */
+  date_from?: string
+  date_to?: string
   warehouse_id?: number | null
+  /** order / order_selected：订单列表筛选原样映射。 */
+  order_no?: string
+  placed_from?: string
+  placed_to?: string
+  company?: string
+  phone?: string
+  salesperson_id?: number
+  payment_method?: 'online' | 'cod'
+  status?: string
+  print_status?: 'pending' | 'printed' | 'failed' | 'reprint' | 'void'
+  cod_overdue?: boolean
+  /** order_selected 必填（订单 id 或订单号，1..200 条）。 */
+  ids?: Array<number | string>
+  /** reconciliation_customers：客户对账期间。 */
+  subject_id?: number
+  period_start?: string
+  period_end?: string
+  /** reconciliation_suppliers：供应商对账。 */
+  supplier_id?: number
+  /** variance_register / sales_receipts / recovery_records：来源端点日期筛选（YYYY-MM-DD）。 */
+  from?: string
+  to?: string
+  /** variance_register。 */
+  kind?: 'loss' | 'return'
+  transfer_no?: string
+  /** sales_receipts。 */
+  customer_id?: number
+  settlement_id?: number
+  order_id?: number
+  method?: 'online' | 'cod' | 'refund'
+  /** recovery_records。 */
+  recovery_product_id?: number
+  status_recovery?: string
 }
 
-/** 异步导出任务（M5-04；产物为私有文件，仅创建人 + export.execute 可下载）。 */
+/** 异步导出任务（M5-04/0029；产物为私有文件，仅创建人 + export.execute 可下载）。 */
 export interface ExportJob {
   job_no: string
-  export_type: 'daily_orders' | 'daily_stock'
+  export_type: ExportJobType
   filters: ExportJobFilters
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   file_id: number | null

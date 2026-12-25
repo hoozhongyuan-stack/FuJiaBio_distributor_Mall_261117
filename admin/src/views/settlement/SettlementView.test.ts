@@ -22,9 +22,10 @@ const api = vi.hoisted(() => ({
   confirmSettlement: vi.fn(),
   paySettlement: vi.fn(),
   voidSettlement: vi.fn(),
-  exportCommissionSettlements: vi.fn(),
-  exportDeliveryFeeSettlements: vi.fn(),
-  exportCustomerReconciliation: vi.fn(),
+}))
+
+vi.mock('@/api/endpoints', () => ({
+  createExportJob: vi.fn(async () => ({ job_no: 'EX0001' })),
 }))
 
 vi.mock('@/stores/session', () => ({
@@ -109,21 +110,7 @@ beforeEach(() => {
   api.fetchDeliveryFeeSettlementDetail.mockResolvedValue(
     settlement({ settlement_no: 'JZ202612210001', courier_id: 9 }),
   )
-  api.exportCommissionSettlements.mockResolvedValue({
-    blob: new Blob(['a,b']),
-    contentType: 'text/csv',
-    fileName: 'commission-settlements.csv',
-  })
-  api.exportDeliveryFeeSettlements.mockResolvedValue({
-    blob: new Blob(['a,b']),
-    contentType: 'text/csv',
-    fileName: 'delivery-fee-settlements.csv',
-  })
-  api.exportCustomerReconciliation.mockResolvedValue({
-    blob: new Blob(['a,b']),
-    contentType: 'text/csv',
-    fileName: 'customer-reconciliation.csv',
-  })
+  // B5 第二批：同步导出函数已删，统一走 /admin/export-jobs（createExportJob 在 endpoints mock 中）
 })
 
 describe('结算与对账页（组件）', () => {
@@ -261,24 +248,28 @@ describe('结算与对账页（组件）', () => {
     expect(api.fetchCommissionSettlements).toHaveBeenCalledTimes(2)
   })
 
-  it('导出按钮按 export.execute 显示并调用真实导出接口', async () => {
-    session.permissions = ['commission.settle']
-    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+  it('客户对账导出按钮走统一入口 createExportJob（B5 第二批）', async () => {
+    session.permissions = ['finance.reconcile']
+    api.fetchCustomerReconciliation.mockResolvedValue(paged([]))
     const hidden = await mountView()
-    expect(hidden.find('[data-test="export-settlements"]').exists()).toBe(false)
+    expect(hidden.find('[data-test="export-customers"]').exists()).toBe(false)
 
-    session.permissions = ['commission.settle', 'export.execute']
-    const wrapper = await mountView()
-    await wrapper.find('[data-test="export-settlements"]').trigger('click')
+    session.permissions = ['finance.reconcile', 'export.execute']
+    const wrapper = await mountViewWithTab('customers')
+    await wrapper.find('[data-test="export-customers"]').trigger('click')
     await flushPromises()
 
-    expect(api.exportCommissionSettlements).toHaveBeenCalledTimes(1)
-    expect(api.exportCommissionSettlements.mock.calls[0][0]).toEqual({
-      status: undefined,
-      subject_id: undefined,
-      page: 1,
-      page_size: 1000,
-    })
+    const { createExportJob } = await import('@/api/endpoints')
+    expect(createExportJob).toHaveBeenCalledTimes(1)
+    const [body] = (createExportJob as ReturnType<typeof vi.fn>).mock.calls[0] ?? []
+    expect(body.export_type).toBe('reconciliation_customers')
+  })
+
+  it('提成/配送费结算导出按钮按 B5 契约 9 类禁用（暂未开放）', async () => {
+    session.permissions = ['commission.settle', 'export.execute']
+    api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-test="export-settlements"]').attributes('disabled')).toBeDefined()
   })
 
   it('配送员对账展示结算付款列与台账口径说明', async () => {

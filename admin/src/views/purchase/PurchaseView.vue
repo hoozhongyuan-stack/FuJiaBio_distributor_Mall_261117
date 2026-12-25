@@ -26,7 +26,6 @@ import {
   createSupplier,
   createSupplierPayment,
   createSupplierSettlement,
-  exportSupplierReconciliation,
   fetchPurchaseOrderDetail,
   fetchPurchaseOrders,
   fetchPurchaseReceiptDetail,
@@ -51,10 +50,10 @@ import type {
   CreateSupplierSettlementBody,
 } from '@/api/m4'
 import { hasPermission, useSession } from '@/stores/session'
-import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import {
   confirmManualStockIn,
+  createExportJob,
   createManualStockIn,
   fetchManualStockIn,
   fetchManualStockIns,
@@ -585,13 +584,15 @@ async function openLedger(row: Row): Promise<void> {
 async function exportReconciliation(): Promise<void> {
   exporting.value = true
   try {
-    const file = await exportSupplierReconciliation({
-      supplier_id: positiveInt(filters.supplierId),
-      page: 1,
-      page_size: 1000,
-    })
-    saveBlob(file.blob, file.fileName)
-    ElMessage.success('导出已生成')
+    // B5 第二批：统一导出入口——创建异步任务，到「报表与导出 → 导出任务」页签下载
+    const job = await createExportJob(
+      {
+        export_type: 'reconciliation_suppliers',
+        filters: { supplier_id: positiveInt(filters.supplierId) },
+      },
+      newIdempotencyKey('export-supplier-reconciliation'),
+    )
+    ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
   } catch (caught) {
     ElMessage.warning(describePurchaseError(caught).message)
   } finally {

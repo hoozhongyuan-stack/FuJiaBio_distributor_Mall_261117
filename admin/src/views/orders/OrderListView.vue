@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { cancelOrder, fetchAdminOrders } from '@/api/endpoints'
+import { cancelOrder, createExportJob, fetchAdminOrders } from '@/api/endpoints'
 import { ApiError, newIdempotencyKey } from '@/api/http'
 import { REFUND_AND_CLOSE_ACTION } from '@/api/m4'
 import type { OrderSummary } from '@/api/types'
@@ -66,6 +66,42 @@ const hasActiveFilters = computed(() => {
 })
 /** 最近一次 409 的顶层动作集（按订单号记）：出库 / 取消被拒时由后端给出。 */
 const conflictActions = ref<Record<string, string[]>>({})
+
+/** 「导出所选行」选中行（row-key = order_no）。上限 200（openapi ids.maxItems）。 */
+const MAX_SELECTED_EXPORT = 200
+const selectedRows = ref<OrderSummary[]>([])
+
+function onSelectionChange(rows: OrderSummary[]): void {
+  selectedRows.value = rows
+}
+
+/** 创建 order_selected 导出任务；超限前端先拦，不拼 CSV。 */
+async function exportSelected(): Promise<void> {
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先勾选要导出的订单行')
+    return
+  }
+  if (selectedRows.value.length > MAX_SELECTED_EXPORT) {
+    ElMessage.warning(`一次最多导出 ${MAX_SELECTED_EXPORT} 行，当前已选 ${selectedRows.value.length} 行`)
+    return
+  }
+  try {
+    await createExportJob(
+      {
+        export_type: 'order_selected',
+        filters: { ids: selectedRows.value.map((row) => row.order_no) },
+      },
+      newIdempotencyKey('export-selected'),
+    )
+    ElMessage.success(`已创建导出任务（${selectedRows.value.length} 行），请到「报表与导出 → 导出任务」页签下载`)
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      ElMessage.error(`${caught.message}（${caught.code}）`)
+      return
+    }
+    throw caught
+  }
+}
 
 /**
  * 行渲染动作集：该单最近一次 409 顶层 `allowed_actions` 优先（被拒的动作不再渲染），
@@ -214,6 +250,16 @@ onMounted(async () => {
       <div class="blockhead">
         <span class="blockhead__title">订单列表</span>
         <span class="blockhead__hint">数据范围由后端注入，条数见分页器</span>
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          :disabled="selectedRows.length === 0"
+          data-test="export-selected"
+          @click="exportSelected"
+        >
+          导出所选行{{ selectedRows.length > 0 ? `（${selectedRows.length}）` : '' }}
+        </el-button>
       </div>
 
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
@@ -252,7 +298,14 @@ onMounted(async () => {
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" v-loading="loading" row-key="order_no" @row-click="openDetail">
+        <el-table
+          :data="items"
+          v-loading="loading"
+          row-key="order_no"
+          @row-click="openDetail"
+          @selection-change="onSelectionChange"
+        >
+          <el-table-column type="selection" width="42" @click.stop />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="下单时间" width="170">
             <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>

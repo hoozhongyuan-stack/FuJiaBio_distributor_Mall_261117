@@ -40,7 +40,6 @@ const api = vi.hoisted(() => ({
   confirmSupplierPayment: vi.fn(),
   confirmSupplierSettlement: vi.fn(),
   voidSupplierSettlement: vi.fn(),
-  exportSupplierReconciliation: vi.fn(),
 }))
 
 vi.mock('@/stores/session', () => ({
@@ -51,6 +50,14 @@ vi.mock('@/stores/session', () => ({
 vi.mock('@/api/m4', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/m4')>()),
   ...api,
+}))
+
+vi.mock('@/api/endpoints', () => ({
+  createExportJob: vi.fn(async () => ({ job_no: 'EX0001' })),
+  confirmManualStockIn: vi.fn(),
+  createManualStockIn: vi.fn(),
+  fetchManualStockIn: vi.fn(),
+  fetchManualStockIns: vi.fn(),
 }))
 
 function paged<T>(items: T[]): { items: T[]; page: { page: number; page_size: number; total: number } } {

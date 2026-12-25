@@ -297,7 +297,7 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
       date_to: '2026-12-20',
     })
     expect((key ?? '').length).toBeGreaterThan(0)
-    expect(mockedMessage.success).toHaveBeenCalledWith('重算完成（日订单）：1 行')
+    expect(mockedMessage.success).toHaveBeenCalledWith('重算完成（每日订单）：1 行')
     expect(wrapper.find('[data-test="report-notice"]').text()).toContain('1 行')
 
     api.rebuildReport.mockRejectedValueOnce(

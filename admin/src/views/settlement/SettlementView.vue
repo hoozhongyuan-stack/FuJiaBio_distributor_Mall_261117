@@ -16,9 +16,6 @@ import { ApiError, newIdempotencyKey } from '@/api/http'
 import {
   confirmSettlement,
   createSettlement,
-  exportCommissionSettlements,
-  exportCustomerReconciliation,
-  exportDeliveryFeeSettlements,
   fetchCommissionItems,
   fetchCommissionSettlementDetail,
   fetchCommissionSettlements,
@@ -31,8 +28,8 @@ import {
   voidSettlement,
 } from '@/api/m4'
 import type { PaySettlementBody, Settlement } from '@/api/m4'
+import { createExportJob } from '@/api/endpoints'
 import { hasPermission } from '@/stores/session'
-import { saveBlob } from '@/utils/download'
 import { yuanToFen } from '@/utils/money'
 import { money, rowCent, rowNumber, rowStatus, rowText } from '@/views/m4/common'
 import { fetchSalesReceipts } from '@/api/endpoints'
@@ -615,29 +612,20 @@ async function openDetail(row: Row): Promise<void> {
 async function exportCurrent(): Promise<void> {
   exporting.value = true
   try {
-    const file =
-      activeTab.value === 'customers'
-        ? await exportCustomerReconciliation({
-            period_start: filters.periodStart || undefined,
-            period_end: filters.periodEnd || undefined,
-            page: 1,
-            page_size: 1000,
-          })
-        : kind.value === 'commission'
-          ? await exportCommissionSettlements({
-              status: filters.status || undefined,
-              subject_id: positiveInt(filters.subjectId),
-              page: 1,
-              page_size: 1000,
-            })
-          : await exportDeliveryFeeSettlements({
-              status: filters.status || undefined,
-              subject_id: positiveInt(filters.subjectId),
-              page: 1,
-              page_size: 1000,
-            })
-    saveBlob(file.blob, file.fileName)
-    ElMessage.success('导出已生成')
+    // B5 第二批：统一导出入口——创建异步任务，到「报表与导出 → 导出任务」页签下载。
+    // 注意：openapi 9 类仅含 reconciliation_customers / reconciliation_suppliers，
+    // 提成结算与配送费结算暂未接入统一导出，对应按钮已在模板禁用（见下方 v-if）。
+    const job = await createExportJob(
+      {
+        export_type: 'reconciliation_customers',
+        filters: {
+          period_start: filters.periodStart || undefined,
+          period_end: filters.periodEnd || undefined,
+        },
+      },
+      newIdempotencyKey('export-settlement'),
+    )
+    ElMessage.success(`导出任务已创建：${job.job_no}，请到「报表与导出 → 导出任务」页签下载`)
   } catch (caught) {
     ElMessage.warning(describe(caught).message)
   } finally {
@@ -693,9 +681,10 @@ onMounted(load)
             type="warning"
             :loading="exporting"
             data-test="export-settlements"
-            @click="exportCurrent"
+            disabled
+            title="提成/配送费结算暂未接入统一导出，待契约扩类型后开放"
           >
-            导出结算单
+            导出结算单（暂未开放）
           </el-button>
           <el-button
             v-if="activeTab === 'customers' && exportEnabled(canExport(), canReconcile())"
