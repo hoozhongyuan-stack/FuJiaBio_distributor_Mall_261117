@@ -34,6 +34,7 @@ pub mod invoice;
 pub mod issue_document_no;
 pub mod login;
 pub mod logout;
+pub mod manual_stock_in;
 pub mod marketing;
 pub mod mini_login;
 pub mod notify;
@@ -148,6 +149,10 @@ pub use issue_document_no::{
 };
 pub use login::{LoginRequest, LoginResult, LoginWorkflow};
 pub use logout::LogoutWorkflow;
+pub use manual_stock_in::{
+    ConfirmManualStockInRequest, CreateManualStockInItem, CreateManualStockInRequest,
+    ListManualStockInsRequest, MANUAL_STOCK_IN_PREFIX, ManualStockInResult, ManualStockInWorkflow,
+};
 pub use marketing::{
     CLAIM_COUPON_SCOPE, COUPON_BATCH_PREFIX, ISSUE_COUPON_BATCH_SCOPE, IssueCouponBatchRequest,
     MarketingWorkflow, WITHDRAW_COUPON_BATCH_SCOPE, WithdrawCouponBatchRequest,

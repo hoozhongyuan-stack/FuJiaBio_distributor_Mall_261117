@@ -11,10 +11,10 @@ use b2b_adapters::repositories::{
     PgAfterSales, PgAgreements, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections,
     PgCashLedger, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes,
     PgDeliveryTasks, PgDocumentSequence, PgFinanceRead, PgIdempotency, PgImports, PgInvoices,
-    PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox, PgPaperReceipts, PgPayments,
-    PgPricing, PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts, PgRefunds, PgReports,
-    PgReservations, PgReturnInbounds, PgSalespeople, PgSessions, PgSettings, PgSettlements,
-    PgSigns, PgStockOps, PgTransferRequests,
+    PgManualStockIns, PgNotifications, PgOpeningStock, PgOrders, PgOutbounds, PgOutbox,
+    PgPaperReceipts, PgPayments, PgPricing, PgPrintJobs, PgPurchases, PgQuotes, PgRecoveryProducts,
+    PgRefunds, PgReports, PgReservations, PgReturnInbounds, PgSalespeople, PgSessions, PgSettings,
+    PgSettlements, PgSigns, PgStockOps, PgTransferRequests,
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
@@ -24,11 +24,11 @@ use b2b_modules::dashboard::DashboardFacade;
 use b2b_modules::{
     AfterSaleFacade, AgreementsFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade,
     CustomerFacade, DeliveryFacade, DocumentFacade, FinanceLiteFacade, FinanceReadFacade,
-    IdentityFacade, ImportFacade, InventoryFacade, InvoiceFacade, NotificationFacade,
-    OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade, PricingFacade,
-    PurchaseFacade, QuoteFacade, RecoveryProductFacade, RefundExecutionFacade, ReportFacade,
-    ReturnInboundFacade, SalespeopleFacade, SettingsFacade, SettlementFacade, SignFacade,
-    StockOpsFacade, TradeFacade,
+    IdentityFacade, ImportFacade, InventoryFacade, InvoiceFacade, ManualStockInFacade,
+    NotificationFacade, OutboundFacade, PaymentFacade, PaymentRepository, PlatformFacade,
+    PricingFacade, PurchaseFacade, QuoteFacade, RecoveryProductFacade, RefundExecutionFacade,
+    ReportFacade, ReturnInboundFacade, SalespeopleFacade, SettingsFacade, SettlementFacade,
+    SignFacade, StockOpsFacade, TradeFacade,
 };
 use b2b_workflows::{
     AfterSaleWorkflow, AgreementAdminWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow,
@@ -37,13 +37,13 @@ use b2b_workflows::{
     CustomerAdminWorkflow, CustomerPricingWorkflow, DashboardWorkflow, DeliveryNoteWorkflow,
     DeliveryRejectWorkflow, DeliveryTaskWorkflow, DeliveryTransferWorkflow,
     DisableIdentityWorkflow, FinanceReadWorkflow, ImportWorkflow, InventoryReportWorkflow,
-    InvoiceWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, MarketingWorkflow,
-    NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker, PaymentNotifyWorkflow,
-    PaymentWorkflow, PermissionGroupWorkflow, PriceQuoteWorkflow, PrintWorkflow, PurchaseWorkflow,
-    QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow, RefundWorkflow, ReportWorkflow,
-    ReturnAcceptWorkflow, SalesmanAdminWorkflow, SessionAuthenticator, SettingsAdminWorkflow,
-    SettlementWorkflow, SignWorkflow, StockOpsWorkflow, SubmitOrderWorkflow,
-    UpdatePermissionsWorkflow, VisitWorkflow,
+    InvoiceWorkflow, IssueDocumentNoWorkflow, LoginWorkflow, LogoutWorkflow, ManualStockInWorkflow,
+    MarketingWorkflow, NotificationWorkflow, OrderWorkflow, OutboxDispatcher, OutboxWorker,
+    PaymentNotifyWorkflow, PaymentWorkflow, PermissionGroupWorkflow, PriceQuoteWorkflow,
+    PrintWorkflow, PurchaseWorkflow, QuoteWorkflow, ReceiptWorkflow, RefundNotifyWorkflow,
+    RefundWorkflow, ReportWorkflow, ReturnAcceptWorkflow, SalesmanAdminWorkflow,
+    SessionAuthenticator, SettingsAdminWorkflow, SettlementWorkflow, SignWorkflow,
+    StockOpsWorkflow, SubmitOrderWorkflow, UpdatePermissionsWorkflow, VisitWorkflow,
 };
 
 use crate::config::Environment;
@@ -108,6 +108,8 @@ pub struct AppState {
     pub settings: Arc<SettingsFacade>,
     /// 协议与版本门面（B3/S10）。
     pub agreements: Arc<AgreementsFacade>,
+    /// 手工入库单门面（B3/S13）。
+    pub manual_stock_ins: Arc<ManualStockInFacade>,
     /// 凭据主密钥环（B3/S7）：只由 server 按配置注入；`None` 时凭据读写 fail-closed。
     secret_cipher: Option<Arc<b2b_core::SecretCipher>>,
     /// 售后门面（M4-02）：after_sales / after_sale_items / 状态流水唯一写入口。
@@ -197,6 +199,7 @@ impl AppState {
             stock_ops,
             ledger,
             finance_read,
+            manual_stock_ins,
         ) = match pg.as_deref() {
             Some(adapter) => (
                 Arc::new(adapter.unit_of_work()) as Arc<dyn UnitOfWork>,
@@ -257,6 +260,7 @@ impl AppState {
                 Arc::new(StockOpsFacade::new(Arc::new(PgStockOps))),
                 Arc::new(CashLedgerFacade::new(Arc::new(PgCashLedger))),
                 Arc::new(FinanceReadFacade::new(Arc::new(PgFinanceRead))),
+                Arc::new(ManualStockInFacade::new(Arc::new(PgManualStockIns))),
             ),
             None => {
                 let stub = StubRepositories::shared();
@@ -305,7 +309,8 @@ impl AppState {
                     Arc::new(PurchaseFacade::new(stub.clone())),
                     Arc::new(StockOpsFacade::new(stub.clone())),
                     Arc::new(CashLedgerFacade::new(stub.clone())),
-                    Arc::new(FinanceReadFacade::new(stub)),
+                    Arc::new(FinanceReadFacade::new(stub.clone())),
+                    Arc::new(ManualStockInFacade::new(stub)),
                 )
             }
         };
@@ -340,6 +345,7 @@ impl AppState {
             stock_ops,
             ledger,
             finance_read,
+            manual_stock_ins,
             trade,
             customer,
             catalog,
@@ -972,6 +978,20 @@ impl AppState {
             Arc::clone(&self.inventory),
             Arc::clone(&self.catalog),
             Arc::clone(&self.invoices),
+        )
+    }
+
+    /// 组装手工入库单用例（B3/S13）。
+    #[must_use]
+    pub fn manual_stock_in_workflow(&self) -> ManualStockInWorkflow {
+        ManualStockInWorkflow::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            self.shop_tz,
+            Arc::clone(&self.platform),
+            Arc::clone(&self.manual_stock_ins),
+            Arc::clone(&self.inventory),
+            Arc::clone(&self.catalog),
         )
     }
 

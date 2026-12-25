@@ -544,6 +544,47 @@ mod tests {
     }
 
     #[test]
+    fn manual_stock_in_reuses_stock_operate_and_purchase_view_without_new_codes() {
+        // B3/S13：手工入库不新增授权项，执行复用 stock.operate、查询复用 purchase.view。
+        for code in ["stock.operate", "purchase.view"] {
+            assert!(
+                PERMISSION_CODES.contains(&code),
+                "S13 复用授权项必须在 PERMISSION_CODES 内：{code}"
+            );
+            assert!(
+                !BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&code),
+                "S13 不新增引导授予码：{code}"
+            );
+            assert!(
+                !SENSITIVE_PERMISSIONS.contains(&code),
+                "S13 不新增敏感授权项：{code}"
+            );
+        }
+        // 非引导授予码：引导账号（仅 admin.identity + admin.permission）不得越权转授。
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["stock.operate".to_owned()], &bootstrap),
+            Err(DelegationError::Missing(vec!["stock.operate".to_owned()]))
+        );
+        // 同时持有两个复用码的引导账号可经真实 PUT 委派给其他组。
+        let holder = vec![
+            "admin.identity".to_owned(),
+            "admin.permission".to_owned(),
+            "stock.operate".to_owned(),
+            "purchase.view".to_owned(),
+        ];
+        assert_eq!(
+            ensure_delegatable(
+                Some(1),
+                2,
+                &["stock.operate".to_owned(), "purchase.view".to_owned()],
+                &holder
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn agreement_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
         let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
         assert_eq!(

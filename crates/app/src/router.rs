@@ -20,8 +20,8 @@ use crate::request_id;
 use crate::routes::{
     admin, admin_m1, admin_m2, admin_m3, after_sales, agreements, archive, auth, callbacks, cart,
     catalog, customer, dashboard, delivery, documents, finance, fulfillment, health, invoice,
-    marketing, monitoring, notifications, orders, payments, platform, purchase, quotes, refunds,
-    reports, sales, salesman, salesmen, settings, settlement, stock_ops,
+    manual_stock_in, marketing, monitoring, notifications, orders, payments, platform, purchase,
+    quotes, refunds, reports, sales, salesman, salesmen, settings, settlement, stock_ops,
 };
 use crate::state::AppState;
 
@@ -905,6 +905,20 @@ pub fn build_router(state: AppState) -> Router {
             post(stock_ops::confirm_stock_outbound),
         )
         .route("/admin/loss-summary", get(stock_ops::loss_summary))
+        // 手工入库单（B3/S13）：建单/确认 stock.operate，列表/详情 purchase.view
+        .route(
+            "/admin/manual-stock-ins",
+            get(manual_stock_in::list_manual_stock_ins)
+                .post(manual_stock_in::create_manual_stock_in),
+        )
+        .route(
+            "/admin/manual-stock-ins/{doc_no}",
+            get(manual_stock_in::manual_stock_in_detail),
+        )
+        .route(
+            "/admin/manual-stock-ins/{doc_no}/confirm",
+            post(manual_stock_in::confirm_manual_stock_in),
+        )
         .route(
             "/files",
             post(invoice::upload_file).layer(axum::extract::DefaultBodyLimit::max(

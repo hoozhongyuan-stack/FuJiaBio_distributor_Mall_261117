@@ -354,6 +354,15 @@ pub trait CatalogRepository: Send + Sync + std::fmt::Debug {
         unit_name: &'a str,
     ) -> BoxFuture<'a, Result<Option<SkuUnitRef>, AppError>>;
 
+    /// 按 `sku_unit_id` 批量读单位信息（手工入库建单校验/落库用；只读）。
+    fn sku_units_by_ids<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _sku_unit_ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<SkuUnitRef>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("catalog::sku_units_by_ids")) })
+    }
+
     fn find_category_by_name<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -569,6 +578,15 @@ impl CatalogFacade {
         unit_name: &str,
     ) -> Result<Option<SkuUnitRef>, AppError> {
         self.repo.find_sku_unit(tx, sku_code, unit_name).await
+    }
+
+    /// 按 `sku_unit_id` 批量读单位信息（手工入库建单校验/落库用；只读）。
+    pub async fn sku_units_by_ids(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        sku_unit_ids: &[i64],
+    ) -> Result<Vec<SkuUnitRef>, AppError> {
+        self.repo.sku_units_by_ids(tx, sku_unit_ids).await
     }
 
     pub async fn find_category_by_name(

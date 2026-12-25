@@ -26,6 +26,7 @@ pub mod fulfillment;
 pub mod identity;
 pub mod inventory;
 pub mod invoice;
+pub mod manual_stock_in;
 pub mod marketing;
 pub mod notify;
 pub mod payment;
@@ -115,10 +116,10 @@ pub use identity::{
 };
 pub use inventory::{
     ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,
-    CountPostLine, CountPostResult, InventoryFacade, OpeningStockLine, OpeningStockRepository,
-    OutboundCostLine, OutboundCostPlan, PurchaseInLine, PurchaseReturnOutCost,
-    PurchaseReturnOutLine, ReservationLine, ReservationRepository, ReservationTake,
-    ReturnRestockLine, StockBalanceView, StockMovementView, StockOutboundPostCost,
+    CountPostLine, CountPostResult, InventoryFacade, ManualStockInLine, OpeningStockLine,
+    OpeningStockRepository, OutboundCostLine, OutboundCostPlan, PurchaseInLine,
+    PurchaseReturnOutCost, PurchaseReturnOutLine, ReservationLine, ReservationRepository,
+    ReservationTake, ReturnRestockLine, StockBalanceView, StockMovementView, StockOutboundPostCost,
     StockOutboundPostLine, TransferInLine, TransferOutCost, TransferOutLine,
 };
 pub use invoice::{
@@ -127,6 +128,13 @@ pub use invoice::{
     InvoiceTitleRecord, NewInvoice, NewInvoiceApplication, NewRedFlush, invoice_allowed_actions,
     invoice_application_allowed_actions, invoice_application_json, invoice_json,
     invoice_title_json,
+};
+pub use manual_stock_in::{
+    MAX_MANUAL_STOCK_IN_QTY_BASE_PER_LINE, MAX_MANUAL_STOCK_IN_UNIT_COST_CENT,
+    MAX_STOCK_ON_HAND_PER_WAREHOUSE_SKU, ManualStockInFacade, ManualStockInFilter,
+    ManualStockInItemRecord, ManualStockInOrderRecord, ManualStockInRepository,
+    NewManualStockInItem, NewManualStockInOrder, is_valid_manual_stock_in_doc_no,
+    manual_stock_in_item_json, manual_stock_in_json,
 };
 pub use marketing::{
     ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,

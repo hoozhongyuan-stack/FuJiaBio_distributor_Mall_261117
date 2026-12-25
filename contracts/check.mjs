@@ -1985,6 +1985,151 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3r. B3/S13 手工入库单（0028：/admin/manual-stock-ins*） ----------
+{
+  const S13_PATHS = [
+    '/admin/manual-stock-ins',
+    '/admin/manual-stock-ins/{doc_no}',
+    '/admin/manual-stock-ins/{doc_no}/confirm',
+  ]
+  for (const path of S13_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B3/S13 手工入库端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'manual_stock_in.created',
+    'manual_stock_in.confirmed',
+    'stock.operate',
+    'purchase.view',
+    'S13 不新增授权项',
+    'next_document_no',
+    'IDEMPOTENCY_KEY_REUSED',
+    'RECEIPT_ALREADY_CONFIRMED',
+    'current_status="confirmed"',
+    '不进供应商往来',
+    'purchase_receipts',
+    '缺一为 null',
+    'cost.view',
+    'can_view_cost',
+    'ManualStockIn',
+    'amount_cent = qty_base × unit_cost_cent',
+    'Idempotency-Key',
+    'SQLSTATE 22003',
+    'VALIDATION_FAILED',
+    'U+0000',
+    '100000000',
+    '1000000000000',
+    'on_hand',
+    '按当前会话重读',
+  ]) {
+    check(raw.includes(marker), `B3/S13 手工入库契约缺少口径标记 ${marker}`)
+  }
+  const listGet = doc?.paths?.['/admin/manual-stock-ins']?.get
+  const createPost = doc?.paths?.['/admin/manual-stock-ins']?.post
+  check(Boolean(listGet) && Boolean(createPost), 'B3/S13 /admin/manual-stock-ins 必须支持 GET/POST')
+  if (listGet) {
+    const params = new Set((listGet.parameters ?? []).map((p) => p.name ?? p.$ref))
+    for (const param of ['warehouse_id', 'status', 'date_from', 'date_to', 'page', 'page_size']) {
+      check(params.has(param), `B3/S13 GET /admin/manual-stock-ins 缺少查询参数 ${param}`)
+    }
+  }
+  if (createPost) {
+    const params = new Set((createPost.parameters ?? []).map((p) => p.name ?? p.$ref))
+    check(
+      params.has('IdempotencyKey') || params.has('#/components/parameters/IdempotencyKey'),
+      'B3/S13 POST /admin/manual-stock-ins 缺少 Idempotency-Key',
+    )
+    check(Boolean(createPost.responses?.['201']), 'B3/S13 POST /admin/manual-stock-ins 未声明 201')
+    check(Boolean(createPost.responses?.['200']), 'B3/S13 POST /admin/manual-stock-ins 未声明幂等重放 200')
+    check(Boolean(createPost.responses?.['422']), 'B3/S13 POST /admin/manual-stock-ins 未声明 422')
+    const itemSchema =
+      createPost.requestBody?.content?.['application/json']?.schema?.properties?.items?.items
+    check(
+      Array.isArray(itemSchema?.required) && itemSchema.required.includes('unit_cost_cent'),
+      'B3/S13 POST /admin/manual-stock-ins 明细入参必须要求 unit_cost_cent',
+    )
+    check(
+      itemSchema?.properties?.qty_base?.maximum === 100000000,
+      'B3/S13 POST /admin/manual-stock-ins qty_base 必须声明 maximum=100000000',
+    )
+    check(
+      itemSchema?.properties?.unit_cost_cent?.maximum === 100000000,
+      'B3/S13 POST /admin/manual-stock-ins unit_cost_cent 必须声明 maximum=100000000',
+    )
+  }
+  const detailGet = doc?.paths?.['/admin/manual-stock-ins/{doc_no}']?.get
+  check(Boolean(detailGet), 'B3/S13 GET /admin/manual-stock-ins/{doc_no} 缺失')
+  if (detailGet) {
+    check(Boolean(detailGet.responses?.['404']), 'B3/S13 手工入库详情未声明 404')
+  }
+  const confirmPost = doc?.paths?.['/admin/manual-stock-ins/{doc_no}/confirm']?.post
+  check(Boolean(confirmPost), 'B3/S13 POST /admin/manual-stock-ins/{doc_no}/confirm 缺失')
+  if (confirmPost) {
+    const params = new Set((confirmPost.parameters ?? []).map((p) => p.name ?? p.$ref))
+    check(
+      params.has('IdempotencyKey') || params.has('#/components/parameters/IdempotencyKey'),
+      'B3/S13 手工入库确认缺少 Idempotency-Key',
+    )
+    check(Boolean(confirmPost.responses?.['409']), 'B3/S13 手工入库确认未声明 409')
+    check(Boolean(confirmPost.responses?.['200']), 'B3/S13 手工入库确认未声明 200')
+  }
+  for (const [label, op] of [['detail', detailGet], ['confirm', confirmPost]]) {
+    const docParam = (op?.parameters ?? []).find((p) => p.name === 'doc_no')
+    check(
+      String(docParam?.schema?.pattern ?? '').includes('^SG[0-9]{12,14}$'),
+      `B3/S13 手工入库 ${label} doc_no 必须声明格式预检 pattern`,
+    )
+  }
+  for (const path of S13_PATHS) {
+    check(
+      !doc?.paths?.[path]?.delete,
+      `B3/S13 手工入库端点 ${path} 不得声明 DELETE（S13 无删除/作废端点）`,
+    )
+  }
+  const orderSchema = doc?.components?.schemas?.ManualStockIn
+  check(Boolean(orderSchema), 'B3/S13 契约缺少 schema ManualStockIn')
+  if (orderSchema) {
+    for (const field of [
+      'id',
+      'doc_no',
+      'warehouse_id',
+      'business_date',
+      'status',
+      'total_qty_base',
+      'total_cost_cent',
+      'remark',
+      'confirmed_by',
+      'confirmed_at',
+      'version',
+      'items',
+    ]) {
+      check(
+        schemaProperties('ManualStockIn').has(field),
+        `B3/S13 契约 schema ManualStockIn 缺少字段 ${field}`,
+      )
+    }
+    check(
+      Array.isArray(orderSchema.properties?.status?.enum)
+        && orderSchema.properties.status.enum.includes('draft')
+        && orderSchema.properties.status.enum.includes('confirmed'),
+      'B3/S13 ManualStockIn.status 必须为 draft/confirmed 闭集',
+    )
+    const totalCost = orderSchema.properties?.total_cost_cent
+    check(
+      Array.isArray(totalCost?.type) && totalCost.type.includes('null'),
+      'B3/S13 ManualStockIn.total_cost_cent 必须可空（成本双条件缺一置 null）',
+    )
+    const itemProps = orderSchema.properties?.items?.items?.properties
+    check(
+      Boolean(itemProps?.unit_cost_cent) && Boolean(itemProps?.amount_cent),
+      'B3/S13 ManualStockInItem 缺少 unit_cost_cent/amount_cent',
+    )
+    check(
+      Array.isArray(itemProps?.unit_cost_cent?.type) && itemProps.unit_cost_cent.type.includes('null'),
+      'B3/S13 ManualStockInItem.unit_cost_cent 必须可空（成本双条件缺一置 null）',
+    )
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
@@ -2028,4 +2173,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
+console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，B3/S13 手工入库 3 条路径与 ManualStockIn 成本双条件/成本必填/幂等口径齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
