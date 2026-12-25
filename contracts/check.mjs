@@ -1882,6 +1882,109 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3q. B3/S9 视频素材与素材分组（0027：/admin/material-groups* + material.manage） ----------
+{
+  const S9_PATHS = [
+    '/admin/material-groups',
+    '/admin/material-groups/{id}',
+    '/admin/materials',
+    '/admin/materials/{material_id}',
+  ]
+  for (const path of S9_PATHS) {
+    check(raw.includes(`\n  ${path}:\n`), `缺少 B3/S9 素材端点 ${path}（R10 契约先行）`)
+  }
+  for (const marker of [
+    'material.manage',
+    'material.created',
+    'material.updated',
+    'material.deleted',
+    'material_group.created',
+    'material_group.updated',
+    'material_group.deleted',
+    'video/*',
+    'video/mp4',
+    '仅解绑',
+    '不删素材',
+    '路径穿越',
+    '控制字符',
+    'storage_key',
+    '不记完整 URL',
+    'group_id',
+    'ungrouped',
+    'MaterialGroup',
+    'material_count',
+  ]) {
+    check(raw.includes(marker), `B3/S9 素材契约缺少口径标记 ${marker}`)
+  }
+  check(
+    raw.includes('kind: { type: string, enum: [image, video, file] }'),
+    'B3/S9 Material.kind 必须为 image/video/file 闭集',
+  )
+  const groupsGet = doc?.paths?.['/admin/material-groups']?.get
+  const groupsPost = doc?.paths?.['/admin/material-groups']?.post
+  check(Boolean(groupsGet) && Boolean(groupsPost), 'B3/S9 /admin/material-groups 必须支持 GET/POST')
+  if (groupsGet) {
+    const params = new Set((groupsGet.parameters ?? []).map((p) => p.name ?? p.$ref))
+    for (const param of ['page', 'page_size']) {
+      check(params.has(param), `B3/S9 GET /admin/material-groups 缺少查询参数 ${param}`)
+    }
+  }
+  check(Boolean(groupsPost?.responses?.['201']), 'B3/S9 POST /admin/material-groups 未声明 201')
+  const groupItem = doc?.paths?.['/admin/material-groups/{id}']
+  check(
+    Boolean(groupItem?.put) && Boolean(groupItem?.delete),
+    'B3/S9 /admin/material-groups/{id} 必须支持 PUT/DELETE',
+  )
+  check(
+    Boolean(groupItem?.delete?.responses?.['204']),
+    'B3/S9 DELETE /admin/material-groups/{id} 未声明 204',
+  )
+  const materialsGet = doc?.paths?.['/admin/materials']?.get
+  if (materialsGet) {
+    const params = new Set((materialsGet.parameters ?? []).map((p) => p.name ?? p.$ref))
+    for (const param of ['kind', 'group_id', 'ungrouped', 'page', 'page_size']) {
+      check(params.has(param), `B3/S9 GET /admin/materials 缺少查询参数 ${param}`)
+    }
+  }
+  const materialsPost = doc?.paths?.['/admin/materials']?.post
+  if (materialsPost) {
+    const params = new Set((materialsPost.parameters ?? []).map((p) => p.name ?? p.$ref))
+    check(params.has('group_id'), 'B3/S9 POST /admin/materials 缺少查询参数 group_id')
+    check(params.has('IdempotencyKey') || params.has('#/components/parameters/IdempotencyKey'), 'B3/S9 POST /admin/materials 缺少 Idempotency-Key')
+  }
+  const materialPut = doc?.paths?.['/admin/materials/{material_id}']?.put
+  const putGroupId = materialPut?.requestBody?.content?.['application/json']?.schema?.properties?.group_id
+  check(
+    Boolean(putGroupId) && Array.isArray(putGroupId.type) && putGroupId.type.includes('null'),
+    'B3/S9 PUT /admin/materials/{material_id} 入参 group_id 必须可空',
+  )
+  const materialSchema = doc?.components?.schemas?.Material
+  const materialRequired = new Set(materialSchema?.required ?? [])
+  for (const field of ['group_id', 'kind', 'mime']) {
+    check(materialRequired.has(field), `B3/S9 Material 缺少必填字段 ${field}`)
+  }
+  check(
+    Array.isArray(materialSchema?.properties?.kind?.enum)
+      && materialSchema.properties.kind.enum.includes('video'),
+    'B3/S9 Material.kind 缺少 video',
+  )
+  check(
+    Array.isArray(materialSchema?.properties?.mime?.enum)
+      && materialSchema.properties.mime.enum.some((mime) => String(mime).startsWith('video/')),
+    'B3/S9 Material.mime 缺少 video/*',
+  )
+  const groupSchema = doc?.components?.schemas?.MaterialGroup
+  check(Boolean(groupSchema), 'B3/S9 契约缺少 schema MaterialGroup')
+  if (groupSchema) {
+    for (const field of ['group_id', 'id', 'name', 'sort_no', 'material_count', 'created_by', 'created_at']) {
+      check(
+        new RegExp(`^ +${field}:`, 'm').test(raw.slice(raw.indexOf('\n    MaterialGroup:\n'))),
+        `B3/S9 契约 schema MaterialGroup 缺少字段 ${field}`,
+      )
+    }
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

@@ -18,9 +18,9 @@ use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::{
     AuditEntry, AuditResult, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacade,
     DecorationComponentInput, DecorationPageInput, DecorationSlotInput, DecorationSlotKind,
-    DecorationSlotView, IdempotencyOutcome, InvoiceFacade, MaterialView, MyCouponView,
-    NewCouponBatch, NewCouponConfig, NewOutboxEvent, PageComponentView, PageVersionView, PageView,
-    PlatformFacade, PublishedPageView, SessionView,
+    DecorationSlotView, IdempotencyOutcome, IdentityKind, InvoiceFacade, MaterialGroupChange,
+    MaterialGroupView, MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, NewOutboxEvent,
+    PageComponentView, PageVersionView, PageView, PlatformFacade, PublishedPageView, SessionView,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -1041,29 +1041,36 @@ impl MarketingWorkflow {
         }
     }
 
-    /// 公共素材上传并登记（M5-02）：类型/魔数/大小/配额校验 + `visibility='public'` + 审计 + 幂等。
+    /// 公共素材上传并登记（M5-02/S9）：类型/魔数/大小/配额校验 + `visibility='public'` + 审计 + 幂等。
     #[allow(clippy::too_many_arguments)]
     pub async fn create_material(
         &self,
         session: Option<&SessionView>,
         name: &str,
         kind: &str,
+        group_id: Option<i64>,
         content_type: Option<&str>,
         bytes: &[u8],
         idempotency_key: &str,
         request_id: Option<&str>,
     ) -> Result<(Value, bool), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        if !session.group.has_permission("marketing.decorate") {
-            return Err(AppError::Forbidden);
-        }
+        ensure_material_write(session)?;
         let name = name.trim();
         let mut errors = Vec::new();
-        if name.is_empty() || name.chars().count() > 100 {
-            errors.push(FieldError::new("name", "素材名称必填且不超过 100 字"));
+        if let Some(error) = validate_material_name(name) {
+            errors.push(error);
         }
-        if !matches!(kind, "image" | "file") {
-            errors.push(FieldError::new("kind", "素材类型只支持 image / file"));
+        if !matches!(kind, "image" | "video" | "file") {
+            errors.push(FieldError::new(
+                "kind",
+                "素材类型只支持 image / video / file",
+            ));
+        }
+        if let Some(group_id) = group_id {
+            if group_id <= 0 {
+                errors.push(FieldError::new("group_id", "素材分组不存在"));
+            }
         }
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
@@ -1082,14 +1089,11 @@ impl MarketingWorkflow {
         else {
             return Err(AppError::Validation(vec![FieldError::new(
                 "Content-Type",
-                "只允许 image/png、image/jpeg（file 素材另允许 application/pdf）",
+                "只允许 image/png、image/jpeg、application/pdf 与 video/*（mp4/webm/quicktime/ogg/x-msvideo/mpeg/x-matroska/3gpp）",
             )]));
         };
-        if kind == "image" && !mime.starts_with("image/") {
-            return Err(AppError::Validation(vec![FieldError::new(
-                "Content-Type",
-                "image 素材只允许 image/png、image/jpeg",
-            )]));
+        if let Some(error) = validate_kind_mime(kind, &mime) {
+            return Err(AppError::Validation(vec![error]));
         }
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         if size == 0 {
@@ -1144,6 +1148,7 @@ impl MarketingWorkflow {
         let request_hash = quote_version_hash(&json!({
             "name": name,
             "kind": kind,
+            "group_id": group_id,
             "mime": mime,
             "size_bytes": size,
             "sha256": sha256,
@@ -1187,13 +1192,26 @@ impl MarketingWorkflow {
                     "上传配额已用尽，请稍后再试",
                 )]));
             }
+            // 锁序：上传配额咨询锁 → 分组（FOR SHARE）→ files/materials INSERT。
+            if let Some(group_id) = group_id {
+                if !self
+                    .coupons
+                    .lock_material_group_share(&mut *tx, group_id)
+                    .await?
+                {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "group_id",
+                        "素材分组不存在",
+                    )]));
+                }
+            }
             let file_id = self
                 .invoices
                 .insert_public_file(&mut *tx, &storage_key, &mime, size, &sha256, user_id)
                 .await?;
             let view = self
                 .coupons
-                .create_material(&mut *tx, file_id, name, kind, Some(user_id), now)
+                .create_material(&mut *tx, file_id, name, kind, group_id, Some(user_id), now)
                 .await?;
             let body = material_json(&view);
             self.append_audit(
@@ -1206,10 +1224,12 @@ impl MarketingWorkflow {
                     "file_id": file_id,
                     "name": name,
                     "kind": kind,
+                    "group_id": view.group_id,
                     "mime": mime,
                     "size_bytes": size,
                     "sha256": sha256,
                     "visibility": "public",
+                    "storage_key": storage_key,
                 }),
             )
             .await?;
@@ -1252,37 +1272,64 @@ impl MarketingWorkflow {
         }
     }
 
-    /// 素材列表。
+    /// 素材列表（S9：`kind` 支持 image/video/file，`group_id` / `ungrouped` 筛选）。
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_materials(
         &self,
+        session: Option<&SessionView>,
         kind: Option<&str>,
+        group_id: Option<i64>,
+        ungrouped: bool,
         page: i64,
         page_size: i64,
     ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
         if let Some(kind) = kind {
-            if !matches!(kind, "image" | "file") {
+            if !matches!(kind, "image" | "video" | "file") {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "kind",
-                    "素材类型只支持 image / file",
+                    "素材类型只支持 image / video / file",
                 )]));
             }
         }
+        if let Some(group_id) = group_id {
+            if group_id < 0 {
+                return Err(AppError::Validation(vec![FieldError::new(
+                    "group_id",
+                    "素材分组不存在",
+                )]));
+            }
+        }
+        let (group_id, ungrouped) = if ungrouped || group_id == Some(0) {
+            (None, true)
+        } else {
+            (group_id, false)
+        };
         let page = page.max(1);
         let page_size = page_size.clamp(1, 50);
         let mut tx = self.uow.begin().await?;
         let (items, total) = self
             .coupons
-            .list_materials(&mut *tx, kind, page, page_size)
+            .list_materials(&mut *tx, kind, group_id, ungrouped, page, page_size)
             .await?;
         commit(tx).await?;
+        let page_meta = json!({ "page": page, "page_size": page_size, "total": total });
         Ok(json!({
             "items": items.iter().map(material_json).collect::<Vec<_>>(),
-            "page": { "page": page, "page_size": page_size, "total": total },
+            "page": page_meta,
+            "meta": page_meta,
         }))
     }
 
     /// 素材详情。
-    pub async fn material_detail(&self, material_id: i64) -> Result<Value, AppError> {
+    pub async fn material_detail(
+        &self,
+        session: Option<&SessionView>,
+        material_id: i64,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
         let mut tx = self.uow.begin().await?;
         let material = self.coupons.find_material(&mut *tx, material_id).await?;
         commit(tx).await?;
@@ -1292,42 +1339,62 @@ impl MarketingWorkflow {
             .ok_or(AppError::NotFound)
     }
 
-    /// 素材改名/改类型（image 类型必须是图片文件）。
+    /// 素材改名/改类型/移动分组（S9：`group_change` 区分保持/移入/移出分组）。
     pub async fn update_material(
         &self,
         session: Option<&SessionView>,
         material_id: i64,
         name: &str,
         kind: &str,
+        group_change: MaterialGroupChange,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_write(session)?;
         let name = name.trim();
         let mut errors = Vec::new();
-        if name.is_empty() || name.chars().count() > 100 {
-            errors.push(FieldError::new("name", "素材名称必填且不超过 100 字"));
+        if let Some(error) = validate_material_name(name) {
+            errors.push(error);
         }
-        if !matches!(kind, "image" | "file") {
-            errors.push(FieldError::new("kind", "素材类型只支持 image / file"));
+        if !matches!(kind, "image" | "video" | "file") {
+            errors.push(FieldError::new(
+                "kind",
+                "素材类型只支持 image / video / file",
+            ));
+        }
+        if let MaterialGroupChange::Set(Some(group_id)) = group_change {
+            if group_id <= 0 {
+                errors.push(FieldError::new("group_id", "素材分组不存在"));
+            }
         }
         if !errors.is_empty() {
             return Err(AppError::Validation(errors));
         }
         let mut tx = self.uow.begin().await?;
         let result = async {
+            // 锁序：目标分组（FOR SHARE）→ 素材行（FOR UPDATE），与删组（分组 → 素材）同向。
+            if let MaterialGroupChange::Set(Some(group_id)) = group_change {
+                if !self
+                    .coupons
+                    .lock_material_group_share(&mut *tx, group_id)
+                    .await?
+                {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "group_id",
+                        "素材分组不存在",
+                    )]));
+                }
+            }
             let current = self
                 .coupons
                 .find_material(&mut *tx, material_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            if kind == "image" && !current.mime.starts_with("image/") {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "kind",
-                    "image 类型素材只能是图片文件",
-                )]));
+            if let Some(error) = validate_existing_kind_mime(kind, &current.mime) {
+                return Err(AppError::Validation(vec![error]));
             }
             let updated = self
                 .coupons
-                .update_material(&mut *tx, material_id, name, kind)
+                .update_material(&mut *tx, material_id, name, kind, group_change)
                 .await?
                 .ok_or(AppError::NotFound)?;
             self.append_audit(
@@ -1336,7 +1403,13 @@ impl MarketingWorkflow {
                 "material.updated",
                 "material",
                 material_id,
-                json!({ "name": name, "kind": kind, "file_id": updated.file_id }),
+                json!({
+                    "name": name,
+                    "kind": kind,
+                    "file_id": updated.file_id,
+                    "group_id": updated.group_id,
+                    "before_group_id": current.group_id,
+                }),
             )
             .await?;
             Ok(material_json(&updated))
@@ -1361,12 +1434,13 @@ impl MarketingWorkflow {
         material_id: i64,
     ) -> Result<(), AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_write(session)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let Some((view, storage_key)) =
                 self.coupons.delete_material(&mut *tx, material_id).await?
             else {
-                return Ok::<Option<String>, AppError>(None);
+                return Err(AppError::NotFound);
             };
             let deleted = self
                 .invoices
@@ -1387,6 +1461,7 @@ impl MarketingWorkflow {
                     "file_id": view.file_id,
                     "name": view.name,
                     "kind": view.kind,
+                    "group_id": view.group_id,
                 }),
             )
             .await?;
@@ -1399,6 +1474,209 @@ impl MarketingWorkflow {
                 if let Some(key) = storage_key {
                     crate::invoice::remove_stored_file(&key);
                 }
+                Ok(())
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 素材分组分页列表（S9；含组内素材数，与素材列表 group_id 筛选口径一致）。
+    pub async fn list_material_groups(
+        &self,
+        session: Option<&SessionView>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_read(session)?;
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 50);
+        let mut tx = self.uow.begin().await?;
+        let (items, total) = self
+            .coupons
+            .list_material_groups(&mut *tx, page, page_size)
+            .await?;
+        commit(tx).await?;
+        let page_meta = json!({ "page": page, "page_size": page_size, "total": total });
+        Ok(json!({
+            "items": items.iter().map(material_group_json).collect::<Vec<_>>(),
+            "page": page_meta,
+            "meta": page_meta,
+        }))
+    }
+
+    /// 新建素材分组（S9；写审计 `material_group.created`）。
+    pub async fn create_material_group(
+        &self,
+        session: Option<&SessionView>,
+        name: &str,
+        sort_no: Option<i32>,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_write(session)?;
+        let name = name.trim();
+        let sort_no = sort_no.unwrap_or(0);
+        let mut errors = Vec::new();
+        if let Some(error) = validate_group_name(name) {
+            errors.push(error);
+        }
+        if sort_no < 0 {
+            errors.push(FieldError::new("sort_no", "排序号不得为负数"));
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        let now = self.clock.now();
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let view = self
+                .coupons
+                .create_material_group(
+                    &mut *tx,
+                    name,
+                    sort_no,
+                    Some(session.session.user_id.get()),
+                    now,
+                )
+                .await?;
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material_group.created",
+                "material_group",
+                view.group_id,
+                json!({
+                    "group_id": view.group_id,
+                    "name": view.name,
+                    "sort_no": view.sort_no,
+                }),
+            )
+            .await?;
+            Ok(material_group_json(&view))
+        }
+        .await;
+        match result {
+            Ok(body) => {
+                commit(tx).await?;
+                Ok(body)
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 修改素材分组名称/排序（S9；写审计 `material_group.updated`）。
+    pub async fn update_material_group(
+        &self,
+        session: Option<&SessionView>,
+        group_id: i64,
+        name: Option<&str>,
+        sort_no: Option<i32>,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_write(session)?;
+        let trimmed_name = name.map(str::trim);
+        let mut errors = Vec::new();
+        if trimmed_name.is_none() && sort_no.is_none() {
+            errors.push(FieldError::new("name", "至少提供 name 或 sort_no"));
+        }
+        if let Some(value) = trimmed_name {
+            if let Some(error) = validate_group_name(value) {
+                errors.push(error);
+            }
+        }
+        if let Some(value) = sort_no {
+            if value < 0 {
+                errors.push(FieldError::new("sort_no", "排序号不得为负数"));
+            }
+        }
+        if !errors.is_empty() {
+            return Err(AppError::Validation(errors));
+        }
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let current = self
+                .coupons
+                .find_material_group(&mut *tx, group_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let updated = self
+                .coupons
+                .update_material_group(&mut *tx, group_id, trimmed_name, sort_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material_group.updated",
+                "material_group",
+                group_id,
+                json!({
+                    "group_id": updated.group_id,
+                    "name": updated.name,
+                    "sort_no": updated.sort_no,
+                    "before_name": current.name,
+                    "before_sort_no": current.sort_no,
+                }),
+            )
+            .await?;
+            Ok(material_group_json(&updated))
+        }
+        .await;
+        match result {
+            Ok(body) => {
+                commit(tx).await?;
+                Ok(body)
+            }
+            Err(error) => {
+                rollback(tx).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// 删除素材分组（S9：仅删分组行，素材由 FK 解绑保留；写审计 `material_group.deleted`）。
+    pub async fn delete_material_group(
+        &self,
+        session: Option<&SessionView>,
+        group_id: i64,
+    ) -> Result<(), AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_material_write(session)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let Some((view, unbound_count)) = self
+                .coupons
+                .delete_material_group(&mut *tx, group_id)
+                .await?
+            else {
+                return Err(AppError::NotFound);
+            };
+            self.append_audit(
+                &mut *tx,
+                session,
+                "material_group.deleted",
+                "material_group",
+                group_id,
+                json!({
+                    "group_id": view.group_id,
+                    "name": view.name,
+                    "sort_no": view.sort_no,
+                    "unbound_material_count": unbound_count,
+                }),
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                commit(tx).await?;
                 Ok(())
             }
             Err(error) => {
@@ -1552,6 +1830,8 @@ fn material_json(view: &MaterialView) -> Value {
         "file_id": view.file_id,
         "name": view.name,
         "kind": view.kind,
+        "group_id": view.group_id,
+        "group_name": view.group_name,
         "visibility": view.visibility,
         "mime": view.mime,
         "size_bytes": view.size_bytes,
@@ -1559,6 +1839,106 @@ fn material_json(view: &MaterialView) -> Value {
         "created_by": view.created_by,
         "created_at": as_utc(view.created_at),
     })
+}
+
+/// 素材分组响应（契约 `MaterialGroup`；`id` 为 `group_id` 别名兼容）。
+fn material_group_json(view: &MaterialGroupView) -> Value {
+    json!({
+        "group_id": view.group_id,
+        "id": view.group_id,
+        "name": view.name,
+        "sort_no": view.sort_no,
+        "material_count": view.material_count,
+        "created_by": view.created_by,
+        "created_at": as_utc(view.created_at),
+    })
+}
+
+/// 素材读权限守卫：仅 Staff 身份 +（`material.manage` 或装修引用侧 `marketing.decorate`）。
+fn ensure_material_read(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind != IdentityKind::Staff {
+        return Err(AppError::Forbidden);
+    }
+    if session.group.has_permission("material.manage")
+        || session.group.has_permission("marketing.decorate")
+    {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+/// 素材/分组写权限守卫：仅 Staff 身份 + `material.manage`。
+fn ensure_material_write(session: &SessionView) -> Result<(), AppError> {
+    if session.session.identity_kind != IdentityKind::Staff {
+        return Err(AppError::Forbidden);
+    }
+    if session.group.has_permission("material.manage") {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+/// 素材/分组名称：去首尾空白后 1..=100 字，拒绝控制字符与路径穿越。
+fn validate_material_name(name: &str) -> Option<FieldError> {
+    if name.is_empty() || name.chars().count() > 100 {
+        return Some(FieldError::new("name", "素材名称必填且不超过 100 字"));
+    }
+    if name.chars().any(char::is_control) {
+        return Some(FieldError::new("name", "素材名称不得包含控制字符"));
+    }
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Some(FieldError::new("name", "素材名称不得包含路径穿越字符"));
+    }
+    None
+}
+
+/// 分组名称：去首尾空白后 1..=100 字，拒绝控制字符与路径穿越。
+fn validate_group_name(name: &str) -> Option<FieldError> {
+    if name.is_empty() || name.chars().count() > 100 {
+        return Some(FieldError::new("name", "分组名称必填且不超过 100 字"));
+    }
+    if name.chars().any(char::is_control) {
+        return Some(FieldError::new("name", "分组名称不得包含控制字符"));
+    }
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Some(FieldError::new("name", "分组名称不得包含路径穿越字符"));
+    }
+    None
+}
+
+/// 上传素材时 kind 与声明 MIME 的兼容性（视频只收 `video/*`；file 不收视频）。
+fn validate_kind_mime(kind: &str, mime: &str) -> Option<FieldError> {
+    match kind {
+        "image" if !mime.starts_with("image/") => Some(FieldError::new(
+            "Content-Type",
+            "image 素材只允许 image/png、image/jpeg",
+        )),
+        "video" if !mime.starts_with("video/") => {
+            Some(FieldError::new("kind", "video 素材只允许 video/*"))
+        }
+        "file" if mime.starts_with("video/") => {
+            Some(FieldError::new("kind", "视频素材请使用 kind=video"))
+        }
+        _ => None,
+    }
+}
+
+/// 更新素材时 kind 与已有文件 MIME 的兼容性（字段统一 `kind`）。
+fn validate_existing_kind_mime(kind: &str, mime: &str) -> Option<FieldError> {
+    match kind {
+        "image" if !mime.starts_with("image/") => {
+            Some(FieldError::new("kind", "image 类型素材只能是图片文件"))
+        }
+        "video" if !mime.starts_with("video/") => {
+            Some(FieldError::new("kind", "video 类型素材只能是视频文件"))
+        }
+        "file" if mime.starts_with("video/") => {
+            Some(FieldError::new("kind", "视频素材请保持 kind=video"))
+        }
+        _ => None,
+    }
 }
 
 /// 小程序微页面响应（契约 `PublishedPage`；仅 published 版本 + 清洗后的组件）。

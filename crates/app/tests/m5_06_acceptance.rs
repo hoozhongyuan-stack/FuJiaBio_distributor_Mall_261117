@@ -578,6 +578,7 @@ async fn fixture(tag: &str) -> Fixture {
             "marketing.view",
             "marketing.edit",
             "marketing.decorate",
+            "material.manage",
             "notification.manage",
             "report.view",
             "report.manage",

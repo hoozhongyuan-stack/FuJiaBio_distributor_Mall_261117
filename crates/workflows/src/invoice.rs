@@ -122,10 +122,21 @@ pub(crate) const UPLOAD_DAILY_MAX_FILES: i64 = 200;
 pub(crate) const UPLOAD_DAILY_MAX_BYTES: i64 = 200 * 1024 * 1024;
 
 /// 允许上传的类型（声明 mime → 存储扩展名）；内容魔数必须与声明一致。
-pub(crate) const ALLOWED_UPLOAD_MIMES: [(&str, &str); 3] = [
+///
+/// B3/S9：素材库支持视频后，白名单加入常见视频类型（全部 `video/*`）；
+/// 仅存储原始文件与元数据，不做服务端转码/截帧。
+pub(crate) const ALLOWED_UPLOAD_MIMES: [(&str, &str); 11] = [
     ("application/pdf", "pdf"),
     ("image/png", "png"),
     ("image/jpeg", "jpg"),
+    ("video/mp4", "mp4"),
+    ("video/webm", "webm"),
+    ("video/quicktime", "mov"),
+    ("video/ogg", "ogv"),
+    ("video/x-msvideo", "avi"),
+    ("video/mpeg", "mpg"),
+    ("video/x-matroska", "mkv"),
+    ("video/3gpp", "3gp"),
 ];
 
 #[derive(Clone)]
@@ -1198,7 +1209,7 @@ impl InvoiceWorkflow {
         else {
             return Err(AppError::Validation(vec![FieldError::new(
                 "Content-Type",
-                "只允许 application/pdf、image/png、image/jpeg",
+                "只允许 application/pdf、image/png、image/jpeg、video/mp4、video/webm、video/quicktime、video/ogg、video/x-msvideo、video/mpeg、video/x-matroska、video/3gpp",
             )]));
         };
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
@@ -1881,8 +1892,33 @@ pub(crate) fn magic_matches(mime: &str, bytes: &[u8]) -> bool {
         "application/pdf" => bytes.starts_with(b"%PDF-"),
         "image/png" => bytes.starts_with(&[0x89, b'P', b'N', b'G']),
         "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        // ISO Base Media（MP4 / MOV）：第 4..8 字节为 ftyp 盒；MOV 也可能以 moov/wide/free 开头。
+        "video/mp4" => iso_media_magic(bytes, b"ftyp"),
+        "video/quicktime" => {
+            iso_media_magic(bytes, b"ftyp")
+                || iso_media_magic(bytes, b"moov")
+                || iso_media_magic(bytes, b"wide")
+                || iso_media_magic(bytes, b"free")
+        }
+        // WebM（Matroska 家族）EBML 头。
+        "video/webm" | "video/x-matroska" => bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
+        "video/3gpp" => iso_media_magic(bytes, b"ftyp"),
+        "video/ogg" => bytes.starts_with(b"OggS"),
+        "video/x-msvideo" => {
+            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"AVI "
+        }
+        // MPEG-PS / MPEG-1/2 视频起始码。
+        "video/mpeg" => {
+            bytes.starts_with(&[0x00, 0x00, 0x01, 0xBA])
+                || bytes.starts_with(&[0x00, 0x00, 0x01, 0xB3])
+        }
         _ => false,
     }
+}
+
+/// ISO Base Media 魔数：字节 4..8 为指定盒类型（MP4/MOV 常见 `ftyp` 等）。
+fn iso_media_magic(bytes: &[u8], box_type: &[u8; 4]) -> bool {
+    bytes.len() >= 8 && &bytes[4..8] == box_type
 }
 
 /// 下载响应类型只回白名单，其余降级为二进制流（配合 nosniff）。

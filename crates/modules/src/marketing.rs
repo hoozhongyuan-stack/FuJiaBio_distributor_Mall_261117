@@ -390,21 +390,26 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<DecorationSlotView, AppError>>;
 
-    /// 素材登记（M5-02；`file_id` 唯一，仅公开文件）。
+    /// 素材登记（M5-02/S9；`file_id` 唯一，仅公开文件；`group_id` 可空表示未分组）。
+    #[allow(clippy::too_many_arguments)]
     fn create_material<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         file_id: i64,
         name: &'a str,
         kind: &'a str,
+        group_id: Option<i64>,
         created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<MaterialView, AppError>>;
-    /// 素材列表（`kind` 可空；按创建时间倒序）。
+    /// 素材列表（`kind` / 分组可空；按创建时间倒序）。
+    #[allow(clippy::too_many_arguments)]
     fn list_materials<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         kind: Option<&'a str>,
+        group_id: Option<i64>,
+        ungrouped: bool,
         page: i64,
         page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<MaterialView>, i64), AppError>>;
@@ -419,6 +424,7 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         material_id: i64,
         name: &'a str,
         kind: &'a str,
+        group_change: MaterialGroupChange,
     ) -> BoxFuture<'a, Result<Option<MaterialView>, AppError>>;
     /// 删除素材（被运营位或组件引用时 422；返回素材视图 + 存储键供磁盘清理）。
     fn delete_material<'a>(
@@ -426,6 +432,48 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         material_id: i64,
     ) -> BoxFuture<'a, Result<Option<(MaterialView, String)>, AppError>>;
+
+    /// 锁定分组行（FOR SHARE）：素材入组/移动前校验分组存在并与删组串行（锁序：分组 → 素材）。
+    fn lock_material_group_share<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+    /// 新建素材分组（name 唯一冲突 422 `name`）。
+    fn create_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        name: &'a str,
+        sort_no: i32,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<MaterialGroupView, AppError>>;
+    /// 素材分组分页列表（按 sort_no, id 升序；含 material_count）。
+    fn list_material_groups<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<MaterialGroupView>, i64), AppError>>;
+    fn find_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<MaterialGroupView>, AppError>>;
+    /// 修改分组名称/排序（`name`/`sort_no` 可空表示不改；name 唯一冲突 422 `name`）。
+    fn update_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+        name: Option<&'a str>,
+        sort_no: Option<i32>,
+    ) -> BoxFuture<'a, Result<Option<MaterialGroupView>, AppError>>;
+    /// 删除分组（仅删分组行，FK ON DELETE SET NULL 解绑素材；返回分组视图 + 解绑素材数）。
+    fn delete_material_group<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> BoxFuture<'a, Result<Option<(MaterialGroupView, i64)>, AppError>>;
 
     /// 小程序首页：启用且处于生效时间窗内的运营位（图片按公开文件过滤）。
     fn list_public_slots<'a>(
@@ -640,19 +688,39 @@ pub struct DecorationSlotView {
     pub updated_at: DateTime<Utc>,
 }
 
-/// 营销素材视图（`materials` 关联 `files`，M5-02；仅公开文件可登记）。
+/// 营销素材视图（`materials` 关联 `files`，M5-02/S9；仅公开文件可登记）。
 #[derive(Debug, Clone)]
 pub struct MaterialView {
     pub material_id: i64,
     pub file_id: i64,
     pub name: String,
     pub kind: String,
+    pub group_id: Option<i64>,
+    pub group_name: Option<String>,
     pub visibility: String,
     pub mime: String,
     pub size_bytes: i64,
     pub sha256: String,
     pub created_by: Option<i64>,
     pub created_at: DateTime<Utc>,
+}
+
+/// 素材分组视图（S9；`material_count` 为组内素材数，与列表筛选口径一致）。
+#[derive(Debug, Clone)]
+pub struct MaterialGroupView {
+    pub group_id: i64,
+    pub name: String,
+    pub sort_no: i32,
+    pub material_count: i64,
+    pub created_by: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 素材分组变更语义：`Keep` 保持原分组，`Set(None)` 移到未分组，`Set(Some(id))` 移入分组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialGroupChange {
+    Keep,
+    Set(Option<i64>),
 }
 
 /// 小程序首页可见的已发布微页面摘要（M5-02）。
@@ -1373,27 +1441,34 @@ impl CouponFacade {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_material(
         &self,
         tx: &mut dyn TransactionHandle,
         file_id: i64,
         name: &str,
         kind: &str,
+        group_id: Option<i64>,
         created_by: Option<i64>,
         now: DateTime<Utc>,
     ) -> Result<MaterialView, AppError> {
         self.repo
-            .create_material(tx, file_id, name, kind, created_by, now)
+            .create_material(tx, file_id, name, kind, group_id, created_by, now)
             .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_materials(
         &self,
         tx: &mut dyn TransactionHandle,
         kind: Option<&str>,
+        group_id: Option<i64>,
+        ungrouped: bool,
         page: i64,
         page_size: i64,
     ) -> Result<(Vec<MaterialView>, i64), AppError> {
-        self.repo.list_materials(tx, kind, page, page_size).await
+        self.repo
+            .list_materials(tx, kind, group_id, ungrouped, page, page_size)
+            .await
     }
     pub async fn find_material(
         &self,
@@ -1408,8 +1483,11 @@ impl CouponFacade {
         material_id: i64,
         name: &str,
         kind: &str,
+        group_change: MaterialGroupChange,
     ) -> Result<Option<MaterialView>, AppError> {
-        self.repo.update_material(tx, material_id, name, kind).await
+        self.repo
+            .update_material(tx, material_id, name, kind, group_change)
+            .await
     }
     pub async fn delete_material(
         &self,
@@ -1417,6 +1495,58 @@ impl CouponFacade {
         material_id: i64,
     ) -> Result<Option<(MaterialView, String)>, AppError> {
         self.repo.delete_material(tx, material_id).await
+    }
+    pub async fn lock_material_group_share(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<bool, AppError> {
+        self.repo.lock_material_group_share(tx, group_id).await
+    }
+    pub async fn create_material_group(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        name: &str,
+        sort_no: i32,
+        created_by: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<MaterialGroupView, AppError> {
+        self.repo
+            .create_material_group(tx, name, sort_no, created_by, now)
+            .await
+    }
+    pub async fn list_material_groups(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<MaterialGroupView>, i64), AppError> {
+        self.repo.list_material_groups(tx, page, page_size).await
+    }
+    pub async fn find_material_group(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<Option<MaterialGroupView>, AppError> {
+        self.repo.find_material_group(tx, group_id).await
+    }
+    pub async fn update_material_group(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+        name: Option<&str>,
+        sort_no: Option<i32>,
+    ) -> Result<Option<MaterialGroupView>, AppError> {
+        self.repo
+            .update_material_group(tx, group_id, name, sort_no)
+            .await
+    }
+    pub async fn delete_material_group(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        group_id: i64,
+    ) -> Result<Option<(MaterialGroupView, i64)>, AppError> {
+        self.repo.delete_material_group(tx, group_id).await
     }
     pub async fn list_public_slots(
         &self,
