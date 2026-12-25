@@ -38,6 +38,7 @@ import { hasPermission } from '@/stores/session'
 import { saveBlob } from '@/utils/download'
 import { formatCent } from '@/utils/money'
 import {
+  DAILY_REPORT_TYPE_LABELS,
   decimalYuanText,
   describeExportError,
   describeReportError,
@@ -365,8 +366,10 @@ async function createExportNow(): Promise<void> {
     // 列表刷新仍执行。
     try {
       await router.replace({ query: { ...route.query, tab: 'exports' } })
-    } catch {
-      // 无 router 环境（单测桩）下 replace 抛错，忽略；列表刷新仍走下方 loadExports
+    } catch (caught) {
+      // 无 router 环境（单测桩）下 replace 抛错，忽略；列表刷新仍走下方 loadExports。
+      // P2：不能静默吞——导航守卫异常（如鉴权/跳转失败）至少留一行 warn 便于排查。
+      console.warn('ReportsView: 切到导出任务页签失败（列表仍会刷新）', caught)
     }
     await loadExports()
   } catch (caught) {
@@ -455,8 +458,8 @@ startExportPolling()
           </div>
           <div class="card-toolbar">
             <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
-              <option value="daily_orders">{{ REPORT_TYPE_LABELS.daily_orders }}</option>
-              <option value="daily_stock">{{ REPORT_TYPE_LABELS.daily_stock }}</option>
+              <option value="daily_orders">{{ DAILY_REPORT_TYPE_LABELS.daily_orders }}</option>
+              <option value="daily_stock">{{ DAILY_REPORT_TYPE_LABELS.daily_stock }}</option>
             </select>
             <el-input
               v-model="filters.dateFrom"

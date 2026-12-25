@@ -24,7 +24,6 @@ const api = vi.hoisted(() => ({
   voidSettlement: vi.fn(),
   exportCommissionSettlements: vi.fn(),
   exportDeliveryFeeSettlements: vi.fn(),
-  exportCustomerReconciliation: vi.fn(),
 }))
 
 vi.mock('@/api/endpoints', () => ({

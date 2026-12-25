@@ -356,9 +356,6 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
   it('导出任务：筛选校验、创建任务带幂等键、列表展示与失败重试刷新', async () => {
     session.permissions = ['export.execute']
     api.fetchDailyOrders.mockRejectedValue(apiError(403, 'FORBIDDEN'))
-    api.fetchExportJobs.mockResolvedValue(
-      exportList([exportJob({ job_no: 'EXFAIL0001', status: 'failed', error: '模拟导出失败' })]),
-    )
     const created = exportJob({
       job_no: 'EX202612210002',
       status: 'pending',
@@ -367,10 +364,10 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
       row_count: 0,
     })
     api.createExportJob.mockResolvedValue(created)
-    // P1-2：创建后显式 loadExports() 拉到新 job——
-    // 让每次 fetchExportJobs 都返回包含 created 的列表（初始 1 次 + 创建后 1 次）
+    // P2：fetchExportJobs 首次返回「不含 created」（初载），后续返回「含 created」——
+    // 这样创建后 loadExports() 拉到新 job 才是真正被验证的 1→2 行刷新（之前初载就含，断言等于没测）。
     api.fetchExportJobs.mockResolvedValue(
-      exportList([created, exportJob({ job_no: 'EXFAIL0001', status: 'failed', error: '模拟导出失败' })]),
+      exportList([exportJob({ job_no: 'EXFAIL0001', status: 'failed', error: '模拟导出失败' })]),
     )
     api.retryExportJob.mockResolvedValue(exportJob({ job_no: 'EXFAIL0001', status: 'pending', error: null }))
 
@@ -390,6 +387,10 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
     await wrapper.find('[data-test="export-date-from"]').setValue('2026-12-20')
     await wrapper.find('[data-test="export-date-to"]').setValue('2026-12-21')
     await wrapper.find('[data-test="export-warehouse"]').setValue('3')
+    // 创建前把 mock 切到「含 created」——创建后 loadExports() 拉到的就是这个新列表
+    api.fetchExportJobs.mockResolvedValue(
+      exportList([created, exportJob({ job_no: 'EXFAIL0001', status: 'failed', error: '模拟导出失败' })]),
+    )
     await clickByTest(wrapper, 'create-export')
     expect(api.createExportJob).toHaveBeenCalledTimes(1)
     const [body, key] = api.createExportJob.mock.calls[0] ?? []
@@ -400,7 +401,8 @@ describe('ReportsView 经营报表与导出（M5-04）', () => {
     expect((key ?? '').length).toBeGreaterThan(0)
     expect(wrapper.find('[data-test="export-notice"]').text()).toContain('EX202612210002')
 
-    // P1-2：创建后显式 loadExports()——新 job_no 应出现在导出表（不只 notice 文案）
+    // P1-2：创建后显式 loadExports()——新 job_no 应出现在导出表（不只 notice 文案）。
+    // P2：初载（1 行 EXFAIL0001）→ 创建后刷新（2 行含 EX202612210002），行数真增长才证明刷新生效。
     expect(api.fetchExportJobs.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(wrapper.text()).toContain('EX202612210002')
 

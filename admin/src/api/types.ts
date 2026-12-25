@@ -309,6 +309,25 @@ export interface TransferRequest {
   decided_at?: string | null
 }
 
+/**
+ * 批量动作逐条结果（契约 `POST /admin/delivery-tasks/batch-assign` /
+ * `POST /paper-receipts/batch-confirm` 的 200 响应）。单条失败不整批回滚；
+ * 命中 5xx/锁超时由 `request` 抛 ApiError（非本结构），前端按「整批中止」处理。
+ *
+ * `failed[]` 各条带各自的业务键（批量派单 `task_no`、批量核对 `receipt_id`），
+ * 前端渲染时取 `task_no ?? receipt_id` 作为定位标识。
+ */
+export interface BatchActionResult {
+  total: number
+  succeeded: Array<Record<string, unknown>>
+  failed: Array<{
+    task_no?: string
+    receipt_id?: number
+    code: string
+    reason: string
+  }>
+}
+
 /** 签收明细（任务详情）。 */
 export interface TaskSignDetail {
   signer_name: string

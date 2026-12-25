@@ -6,6 +6,7 @@
 import { request } from './http'
 import type {
   AdminTaskQuery,
+  BatchActionResult,
   Courier,
   DeliveryTask,
   DeliveryTaskDetail,
@@ -53,6 +54,22 @@ export function assignTask(
 ): Promise<DeliveryTask> {
   return request<DeliveryTask>('POST', `/delivery-tasks/${encodeURIComponent(taskNo)}/assign`, {
     body: { courier_id: courierId },
+    idempotencyKey,
+  })
+}
+
+/**
+ * 批量派单（`POST /admin/delivery-tasks/batch-assign`，S15）。
+ * 单次上限 200 条（超限后端 422，前端先拦截）；逐条独立事务，单条失败进 `failed[]`
+ * 不整批回滚；命中 5xx/锁超时由 `request` 抛 ApiError（整批中止，不是业务失败）。
+ */
+export function batchAssignTasks(
+  taskNos: string[],
+  courierId: number,
+  idempotencyKey: string,
+): Promise<BatchActionResult> {
+  return request<BatchActionResult>('POST', '/admin/delivery-tasks/batch-assign', {
+    body: { task_nos: taskNos, courier_id: courierId },
     idempotencyKey,
   })
 }

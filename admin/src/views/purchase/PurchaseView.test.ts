@@ -348,11 +348,17 @@ describe('采购与供应商页（组件）', () => {
     const { createExportJob } = await import('@/api/endpoints')
     const wrapper = await mountView()
     await switchTab(wrapper, '往来对账')
+    // P2：断言导出 filters.supplier_id 与筛选输入一致（之前只断言 export_type）。
+    // 「供应商 id」是共享工具栏第一个 el-input；setValue 触发 v-model 更新。
+    const supplierInputs = wrapper.findAll('.card-toolbar input')
+    expect(supplierInputs.length).toBeGreaterThan(0)
+    await supplierInputs[0].setValue('7')
     await wrapper.find('[data-test="export-reconciliation"]').trigger('click')
     await flushPromises()
     expect(createExportJob).toHaveBeenCalledTimes(1)
     const [body] = (createExportJob as ReturnType<typeof vi.fn>).mock.calls[0] ?? []
     expect(body.export_type).toBe('reconciliation_suppliers')
+    expect(body.filters.supplier_id).toBe(7)
   })
 
   it('采购单详情抽屉渲染明细', async () => {

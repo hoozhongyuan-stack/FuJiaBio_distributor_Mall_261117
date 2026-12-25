@@ -376,6 +376,7 @@ async function loadPage(): Promise<void> {
     const response = await fetchCustomerReconciliation({
       period_start: filters.periodStart || undefined,
       period_end: filters.periodEnd || undefined,
+      subject_id: positiveInt(filters.subjectId),
       ...paged,
     })
     data = response as unknown as { items: Row[]; page: { total: number } }
@@ -671,7 +672,7 @@ onMounted(load)
         <el-form-item v-if="isSettlementTab" label="状态">
           <el-input v-model="filters.status" clearable placeholder="draft/confirmed/paid" style="width: 170px" />
         </el-form-item>
-        <el-form-item v-if="isSettlementTab || isItemsTab" label="对象 id">
+        <el-form-item v-if="isSettlementTab || isItemsTab || activeTab === 'customers'" label="对象 id">
           <el-input v-model="filters.subjectId" clearable style="width: 110px" />
         </el-form-item>
         <el-form-item v-if="!isSettlementTab" label="期间起">

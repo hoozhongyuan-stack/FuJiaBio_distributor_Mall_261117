@@ -22,6 +22,16 @@ export const REPORT_TYPE_LABELS: Record<ReportType, string> = {
   recovery_records: '回收记录',
 }
 
+/**
+ * P2：经营报表页签（S16 重算/快照）的类型标签独立成表。
+ * 之前借用 `REPORT_TYPE_LABELS`——虽然键名恰好重合，但「报表口径」与「导出任务类型」
+ * 是两套语义（后者会扩到 9 类），共用一张表容易在后续导出类型增减时被误改。
+ */
+export const DAILY_REPORT_TYPE_LABELS: Record<DailyReportType, string> = {
+  daily_orders: '日订单',
+  daily_stock: '日库存',
+}
+
 export const EXPORT_STATUS_LABELS: Record<ExportJobStatus, string> = {
   pending: '等待执行',
   running: '生成中',

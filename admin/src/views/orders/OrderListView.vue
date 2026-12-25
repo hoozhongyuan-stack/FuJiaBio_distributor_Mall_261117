@@ -440,17 +440,17 @@ onMounted(async () => {
   gap: 12px;
   margin-bottom: 8px;
   padding: 6px 12px;
-  background: var(--color-fill-light, var(--color-fill));
-  border-radius: var(--radius-small);
+  background: #f5f7fa;
+  border-radius: 4px;
   font-size: var(--font-caption-size);
 }
 
 .selection-bar__warn {
-  color: var(--color-warning, var(--color-text-secondary));
+  color: #faad14;
 }
 
 .selection-bar__over {
-  color: var(--color-danger, var(--color-error));
+  color: #ff4d4f;
   font-weight: 600;
 }
 </style>
