@@ -164,6 +164,47 @@ describe('纸质回单批量核对（P1-1，组件）', () => {
     expect(wrapper.find('[data-test="batch-result"]').exists()).toBe(false)
   })
 
+  // P1-3 复核：≤200 张送货单但回单行 >200（60 单 × 4 行 = 240 行）。
+  // 按「送货单行数」口径：60 < 200 不会拦截 → 调接口 → 后端 422。
+  // 按「回单行数」口径：240 > 200 前端拦截 → 不调接口。这条用例防口径回退。
+  it('≤200 张送货单但回单行 >200（60 单×4 行=240）：按回单行数拦截，不调接口', async () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      summaryRow({
+        note_no: `SH20261225${String(i).padStart(4, '0')}`,
+        // 每单 4 行回单 id，跨单不重叠
+        receipt_ids: [i * 4 + 1, i * 4 + 2, i * 4 + 3, i * 4 + 4],
+      }),
+    )
+    const wrapper = await mountView()
+    await selectRows(wrapper, rows)
+    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('已选 60 张送货单')
+    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('待核对回单行 240')
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    // 回单行 240 > 200 → 前端拦截，不调接口
+    expect(financeApi.batchConfirmReceipts).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="batch-result"]').exists()).toBe(false)
+  })
+
+  // P1-3 复核：接近上限（回单行 180）时条上出现警告文案。
+  it('接近上限（回单行 180=200-20）：条上出现警告文案', async () => {
+    // 45 单 × 4 行 = 180 行（≥180 触发 nearLimit）
+    const rows = Array.from({ length: 45 }, (_, i) =>
+      summaryRow({
+        note_no: `SH20261225${String(i).padStart(4, '0')}`,
+        receipt_ids: [i * 4 + 1, i * 4 + 2, i * 4 + 3, i * 4 + 4],
+      }),
+    )
+    const wrapper = await mountView()
+    await selectRows(wrapper, rows)
+
+    const barText = wrapper.find('[data-test="batch-bar"]').text()
+    expect(barText).toContain('待核对回单行 180')
+    expect(barText).toContain('接近单次上限')
+  })
+
   it('所选送货单全部收齐（receipt_ids 为空）：不调接口，提示无待核对行', async () => {
     const wrapper = await mountView()
     await selectRows(wrapper, [summaryRow({ receipt_ids: [] })])
