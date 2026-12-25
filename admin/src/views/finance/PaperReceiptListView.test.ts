@@ -1,0 +1,174 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '@/api/http'
+import type { PaperReceiptSummary } from '@/api/types'
+import PaperReceiptListView from './PaperReceiptListView.vue'
+
+const session = vi.hoisted(() => ({ permissions: [] as string[] }))
+
+const financeApi = vi.hoisted(() => ({
+  fetchPaperReceipts: vi.fn(),
+  fetchPaperReceiptDetail: vi.fn(),
+  receivePaperReceipt: vi.fn(),
+  batchConfirmReceipts: vi.fn(),
+}))
+
+vi.mock('@/stores/session', () => ({
+  hasPermission: (code: string) => session.permissions.includes(code),
+}))
+
+vi.mock('@/api/finance', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/finance')>()),
+  ...financeApi,
+}))
+
+function createTestRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/finance/paper-receipts', name: 'paper-receipts', component: PaperReceiptListView }],
+  })
+}
+
+function summaryRow(overrides: Partial<PaperReceiptSummary> = {}): PaperReceiptSummary {
+  return {
+    note_no: 'SH202612250001',
+    order_no: 'XS202612250001',
+    courier_name: '王师傅',
+    signed_at: null,
+    expected_pages: 1,
+    finance_received_pages: 0,
+    returned_received_pages: 0,
+    missing: [],
+    receivable_cent: 1200,
+    confirmed_cent: 0,
+    diff_cent: 1200,
+    status: 'pending',
+    receipt_ids: [101, 102],
+    ...overrides,
+  }
+}
+
+function paged(items: PaperReceiptSummary[]) {
+  return { items, meta: { page: 1, page_size: 20, total: items.length } }
+}
+
+async function mountView() {
+  const router = createTestRouter()
+  await router.push('/finance/paper-receipts')
+  await router.isReady()
+  const wrapper = mount(PaperReceiptListView, {
+    global: {
+      plugins: [ElementPlus, router],
+      // el-select 在 happy-dom 下渲染 options 会递归更新（已知问题），桩掉过滤用的下拉
+      stubs: { teleport: true, ElSelect: true, ElOption: true },
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+/** 直接喂入选中行（绕过 el-table 在 happy-dom 下难以触发 selection-change 的问题）。 */
+async function selectRows(wrapper: Awaited<ReturnType<typeof mountView>>, rows: PaperReceiptSummary[]) {
+  const vm = wrapper.vm as unknown as { onSelectionChange: (rows: PaperReceiptSummary[]) => void }
+  vm.onSelectionChange(rows)
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  session.permissions = ['receipt.view', 'receipt.confirm']
+  financeApi.fetchPaperReceipts.mockResolvedValue(paged([summaryRow(), summaryRow({ note_no: 'SH202612250002', receipt_ids: [103, 102] })]))
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('纸质回单批量核对（P1-1，组件）', () => {
+  it('勾选后出现批量动作条，展示已选行数', async () => {
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow()])
+    expect(wrapper.find('[data-test="batch-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('已选 1 行')
+  })
+
+  it('展平去重：两行共享同一 receipt_id 时只传一次（receipt_ids=[101,102] + [103,102] → [101,102,103]）', async () => {
+    financeApi.batchConfirmReceipts.mockResolvedValue({ total: 3, succeeded: [{ receipt_id: 101 }], failed: [] })
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow(), summaryRow({ note_no: 'SH202612250002', receipt_ids: [103, 102] })])
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(financeApi.batchConfirmReceipts).toHaveBeenCalledTimes(1)
+    const [receiptIds] = financeApi.batchConfirmReceipts.mock.calls[0] ?? []
+    expect([...(receiptIds as number[])].sort()).toEqual([101, 102, 103])
+  })
+
+  it('全成功：结果弹窗「成功 N / 失败 0」', async () => {
+    financeApi.batchConfirmReceipts.mockResolvedValue({ total: 3, succeeded: [{ receipt_id: 101 }, { receipt_id: 102 }, { receipt_id: 103 }], failed: [] })
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow(), summaryRow({ note_no: 'SH202612250002', receipt_ids: [103, 102] })])
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="batch-result"]').text()).toContain('成功 3 / 失败 0')
+  })
+
+  it('部分成功：结果弹窗展示失败明细条数与原因', async () => {
+    financeApi.batchConfirmReceipts.mockResolvedValue({
+      total: 3,
+      succeeded: [{ receipt_id: 101 }],
+      failed: [{ receipt_id: 102, code: 'RECEIPT_NOT_PENDING', reason: '该页已交回，无需重复核对' }],
+    })
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow(), summaryRow({ note_no: 'SH202612250002', receipt_ids: [103, 102] })])
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="batch-result"]').text()).toContain('成功 1 / 失败 1')
+    expect(wrapper.text()).toContain('该页已交回，无需重复核对')
+    expect(wrapper.text()).toContain('RECEIPT_NOT_PENDING')
+  })
+
+  it('超 200 行前端拦截：不调用批量接口', async () => {
+    const rows = Array.from({ length: 201 }, (_, i) => summaryRow({ note_no: `SH20261225${String(i).padStart(4, '0')}`, receipt_ids: [i] }))
+    const wrapper = await mountView()
+    await selectRows(wrapper, rows)
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(financeApi.batchConfirmReceipts).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="batch-result"]').exists()).toBe(false)
+  })
+
+  it('所选送货单全部收齐（receipt_ids 为空）：不调接口，提示无待核对行', async () => {
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow({ receipt_ids: [] })])
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(financeApi.batchConfirmReceipts).not.toHaveBeenCalled()
+  })
+
+  it('命中 5xx/锁超时整批中止：不展示成部分成功弹窗', async () => {
+    financeApi.batchConfirmReceipts.mockRejectedValue(
+      new ApiError({ status: 503, code: 'SERVICE_UNAVAILABLE', message: '繁忙，请重试', requestId: 'req-batch-503' }),
+    )
+    const wrapper = await mountView()
+    await selectRows(wrapper, [summaryRow()])
+
+    await wrapper.find('[data-test="batch-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(financeApi.batchConfirmReceipts).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="batch-result"]').exists()).toBe(false)
+  })
+})

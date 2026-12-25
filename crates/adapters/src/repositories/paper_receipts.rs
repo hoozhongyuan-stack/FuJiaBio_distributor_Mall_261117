@@ -161,6 +161,7 @@ impl PaperReceiptRepository for PgPaperReceipts {
                  SELECT e.note_no, e.order_no, e.courier_name, e.signed_at,
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
+                        e.receipt_ids,
                         e.warehouse_id, e.customer_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE ($1::text IS NULL OR e.status = $1)
@@ -328,7 +329,16 @@ flagged AS (
                  AND r.page_no = g.page_no
                  AND r.status = 'pending'
             )
-         ), '[]'::jsonb) AS missing
+         ), '[]'::jsonb) AS missing,
+         -- P1-1：当前 active 版本里待收（status='pending'）的回单行 id 列表。
+         -- 已交回（received）/缺联（missing）不重复计入；仅当存在 active 版本（version_id > 0）。
+         COALESCE((
+           SELECT jsonb_agg(r.id ORDER BY r.copy_kind, r.page_no)
+             FROM paper_receipts r
+            WHERE r.note_id = b.note_id
+              AND r.note_version_id = b.version_id
+              AND r.status = 'pending'
+         ), '[]'::jsonb) AS receipt_ids
     FROM base b
 ),
 enriched AS (
@@ -363,6 +373,12 @@ fn summary_record(row: &sqlx::postgres::PgRow) -> Result<PaperReceiptSummaryReco
         .unwrap_or_default();
     let receivable_cent: i64 = row.try_get("receivable_cent").map_err(map_sqlx_error)?;
     let confirmed_cent: i64 = row.try_get("confirmed_cent").map_err(map_sqlx_error)?;
+    // P1-1：receipt_ids 为 jsonb 数组（pending 行 id）。无 active 版本时为 '[]'。
+    let receipt_ids_json: serde_json::Value = row.try_get("receipt_ids").map_err(map_sqlx_error)?;
+    let receipt_ids = receipt_ids_json
+        .as_array()
+        .map(|items| items.iter().filter_map(|item| item.as_i64()).collect::<Vec<_>>())
+        .unwrap_or_default();
     Ok(PaperReceiptSummaryRecord {
         note_no: row.try_get("note_no").map_err(map_sqlx_error)?,
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
@@ -380,6 +396,7 @@ fn summary_record(row: &sqlx::postgres::PgRow) -> Result<PaperReceiptSummaryReco
         confirmed_cent,
         diff_cent: receivable_cent - confirmed_cent,
         status: row.try_get("status").map_err(map_sqlx_error)?,
+        receipt_ids,
         warehouse_id: row.try_get("warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")

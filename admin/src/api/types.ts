@@ -429,6 +429,11 @@ export interface PaperReceiptSummary {
   confirmed_cent: number
   diff_cent: number
   status: ReceiptStatus
+  /**
+   * 该送货单当前 active 版本里待核对（pending）的回单行 id 列表（P1-1）。
+   * 已交回/缺联行不重复计入；前端列表勾选后把各行 receipt_ids 展平去重传给批量核对。
+   */
+  receipt_ids: number[]
 }
 
 /** 回单逐页行（契约 `PaperReceiptPage`）。 */

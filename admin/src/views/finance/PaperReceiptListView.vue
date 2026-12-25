@@ -2,12 +2,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
-import { ApiError } from '@/api/http'
-import type { PaperReceiptDetail, PaperReceiptPage, PaperReceiptSummary } from '@/api/types'
+import { batchConfirmReceipts, fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
+import { ApiError, newIdempotencyKey } from '@/api/http'
+import type { BatchActionResult, PaperReceiptDetail, PaperReceiptPage, PaperReceiptSummary } from '@/api/types'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import ReceiptReceiveDialog from '@/components/finance/ReceiptReceiveDialog.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { hasPermission } from '@/stores/session'
 import { formatCent } from '@/utils/money'
 import { copyKindLabel, receiptStatusLabel, receiptStatusType } from '@/utils/status'
 import {
@@ -18,6 +19,8 @@ import {
 } from './paperReceipts'
 
 const PAGE_SIZE = 20
+// P1-1：批量核对单次上限 200（与后端一致，前端先拦截）。
+const MAX_BATCH_CONFIRM = 200
 
 const skeletonColumns = [
   { span: 160, bar: 70 },
@@ -59,6 +62,85 @@ const detailLoading = ref(false)
 const detail = ref<PaperReceiptDetail | null>(null)
 const receiveVisible = ref(false)
 const activePage = ref<PaperReceiptPage | null>(null)
+
+// P1-1：批量核对动作条（跨页累积勾选送货单行，把各行 receipt_ids 展平去重传给 batch-confirm）。
+const canConfirm = computed(() => hasPermission('receipt.confirm'))
+const selectedRows = ref<PaperReceiptSummary[]>([])
+const receiptTableRef = ref<{ clearSelection: () => void } | null>(null)
+const batchSubmitting = ref(false)
+const batchResult = ref<BatchActionResult | null>(null)
+const batchResultVisible = ref(false)
+
+const selectedCount = computed(() => selectedRows.value.length)
+const selectedOverLimit = computed(() => selectedCount.value > MAX_BATCH_CONFIRM)
+const selectedNearLimit = computed(() => selectedCount.value >= MAX_BATCH_CONFIRM - 20)
+
+/** 展平去重选中行的 receipt_ids（多行可能落在同一送货单/页时后端幂等，但前端先去重）。 */
+function flattenedReceiptIds(): number[] {
+  const set = new Set<number>()
+  for (const row of selectedRows.value) {
+    for (const id of row.receipt_ids ?? []) set.add(id)
+  }
+  return [...set]
+}
+
+function onSelectionChange(rows: PaperReceiptSummary[]): void {
+  selectedRows.value = rows
+}
+
+function clearSelection(): void {
+  selectedRows.value = []
+  receiptTableRef.value?.clearSelection()
+}
+
+function failedRef(item: { task_no?: string; receipt_id?: number }): string {
+  return item.task_no ?? (item.receipt_id !== undefined ? `#${item.receipt_id}` : '—')
+}
+
+async function submitBatchConfirm(): Promise<void> {
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先勾选要核对的送货单')
+    return
+  }
+  if (selectedOverLimit.value) {
+    ElMessage.warning(`单次批量核对上限 ${MAX_BATCH_CONFIRM} 行，已选 ${selectedCount.value} 行，请先减少勾选`)
+    return
+  }
+  const receiptIds = flattenedReceiptIds()
+  if (receiptIds.length === 0) {
+    ElMessage.info('所选送货单没有待核对的回单行（已全部收齐或缺联）')
+    return
+  }
+  batchSubmitting.value = true
+  try {
+    const result = await batchConfirmReceipts(receiptIds, newIdempotencyKey('batch-confirm'))
+    batchResult.value = result
+    batchResultVisible.value = true
+    clearSelection()
+    await load()
+  } catch (caught) {
+    // 命中 5xx/锁超时（503/409 processing）属于整批中止，按系统错误展示，
+    // 不能混同为「部分成功」的业务失败。
+    const failure = describeReceiptError(caught)
+    if (caught instanceof ApiError && caught.status === 422) {
+      ElMessage.warning(caught.details[0]?.reason ?? failure.message)
+    } else {
+      ElMessage.error(failure.message || '批量核对失败')
+    }
+  } finally {
+    batchSubmitting.value = false
+  }
+}
+
+function copyBatchFailures(): void {
+  const result = batchResult.value
+  if (!result) return
+  const text = result.failed
+    .map((item) => `${failedRef(item)}：${item.code} ${item.reason}`)
+    .join('\n')
+  void navigator.clipboard?.writeText(text)
+  ElMessage.success('失败明细已复制')
+}
 
 function positiveInt(raw: string): number | undefined {
   if (!raw.trim()) return undefined
@@ -214,6 +296,30 @@ onMounted(load)
         </span>
       </div>
 
+      <!-- P1-1：批量核对动作条（跨页保留勾选送货单行，展平各行 receipt_ids） -->
+      <div
+        v-if="canConfirm && selectedCount > 0"
+        class="batch-bar"
+        :class="{ 'batch-bar--warn': selectedNearLimit, 'batch-bar--over': selectedOverLimit }"
+        data-test="batch-bar"
+      >
+        <span class="batch-bar__text">
+          已选 {{ selectedCount }} 行（跨页保留）
+          <template v-if="selectedNearLimit">，单次上限 {{ MAX_BATCH_CONFIRM }} 行</template>
+        </span>
+        <el-button
+          type="primary"
+          size="small"
+          data-test="batch-confirm"
+          :loading="batchSubmitting"
+          :disabled="selectedOverLimit"
+          @click="submitBatchConfirm"
+        >
+          批量核对
+        </el-button>
+        <el-button link size="small" data-test="batch-clear" @click="clearSelection">清空</el-button>
+      </div>
+
       <TableSkeleton v-if="loading && items.length === 0" :rows="8" :columns="skeletonColumns" />
 
       <el-alert v-else-if="forbiddenText" type="error" :closable="false" show-icon :title="forbiddenText" />
@@ -240,7 +346,14 @@ onMounted(load)
       </el-empty>
 
       <template v-else>
-        <el-table :data="items" v-loading="loading" row-key="note_no">
+        <el-table
+          :ref="receiptTableRef"
+          :data="items"
+          v-loading="loading"
+          row-key="note_no"
+          @selection-change="onSelectionChange"
+        >
+          <el-table-column v-if="canConfirm" type="selection" width="42" reserve-selection />
           <el-table-column prop="note_no" label="送货单号" width="160" />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="配送员" width="110">
@@ -354,6 +467,37 @@ onMounted(load)
       </template>
     </el-dialog>
 
+    <!-- P1-1：批量核对结果（成功 N / 失败 M，失败明细可复制） -->
+    <el-dialog v-model="batchResultVisible" title="批量核对结果" width="520px" data-test="batch-result">
+      <template v-if="batchResult">
+        <el-alert
+          :type="batchResult.failed.length === 0 ? 'success' : 'warning'"
+          :closable="false"
+          show-icon
+          class="batch-result__alert"
+          :title="`成功 ${batchResult.succeeded.length} / 失败 ${batchResult.failed.length}（共 ${batchResult.total} 行）`"
+        />
+        <template v-if="batchResult.failed.length > 0">
+          <div class="batch-result__head">
+            <span>失败明细</span>
+            <el-button link type="primary" size="small" data-test="batch-copy-failures" @click="copyBatchFailures">
+              复制失败明细
+            </el-button>
+          </div>
+          <el-table :data="batchResult.failed" size="small" max-height="260">
+            <el-table-column label="回单行" width="160">
+              <template #default="{ row }">{{ failedRef(row) }}</template>
+            </el-table-column>
+            <el-table-column prop="code" label="错误码" width="140" />
+            <el-table-column prop="reason" label="原因" show-overflow-tooltip />
+          </el-table>
+        </template>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="batchResultVisible = false">知道了</el-button>
+      </template>
+    </el-dialog>
+
     <ReceiptReceiveDialog
       v-model="receiveVisible"
       :page="activePage"
@@ -379,5 +523,46 @@ onMounted(load)
 
 .detail-summary {
   margin-bottom: 12px;
+}
+
+/* P1-1：批量动作条（硬编码色值，不新增 CSS 变量——miniprogram tokens 测试会校验） */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+}
+
+.batch-bar--warn {
+  border-color: #faad14;
+  background: #fffbe6;
+}
+
+.batch-bar--over {
+  border-color: #ff4d4f;
+  background: #fff1f0;
+}
+
+.batch-bar__text {
+  flex: 1;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
+}
+
+.batch-result__alert {
+  margin-bottom: 12px;
+}
+
+.batch-result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: var(--font-caption-size);
+  color: var(--color-text-primary);
 }
 </style>

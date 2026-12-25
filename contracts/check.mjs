@@ -268,10 +268,10 @@ check(
 )
 
 // 回单聚合口径：PaperReceiptSummary 必须是按送货单聚合的字段
-for (const field of ['expected_pages', 'finance_received_pages', 'returned_received_pages', 'missing']) {
+for (const field of ['expected_pages', 'finance_received_pages', 'returned_received_pages', 'missing', 'receipt_ids']) {
   check(
     schemaProperties('PaperReceiptSummary').has(field),
-    `PaperReceiptSummary 缺少聚合字段 ${field}（缺口 #11）`,
+    `PaperReceiptSummary 缺少聚合字段 ${field}（缺口 #11 / P1-1）`,
   )
 }
 

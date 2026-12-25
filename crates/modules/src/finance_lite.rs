@@ -110,6 +110,10 @@ pub struct PaperReceiptSummaryRecord {
     pub confirmed_cent: i64,
     pub diff_cent: i64,
     pub status: String,
+    /// 该送货单当前 active 版本里**待收**（status='pending'）的回单行 id 列表。
+    /// 已交回（received）与缺联（missing）行不重复计入——批量核对（batch-confirm）
+    /// 只需要核销待收行。供前端列表勾选后直接展平传给 `POST /paper-receipts/batch-confirm`。
+    pub receipt_ids: Vec<i64>,
     /// 订单所属仓库（财务四维数据范围判定用，不对外输出）。
     pub warehouse_id: i64,
     /// 订单客户的归属业务员（财务四维数据范围判定用，不对外输出）。
