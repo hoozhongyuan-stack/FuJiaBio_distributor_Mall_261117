@@ -20,6 +20,18 @@ vi.mock('@/stores/session', () => ({
   hasPermission: (code: string) => session.permissions.includes(code),
 }))
 
+// P2-f 引入 ElMessageBox.confirm——单测里默认「确认」通过，不阻塞批量动作。
+// 注意：vi.mock 工厂被提升到文件顶部，不能引用顶部变量；用 vi.hoisted 共享 mock fn。
+const { elMessageBoxConfirm } = vi.hoisted(() => ({ elMessageBoxConfirm: vi.fn() }))
+vi.mock('element-plus', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('element-plus')
+  return {
+    ...actual,
+    default: actual.default,
+    ElMessageBox: { confirm: elMessageBoxConfirm },
+  }
+})
+
 vi.mock('@/api/finance', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/finance')>()),
   ...financeApi,
@@ -80,6 +92,8 @@ async function selectRows(wrapper: Awaited<ReturnType<typeof mountView>>, rows: 
 beforeEach(() => {
   vi.clearAllMocks()
   session.permissions = ['receipt.view', 'receipt.confirm']
+  // 默认「确认」通过——不阻塞批量动作；取消场景可在单测内覆盖为 reject。
+  elMessageBoxConfirm.mockResolvedValue('confirm')
   financeApi.fetchPaperReceipts.mockResolvedValue(paged([summaryRow(), summaryRow({ note_no: 'SH202612250002', receipt_ids: [103, 102] })]))
 })
 
@@ -92,7 +106,7 @@ describe('纸质回单批量核对（P1-1，组件）', () => {
     const wrapper = await mountView()
     await selectRows(wrapper, [summaryRow()])
     expect(wrapper.find('[data-test="batch-bar"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('已选 1 行')
+    expect(wrapper.find('[data-test="batch-bar"]').text()).toContain('已选 1 张送货单')
   })
 
   it('展平去重：两行共享同一 receipt_id 时只传一次（receipt_ids=[101,102] + [103,102] → [101,102,103]）', async () => {

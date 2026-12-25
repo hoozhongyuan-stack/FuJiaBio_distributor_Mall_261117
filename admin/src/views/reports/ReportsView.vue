@@ -8,7 +8,7 @@
  * - 导出任务（独立授权 `export.execute`）：创建 pending 任务，后台 worker 异步生成 CSV 私有文件；
  *   仅本人任务可见，下载按创建人 + `export.execute` 鉴权；失败任务可重试且不重复产物。
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -307,9 +307,15 @@ async function loadSnapshots(): Promise<void> {
 /** 哪些类型需要必填日期区间：只有 daily_orders/daily_stock（openapi ExportJobFilters 必填）。 */
 const needsDateRange = computed(() => exportForm.exportType === 'daily_orders' || exportForm.exportType === 'daily_stock')
 
-async function loadExports(): Promise<void> {
-  exportLoading.value = true
-  exportError.value = ''
+/**
+ * P1-2：loadExports 支持 silent（轮询用）——
+ * 静默刷新不置 loading（避免遮罩每 4s 闪一次、截获行内下载/重试指针）、
+ * 失败不重复 toast（只静默留 exportError 或吞掉，轮询失败不该每 4s 弹一次）。
+ */
+async function loadExports(options: { silent?: boolean } = {}): Promise<void> {
+  const silent = options.silent ?? false
+  if (!silent) exportLoading.value = true
+  if (!silent) exportError.value = ''
   try {
     const res = await fetchExportJobs({ page: exportPage.page, page_size: exportPage.pageSize })
     exportJobs.value = res.items
@@ -317,14 +323,15 @@ async function loadExports(): Promise<void> {
     exportForbidden.value = ''
   } catch (caught) {
     const text = describeExportError(caught)
-    exportError.value = text
+    if (!silent) exportError.value = text
     if (caught instanceof ApiError && caught.status === 403) {
       exportForbidden.value = text
       exportJobs.value = []
     }
-    ElMessage.error(text)
+    // 轮询（silent）失败不弹 toast——否则每 4s 一次错误提示刷屏。
+    if (!silent) ElMessage.error(text)
   } finally {
-    exportLoading.value = false
+    if (!silent) exportLoading.value = false
   }
 }
 
@@ -433,7 +440,8 @@ function startExportPolling(): void {
   exportPollTimer = setInterval(() => {
     const hasPending = exportJobs.value.some((job) => job.status === 'pending' || job.status === 'running')
     if (hasPending && activeTab.value === 'exports') {
-      void loadExports()
+      // P1-2：轮询走静默刷新——不置 loading（遮罩不闪、不截获指针）、失败不弹 toast。
+      void loadExports({ silent: true })
     }
   }, 4000)
 }
@@ -444,6 +452,8 @@ function stopExportPolling(): void {
   }
 }
 startExportPolling()
+// P1-2：离开页面必须清 interval，否则反复进出会累积定时器。
+onUnmounted(stopExportPolling)
 </script>
 
 <template>
@@ -457,7 +467,9 @@ startExportPolling()
             <span class="blockhead__hint">按店铺时区业务日 + 仓库聚合；金额单位：元</span>
           </div>
           <div class="card-toolbar">
-            <select v-model="reportType" data-test="report-type" class="native-select" @change="searchReports">
+            <!-- P2-b：保留原生 select（el-select 在 happy-dom 下渲染递归，且测试已按原生写）；
+                 给 width/max-width 避免超长 option 把控件撑宽。 -->
+            <select v-model="reportType" data-test="report-type" class="native-select native-select--fixed" @change="searchReports">
               <option value="daily_orders">{{ DAILY_REPORT_TYPE_LABELS.daily_orders }}</option>
               <option value="daily_stock">{{ DAILY_REPORT_TYPE_LABELS.daily_stock }}</option>
             </select>
@@ -700,7 +712,8 @@ startExportPolling()
             <span class="blockhead__hint">CSV 私有文件；仅本人可下载</span>
           </div>
           <div class="card-toolbar">
-            <select v-model="exportForm.exportType" data-test="export-type" class="native-select">
+            <!-- P2-b：保留原生 select；给 width/max-width 避免超长 option 把控件撑宽。 -->
+            <select v-model="exportForm.exportType" data-test="export-type" class="native-select native-select--wide">
               <option
                 v-for="(label, value) in REPORT_TYPE_LABELS"
                 :key="value"
@@ -853,6 +866,17 @@ startExportPolling()
   border-radius: var(--radius-input);
   background: var(--color-bg-container);
   color: var(--color-text-primary);
+}
+
+/* P2-b：固定宽度变体——避免超长 option 把控件撑宽 */
+.native-select--fixed {
+  width: 130px;
+  max-width: 130px;
+}
+
+.native-select--wide {
+  width: 240px;
+  max-width: 240px;
 }
 
 /* 无分页控件的卡底：只承载「共 N 条」口径，位置与带分页的卡底一致 */

@@ -106,7 +106,7 @@ onMounted(load)
       <TableSkeleton v-if="loading && rows.length === 0" :rows="8" :columns="financeSkeletonColumns" />
       <el-alert v-else-if="forbidden" type="error" :closable="false" show-icon :title="forbidden" />
       <el-alert v-else-if="error" type="error" :closable="false" show-icon :title="error">
-        <el-button size="small" type="danger" plain :loading="loading" data-test="retry" @click="load">重新加载</el-button>
+        <el-button size="small" type="primary" plain :loading="loading" data-test="retry" @click="load">重新加载</el-button>
       </el-alert>
       <el-empty v-else-if="rows.length === 0" :description="recoveryRecordsEmptyText()">
         <el-button type="primary" :loading="loading" data-test="refresh" @click="load">刷新</el-button>

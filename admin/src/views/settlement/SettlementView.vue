@@ -1217,7 +1217,8 @@ onMounted(load)
 }
 
 .summary-warning {
-  color: var(--color-warning, #b88230);
+  /* P2-c：--color-warning 全树未定义，改用 --el-color-warning（已映射到 --color-pc-warning-500） */
+  color: var(--el-color-warning);
   font-weight: 500;
 }
 </style>

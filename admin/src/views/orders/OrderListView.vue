@@ -72,6 +72,11 @@ const MAX_SELECTED_EXPORT = 200
 /** 跨页累积：key=order_no，value=整行数据。 */
 const selectedMap = ref<Map<string, OrderSummary>>(new Map())
 const selectedRows = computed<OrderSummary[]>(() => Array.from(selectedMap.value.values()))
+/**
+ * P1-1：el-table 实例 ref——reserve-selection 模式下勾选态由 Element Plus 内部按 row-key
+ * 保留，清空必须调表格实例的 clearSelection()，否则 checkbox 复位不了、内部集会回吐计数。
+ */
+const orderTableRef = ref<{ clearSelection: () => void } | null>(null)
 
 function onSelectionChange(rows: OrderSummary[]): void {
   // 当前页可见行的勾选集；与跨页累积集合并（reserve-selection 模式下 element 会把本页全量已选行回吐）
@@ -92,6 +97,9 @@ function onSelectionChange(rows: OrderSummary[]): void {
 }
 
 function clearSelection(): void {
+  // P1-1：先清表格内部勾选（reserve-selection 按 row-key 保留），再清业务 Map。
+  // 只清 Map 会让 checkbox 亮着、内部集回吐导致计数条复活。
+  orderTableRef.value?.clearSelection()
   selectedMap.value = new Map()
 }
 
@@ -181,6 +189,8 @@ async function load(): Promise<void> {
 
 async function search(): Promise<void> {
   page.value = 1
+  // P2-h：筛选条件变化后结果集已变，保留旧勾选会与屏幕行不符——查询/重置时清空选择。
+  clearSelection()
   await router.replace({ query: toRouteQuery(filters.value, page.value) })
   await load()
 }
@@ -194,6 +204,8 @@ async function changePage(next: number): Promise<void> {
 async function resetFilters(): Promise<void> {
   filters.value = emptyFilters()
   page.value = 1
+  // P2-h：重置筛选后同样清空选择（避免跨筛选保留的歧义）。
+  clearSelection()
   await router.replace({ query: {} })
   await load()
 }
@@ -334,13 +346,14 @@ onMounted(async () => {
 
       <template v-else>
         <el-table
+          :ref="orderTableRef"
           :data="items"
           v-loading="loading"
           row-key="order_no"
           @row-click="openDetail"
           @selection-change="onSelectionChange"
         >
-          <el-table-column type="selection" width="42" reserve-selection @click.stop />
+          <el-table-column type="selection" width="42" reserve-selection />
           <el-table-column prop="order_no" label="订单号" width="170" />
           <el-table-column label="下单时间" width="170">
             <template #default="{ row }">{{ formatTime(row.placed_at) }}</template>
@@ -434,23 +447,25 @@ onMounted(async () => {
   color: var(--color-text-tertiary);
 }
 
+/* P2-d：三套选择条样式收敛——浅底用语义 token（--el-color-warning-light-9 / danger-light-9），
+   不再硬编码 #f5f7fa/#faad14/#ff4d4f。 */
 .selection-bar {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-bottom: 8px;
   padding: 6px 12px;
-  background: #f5f7fa;
+  background: var(--el-color-info-light-9, #f5f7fa);
   border-radius: 4px;
   font-size: var(--font-caption-size);
 }
 
 .selection-bar__warn {
-  color: #faad14;
+  color: var(--el-color-warning);
 }
 
 .selection-bar__over {
-  color: #ff4d4f;
+  color: var(--el-color-danger);
   font-weight: 600;
 }
 </style>

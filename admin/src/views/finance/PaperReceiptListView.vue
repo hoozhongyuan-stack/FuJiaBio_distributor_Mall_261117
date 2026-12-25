@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { batchConfirmReceipts, fetchPaperReceiptDetail, fetchPaperReceipts } from '@/api/finance'
 import { ApiError, newIdempotencyKey } from '@/api/http'
@@ -111,6 +111,16 @@ async function submitBatchConfirm(): Promise<void> {
     ElMessage.info('所选送货单没有待核对的回单行（已全部收齐或缺联）')
     return
   }
+  // P2-f：确认弹窗写清两个「行」单位——送货单 X 张 / 待核对回单行 Y（展平去重后）。
+  try {
+    await ElMessageBox.confirm(
+      `将对 ${selectedCount.value} 张送货单展开的 ${receiptIds.length} 行待核对回单执行批量核对，是否继续？`,
+      '批量核对确认',
+      { confirmButtonText: '确认', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return // 用户取消
+  }
   batchSubmitting.value = true
   try {
     const result = await batchConfirmReceipts(receiptIds, newIdempotencyKey('batch-confirm'))
@@ -132,14 +142,19 @@ async function submitBatchConfirm(): Promise<void> {
   }
 }
 
-function copyBatchFailures(): void {
+async function copyBatchFailures(): Promise<void> {
   const result = batchResult.value
   if (!result) return
   const text = result.failed
     .map((item) => `${failedRef(item)}：${item.code} ${item.reason}`)
     .join('\n')
-  void navigator.clipboard?.writeText(text)
-  ElMessage.success('失败明细已复制')
+  // P2-g：await + try/catch，复制失败要提示，不能无脑「已复制」。
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('失败明细已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择文本复制')
+  }
 }
 
 function positiveInt(raw: string): number | undefined {
@@ -189,6 +204,8 @@ async function load(): Promise<void> {
 
 async function search(): Promise<void> {
   page.value = 1
+  // P2-h：筛选变化后清空选择（避免跨筛选保留的歧义）。
+  clearSelection()
   await load()
 }
 
@@ -197,6 +214,8 @@ async function resetFilters(): Promise<void> {
   filters.status = ''
   filters.noteNo = ''
   page.value = 1
+  // P2-h：重置筛选后清空选择。
+  clearSelection()
   await load()
 }
 
@@ -304,8 +323,9 @@ onMounted(load)
         data-test="batch-bar"
       >
         <span class="batch-bar__text">
-          已选 {{ selectedCount }} 行（跨页保留）
-          <template v-if="selectedNearLimit">，单次上限 {{ MAX_BATCH_CONFIRM }} 行</template>
+          已选 {{ selectedCount }} 张送货单（跨页保留）
+          <template v-if="selectedNearLimit && !selectedOverLimit">，接近单次上限 {{ MAX_BATCH_CONFIRM }} 行</template>
+          <template v-if="selectedOverLimit">，已超限（单次上限 {{ MAX_BATCH_CONFIRM }} 行）</template>
         </span>
         <el-button
           type="primary"
@@ -525,26 +545,26 @@ onMounted(load)
   margin-bottom: 12px;
 }
 
-/* P1-1：批量动作条（硬编码色值，不新增 CSS 变量——miniprogram tokens 测试会校验） */
+/* P2-d：批量动作条样式收敛到语义 token（--el-color-warning-light-9 / danger-light-9），不硬编码色值 */
 .batch-bar {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
   margin-bottom: 8px;
-  background: #f5f7fa;
-  border: 1px solid #e4e7ed;
+  background: var(--el-color-info-light-9);
+  border: 1px solid var(--color-border-subtle, #e4e7ed);
   border-radius: 6px;
 }
 
 .batch-bar--warn {
-  border-color: #faad14;
-  background: #fffbe6;
+  border-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
 }
 
 .batch-bar--over {
-  border-color: #ff4d4f;
-  background: #fff1f0;
+  border-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 
 .batch-bar__text {
