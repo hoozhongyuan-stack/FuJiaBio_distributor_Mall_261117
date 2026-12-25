@@ -6,6 +6,8 @@
 //!   双条件同时满足时返回，否则字段为 `null`（导出 CSV 对应列为空）；
 //! - 导出任务：`pending → running → succeeded | failed`；产物为私有文件（`files`），
 //!   仅创建人且具备 `export.execute` 可下载；失败可由 retry 重置为 pending 后重试且不重复产物；
+//!   B3/S17 起 `export_type` 扩为 9 类（含 `order_selected`），filters/CSV 列按来源端点原样映射，
+//!   建任务校验 `export.execute` + 来源域权限，成本按任务固化 `cost_visible` 裁剪；
 //!   worker 循环认领 pending 任务，先把处理超时（`processing_at` 超过 N 秒）的 `running` 任务回收
 //!   （未达 `attempts` 上限回 `pending`，达到上限转 `failed` 并写终态审计），再认领 pending；
 //!   事务内不发外部 IO（仅本地文件落盘，沿用上传收尾模式）。
