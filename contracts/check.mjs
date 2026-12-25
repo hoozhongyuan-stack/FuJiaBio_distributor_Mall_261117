@@ -912,7 +912,35 @@ for (const path of M5_04_PATHS) {
       'confirmed_by',
       'created_at',
     ],
-    ExportJobFilters: ['date_from', 'date_to', 'warehouse_id'],
+    ExportJobFilters: [
+      'date_from',
+      'date_to',
+      'warehouse_id',
+      'order_no',
+      'placed_from',
+      'placed_to',
+      'company',
+      'phone',
+      'salesperson_id',
+      'payment_method',
+      'status',
+      'print_status',
+      'cod_overdue',
+      'ids',
+      'subject_id',
+      'period_start',
+      'period_end',
+      'supplier_id',
+      'from',
+      'to',
+      'kind',
+      'transfer_no',
+      'customer_id',
+      'settlement_id',
+      'order_id',
+      'method',
+      'recovery_product_id',
+    ],
     ExportJob: [
       'job_no',
       'export_type',
@@ -980,7 +1008,13 @@ for (const path of M5_04_PATHS) {
   )
   check(
     raw.includes('report_type: { type: string, enum: [daily_orders, daily_stock] }'),
-    'M5-04 report_type/export_type 必须为 daily_orders/daily_stock 闭集',
+    'M5-04 report_type 必须为 daily_orders/daily_stock 闭集',
+  )
+  check(
+    raw.includes(
+      'export_type: { type: string, enum: [daily_orders, daily_stock, order, order_selected, reconciliation_customers, reconciliation_suppliers, variance_register, sales_receipts, recovery_records] }',
+    ),
+    'B3/S17 export_type 必须为 9 类闭集',
   )
 }
 
@@ -2127,6 +2161,120 @@ for (const path of M5_05_PATHS) {
       Array.isArray(itemProps?.unit_cost_cent?.type) && itemProps.unit_cost_cent.type.includes('null'),
       'B3/S13 ManualStockInItem.unit_cost_cent 必须可空（成本双条件缺一置 null）',
     )
+  }
+}
+
+// ---------- 3s. B3/S17 导出类型扩集（0029：9 类 + order_selected） ----------
+{
+  const exportTypes = [
+    'daily_orders',
+    'daily_stock',
+    'order',
+    'order_selected',
+    'reconciliation_customers',
+    'reconciliation_suppliers',
+    'variance_register',
+    'sales_receipts',
+    'recovery_records',
+  ]
+  const exportEnum = `export_type: { type: string, enum: [${exportTypes.join(', ')}] }`
+  const occurrences = raw.split(exportEnum).length - 1
+  check(
+    occurrences >= 2,
+    `B3/S17 export_type 闭集 9 类必须在 POST/ExportJob 声明（实际 ${occurrences} 处）`,
+  )
+  const listTypeParam = (doc?.paths?.['/admin/export-jobs']?.get?.parameters ?? []).find(
+    (param) => param.name === 'export_type',
+  )
+  check(
+    Array.isArray(listTypeParam?.schema?.enum)
+      && exportTypes.every((type) => listTypeParam.schema.enum.includes(type)),
+    'B3/S17 GET /admin/export-jobs 的 export_type 查询参数必须为 9 类闭集',
+  )
+  const createBodyType =
+    doc?.paths?.['/admin/export-jobs']?.post?.requestBody?.content?.['application/json']?.schema
+      ?.properties?.export_type
+  check(
+    Array.isArray(createBodyType?.enum)
+      && exportTypes.every((type) => createBodyType.enum.includes(type)),
+    'B3/S17 POST /admin/export-jobs 的 export_type 必须为 9 类闭集',
+  )
+  const jobSchemaType = doc?.components?.schemas?.ExportJob?.properties?.export_type
+  check(
+    Array.isArray(jobSchemaType?.enum)
+      && exportTypes.every((type) => jobSchemaType.enum.includes(type)),
+    'B3/S17 ExportJob.export_type 必须为 9 类闭集',
+  )
+  for (const path of [
+    '/admin/orders/export',
+    '/admin/reconciliations/customers/export',
+    '/admin/reconciliations/suppliers/export',
+  ]) {
+    check(
+      raw.includes(`\n  ${path}:\n`),
+      `B3/S17 0029 只扩类型：旧同步导出路径 ${path} 必须保留（净删除归 B6）`,
+    )
+  }
+  const filtersSchema = doc?.components?.schemas?.ExportJobFilters
+  check(Boolean(filtersSchema), 'B3/S17 契约缺少 ExportJobFilters')
+  if (filtersSchema) {
+    check(
+      filtersSchema.properties?.ids?.maxItems === 200,
+      'B3/S17 ExportJobFilters.ids 必须声明 maxItems=200',
+    )
+    for (const field of [
+      'order_no',
+      'placed_from',
+      'placed_to',
+      'company',
+      'phone',
+      'salesperson_id',
+      'payment_method',
+      'status',
+      'print_status',
+      'cod_overdue',
+      'ids',
+      'subject_id',
+      'period_start',
+      'period_end',
+      'supplier_id',
+      'from',
+      'to',
+      'kind',
+      'transfer_no',
+      'customer_id',
+      'settlement_id',
+      'order_id',
+      'method',
+      'recovery_product_id',
+    ]) {
+      check(
+        Boolean(filtersSchema.properties?.[field]),
+        `B3/S17 ExportJobFilters 缺少来源端点参数 ${field}`,
+      )
+    }
+  }
+  for (const marker of [
+    'order_selected',
+    'reconciliation_customers',
+    'reconciliation_suppliers',
+    'variance_register',
+    'sales_receipts',
+    'recovery_records',
+    '原样映射',
+    'field=ids',
+    'worker 无会话不重判权限',
+    '不落成本明文',
+    'B6',
+    'GET /admin/reports/daily-orders',
+    'GET /admin/orders',
+    'GET /admin/reconciliations/customers',
+    'GET /admin/reconciliations/suppliers',
+    'GET /admin/finance/variance-register',
+    'GET /admin/finance/sales-receipts',
+    'GET /admin/finance/recovery-records',
+  ]) {
+    check(raw.includes(marker), `B3/S17 0029 契约缺少口径标记 ${marker}`)
   }
 }
 

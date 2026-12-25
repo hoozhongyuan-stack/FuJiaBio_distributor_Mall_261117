@@ -672,6 +672,13 @@ impl std::fmt::Debug for NewSession<'_> {
     }
 }
 
+/// 员工数据范围快照（异步任务无会话时按创建者 `user_id` 回读；只含范围，不含权限）。
+#[derive(Debug, Clone)]
+pub struct StaffDataScope {
+    pub identity_id: IdentityId,
+    pub data: DataScope,
+}
+
 /// 后台登录凭据（仅登录用例读取；口令摘要不出本结构）。
 ///
 /// L9：口令摘要不得经 `Debug` 外泄，因此**不 derive `Debug`**，手写实现只打印业务字段。
@@ -709,6 +716,16 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         token_hash: &'a [u8],
     ) -> BoxFuture<'a, Result<Option<SessionView>, AppError>>;
+
+    /// 按后台用户 id 读取其 Staff 身份当前权限组的数据范围（异步导出 worker 无会话时
+    /// 只用于按创建者范围过滤，不做权限重判；无 Staff 身份或未绑权限组返回 `None`）。
+    fn load_staff_data_scope<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _user_id: UserId,
+    ) -> BoxFuture<'a, Result<Option<StaffDataScope>, AppError>> {
+        Box::pin(async { Ok(None) })
+    }
 
     /// 读取身份当前授权版本。
     fn auth_version<'a>(
@@ -914,6 +931,15 @@ impl IdentityFacade {
         self.sessions
             .load_session(tx, &b2b_core::auth::session_token_hash(token))
             .await
+    }
+
+    /// 按后台用户 id 读取 Staff 身份当前数据范围（异步导出 worker 用；不返回权限）。
+    pub async fn load_staff_data_scope(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        user_id: UserId,
+    ) -> Result<Option<StaffDataScope>, AppError> {
+        self.sessions.load_staff_data_scope(tx, user_id).await
     }
 
     /// 读取身份当前授权版本，用于每请求失效校验。

@@ -617,8 +617,22 @@ async fn fixture(tag: &str) -> Fixture {
         true,
     )
     .await;
-    let exporter_staff = add_staff(&pool, tag, "exp", vec!["export.execute"], true).await;
-    let exporter2_staff = add_staff(&pool, tag, "exp2", vec!["export.execute"], true).await;
+    let exporter_staff = add_staff(
+        &pool,
+        tag,
+        "exp",
+        vec!["export.execute", "report.view"],
+        true,
+    )
+    .await;
+    let exporter2_staff = add_staff(
+        &pool,
+        tag,
+        "exp2",
+        vec!["export.execute", "report.view"],
+        true,
+    )
+    .await;
     let archive_manager_staff = add_staff(&pool, tag, "arcm", vec!["archive.manage"], false).await;
     let archive_manager2_staff =
         add_staff(&pool, tag, "arcm2", vec!["archive.manage"], false).await;

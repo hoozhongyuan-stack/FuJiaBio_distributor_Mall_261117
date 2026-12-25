@@ -6436,7 +6436,7 @@ paths:
         - $ref: '#/components/parameters/CsrfToken'
         - name: export_type
           in: query
-          schema: { type: string, enum: [daily_orders, daily_stock] }
+          schema: { type: string, enum: [daily_orders, daily_stock, order, order_selected, reconciliation_customers, reconciliation_suppliers, variance_register, sales_receipts, recovery_records] }
         - name: status
           in: query
           schema: { type: string, enum: [pending, running, succeeded, failed] }
@@ -6459,16 +6459,32 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
     post:
       tags: [admin, report]
-      summary: 创建异步导出任务（M5-04；export.execute）
+      summary: 创建异步导出任务（M5-04 / B3/S17；export.execute + 来源端点域权限）
       description: |
-        未授权 403 且不创建任务；`filters` 必填 `date_from`/`date_to`（闭区间，最大 366 天），可选 `warehouse_id`。
+        未授权 403 且不创建任务；`export_type` 闭集 9 类（S17）：
+        `daily_orders|daily_stock|order|order_selected|reconciliation_customers|reconciliation_suppliers|variance_register|sales_receipts|recovery_records`。
+        `filters` 与 CSV 列一律以对应来源端点现有查询参数与返回字段原样映射（不新增字段/不改语义），来源端点：
+        - `daily_orders` / `daily_stock` → `GET /admin/reports/daily-orders` / `GET /admin/reports/daily-stock`
+          （`date_from`/`date_to` 必填闭区间最大 366 天，`warehouse_id` 可选）；
+        - `order` / `order_selected` → `GET /admin/orders`（`OrderSummary` 字段与顺序；`order_selected` 另必填
+          `filters.ids[]` 订单 id 或订单号数组，1..200 条，超限/空/非法 422 `field=ids`）；
+        - `reconciliation_customers` → `GET /admin/reconciliations/customers`（`ReconciliationCustomer`）；
+        - `reconciliation_suppliers` → `GET /admin/reconciliations/suppliers`（`ReconciliationSupplier`）；
+        - `variance_register` → `GET /admin/finance/variance-register`（`VarianceRegisterRow`）；
+        - `sales_receipts` → `GET /admin/finance/sales-receipts`（`SalesReceiptRow`）；
+        - `recovery_records` → `GET /admin/finance/recovery-records`（`RecoveryRecordRow`）。
+        授权：建任务时校验 `export.execute` + 来源端点域权限（daily_* 需 `report.view`；order* 需 `order.view`；
+        对账/财务类需 `finance.reconcile`），用创建者会话判定；worker 无会话不重判权限，仅按创建者当前 Staff 数据范围过滤行。
+        成本列按创建时 `cost.view` + `can_view_cost` 双条件判定并固化到任务 `cost_visible`，生成阶段按固化值裁剪（缺一留空）；
+        审计只记创建者与固化标记，不落成本明文。
         任务初始 `pending`，由后台 worker 异步认领执行（`pending → running → succeeded | failed`；C27：10 万行目标 ≤30s 或自动转异步任务）；
         认领写 `processing_at`（处理时间戳/心跳）与 `attempts+1`；worker 先回收 `processing_at` 超过 `EXPORT_JOB_STALE_SECONDS`（默认 600 秒，可配）
         的超时 `running` 任务：`attempts` 未达 `EXPORT_JOB_MAX_ATTEMPTS`（默认 3，可配）回 `pending`（审计 `export.reclaimed`），
         达到上限转 `failed`（写非空 error + 终态审计 `export.failed`），回收不重复生成产物；
         成功后产物为 `files.visibility='private'` 的 `text/csv` 文件，仅任务创建人且具备 `export.execute` 可经 `GET /files/{id}` 下载；
-        成本列按创建时 `cost.view` + `can_view_cost` 双条件决定是否填充（缺一留空）；CSV 文本列复用 `csv_text` 防公式注入
-        （首字符 `= + - @`/制表符/回车前置 `'` 再按 RFC4180 引用，数字列保持原样）。
+        CSV 文本列复用 `csv_text` 防公式注入（首字符 `= + - @`/制表符/回车前置 `'` 再按 RFC4180 引用，数字列保持原样）。
+        三个旧同步导出端点（`GET /admin/orders/export`、`GET /admin/reconciliations/customers/export`、
+        `GET /admin/reconciliations/suppliers/export`）在本批保留，净删除与 404 断言归 B6（与 0029 同一发布窗口）。
         `Idempotency-Key` 必填（`export.job.create`，首次 201 / 同键同参重放 200 / 同键异参 409）；写审计 `export.created`。
       security:
         - pcSession: []
@@ -6483,7 +6499,7 @@ paths:
               type: object
               required: [export_type, filters]
               properties:
-                export_type: { type: string, enum: [daily_orders, daily_stock] }
+                export_type: { type: string, enum: [daily_orders, daily_stock, order, order_selected, reconciliation_customers, reconciliation_suppliers, variance_register, sales_receipts, recovery_records] }
                 filters: { $ref: '#/components/schemas/ExportJobFilters' }
       responses:
         '201':
@@ -13055,12 +13071,51 @@ components:
 
     ExportJobFilters:
       type: object
-      description: 导出筛选（M5-04；date_from/date_to 必填闭区间，最大 366 天，warehouse_id 可选）
-      required: [date_from, date_to]
+      description: |
+        导出筛选（按 `export_type` 取对应来源端点查询参数原样映射；忽略未知字段）：
+        - `daily_orders` / `daily_stock`（`GET /admin/reports/daily-orders` / `daily-stock`）：`date_from`/`date_to` 必填闭区间（最大 366 天），`warehouse_id` 可选；
+        - `order`（`GET /admin/orders`）：`order_no`/`placed_from`/`placed_to`/`company`/`phone`/`salesperson_id`/`warehouse_id`/`payment_method`/`status`/`print_status`/`cod_overdue`；
+        - `order_selected`（`GET /admin/orders`）：同 `order`，另必填 `ids`（订单 id 或订单号数组，1..200 条，超限/空/非法 422 `field=ids`）；
+        - `reconciliation_customers`（`GET /admin/reconciliations/customers`）：`subject_id`/`period_start`/`period_end`；
+        - `reconciliation_suppliers`（`GET /admin/reconciliations/suppliers`）：`supplier_id`；
+        - `variance_register`（`GET /admin/finance/variance-register`）：`from`/`to`/`warehouse_id`/`kind`/`transfer_no`；
+        - `sales_receipts`（`GET /admin/finance/sales-receipts`）：`from`/`to`/`customer_id`/`settlement_id`（等价 `customer_id`）/`order_id`/`method`；
+        - `recovery_records`（`GET /admin/finance/recovery-records`）：`from`/`to`/`customer_id`/`order_id`/`recovery_product_id`/`status`。
       properties:
         date_from: { type: string, format: date }
         date_to: { type: string, format: date }
         warehouse_id: { type: integer, format: int64 }
+        order_no: { type: string }
+        placed_from: { type: string, format: date-time }
+        placed_to: { type: string, format: date-time }
+        company: { type: string }
+        phone: { type: string }
+        salesperson_id: { type: integer, format: int64 }
+        payment_method: { type: string, enum: [online, cod] }
+        status: { type: string }
+        print_status: { type: string, enum: [pending, printed, failed, reprint, void] }
+        cod_overdue: { type: boolean }
+        ids:
+          type: array
+          maxItems: 200
+          items:
+            oneOf:
+              - { type: integer, format: int64 }
+              - { type: string }
+          description: order_selected 必填（订单 id 或订单号，1..200 条；超限/空/非法 422 field=ids）
+        subject_id: { type: integer, format: int64 }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        supplier_id: { type: integer, format: int64 }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        kind: { type: string, enum: [loss, return] }
+        transfer_no: { type: string }
+        customer_id: { type: integer, format: int64 }
+        settlement_id: { type: integer, format: int64 }
+        order_id: { type: integer, format: int64 }
+        method: { type: string, enum: [online, cod, refund] }
+        recovery_product_id: { type: integer, format: int64 }
 
     ExportJob:
       type: object
@@ -13071,7 +13126,7 @@ components:
       required: [job_no, export_type, filters, status, file_id, row_count, error, attempts, created_at, updated_at]
       properties:
         job_no: { type: string, description: 任务号（EX 前缀） }
-        export_type: { type: string, enum: [daily_orders, daily_stock] }
+        export_type: { type: string, enum: [daily_orders, daily_stock, order, order_selected, reconciliation_customers, reconciliation_suppliers, variance_register, sales_receipts, recovery_records] }
         filters: { $ref: '#/components/schemas/ExportJobFilters' }
         status: { type: string, enum: [pending, running, succeeded, failed] }
         file_id: { type: [integer, 'null'], format: int64 }
