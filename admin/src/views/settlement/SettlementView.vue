@@ -208,7 +208,7 @@ async function openReceiptDrawer(row: Row): Promise<void> {
         page: pageNo,
         page_size: RECEIPT_DRAWER_PAGE_SIZE,
       })
-      reportedTotal = res.page.total
+      reportedTotal = res.meta.total
       all.push(...res.items)
       if (all.length >= reportedTotal || res.items.length === 0) break
     }

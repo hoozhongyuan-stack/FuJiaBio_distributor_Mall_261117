@@ -56,7 +56,7 @@ async function load(): Promise<void> {
   try {
     const data = await fetchSalesReceipts({ page: page.value, page_size: PAGE_SIZE })
     rows.value = data.items
-    total.value = data.page.total
+    total.value = data.meta.total
   } catch (caught) {
     const failure = describeActionError(caught, salesReceiptsForbiddenText())
     rows.value = []

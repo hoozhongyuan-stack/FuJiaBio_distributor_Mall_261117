@@ -36,6 +36,7 @@ import type {
   Material,
   MaterialGroup,
   MeResponse,
+  MetaPaged,
   NotificationResendResult,
   NotificationSettings,
   NotificationTemplate,
@@ -804,8 +805,8 @@ export function fetchSalesReceipts(
     customer_id?: number
     kind?: 'payment' | 'remitted' | 'refund_offset'
   } = {},
-): Promise<Paged<SalesReceiptRow>> {
-  return request<Paged<SalesReceiptRow>>('GET', '/admin/finance/sales-receipts', {
+): Promise<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }> {
+  return request<MetaPaged<SalesReceiptRow> & { summary?: { net_total_cent: number; receipt_total_cent: number; refund_total_cent: number } }>('GET', '/admin/finance/sales-receipts', {
     query: { ...query },
   })
 }
@@ -818,8 +819,8 @@ export function fetchSalesReceipt(entryId: number): Promise<SalesReceiptRow> {
 /** 回收记录列表（`finance.recovery.view`；分页）。 */
 export function fetchRecoveryRecords(
   query: { page?: number; page_size?: number; customer_id?: number } = {},
-): Promise<Paged<RecoveryRecordRow>> {
-  return request<Paged<RecoveryRecordRow>>('GET', '/admin/finance/recovery-records', {
+): Promise<MetaPaged<RecoveryRecordRow>> {
+  return request<MetaPaged<RecoveryRecordRow>>('GET', '/admin/finance/recovery-records', {
     query: { ...query },
   })
 }
@@ -835,8 +836,8 @@ export function fetchRecoveryRecord(recoveryItemId: number): Promise<RecoveryRec
 /** 差异核对登记列表（`finance.variance.view`；分页，只读）。 */
 export function fetchVarianceRegister(
   query: { page?: number; page_size?: number } = {},
-): Promise<Paged<VarianceRegisterRow>> {
-  return request<Paged<VarianceRegisterRow>>('GET', '/admin/finance/variance-register', {
+): Promise<MetaPaged<VarianceRegisterRow>> {
+  return request<MetaPaged<VarianceRegisterRow>>('GET', '/admin/finance/variance-register', {
     query: { ...query },
   })
 }
@@ -860,8 +861,8 @@ export function fetchAuditLogs(
     from?: string
     to?: string
   } = {},
-): Promise<Paged<AuditLog>> {
-  return request<Paged<AuditLog>>('GET', '/admin/audit-logs', {
+): Promise<MetaPaged<AuditLog>> {
+  return request<MetaPaged<AuditLog>>('GET', '/admin/audit-logs', {
     query: { ...query },
   })
 }

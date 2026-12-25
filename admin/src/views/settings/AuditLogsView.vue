@@ -59,7 +59,7 @@ async function load(): Promise<void> {
       result: filters.value.result || undefined,
     })
     rows.value = data.items
-    total.value = data.page.total
+    total.value = data.meta.total
   } catch (caught) {
     const failure = describeError(caught)
     rows.value = []
