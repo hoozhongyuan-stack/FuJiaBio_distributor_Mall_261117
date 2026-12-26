@@ -164,6 +164,12 @@ Page({
     })
   },
 
+  onCoverError(event: DatasetEvent<{ id: number }>) {
+    const id = Number(event.currentTarget.dataset.id)
+    const rows = this.data.rows.map((row) => (row.item_id === id ? { ...row, cover_url: '' } : row))
+    this.setData({ rows })
+  },
+
   async applyCart(cart: Cart) {
     const summary = summarizeCart(cart)
     const rows = await this.hydrateCovers(summary.rows)

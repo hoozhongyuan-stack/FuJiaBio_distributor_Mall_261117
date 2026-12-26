@@ -59,7 +59,7 @@
 
   <!-- E3：非配送员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/packages/delivery/assets/empty/empty-commission@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看配送费</view>
     <view class="empty__desc">配送费仅对配送员本人开放，请切换配送员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">返回工作台</view>

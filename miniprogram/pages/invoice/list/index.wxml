@@ -72,7 +72,7 @@
 
   <!-- E3：非客户 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-invoice@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看发票</view>
     <view class="empty__desc">我的发票仅对已建档客户开放，请切换客户账号后重试</view>
     <view class="empty__action" bindtap="goHome">回到首页</view>

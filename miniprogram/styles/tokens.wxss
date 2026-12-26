@@ -573,6 +573,7 @@ page {
 }
 
 .empty__action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -589,11 +590,28 @@ page {
   box-sizing: border-box;
 }
 
+/* 空态主按钮热区 ≥88rpx（视觉高度保持 64rpx） */
+.empty__action::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--layout-tap-target-min);
+  transform: translateY(-50%);
+}
+
 .empty__link {
-  margin-top: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--layout-tap-target-min);
+  padding: 0 16rpx;
+  margin-top: 0;
   color: var(--color-text-link);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
+  box-sizing: border-box;
 }
 
 .empty--inline {

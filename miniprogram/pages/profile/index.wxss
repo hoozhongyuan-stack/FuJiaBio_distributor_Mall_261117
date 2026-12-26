@@ -45,9 +45,6 @@
   flex: none;
   border-radius: 50%;
   background: var(--color-bg-selected);
-  color: var(--color-text-link);
-  font-size: var(--font-section-title-size);
-  font-weight: var(--font-weight-semibold);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -106,8 +103,6 @@
   height: 72rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-selected);
-  color: var(--color-action-primary-bg);
-  font-size: var(--font-body-strong-size);
   display: flex;
   align-items: center;
   justify-content: center;

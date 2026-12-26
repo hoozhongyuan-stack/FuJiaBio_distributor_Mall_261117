@@ -21,7 +21,7 @@
 
   <!-- 非客户身份 403 -->
   <view class="empty" wx:elif="{{state === 'forbidden'}}">
-    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不是采购客户</view>
     <view class="empty__desc">采购资格申请仅对采购客户身份开放</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>
@@ -44,7 +44,7 @@
 
   <!-- 停用 -->
   <view class="empty" wx:elif="{{state === 'disabled'}}">
-    <image class="empty__icon" src="/assets/empty/empty-review@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">采购账号已停用</view>
     <view class="empty__desc">请联系业务员或商家处理后再下单</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>

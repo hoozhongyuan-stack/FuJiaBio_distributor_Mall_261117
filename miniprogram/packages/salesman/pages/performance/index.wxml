@@ -41,7 +41,7 @@
 
   <!-- E3：非业务员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/packages/salesman/assets/empty/empty-performance@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看销售业绩</view>
     <view class="empty__desc">销售业绩仅对业务员本人开放，请切换业务员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>

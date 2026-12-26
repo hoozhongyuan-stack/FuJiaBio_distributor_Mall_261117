@@ -248,7 +248,7 @@ Page({
       id: item.id,
       name: item.name,
       icon_url: item.icon_url ?? '',
-      // 分类 icon_url 是公开 file_id 字符串：已登录经 GET /files/{id} 取图（并发 ≤6）；游客/失败/非数字回退临时线性图标
+      // 分类 icon_url 是公开 file_id 字符串：已登录经 GET /files/{id} 取图（并发 ≤6）；游客/失败/非数字回退临时线性图标（按类目名关键词兜底）
       icon_path: await resolvePublicFileImage(item.icon_url, downloadPublicImage, authenticated),
       ...tempCategoryIconPaths(item.name),
     }))

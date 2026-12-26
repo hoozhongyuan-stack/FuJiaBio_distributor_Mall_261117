@@ -473,8 +473,14 @@ test('V2-A 购物车：登录态按 cover_key 换链显示，失败/无图走占
   assert.equal(page.data.rows[0].cover_url, 'wxfile://tmp/501.png')
   assert.deepEqual(downloadCalls, [501])
 
+  // binderror 回退：封面加载失败置空，WXML 走无文字占位
+  page.onCoverError({ currentTarget: { dataset: { id: 1 } } })
+  assert.equal(page.data.rows[0].cover_url, '', '封面加载失败应回退占位')
+  assert.equal(page.data.rows[1].cover_url, '')
+
   const wxml = read('pages/cart/index.wxml')
-  assert.ok(wxml.includes('<image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill" />'))
+  assert.ok(wxml.includes('binderror="onCoverError"'), '购物车封面需 binderror 回退')
+  assert.ok(wxml.includes('<image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill"'))
   assert.ok(wxml.includes('/assets/placeholder/ph-product-square@3x.png'))
   assert.ok(!wxml.includes('item.cover_key'), 'WXML 不得裸绑 cover_key/file_id')
   const tsSource = read('pages/cart/index.ts')
@@ -549,5 +555,94 @@ test('P-V2B2-10：专题卡名称固定双行、规格恒占位、foot 吸底，
     assert.match(footBlock, /margin-top:\s*auto;/, `${name}foot 应吸底`)
     assert.match(footBlock, /height:\s*56rpx;/, `${name}foot 高度应对齐`)
     assert.match(footBlock, /padding-top:\s*12rpx;/, `${name}foot 上间距应对齐`)
+  }
+})
+
+// ---------- 设计评审批次返工 ----------
+
+test('返工：配送拒收登记成功页用成功语义 check-circle，不用 empty-error 失败 X', () => {
+  const rejectWxml = read('packages/delivery/pages/reject/index.wxml')
+  assert.ok(rejectWxml.includes('/packages/delivery/assets/icons/brand/check-circle@3x.png'))
+  assert.ok(!rejectWxml.includes('empty-error'), '登记成功页不得使用失败 X 图标')
+  assert.ok(relFiles.includes('packages/delivery/assets/icons/brand/check-circle@3x.png'))
+})
+
+test('返工：注册停用态进 E3 用 empty-permission，全站 403 图标统一 empty-permission', () => {
+  const registerWxml = read('pages/register/index.wxml')
+  const disabledBlock = registerWxml.slice(registerWxml.indexOf("state === 'disabled'"))
+  assert.ok(disabledBlock.includes('/assets/empty/empty-permission@3x.png'), '注册停用态应使用权限锁图标')
+  assert.ok(!registerWxml.includes('empty-review'), '注册页不再用审核中时钟表示停用')
+
+  const forbiddenFiles = [
+    'pages/register/index.wxml',
+    'pages/address/list/index.wxml',
+    'pages/invoice/list/index.wxml',
+    'pages/coupon/center/index.wxml',
+    'pages/order/detail/index.wxml',
+    'pages/profile/index.wxml',
+    'pages/frequent/index.wxml',
+    'packages/salesman/pages/home/index.wxml',
+    'packages/salesman/pages/customer/detail/index.wxml',
+    'packages/salesman/pages/commission/index.wxml',
+    'packages/salesman/pages/invite/index.wxml',
+    'packages/salesman/pages/performance/index.wxml',
+    'packages/salesman/pages/visit/index.wxml',
+    'packages/salesman/pages/follow-up/index.wxml',
+    'packages/delivery/pages/home/index.wxml',
+    'packages/delivery/pages/fees/index.wxml',
+    'packages/delivery/pages/task/detail/index.wxml',
+  ]
+  for (const rel of forbiddenFiles) {
+    const source = read(rel)
+    const marker = source.includes('wx:elif="{{forbidden}}"')
+      ? 'wx:elif="{{forbidden}}"'
+      : source.includes("state === 'forbidden'")
+        ? "state === 'forbidden'"
+        : 'wx:elif="{{notCourier}}"'
+    const start = source.indexOf(marker)
+    assert.ok(start >= 0, `${rel} 未找到 403 分支`)
+    const block = source.slice(start, start + 260)
+    assert.ok(block.includes('/assets/empty/empty-permission@3x.png'), `${rel} 403 空态应统一 empty-permission`)
+  }
+  assert.ok(relFiles.includes('assets/empty/empty-permission@3x.png'))
+})
+
+test('返工：空态主按钮/文字链/购物车步进器热区 ≥88rpx', () => {
+  const tokens = read('styles/tokens.wxss')
+  const action = tokens.slice(tokens.indexOf('.empty__action {'), tokens.indexOf('.empty__link {'))
+  assert.match(action, /\.empty__action::after \{[\s\S]*?height:\s*var\(--layout-tap-target-min\);/, '空态主按钮需 88rpx 热区')
+  const link = tokens.slice(tokens.indexOf('.empty__link {'), tokens.indexOf('.empty--inline'))
+  assert.match(link, /min-height:\s*var\(--layout-tap-target-min\);/, '空态文字链热区需 ≥88rpx')
+  for (const rel of [
+    'pages/cart/index.wxss',
+    'packages/salesman/pages/assist/cart/index.wxss',
+    'pages/product/detail/index.wxss',
+  ]) {
+    const css = read(rel)
+    assert.match(css, /\.stepper-btn \{[\s\S]*?position:\s*relative;/, `${rel} 步进器需定位伪元素扩热区`)
+    assert.match(css, /\.stepper-btn::after \{[\s\S]*?left:\s*-16rpx;[\s\S]*?right:\s*-16rpx;/, `${rel} 步进器需 ≥88rpx 热区`)
+  }
+})
+
+test('返工：清除 glyph 移除后的死样式与过期注释', () => {
+  for (const [rel, selector] of [
+    ['pages/index/index.wxss', '.product-cover--empty'],
+    ['pages/category/index.wxss', '.cat-product-cover--empty'],
+    ['pages/product/detail/index.wxss', '.detail-hero-empty'],
+    ['pages/product/detail/index.wxss', '.sku-thumb--empty'],
+  ]) {
+    assert.ok(!read(rel).includes(selector), `${rel} 残留死样式 ${selector}`)
+  }
+  assert.ok(!read('pages/cart/index.wxml').includes('接口无商品图字段，不画缩略图'))
+  assert.ok(!read('packages/salesman/pages/assist/cart/index.wxml').includes('不画缩略图'))
+  // 4 处 *-glyph 命名保留但已无字体属性残留
+  for (const [rel, selector] of [
+    ['pages/profile/index.wxss', '.shortcut-glyph'],
+    ['pages/category/index.wxss', '.cat-cart-glyph'],
+  ]) {
+    const css = read(rel)
+    const start = css.indexOf(`${selector} {`)
+    const block = css.slice(start, css.indexOf('}', start))
+    assert.ok(!/font-size|font-weight|color:/.test(block), `${rel} ${selector} 应清理字体属性`)
   }
 })

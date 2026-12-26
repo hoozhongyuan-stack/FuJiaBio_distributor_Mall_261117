@@ -60,7 +60,7 @@
 
   <!-- E3：越权访问（不暴露订单存在性） -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">这单不属于你的订单</view>
     <view class="empty__desc">该订单不在当前账号下，可在订单列表查看自己的订单</view>
     <view class="empty__action" bindtap="goOrders">回到订单列表</view>

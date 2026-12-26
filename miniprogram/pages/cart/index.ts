@@ -253,6 +253,13 @@ Page({
     })
   },
 
+  /** 封面加载失败（过期/被清理）回退到无文字占位，不阻断行渲染。 */
+  onCoverError(event: DatasetEvent<{ id: number }>) {
+    const id = Number(event.currentTarget.dataset.id)
+    const rows = this.data.rows.map((row) => (row.item_id === id ? { ...row, cover_url: '' } : row))
+    this.setData({ rows })
+  },
+
   /** 购物车起送差额与券抵扣预览：复用 `POST /quotes`（不占库存/券）；失败静默降级。 */
   async loadQuote(cart: Cart, selectedIds: number[]) {
     const seq = this.data.quoteSeq + 1

@@ -1,7 +1,7 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="acting" wx:if="{{actingCustomerId > 0}}">代客购物车（客户 {{actingCustomerId}}）</view>
 
-  <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
+  <!-- 首屏骨架：与真实 .cell 同构（缩略图 + 行内容 + 数量步进） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{loading && !loaded}}"
@@ -73,7 +73,7 @@
         >
           <text wx:if="{{item.selected}}">✓</text>
         </view>
-        <image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill" />
+        <image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill" binderror="onCoverError" data-id="{{item.item_id}}" />
         <image wx:else class="cart-thumb" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
         <view class="cart-item-body">
           <view class="row">

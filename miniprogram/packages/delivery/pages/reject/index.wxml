@@ -24,7 +24,7 @@
 
   <block wx:elif="{{result}}">
     <view class="card">
-      <image class="result-icon" src="/packages/delivery/assets/empty/empty-error@3x.png" mode="aspectFit" />
+      <image class="result-icon" src="/packages/delivery/assets/icons/brand/check-circle@3x.png" mode="aspectFit" />
       <view class="card-title">{{result.title}}</view>
       <view class="row-line">
         <view class="muted">任务状态</view>

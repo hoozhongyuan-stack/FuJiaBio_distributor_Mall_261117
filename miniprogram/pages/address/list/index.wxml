@@ -25,7 +25,7 @@
 
   <!-- E3：非采购客户身份（代客/其他身份按契约 403） -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-address@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份无法管理收货地址</view>
     <view class="empty__desc">收货地址仅采购客户本人可维护</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>

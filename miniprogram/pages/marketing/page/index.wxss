@@ -171,9 +171,6 @@
   box-sizing: border-box;
   border-radius: var(--radius-card);
   background: var(--color-bg-inset);
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
 }
 
 .placeholder__title {

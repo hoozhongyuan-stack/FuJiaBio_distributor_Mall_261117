@@ -24,7 +24,7 @@
 
   <!-- E3：非业务员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/packages/salesman/assets/empty/empty-visit@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能记录跟进</view>
     <view class="empty__desc">跟进记录仅对业务员本人开放，请切换业务员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>

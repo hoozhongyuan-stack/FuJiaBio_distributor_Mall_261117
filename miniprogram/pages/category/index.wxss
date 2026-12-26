@@ -172,14 +172,6 @@
   background: var(--color-bg-inset);
 }
 
-.cat-product-cover--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
-}
 
 .add-icon {
   width: 32rpx;
@@ -281,8 +273,6 @@
   flex: none;
   border-radius: var(--radius-input);
   background: var(--color-bg-selected);
-  color: var(--color-action-primary-bg);
-  font-size: var(--font-body-strong-size);
   display: flex;
   align-items: center;
   justify-content: center;

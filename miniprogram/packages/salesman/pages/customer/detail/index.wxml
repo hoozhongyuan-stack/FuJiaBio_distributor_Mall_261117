@@ -43,7 +43,7 @@
 
   <!-- E3：客户不存在或不在本人范围 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">客户不在你的客户范围</view>
     <view class="empty__desc">仅可查看本人名下客户，可返回客户列表重新选择</view>
     <view class="empty__action" bindtap="goBack">回到客户列表</view>

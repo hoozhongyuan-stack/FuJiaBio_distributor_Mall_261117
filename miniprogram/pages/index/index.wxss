@@ -132,10 +132,6 @@
   height: 80rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-selected);
-  color: var(--color-action-primary-bg);
-  font-size: 44rpx;
-  font-weight: var(--font-weight-semibold);
-  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -311,14 +307,6 @@
   background: var(--color-bg-inset);
 }
 
-.product-cover--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
-}
 
 .product-cover-skeleton {
   width: 100%;

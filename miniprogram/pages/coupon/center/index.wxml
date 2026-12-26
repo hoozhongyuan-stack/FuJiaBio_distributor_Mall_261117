@@ -45,7 +45,7 @@
 
   <!-- E3：无权限 / 非客户身份 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-coupon@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能领取优惠券</view>
     <view class="empty__desc">优惠券仅对已建档客户开放，请切换客户账号后重试</view>
     <view class="empty__action" bindtap="goHome">回到首页</view>

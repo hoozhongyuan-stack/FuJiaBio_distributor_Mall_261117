@@ -35,7 +35,7 @@
 
   <!-- E3：身份停用 / 无代客权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能代客下单</view>
     <view class="empty__desc">该身份已停用或没有代客权限，请切换账号后重试</view>
     <view class="empty__action" bindtap="goIndex">回到首页</view>

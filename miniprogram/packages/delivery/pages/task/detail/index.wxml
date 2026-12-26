@@ -95,7 +95,7 @@
 
   <!-- E3：越权访问（不暴露任务存在性） -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <image class="empty__icon" src="/packages/delivery/assets/empty/empty-delivery@3x.png" mode="aspectFit" />
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">这单不属于你的配送任务</view>
     <view class="empty__desc">转单完成后由新配送员负责，可在工作台查看自己的任务</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
