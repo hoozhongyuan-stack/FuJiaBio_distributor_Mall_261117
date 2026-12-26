@@ -1,0 +1,94 @@
+.poster-placeholder {
+  margin: 16rpx 0 24rpx;
+  padding: 32rpx 24rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12rpx;
+}
+
+.poster-glyph {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.poster-title {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.poster-desc {
+  line-height: var(--font-body-line-height);
+}
+
+.poster-action {
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.invite-value {
+  max-width: 62%;
+  text-align: right;
+  word-break: break-all;
+}
+
+.invite-actions {
+  margin-top: 20rpx;
+}
+
+.regenerate-btn {
+  width: 100%;
+  margin-top: 16rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-title-row {
+  height: 44rpx;
+  margin-bottom: var(--space-2);
+}
+
+.sk-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}
+
+.sk-poster {
+  height: 240rpx;
+}
+
+.sk-line-row {
+  height: 34rpx;
+  margin-top: 16rpx;
+}
+
+.sk-line-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-line-bar--short {
+  width: 48%;
+}

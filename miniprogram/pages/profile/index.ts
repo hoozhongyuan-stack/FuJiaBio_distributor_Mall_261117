@@ -6,7 +6,7 @@
  * - 未登录：E4 引导（立即登录）；
  * - `GET /customers/me` 404 或 pending/rejected/disabled：展示对应状态与注册页入口；
  * - 非客户身份 403：E3，按身份给工作台入口；
- * - 我的发票属 MP-B2（W-08），这里只给占位提示，不造假数据。
+ * - 我的发票入口进入 `pages/invoice/list`（MP-B2 / W-08）。
  */
 
 import {
@@ -250,9 +250,8 @@ Page({
     wx.navigateTo({ url: '/packages/aftersale/pages/home/index' })
   },
 
-  /** 我的发票（W-08）属 MP-B2，占位不伪造数据。 */
-  onInvoicePlaceholder() {
-    wx.showToast({ title: '我的发票将在后续批次开放', icon: 'none' })
+  goInvoice() {
+    wx.navigateTo({ url: '/pages/invoice/list/index' })
   },
 
   onServiceTap() {

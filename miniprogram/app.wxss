@@ -389,6 +389,27 @@ page {
   color: var(--color-status-exception-fg);
 }
 
+/* 提成/配送费结算状态：待结算中性 / 退货冲减信息蓝（全局定义，页面隔离下同样生效） */
+.status-tone--commission-pending {
+  color: var(--color-status-commission-pending-fg);
+}
+
+.tag--status.status-tone--commission-pending {
+  background: var(--color-status-commission-pending-bg);
+  color: var(--color-status-commission-pending-fg);
+  border-color: var(--color-status-commission-pending-border);
+}
+
+.status-tone--commission-reversal {
+  color: var(--color-status-commission-reversal-fg);
+}
+
+.tag--status.status-tone--commission-reversal {
+  background: var(--color-status-commission-reversal-bg);
+  color: var(--color-status-commission-reversal-fg);
+  border-color: var(--color-status-commission-reversal-border);
+}
+
 /* 状态胶囊：仅显式加 .tag--status 的页面/组件生效（S2 订单列表/结果页） */
 .tag--status {
   display: inline-block;

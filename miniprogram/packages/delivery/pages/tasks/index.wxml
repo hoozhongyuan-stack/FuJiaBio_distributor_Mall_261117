@@ -1,4 +1,8 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="row tasks-head">
+    <view class="card-title tasks-title">我的配送</view>
+    <view class="transfer-link" bindtap="goTransferRequests">转单申请 ›</view>
+  </view>
   <view class="tabs tabs--pill">
     <view
       class="tab {{activeTab === item.key ? 'tab-active' : ''}}"
@@ -72,7 +76,7 @@
   </block>
 
   <!-- E1：默认「待配送」无数据（未输入关键词） -->
-  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && activeTab === 'pending_delivery' && keyword === ''}}">
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && (activeTab === 'pending_delivery' || activeTab === 'all') && keyword === ''}}">
     <view class="empty__icon empty-glyph">单</view>
     <view class="empty__title">{{emptyText}}</view>
     <view class="empty__desc">新派或抢到的任务会显示在这里</view>

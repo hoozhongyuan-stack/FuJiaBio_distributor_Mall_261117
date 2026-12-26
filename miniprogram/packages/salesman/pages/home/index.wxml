@@ -53,24 +53,55 @@
         <view class="sales-title">业务员工作台</view>
         <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
       </view>
-      <view class="metrics">
-        <view class="metric">
-          <view class="metric-value">{{identityCode || '—'}}</view>
-          <view class="metric-label">身份编码</view>
+      <block wx:if="{{perfAvailable}}">
+        <view class="muted perf-label">{{perfMonth}} 本月业绩</view>
+        <view class="perf-total price num">{{monthSalesText}}</view>
+        <view class="metrics">
+          <view class="metric">
+            <view class="metric-value num">{{todaySalesText}}</view>
+            <view class="metric-label">今日销售</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{monthOrderCount}}</view>
+            <view class="metric-label">订单数量</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{monthNewCustomerCount}}</view>
+            <view class="metric-label">新增客户</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{todayOrderCount}}</view>
+            <view class="metric-label">今日订单</view>
+          </view>
         </view>
-        <view class="metric">
-          <view class="metric-value">{{groupName || '—'}}</view>
-          <view class="metric-label">所属分组</view>
-        </view>
-        <view class="metric">
-          <view class="metric-value">{{canAssist ? '可代客' : '不可代客'}}</view>
-          <view class="metric-label">代客权限</view>
-        </view>
-        <view class="metric">
-          <view class="metric-value">{{actingCompany || '未选择'}}</view>
-          <view class="metric-label">当前代客</view>
-        </view>
-      </view>
+      </block>
+      <view class="muted perf-placeholder" wx:else>业绩汇总暂未获取，下拉刷新后重试；下方功能入口不受影响。</view>
+      <view class="muted identity-line">{{identityCode || '—'}} · {{groupName || '—'}}<text wx:if="{{actingCompany}}"> · 当前代客：{{actingCompany}}</text></view>
+    </view>
+
+    <view class="entry" bindtap="goCustomers">
+      <view class="entry-title">我的客户</view>
+      <view class="muted">查看客户资料、客户订单与拜访跟进</view>
+    </view>
+
+    <view class="entry" wx:if="{{isSalesman}}" bindtap="goVisit">
+      <view class="entry-title">拜访打卡</view>
+      <view class="muted">现场定位 + 仅现场拍照打卡，查看拜访记录</view>
+    </view>
+
+    <view class="entry" wx:if="{{isSalesman}}" bindtap="goFollowUp">
+      <view class="entry-title">跟进记录</view>
+      <view class="muted">按客户记录文字跟进（≤500 字）与历史</view>
+    </view>
+
+    <view class="entry" wx:if="{{isSalesman}}" bindtap="goInvite">
+      <view class="entry-title">邀请客户</view>
+      <view class="muted">生成邀请口令与分享参数</view>
+    </view>
+
+    <view class="entry" wx:if="{{isSalesman}}" bindtap="goPerformance">
+      <view class="entry-title">销售业绩</view>
+      <view class="muted">今日/本月销售、订单数量与新增客户</view>
     </view>
 
     <view class="entry" bindtap="goAssistCustomers">

@@ -1,0 +1,235 @@
+.list-page {
+  padding-bottom: 40rpx;
+}
+
+.title-entry {
+  min-height: var(--layout-tap-target-min);
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: 0 var(--layout-card-padding);
+  margin-bottom: var(--layout-section-gap);
+  box-sizing: border-box;
+}
+
+.title-entry-main {
+  flex: 1;
+  min-width: 0;
+  gap: 8rpx;
+}
+
+.title-entry-name {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-section-title-weight);
+  color: var(--color-text-primary);
+}
+
+.title-entry-link {
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.title-row {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.title-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.title-line {
+  margin-top: 8rpx;
+}
+
+.title-actions {
+  margin-top: 12rpx;
+  justify-content: flex-end;
+}
+
+.title-delete {
+  background: var(--color-bg-danger-soft);
+  color: var(--color-text-danger);
+}
+
+.title-add {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.inv-type-row {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: var(--space-3);
+}
+
+.inv-type {
+  flex: 1;
+  min-height: var(--layout-tap-target-min);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--layout-tap-target-min);
+  text-align: center;
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.inv-type--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  border-color: var(--color-border-focus);
+}
+
+.title-form-actions {
+  margin-top: var(--space-2);
+  justify-content: flex-end;
+}
+
+.tabs--five .tab {
+  font-size: var(--font-micro-size);
+  padding: 0 4rpx;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-input);
+  padding: 16rpx 20rpx;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.filter-input {
+  flex: 1;
+  min-width: 0;
+  height: var(--layout-tap-target-min);
+  padding: 0 20rpx;
+  font-size: var(--font-caption-size);
+  box-sizing: border-box;
+}
+
+.filter-clear {
+  flex: none;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+}
+
+.invoice-cell {
+  display: block;
+}
+
+.invoice-no {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-body-strong-weight);
+}
+
+.invoice-status {
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  font-weight: var(--font-weight-medium);
+}
+
+.invoice-line {
+  margin-top: 8rpx;
+}
+
+.invoice-foot {
+  margin-top: 12rpx;
+}
+
+.price {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.invoice-entry {
+  margin-top: 12rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.load-more {
+  padding: 16rpx 0;
+  display: flex;
+  justify-content: center;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 24rpx 0;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+.reject-line {
+  margin-top: 12rpx;
+  color: var(--color-text-danger);
+}
+
+.file-notice {
+  margin-top: 16rpx;
+  line-height: var(--font-body-line-height);
+}
+
+.file-btn {
+  width: 100%;
+  margin-top: 16rpx;
+}
+
+/* 骨架：与真实 .cell 同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-invoice-no {
+  height: 42rpx;
+}
+
+.sk-invoice-no-bar {
+  width: 220rpx;
+  height: 28rpx;
+}
+
+.sk-invoice-status {
+  width: 96rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-invoice-line {
+  height: 34rpx;
+  margin-top: 12rpx;
+}
+
+.sk-invoice-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-invoice-line-bar--short {
+  width: 52%;
+}

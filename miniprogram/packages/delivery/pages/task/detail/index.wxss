@@ -15,11 +15,60 @@
   line-height: 1.5;
 }
 
-.empty-inline {
+.empty-inline,
+.inline-empty {
   color: var(--color-text-tertiary);
   font-size: var(--font-secondary-size);
   line-height: var(--font-secondary-line-height);
   padding: 12rpx 0;
+}
+
+.goods-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.goods-row:last-child {
+  border-bottom: none;
+}
+
+.goods-image {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  flex: none;
+}
+
+.goods-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.goods-name {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.goods-desc {
+  margin-top: 4rpx;
+}
+
+.link-row {
+  min-height: var(--layout-tap-target-min);
+  padding: 0;
+}
+
+.handover-line {
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+  padding: 8rpx 0;
 }
 
 /* 路线节点（route8）：取货用主色、送达用完成态既有色，不新造绿色 */

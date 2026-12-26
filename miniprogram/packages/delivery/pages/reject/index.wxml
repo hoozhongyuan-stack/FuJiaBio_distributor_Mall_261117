@@ -70,11 +70,24 @@
     </view>
 
     <view class="card">
-      <view class="card-title">原因（必填）</view>
+      <view class="card-title">异常类型（选填）</view>
+      <view class="issue-types">
+        <view
+          class="issue-type {{issueType === item ? 'issue-type--active' : ''}}"
+          wx:for="{{issueTypes}}"
+          wx:key="*this"
+          data-type="{{item}}"
+          bindtap="onIssueType"
+        >{{item}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">补充说明（选填，最多 80 字）</view>
       <textarea
         class="textarea"
-        placeholder="请填写拒收或无法送达原因（最多 200 字）"
-        maxlength="200"
+        placeholder="请填写拒收或无法送达补充说明（最多 80 字）"
+        maxlength="80"
         value="{{reason}}"
         bindinput="onReasonInput"
       />
@@ -82,7 +95,7 @@
 
     <view class="error-box" wx:if="{{errorMessage}}">
       <view>{{errorMessage}}</view>
-      <view class="muted" wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
+      <view class="muted" wx:for="{{fieldErrors}}" wx:key="field">{{item.label}}：{{item.reason}}</view>
       <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
     </view>
 

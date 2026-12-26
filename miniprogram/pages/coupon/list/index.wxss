@@ -2,6 +2,25 @@
   padding-bottom: 48rpx;
 }
 
+.center-entry {
+  min-height: var(--layout-tap-target-min);
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: 0 var(--layout-card-padding);
+  margin-bottom: var(--layout-section-gap);
+  box-sizing: border-box;
+}
+
+.center-entry-title {
+  margin-bottom: 0;
+}
+
+.center-entry-link {
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
 /* 骨架与真实券卡同构：左侧 200rpx 券面块 + 右侧券名/有效期/来源三行 */
 .sk-line-wrap {
   display: flex;

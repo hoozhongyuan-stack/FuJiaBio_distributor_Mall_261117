@@ -69,7 +69,13 @@
     </view>
 
     <view class="card">
-      <view class="card-title">今日概览</view>
+      <view class="row hero-head">
+        <view class="muted">本月已赚配送费</view>
+        <view class="hero-link" bindtap="goFees">查看明细 ›</view>
+      </view>
+      <view class="hero-value price num">{{monthTotalText}}</view>
+      <view class="muted hero-sub">今日配送费 {{todayFeeText}} · 今日已签收 {{todaySigned}} 单</view>
+      <view class="card-title overview-title">今日概览</view>
       <view class="metrics">
         <view class="metric">
           <view class="metric-value num">{{todaySigned}}</view>
@@ -103,18 +109,57 @@
       <view class="entry-row" bindtap="goTasks">
         <view class="col entry-main">
           <view class="entry-title">我的配送</view>
-          <view class="muted entry-desc">待配送 / 配送中 / 异常 / 已签收</view>
+          <view class="muted entry-desc">{{pendingCount}} 单待处理 · 全部 / 待配送 / 配送中 / 异常 / 已签收</view>
         </view>
         <view class="arrow">›</view>
+      </view>
+      <view class="divider"></view>
+      <view class="entry-row" bindtap="goTransferRequests">
+        <view class="col entry-main">
+          <view class="entry-title">转单申请</view>
+          <view class="muted entry-desc" wx:if="{{transferLoaded}}">{{transferCountText}} · 申请转单与待我确认</view>
+          <view class="muted entry-desc" wx:elif="{{transferError}}">待确认数量获取失败（{{transferCountText}}）</view>
+          <view class="muted entry-desc" wx:else>{{transferCountText}} · 加载中…</view>
+        </view>
+        <view class="retry-link" wx:if="{{transferError}}" catchtap="retryTransferCount">重试</view>
+        <view class="arrow" wx:else>›</view>
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goFees">
         <view class="col entry-main">
           <view class="entry-title">我的配送费</view>
-          <view class="muted entry-desc">本月签收单量与逐单计费依据</view>
+          <view class="muted entry-desc">已结算 / 待结算 / 待签收预估与逐单明细</view>
         </view>
         <view class="arrow">›</view>
       </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">代收货款待上交</view>
+      <block wx:if="{{cashLoaded}}">
+        <view class="row cash-total-row">
+          <view class="muted">待上交合计</view>
+          <view class="cash-total price num">{{cashOutstandingText}}</view>
+        </view>
+        <view class="muted inline-state" wx:if="{{cashItems.length === 0}}">没有待上交的代收货款</view>
+        <view class="cash-row" wx:for="{{cashItems}}" wx:key="task_no">
+          <view class="row">
+            <view class="strong mono num">{{item.task_no}}</view>
+            <view class="tag">{{item.status_text}}</view>
+          </view>
+          <view class="muted cash-line">订单号 <text class="mono num">{{item.order_no}}</text></view>
+          <view class="muted cash-line">签收 {{item.signed_at_text}}</view>
+          <view class="row cash-line">
+            <view class="muted">应收 {{item.receivable_text}} · 已交 {{item.confirmed_text}}</view>
+            <view class="num">待上交 {{item.outstanding_text}}</view>
+          </view>
+        </view>
+        <view class="muted cash-note">代收货款交给财务，单独核对，不计入配送收入。</view>
+      </block>
+      <block wx:else>
+        <view class="muted inline-state">代收货款暂未获取<text wx:if="{{cashError}}">：{{cashError}}</text></view>
+        <view class="btn btn-plain btn-small retry-btn" bindtap="retryExtras">重新加载</view>
+      </block>
     </view>
   </block>
 </view>

@@ -40,6 +40,18 @@ const FIELD_LABELS: Record<string, string> = {
   payment_method: '支付方式',
   expected_slot: '期望时段',
   remark: '备注',
+  content: '跟进内容',
+  latitude: '纬度',
+  longitude: '经度',
+  address_text: '拜访地址',
+  photo_file_id: '现场照片',
+  source: '拍照来源',
+  reason: '原因',
+  coupon_id: '优惠券',
+  order_no: '订单号',
+  status: '状态',
+  customer_id: '客户',
+  salesperson_id: '业务员',
 }
 
 export function fieldLabel(field: string): string {
@@ -95,6 +107,29 @@ export function validateApplicationForm(input: ApplicationFormInput): FieldIssue
   }
   if (!input.agreed) {
     issues.push({ field: 'agreed', message: '请先阅读并勾选注册协议及隐私协议' })
+  }
+  return issues
+}
+
+export interface CustomerProfileFormInput {
+  company_name: string
+  store_short_name: string
+  group_name: string
+  contact_name: string
+  phone: string
+}
+
+/** 业务员编辑客户资料前校验（对齐后端 update_profile：必填 + 手机号 6–20 位数字）。 */
+export function validateCustomerProfileForm(input: CustomerProfileFormInput): FieldIssue[] {
+  const issues: FieldIssue[] = []
+  if (trimmed(input.company_name) === '') {
+    issues.push({ field: 'company_name', message: '请填写公司名称' })
+  }
+  if (trimmed(input.contact_name) === '') {
+    issues.push({ field: 'contact_name', message: '请填写联系人' })
+  }
+  if (!isDigitsPhone(input.phone)) {
+    issues.push({ field: 'phone', message: '手机号需为 6–20 位数字' })
   }
   return issues
 }
