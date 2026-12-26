@@ -3337,6 +3337,277 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3l. V2-B-08 发票号/发票文件字段闭集与下载鉴权契约 ----------
+{
+  const sortedList = (iter) => [...iter].sort()
+  const sameSetV2 = (a, b) =>
+    JSON.stringify(sortedList(a)) === JSON.stringify(sortedList(b))
+  const typeOfV2 = (schema) => {
+    if (!schema) return null
+    return Array.isArray(schema.type) ? sortedList(schema.type) : schema.type ?? null
+  }
+  const expectTypeV2 = (schema, expected, label) => {
+    check(Boolean(schema), `V2-B-08 ${label} 缺失`)
+    if (!schema) return
+    const want = Array.isArray(expected) ? sortedList(expected) : expected
+    check(
+      JSON.stringify(typeOfV2(schema)) === JSON.stringify(want),
+      `V2-B-08 ${label} 类型必须为 ${JSON.stringify(want)}，实际 ${JSON.stringify(typeOfV2(schema))}`,
+    )
+  }
+
+  const appSchema = doc?.components?.schemas?.InvoiceApplication
+  check(Boolean(appSchema), 'V2-B-08 缺少 InvoiceApplication schema')
+  const appFields = [
+    'application_no',
+    'order_no',
+    'customer_id',
+    'title_type',
+    'title_name',
+    'tax_no',
+    'amount_requested_cent',
+    'status',
+    'reject_reason',
+    'available_cent',
+    'reviewed_by',
+    'reviewed_at',
+    'invoice_no',
+    'invoice_status',
+    'issued_date',
+    'invoice_file_id',
+  ]
+  check(
+    sameSetV2(schemaProperties('InvoiceApplication'), appFields),
+    `V2-B-08 InvoiceApplication 字段集合必须精确为 ${sortedList(appFields).join(', ')}（实际 ${sortedList(schemaProperties('InvoiceApplication')).join(', ')}）`,
+  )
+  check(
+    appSchema?.additionalProperties === false,
+    'V2-B-08 InvoiceApplication 必须声明 additionalProperties: false（字段闭集）',
+  )
+  const appProps = appSchema?.properties ?? {}
+  expectTypeV2(appProps.invoice_no, ['string', 'null'], 'InvoiceApplication.invoice_no')
+  expectTypeV2(appProps.invoice_status, ['string', 'null'], 'InvoiceApplication.invoice_status')
+  expectTypeV2(appProps.issued_date, ['string', 'null'], 'InvoiceApplication.issued_date')
+  expectTypeV2(
+    appProps.invoice_file_id,
+    ['integer', 'null'],
+    'InvoiceApplication.invoice_file_id',
+  )
+  check(
+    appProps.issued_date?.format === 'date',
+    'V2-B-08 InvoiceApplication.issued_date 必须为 format: date',
+  )
+  check(
+    appProps.invoice_file_id?.format === 'int64',
+    'V2-B-08 InvoiceApplication.invoice_file_id 必须为 format: int64',
+  )
+  check(
+    Array.isArray(appProps.invoice_status?.enum) &&
+      sameSetV2(appProps.invoice_status.enum, [
+        'issued',
+        'partially_red_flushed',
+        'fully_red_flushed',
+        null,
+      ]),
+    'V2-B-08 InvoiceApplication.invoice_status 必须为 issued/partially_red_flushed/fully_red_flushed/null 闭集',
+  )
+  for (const field of ['invoice_no', 'invoice_status', 'issued_date', 'invoice_file_id']) {
+    check(
+      (appSchema?.required ?? []).includes(field),
+      `V2-B-08 InvoiceApplication.required 必须包含 ${field}（未开票显式 null）`,
+    )
+    check(
+      !Object.prototype.hasOwnProperty.call(appProps, 'file_url'),
+      'V2-B-08 InvoiceApplication 不得出现 file_url',
+    )
+  }
+
+  const invoiceSchema = doc?.components?.schemas?.Invoice
+  check(Boolean(invoiceSchema), 'V2-B-08 缺少 Invoice schema')
+  const invoiceFields = [
+    'invoice_no',
+    'application_no',
+    'order_no',
+    'invoice_type',
+    'amount_cent',
+    'red_flushed_cent',
+    'status',
+    'issued_date',
+    'file_id',
+    'file_version',
+    'red_flushes',
+  ]
+  check(
+    sameSetV2(schemaProperties('Invoice'), invoiceFields),
+    `V2-B-08 Invoice 字段集合必须精确为 ${sortedList(invoiceFields).join(', ')}（实际 ${sortedList(schemaProperties('Invoice')).join(', ')}）`,
+  )
+  check(
+    invoiceSchema?.additionalProperties === false,
+    'V2-B-08 Invoice 必须声明 additionalProperties: false（字段闭集）',
+  )
+  const invoiceProps = invoiceSchema?.properties ?? {}
+  check(
+    !Object.prototype.hasOwnProperty.call(invoiceProps, 'file_url'),
+    'V2-B-08 Invoice 不得出现 file_url（唯一文件字段为 file_id）',
+  )
+  check(
+    String(invoiceProps.file_id?.description ?? '').includes('GET /files/{file_id}'),
+    'V2-B-08 Invoice.file_id 说明必须写明下载走 GET /files/{file_id}',
+  )
+
+  const orderInvoice = doc?.components?.schemas?.Order?.properties?.invoice
+  check(Boolean(orderInvoice), 'V2-B-08 缺少 Order.invoice 摘要 schema')
+  if (orderInvoice) {
+    for (const field of [
+      'application_no',
+      'status',
+      'title_type',
+      'title_name',
+      'tax_no',
+      'amount_requested_cent',
+      'reject_reason',
+      'reviewed_at',
+      'invoice_no',
+      'invoice_status',
+      'issued_date',
+      'invoice_file_id',
+    ]) {
+      check(
+        Boolean(orderInvoice.properties?.[field]),
+        `V2-B-08 Order.invoice 缺少字段 ${field}`,
+      )
+    }
+    expectTypeV2(
+      orderInvoice.properties?.issued_date,
+      ['string', 'null'],
+      'Order.invoice.issued_date',
+    )
+    check(
+      orderInvoice.properties?.issued_date?.format === 'date',
+      'V2-B-08 Order.invoice.issued_date 必须为 format: date',
+    )
+    expectTypeV2(
+      orderInvoice.properties?.invoice_file_id,
+      ['integer', 'null'],
+      'Order.invoice.invoice_file_id',
+    )
+    check(
+      !Object.prototype.hasOwnProperty.call(
+        orderInvoice.properties ?? {},
+        'file_url',
+      ),
+      'V2-B-08 Order.invoice 不得出现 file_url',
+    )
+    check(
+      orderInvoice.additionalProperties === false,
+      'V2-B-08 Order.invoice 必须声明 additionalProperties: false（字段闭集）',
+    )
+    check(
+      String(orderInvoice.description ?? '').includes('invoice.manage') &&
+        String(orderInvoice.description ?? '').includes('不返回 `file_url`'),
+      'V2-B-08 Order.invoice 说明必须写明 invoice.manage 口径与不返回 file_url',
+    )
+  }
+
+  const filesGet = doc?.paths?.['/files/{file_id}']?.get
+  check(Boolean(filesGet), 'V2-B-08 缺少 GET /files/{file_id} 契约')
+  if (filesGet) {
+    for (const code of ['200', '401', '403', '404', '500']) {
+      check(
+        Boolean(filesGet.responses?.[code]),
+        `V2-B-08 GET /files/{file_id} 缺少 ${code} 响应`,
+      )
+    }
+    const filesDesc = String(filesGet.description ?? '')
+    for (const marker of [
+      '仅发票所属客户本人',
+      'invoice.manage',
+      '四维数据范围',
+      'salesperson_scope',
+      'orders.salesperson_id',
+      '统一返回 404',
+      '不泄露文件是否存在',
+      '403 `FORBIDDEN`',
+      "visibility='private'",
+      'invoice_file_id',
+      '不提供 `file_url`',
+      'GET /files/{file_id}',
+      'Cache-Control: private, no-store',
+      'Content-Disposition: attachment',
+      'X-Content-Type-Options: nosniff',
+    ]) {
+      check(
+        filesDesc.includes(marker),
+        `V2-B-08 GET /files/{file_id} 鉴权/私有存储说明缺少口径标记：${marker}`,
+      )
+    }
+  }
+
+  const appDetail = doc?.paths?.['/invoice-applications/{application_no}']?.get
+  const appDetailDesc = String(appDetail?.description ?? '')
+  for (const marker of [
+    '仅发票所属客户本人',
+    'invoice.manage',
+    '四维数据范围',
+    '统一返回 404',
+    '不泄露申请存在性',
+    'invoice_file_id',
+    'file_url',
+  ]) {
+    check(
+      appDetailDesc.includes(marker),
+      `V2-B-08 发票申请详情说明缺少口径标记：${marker}`,
+    )
+  }
+  check(
+    Boolean(appDetail?.responses?.['401']) &&
+      Boolean(appDetail?.responses?.['403']) &&
+      Boolean(appDetail?.responses?.['404']),
+    'V2-B-08 GET /invoice-applications/{application_no} 必须声明 401/403/404',
+  )
+  const invoiceDetail = doc?.paths?.['/invoices/{invoice_no}']?.get
+  const invoiceDetailDesc = String(invoiceDetail?.description ?? '')
+  for (const marker of [
+    '仅发票所属客户本人',
+    'invoice.manage',
+    '四维数据范围',
+    '统一返回 404',
+    '不泄露发票存在性',
+    'file_id',
+    'file_url',
+    'GET /files/{file_id}',
+  ]) {
+    check(
+      invoiceDetailDesc.includes(marker),
+      `V2-B-08 发票详情说明缺少口径标记：${marker}`,
+    )
+  }
+  check(
+    Boolean(invoiceDetail?.responses?.['401']) &&
+      Boolean(invoiceDetail?.responses?.['403']) &&
+      Boolean(invoiceDetail?.responses?.['404']),
+    'V2-B-08 GET /invoices/{invoice_no} 必须声明 401/403/404',
+  )
+  const issueDesc = String(
+    doc?.paths?.['/invoice-applications/{application_no}/issue']?.post?.description ?? '',
+  )
+  check(
+    issueDesc.includes("visibility='private'") &&
+      issueDesc.includes('统一返回 404') &&
+      issueDesc.includes('GET /files/{file_id}'),
+    'V2-B-08 登记发票契约必须写明私有附件、统一 404 与下载走 GET /files/{file_id}',
+  )
+  const redFlushDesc = String(
+    doc?.paths?.['/invoices/{invoice_no}/red-flush']?.post?.description ?? '',
+  )
+  check(
+    redFlushDesc.includes("visibility='private'") &&
+      redFlushDesc.includes('统一返回 404') &&
+      redFlushDesc.includes('不返回 `file_url`'),
+    'V2-B-08 红冲契约必须写明私有附件、统一 404 与不返回 file_url',
+  )
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

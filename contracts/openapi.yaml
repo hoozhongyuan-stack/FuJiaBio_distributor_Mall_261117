@@ -7849,12 +7849,26 @@ paths:
   /files/{file_id}:
     get:
       tags: [aftersale, finance, invoice]
-      summary: 附件鉴权下载（M4 私有附件按资源主体鉴权；M5-02 公开营销素材任意已认证主体可读）
+      summary: 附件鉴权下载（M4 私有附件按资源主体鉴权；M5-02 公开营销素材任意已认证主体可读；V2-B-08 发票附件契约）
       description: |
-        鉴权规则：私有附件（发票/售后举证等）按对应资源主体与四维范围判定，未识别主体 fail-closed 403；
-        **公开营销素材**（`visibility='public'` 且未绑定单据主体，由 `/admin/materials` 上传）任意已认证主体可读
-        （仍要求登录会话，不匿名；匿名 401）。公开文件转 private 后立即按私有规则 fail-closed。
-        导出产物（`export_jobs.file_id`）下载写审计 `export.downloaded`（记 job_no/file_id/actor/结果，成功与失败均留）。
+        鉴权矩阵（V2-B-08 发票文件下载契约）：
+        - 未登录/会话失效：401 `AUTH_REQUIRED`，不返回文件流。
+        - **发票附件**（`owner_type='invoice'`，`invoices.file_id` / `invoice_red_flushes.file_id`）：
+          仅发票所属客户本人可下载（登录身份 kind=customer 且客户档案 `customers.id = invoices.customer_id`）；
+          员工路径须具备 `invoice.manage` 并通过现有财务四维数据范围（仓库范围、`customer_scope` 客户归属、
+          `salesperson_scope` 同时校验客户当前归属与订单快照 `orders.salesperson_id`、`months_limit` 时间窗；
+          空仓库集合 fail-closed）。不存在、非本人客户、员工越范围等无权限情形与不存在统一返回 404，
+          响应体一致（`NOT_FOUND`），不泄露文件是否存在；完全不具备任何文件读取权限的会话统一 403 `FORBIDDEN`，
+          同样与对象是否存在无关。发票附件必须为私有存储（签发/红冲仅接受 `visibility='private'` 且未被其它单据占用的附件）；
+          不提供 `file_url`/外部签名直链，客户端使用响应中的 `invoice_file_id`（或 `file_id`）携带 Authorization
+          调本端点 `GET /files/{file_id}` 下载。
+        - 其它主体沿用既有规则：售后举证按申请人/售后权限 + 四维范围（未授权 403）；导出产物仅任务创建人 +
+          `export.execute` 可下载并写审计 `export.downloaded`（记 job_no/file_id/actor/结果，成功与失败均留）；
+          **公开营销素材**（`visibility='public'` 且未绑定单据主体，由 `/admin/materials` 上传）任意已认证主体可读
+          （仍要求登录会话，不匿名）；公开文件转 private 后立即按私有规则 fail-closed；未识别主体 fail-closed 403。
+        - 200 响应头：`Content-Type` 取文件记录白名单类型（其余降级 `application/octet-stream`）、
+          `Content-Disposition: attachment; filename="file-{file_id}"`、`X-Content-Type-Options: nosniff`、
+          `Cache-Control: private, no-store`。
       parameters:
         - name: file_id
           in: path
@@ -7872,6 +7886,7 @@ paths:
               schema:
                 type: string
                 format: binary
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500':
@@ -7994,6 +8009,10 @@ paths:
     post:
       tags: [invoice]
       summary: 申请开票（M4，C20 额度校验）
+      description: |
+        仅已建档客户本人可申请（非客户身份 403）。订单不存在或非本人订单统一 404（不泄露他人订单存在性）。
+        响应遵循 `InvoiceApplication` 字段闭集（V2-B-08）：未开票时 `invoice_no`/`invoice_status`/`issued_date`/
+        `invoice_file_id` 均为 null；不返回 `file_url`。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8036,7 +8055,9 @@ paths:
         仅返回当前客户本人的发票申请，按申请 id 倒序分页；`order_no` 可选（空串忽略，
         超长/控制字符 422 `field=order_no`），传入时只返回该订单的申请；
         `status` 可选，闭集 `submitted`/`accepted`/`rejected`/`issued`，非法值 422 `field=status`，
-        传入时 SQL 下推过滤。
+        传入时 SQL 下推过滤。列表项遵循 `InvoiceApplication` 字段闭集（V2-B-08）：未开票时
+        `invoice_no`/`invoice_status`/`issued_date`/`invoice_file_id` 为 null；文件仅以 `invoice_file_id` 引用，
+        不返回 `file_url`，下载走 `GET /files/{file_id}`。
       parameters:
         - name: order_no
           in: query
@@ -8069,7 +8090,14 @@ paths:
   /invoice-applications/{application_no}:
     get:
       tags: [invoice]
-      summary: 发票申请详情（M4，客户本人或后台 invoice.manage）
+      summary: 发票申请详情（M4，客户本人或后台 invoice.manage；V2-B-08 字段闭集）
+      description: |
+        授权：仅发票所属客户本人（登录身份 kind=customer 且客户档案归属匹配），或具备 `invoice.manage`
+        并通过财务四维数据范围的员工（仓库/客户归属/`salesperson_scope` 与订单快照/月份上限）。403 仅表示
+        身份或权限能力不足（如员工缺 `invoice.manage`，判定先于对象查找，与对象是否存在无关）；不存在、
+        非本人客户、员工越范围统一返回 404（`NOT_FOUND`，响应体一致，不泄露申请存在性）。
+        字段闭集见 `InvoiceApplication`：未开票时 `invoice_no`/`invoice_status`/`issued_date`/`invoice_file_id`
+        为 null；文件仅以 `invoice_file_id` 引用，不返回 `file_url`，下载走 `GET /files/{file_id}`。
       parameters:
         - name: application_no
           in: path
@@ -8081,6 +8109,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceApplication' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -8107,6 +8136,9 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 发票申请受理或退回（M4，invoice.manage）
+      description: |
+        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；申请不存在或
+        超出数据范围统一返回 404（响应体一致，不泄露申请存在性）。响应遵循 `InvoiceApplication` 字段闭集。
       parameters:
         - name: application_no
           in: path
@@ -8138,6 +8170,11 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 登记实际发票（M4，invoice.manage；附件必填、额度双校验）
+      description: |
+        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；申请不存在或
+        超出数据范围统一返回 404（不泄露申请存在性）。`file_id` 必须为 `visibility='private'` 且未被其它单据
+        占用的附件；响应遵循 `Invoice` 字段闭集，文件仅以 `file_id` 引用（不返回 `file_url`），下载走
+        `GET /files/{file_id}`。
       parameters:
         - name: application_no
           in: path
@@ -8176,7 +8213,13 @@ paths:
   /invoices/{invoice_no}:
     get:
       tags: [invoice]
-      summary: 发票详情（M4，客户本人或后台 invoice.manage）
+      summary: 发票详情（M4，客户本人或后台 invoice.manage；V2-B-08 字段闭集）
+      description: |
+        授权：仅发票所属客户本人（登录身份 kind=customer 且客户档案归属匹配），或具备 `invoice.manage`
+        并通过财务四维数据范围的员工。403 仅表示身份或权限能力不足（员工缺 `invoice.manage` 先于对象查找）；
+        不存在、非本人客户、员工越范围统一返回 404（`NOT_FOUND`，响应体一致，不泄露发票存在性）。
+        字段闭集见 `Invoice`：`file_id` 为唯一文件字段（不返回 `file_url`/文件名），文件为私有存储，
+        下载走 `GET /files/{file_id}`；`issued_date` 为业务开具日期（YYYY-MM-DD）。
       parameters:
         - name: invoice_no
           in: path
@@ -8188,6 +8231,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -8195,6 +8239,10 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 登记红字发票（M4，invoice.manage；原票保留）
+      description: |
+        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；发票不存在或
+        超出数据范围统一返回 404（不泄露发票存在性）。红字发票附件 `file_id` 必须为 `visibility='private'`
+        且未被其它单据占用；原票金额/号码/附件不改，响应遵循 `Invoice` 字段闭集，不返回 `file_url`。
       parameters:
         - name: invoice_no
           in: path
@@ -12891,9 +12939,12 @@ components:
         invoice:
           type: object
           nullable: true
+          additionalProperties: false
           description: |
-            发票申请摘要（B-05：最新一张申请 + 已开发票信息）。仅客户本人订单，或非客户本人路径
+            发票申请摘要（B-05：最新一张申请 + 已开发票信息；V2-B-08 字段闭集）。仅客户本人订单，或非客户本人路径
             同时具备 `order.view` 数据范围与 `invoice.manage` 时返回；否则为 null（不泄露税号/抬头/金额/发票号/附件）。
+            未开票时 `invoice_no`/`invoice_status`/`issued_date`/`invoice_file_id` 为 null；文件仅以
+            `invoice_file_id` 引用，不返回 `file_url`，下载走 `GET /files/{file_id}`。
           properties:
             application_no: { type: string }
             status: { type: string, enum: [submitted, accepted, rejected, issued] }
@@ -12905,6 +12956,7 @@ components:
             reviewed_at: { type: [string, 'null'], format: date-time }
             invoice_no: { type: [string, 'null'] }
             invoice_status: { type: [string, 'null'] }
+            issued_date: { type: [string, 'null'], format: date }
             invoice_file_id: { type: [integer, 'null'], format: int64 }
         after_sale_deadline_at:
           type: [string, 'null']
@@ -15017,7 +15069,13 @@ components:
 
     InvoiceApplication:
       type: object
-      required: [application_no, status, amount_requested_cent]
+      description: |
+        发票申请（V2-B-08 字段闭集，`additionalProperties: false`）：未开票时
+        `invoice_no`/`invoice_status`/`issued_date`/`invoice_file_id` 均为 null；已开票时回填对应发票事实。
+        文件字段仅 `invoice_file_id`（私有文件引用，不返回 `file_url`/文件名/外部直链），
+        下载走 `GET /files/{file_id}`。
+      additionalProperties: false
+      required: [application_no, status, amount_requested_cent, invoice_no, invoice_status, issued_date, invoice_file_id]
       properties:
         application_no: { type: string }
         order_no: { type: string }
@@ -15031,9 +15089,29 @@ components:
         available_cent: { type: integer, format: int64 }
         reviewed_by: { type: [integer, 'null'], format: int64 }
         reviewed_at: { type: [string, 'null'], format: date-time }
+        invoice_no:
+          type: [string, 'null']
+          description: 已开发票号（未开票 null；取自 invoices.invoice_no，全系统唯一）
+        invoice_status:
+          type: [string, 'null']
+          enum: [issued, partially_red_flushed, fully_red_flushed, null]
+          description: 已开发票状态（未开票 null）
+        issued_date:
+          type: [string, 'null']
+          format: date
+          description: 发票开具日期 YYYY-MM-DD（未开票 null；取自 invoices.issued_date，业务日非登记时间）
+        invoice_file_id:
+          type: [integer, 'null']
+          format: int64
+          description: 已开发票附件文件 id（未开票 null；私有文件，下载见 GET /files/{file_id}；不返回 file_url）
 
     Invoice:
       type: object
+      description: |
+        已登记发票（V2-B-08 字段闭集，`additionalProperties: false`）：`file_id` 是唯一文件字段
+        （不返回 `file_url`/文件名/外部直链），文件为私有存储，下载走 `GET /files/{file_id}`；
+        `issued_date` 为业务开具日期（YYYY-MM-DD）。
+      additionalProperties: false
       required: [invoice_no, invoice_type, amount_cent, red_flushed_cent, status, file_id]
       properties:
         invoice_no: { type: string }
@@ -15044,7 +15122,10 @@ components:
         red_flushed_cent: { type: integer, format: int64 }
         status: { type: string, enum: [issued, partially_red_flushed, fully_red_flushed] }
         issued_date: { type: string, format: date }
-        file_id: { type: integer, format: int64 }
+        file_id:
+          type: integer
+          format: int64
+          description: 发票附件私有文件 id（唯一文件字段；下载走 GET /files/{file_id}）
         file_version: { type: integer }
         red_flushes:
           type: array

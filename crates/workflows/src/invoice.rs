@@ -372,7 +372,8 @@ impl InvoiceWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             if order.customer_id != customer_id {
-                return Err(AppError::Forbidden);
+                // 与不存在统一为 404，不泄露他人订单存在性。
+                return Err(AppError::NotFound);
             }
             let Some(title) = self.invoices.find_title(&mut *tx, request.title_id).await? else {
                 return Err(AppError::NotFound);
@@ -556,6 +557,10 @@ impl InvoiceWorkflow {
                 "申请号不能为空",
             )]));
         }
+        if session.session.identity_kind != IdentityKind::Customer {
+            // 权限前置：缺 invoice.manage 统一 403，与对象是否存在无关（不泄露存在性）。
+            ensure_invoice_staff(session)?;
+        }
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -641,7 +646,7 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope_with_order(
+            if ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
@@ -649,7 +654,12 @@ impl InvoiceWorkflow {
                 order.salesperson_id,
                 Some(order.placed_at),
                 now,
-            )?;
+            )
+            .is_err()
+            {
+                // 四维范围不通过按不存在处理，与 404 统一，不泄露申请存在性。
+                return Err(AppError::NotFound);
+            }
             let locked = self
                 .invoices
                 .lock_application_by_no(&mut *tx, &request.application_no)
@@ -792,7 +802,7 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope_with_order(
+            if ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
@@ -800,7 +810,12 @@ impl InvoiceWorkflow {
                 order.salesperson_id,
                 Some(order.placed_at),
                 now,
-            )?;
+            )
+            .is_err()
+            {
+                // 四维范围不通过按不存在处理，与 404 统一，不泄露申请存在性。
+                return Err(AppError::NotFound);
+            }
             let locked = self
                 .invoices
                 .lock_application_by_no(&mut *tx, &request.application_no)
@@ -941,6 +956,10 @@ impl InvoiceWorkflow {
                 "发票号不能为空",
             )]));
         }
+        if session.session.identity_kind != IdentityKind::Customer {
+            // 权限前置：缺 invoice.manage 统一 403，与对象是否存在无关（不泄露存在性）。
+            ensure_invoice_staff(session)?;
+        }
         let now = self.clock.now();
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -952,7 +971,8 @@ impl InvoiceWorkflow {
             if session.session.identity_kind == IdentityKind::Customer {
                 let own = self.customer_id(&mut *tx, session).await?;
                 if own != record.customer_id {
-                    return Err(AppError::Forbidden);
+                    // 与不存在统一为 404，不泄露他人发票存在性。
+                    return Err(AppError::NotFound);
                 }
             } else {
                 self.check_invoice_access(session, &record, now)?;
@@ -1081,7 +1101,7 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope_with_order(
+            if ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
@@ -1089,7 +1109,12 @@ impl InvoiceWorkflow {
                 order.salesperson_id,
                 Some(order.placed_at),
                 now,
-            )?;
+            )
+            .is_err()
+            {
+                // 四维范围不通过按不存在处理，不泄露发票存在性。
+                return Err(AppError::NotFound);
+            }
             let locked = self
                 .invoices
                 .lock_invoice_by_no(&mut *tx, &request.invoice_no)
@@ -1480,12 +1505,21 @@ impl InvoiceWorkflow {
     ) -> Result<FileDownload, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         let now = self.clock.now();
+        let is_customer = session.session.identity_kind == IdentityKind::Customer;
+        // 是否具备任意文件下载相关权限（用于权限前置判定；客户由本人归属判定）。
+        let has_any_file_permission = !is_customer && has_any_file_permission(session);
         let mut tx = self.uow.begin().await?;
         let record = match self.invoices.find_file_for_auth(&mut *tx, file_id).await {
             Ok(Some(record)) => record,
             Ok(None) => {
                 let _ = tx.rollback().await;
-                return Err(AppError::NotFound);
+                // 完全无文件权限的会话统一 403（与存在对象同口径，避免探测存在性）；
+                // 其余已认证会话按不存在 404。
+                return Err(if is_customer || has_any_file_permission {
+                    AppError::NotFound
+                } else {
+                    AppError::Forbidden
+                });
             }
             Err(error) => {
                 let _ = tx.rollback().await;
@@ -1500,17 +1534,25 @@ impl InvoiceWorkflow {
                 record.invoice_customer_id,
                 record.invoice_warehouse_id,
             ) {
-                if session.session.identity_kind == IdentityKind::Customer {
+                // 发票附件（V2-B-08 契约）：仅发票所属客户本人；员工须 invoice.manage
+                // 且通过现有财务四维数据范围。不存在/非本人/超范围统一 404（不泄露存在性）；
+                // 完全缺文件权限的会话 403。
+                if is_customer {
                     let own = self.customer_id(&mut *tx, session).await?;
                     if own != customer_id {
-                        return Err(AppError::Forbidden);
+                        return Err(AppError::NotFound);
                     }
+                } else if !session.group.has_permission("invoice.manage") {
+                    return Err(if has_any_file_permission {
+                        AppError::NotFound
+                    } else {
+                        AppError::Forbidden
+                    });
                 } else {
-                    ensure_invoice_staff(session)?;
                     let Some(placed_at) = record.invoice_placed_at else {
-                        return Err(AppError::Forbidden);
+                        return Err(AppError::NotFound);
                     };
-                    ensure_finance_scope_with_order(
+                    if ensure_finance_scope_with_order(
                         session,
                         "invoice.manage",
                         warehouse_id.get(),
@@ -1518,7 +1560,11 @@ impl InvoiceWorkflow {
                         record.invoice_salesperson_id,
                         Some(placed_at),
                         now,
-                    )?;
+                    )
+                    .is_err()
+                    {
+                        return Err(AppError::NotFound);
+                    }
                 }
             } else if let Some(customer_id) = record.after_sale_customer_id {
                 if session.session.identity_kind == IdentityKind::Customer {
@@ -1559,7 +1605,7 @@ impl InvoiceWorkflow {
                 // M5-02：公开营销素材（未绑定单据主体、visibility='public'）——
                 // 任意已认证主体可读（仍要求登录，不匿名）；私有文件未识别主体继续 fail-closed。
             } else {
-                // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
+                // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed 403。
                 return Err(AppError::Forbidden);
             }
             Ok(())
@@ -1692,12 +1738,13 @@ impl InvoiceWorkflow {
         if session.session.identity_kind == IdentityKind::Customer {
             let own = self.customer_id(tx, session).await?;
             if own != record.customer_id {
-                return Err(AppError::Forbidden);
+                // 与不存在统一为 404，不泄露他人申请存在性。
+                return Err(AppError::NotFound);
             }
             return Ok(());
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope_with_order(
+        if ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
@@ -1706,6 +1753,12 @@ impl InvoiceWorkflow {
             Some(record.order_placed_at),
             now,
         )
+        .is_err()
+        {
+            // 四维范围不通过按不存在处理，与 404 统一，不泄露申请存在性。
+            return Err(AppError::NotFound);
+        }
+        Ok(())
     }
 
     fn check_invoice_access(
@@ -1716,10 +1769,10 @@ impl InvoiceWorkflow {
     ) -> Result<(), AppError> {
         if session.session.identity_kind == IdentityKind::Customer {
             // 客户本人校验在调用方用 customer_id 比对（此分支仅由后台调用）。
-            return Err(AppError::Forbidden);
+            return Err(AppError::NotFound);
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope_with_order(
+        if ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
@@ -1728,6 +1781,12 @@ impl InvoiceWorkflow {
             Some(record.order_placed_at),
             now,
         )
+        .is_err()
+        {
+            // 四维范围不通过按不存在处理，与 404 统一，不泄露发票存在性。
+            return Err(AppError::NotFound);
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1762,6 +1821,19 @@ fn ensure_invoice_staff(session: &SessionView) -> Result<(), AppError> {
         return Err(AppError::Forbidden);
     }
     Ok(())
+}
+
+/// 会话是否具备任一文件下载相关权限（V2-B-08 下载鉴权的前置能力判定）。
+fn has_any_file_permission(session: &SessionView) -> bool {
+    [
+        "invoice.manage",
+        "after_sale.view",
+        "after_sale.manage",
+        "after_sale.receive",
+        "export.execute",
+    ]
+    .into_iter()
+    .any(|code| session.group.has_permission(code))
 }
 
 fn normalize_title(

@@ -872,7 +872,7 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
         &fx.other_customer_token,
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get(&fx.router, "/api/v1/admin/invoices", &fx.no_perm).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = get(
@@ -881,7 +881,7 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
         &fx.restricted,
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, list) = get(
         &fx.router,
         &format!("/api/v1/admin/invoices?order_no={}", order.order_no),
@@ -1149,7 +1149,7 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     )
     .await;
 
-    // U153：所属客户 200 且拿到真实字节；其他客户 403；无权限员工 403；财务 200
+    // U153：所属客户 200 且拿到真实字节；其他客户与不存在统一 404；无权限员工 403；财务 200
     let (status, headers, bytes) = download(&fx.router, invoice_file, &fx.customer_token).await;
     assert_eq!(status, StatusCode::OK, "所属客户必须能下载发票附件");
     assert_eq!(
@@ -1176,7 +1176,7 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     );
     assert_eq!(
         get_file(&fx.router, invoice_file, &fx.other_customer_token).await,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         get_file(&fx.router, invoice_file, &fx.no_perm).await,
@@ -1186,7 +1186,7 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
         get_file(&fx.router, invoice_file, &fx.finance).await,
         StatusCode::OK
     );
-    // 未归属附件直链 403（U104）
+    // 未归属附件直链 403（U104：未识别主体 fail-closed）
     let loose_file = fx.seed_file("loose", None).await;
     assert_eq!(
         get_file(&fx.router, loose_file, &fx.finance).await,
@@ -1212,8 +1212,8 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     .expect("种 public 附件");
     assert_eq!(
         get_file(&fx.router, public_file, &fx.other_customer_token).await,
-        StatusCode::FORBIDDEN,
-        "public 附件不得绕过主体鉴权"
+        StatusCode::NOT_FOUND,
+        "public 附件不得绕过主体鉴权（与不存在统一 404）"
     );
     assert_eq!(
         get_file(&fx.router, public_file, &fx.no_perm).await,
@@ -1379,9 +1379,13 @@ async fn u149_concurrent_apply_issue_and_scope_branches() {
         json!({"title_id": title_id, "amount_cent": 100}),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "跨客户申请必须 403：{other}");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "跨客户申请必须与不存在统一 404：{other}"
+    );
 
-    // 跨仓：只有二仓范围的财务受理 403；正式财务 200
+    // 跨仓：只有二仓范围的财务受理按不存在 404；正式财务 200
     let review_uri = format!("/api/v1/admin/invoice-applications/{app_no}/review");
     let (status, restricted) = post(
         &fx.router,
@@ -1393,8 +1397,8 @@ async fn u149_concurrent_apply_issue_and_scope_branches() {
     .await;
     assert_eq!(
         status,
-        StatusCode::FORBIDDEN,
-        "跨仓受理必须 403：{restricted}"
+        StatusCode::NOT_FOUND,
+        "跨仓受理必须与不存在统一 404：{restricted}"
     );
     let (status, accepted) = post(
         &fx.router,
@@ -1551,17 +1555,17 @@ async fn u149_concurrent_apply_issue_and_scope_branches() {
     assert_eq!(downloaded, bytes_c, "两票各自下载自己的 PDF");
     assert_eq!(
         get_file(&fx.router, file_c, &fx.other_customer_token).await,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
 
-    // 跨仓：受限财务看详情 403、列表 fail-closed 空页
+    // 跨仓：受限财务看详情按不存在 404、列表 fail-closed 空页
     let (status, _) = get(
         &fx.router,
         &format!("/api/v1/invoices/{invoice_no}"),
         &fx.restricted,
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "跨仓发票详情必须 403");
+    assert_eq!(status, StatusCode::NOT_FOUND, "跨仓发票详情必须 404");
     let (status, list) = get(
         &fx.router,
         &format!("/api/v1/admin/invoices?order_no={}", order.order_no),
@@ -1796,19 +1800,19 @@ async fn finance_scope_self_assigned_all_invoice_endpoints() {
         let (status, inv_body) = get(&fx.router, &inv_uri, &token).await;
         assert_eq!(status, StatusCode::OK, "{scope} 发票详情失败：{inv_body}");
 
-        // 空仓库范围 fail-closed 403。
+        // 空仓库范围 fail-closed，与不存在统一 404。
         let (status, _) = get(&fx.router, &app_uri, &empty_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "空范围申请详情应 403");
+        assert_eq!(status, StatusCode::NOT_FOUND, "空范围申请详情应 404");
         let (status, _) = get(&fx.router, &inv_uri, &empty_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "空范围发票详情应 403");
+        assert_eq!(status, StatusCode::NOT_FOUND, "空范围发票详情应 404");
 
-        // 跨归属 403。
+        // 跨归属与不存在统一 404。
         let (status, _) = get(&fx.router, &app_uri, &other_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属申请应 403");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{scope} 跨归属申请应 404");
         let (status, _) = get(&fx.router, &inv_uri, &other_token).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属发票应 403");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{scope} 跨归属发票应 404");
 
-        // 快照不符：self/assigned 403；all 仍可见。
+        // 快照不符：self/assigned 与不存在统一 404；all 仍可见。
         sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
             .bind(other_identity)
             .bind(order.order_id)
@@ -1818,11 +1822,362 @@ async fn finance_scope_self_assigned_all_invoice_endpoints() {
         let expected = if *scope == "all" {
             StatusCode::OK
         } else {
-            StatusCode::FORBIDDEN
+            StatusCode::NOT_FOUND
         };
         let (status, body) = get(&fx.router, &app_uri, &token).await;
         assert_eq!(status, expected, "{scope} 快照不符申请状态不符：{body}");
         let (status, body) = get(&fx.router, &inv_uri, &token).await;
         assert_eq!(status, expected, "{scope} 快照不符发票状态不符：{body}");
     }
+}
+
+/// V2-B-08：发票号/发票文件字段闭集 + 下载鉴权 + 不存在与无权限不泄露存在性。
+///
+/// 覆盖：
+/// - 未开票（无文件）申请摘要 `invoice_no/invoice_status/issued_date/invoice_file_id` 全为 null；
+/// - 登记开票（有文件）后申请详情/我的申请列表/订单详情摘要回填闭集字段，且不返回 `file_url`；
+/// - 发票附件落库为 `visibility='private'`、归属 `owner_type='invoice'`；
+/// - 下载：匿名 401；本人客户/范围内员工 200 且响应头齐备；非本人客户/越范围员工/缺权限员工
+///   与“不存在的 file_id”响应状态与响应体（除 request_id）完全一致，不泄露存在性；
+/// - 发票申请详情/发票详情/跨客户申请等无权限与不存在统一口径（401/403/404 不泄露）。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn v2_b_08_invoice_fields_download_auth_and_no_existence_leak() {
+    let tag = format!("m405v{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let title_id = fx
+        .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
+        .await;
+    let order = fx.seed_order("v2b08", "online", 9000, true).await;
+    let apply_uri = format!("/api/v1/orders/{}/invoice-applications", order.order_no);
+    let (status, created) = post(
+        &fx.router,
+        &apply_uri,
+        &fx.customer_token,
+        &format!("apply-v2b08-{tag}"),
+        json!({"title_id": title_id, "amount_cent": 3000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "申请开票失败：{created}");
+    let app_no = created["application_no"]
+        .as_str()
+        .expect("申请号")
+        .to_owned();
+    // 无文件（未开票）：四个发票字段显式为 null。
+    for field in [
+        "invoice_no",
+        "invoice_status",
+        "issued_date",
+        "invoice_file_id",
+    ] {
+        assert!(
+            created.get(field).is_some(),
+            "InvoiceApplication 缺少字段 {field}：{created}"
+        );
+        assert!(
+            created[field].is_null(),
+            "未开票时 {field} 必须为 null：{created}"
+        );
+    }
+    let app_uri = format!("/api/v1/invoice-applications/{app_no}");
+    let (status, before) = get(&fx.router, &app_uri, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "申请详情失败：{before}");
+    assert!(before["invoice_no"].is_null());
+    assert!(before["invoice_status"].is_null());
+    assert!(before["issued_date"].is_null());
+    assert!(before["invoice_file_id"].is_null());
+    assert!(
+        before.get("file_url").is_none(),
+        "不得返回 file_url：{before}"
+    );
+
+    let (status, accepted) = post(
+        &fx.router,
+        &format!("/api/v1/admin/invoice-applications/{app_no}/review"),
+        &fx.finance,
+        &format!("review-v2b08-{tag}"),
+        json!({"decision": "accept"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受理失败：{accepted}");
+    assert!(accepted["invoice_no"].is_null());
+
+    let (file_id, file_bytes) = fx.upload_pdf(&fx.finance, "v2b08").await;
+    let invoice_no = format!("INVB08{tag}");
+    let (status, issued) = post(
+        &fx.router,
+        &format!("/api/v1/invoice-applications/{app_no}/issue"),
+        &fx.finance,
+        &format!("issue-v2b08-{tag}"),
+        json!({
+            "invoice_no": invoice_no,
+            "invoice_type": "normal",
+            "amount_cent": 3000,
+            "issued_date": "2026-12-21",
+            "file_id": file_id,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "登记发票失败：{issued}");
+    assert_eq!(issued["invoice_no"], invoice_no.as_str());
+    assert_eq!(issued["file_id"], file_id);
+    assert_eq!(issued["issued_date"], "2026-12-21");
+    assert!(
+        issued.get("file_url").is_none(),
+        "发票详情不得返回 file_url：{issued}"
+    );
+
+    // 申请详情与我的申请列表回填发票字段闭集。
+    let (status, detail) = get(&fx.router, &app_uri, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "申请详情失败：{detail}");
+    assert_eq!(detail["invoice_no"], invoice_no.as_str());
+    assert_eq!(detail["invoice_status"], "issued");
+    assert_eq!(detail["issued_date"], "2026-12-21");
+    assert_eq!(detail["invoice_file_id"], file_id);
+    assert!(detail.get("file_url").is_none());
+    let (status, list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/customers/me/invoice-applications?order_no={}",
+            order.order_no
+        ),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "我的发票申请列表失败：{list}");
+    let row = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["application_no"] == app_no.as_str())
+        .expect("列表应包含已申请记录");
+    assert_eq!(row["invoice_no"], invoice_no.as_str());
+    assert_eq!(row["invoice_status"], "issued");
+    assert_eq!(row["issued_date"], "2026-12-21");
+    assert_eq!(row["invoice_file_id"], file_id);
+    assert!(row.get("file_url").is_none());
+
+    // 订单详情发票摘要同步闭集字段（含开具日期）。
+    let (status, order_detail) = get(
+        &fx.router,
+        &format!("/api/v1/orders/{}", order.order_no),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "订单详情失败：{order_detail}");
+    assert_eq!(order_detail["invoice"]["invoice_no"], invoice_no.as_str());
+    assert_eq!(order_detail["invoice"]["invoice_status"], "issued");
+    assert_eq!(order_detail["invoice"]["issued_date"], "2026-12-21");
+    assert_eq!(order_detail["invoice"]["invoice_file_id"], file_id);
+    assert!(
+        order_detail["invoice"].get("file_url").is_none(),
+        "订单发票摘要不得返回 file_url：{order_detail}"
+    );
+
+    // 私有存储与主体归属事实。
+    let invoice_id: i64 = sqlx::query_scalar("SELECT id FROM invoices WHERE invoice_no = $1")
+        .bind(&invoice_no)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读发票 id");
+    let (visibility, owner_type, owner_id): (String, Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT visibility, owner_type, owner_id FROM files WHERE id = $1")
+            .bind(file_id)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读发票附件行");
+    assert_eq!(visibility, "private", "发票附件必须私有存储");
+    assert_eq!(owner_type.as_deref(), Some("invoice"));
+    assert_eq!(owner_id, Some(invoice_id));
+
+    // 本人客户下载：200 + 真实字节 + 安全响应头。
+    let (status, headers, bytes) = download(&fx.router, file_id, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "所属客户必须能下载发票附件");
+    assert_eq!(bytes, file_bytes, "下载字节必须与上传一致");
+    assert_eq!(
+        headers.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/pdf")
+    );
+    assert_eq!(
+        headers
+            .get("content-disposition")
+            .and_then(|v| v.to_str().ok()),
+        Some(format!("attachment; filename=\"file-{file_id}\"").as_str())
+    );
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        headers.get("cache-control").and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+
+    // 匿名下载 401，不返回文件内容。
+    let anon_request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/v1/files/{file_id}"))
+        .body(Body::empty())
+        .expect("构造匿名下载请求");
+    let anon_response = fx
+        .router
+        .clone()
+        .oneshot(anon_request)
+        .await
+        .expect("路由可用");
+    assert_eq!(anon_response.status(), StatusCode::UNAUTHORIZED);
+    let anon_body = anon_response
+        .into_body()
+        .collect()
+        .await
+        .expect("读匿名响应")
+        .to_bytes();
+    let anon_json: Value = serde_json::from_slice(&anon_body).expect("401 JSON");
+    assert_eq!(anon_json["code"], "AUTH_REQUIRED");
+    assert!(!anon_body.windows(5).any(|window| window == b"%PDF-"));
+
+    let normalize_error = |body: &[u8]| -> Value {
+        let mut value: Value = serde_json::from_slice(body).expect("错误响应必须为 JSON");
+        if let Some(object) = value.as_object_mut() {
+            object.remove("request_id");
+        }
+        value
+    };
+    let missing_file_id: i64 =
+        sqlx::query_scalar("SELECT COALESCE(max(id), 0) + 1000000 FROM files")
+            .fetch_one(&fx.pool)
+            .await
+            .expect("生成不存在 file id");
+
+    // 非本人客户/越范围财务/无文件权限员工：存在与不存在响应完全一致（除 request_id）。
+    for (label, token, expected) in [
+        (
+            "非本人客户",
+            fx.other_customer_token.as_str(),
+            StatusCode::NOT_FOUND,
+        ),
+        ("跨仓财务", fx.restricted.as_str(), StatusCode::NOT_FOUND),
+        ("无文件权限员工", fx.no_perm.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let (exist_status, _, exist_body) = download(&fx.router, file_id, token).await;
+        let (missing_status, _, missing_body) = download(&fx.router, missing_file_id, token).await;
+        assert_eq!(exist_status, expected, "{label} 下载发票附件状态不符");
+        assert_eq!(
+            missing_status, expected,
+            "{label} 不存在文件也必须同状态（不泄露存在性）"
+        );
+        assert_eq!(
+            normalize_error(&exist_body),
+            normalize_error(&missing_body),
+            "{label} 存在与不存在响应体不得可区分"
+        );
+        assert!(
+            !exist_body.windows(5).any(|window| window == b"%PDF-"),
+            "{label} 不得拿到文件内容"
+        );
+    }
+    // 范围内财务可正常下载。
+    let (status, _, bytes) = download(&fx.router, file_id, &fx.finance).await;
+    assert_eq!(status, StatusCode::OK, "有权限财务应可下载发票附件");
+    assert_eq!(bytes, file_bytes);
+
+    // 发票申请详情：非本人/越范围/缺权限与不存在响应一致。
+    let missing_app = format!("FP_NO_SUCH_{tag}");
+    for (label, token, expected) in [
+        (
+            "非本人客户",
+            fx.other_customer_token.as_str(),
+            StatusCode::NOT_FOUND,
+        ),
+        ("跨仓财务", fx.restricted.as_str(), StatusCode::NOT_FOUND),
+        ("无文件权限员工", fx.no_perm.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let (exist_status, exist_body) = get(&fx.router, &app_uri, token).await;
+        let (missing_status, missing_body) = get(
+            &fx.router,
+            &format!("/api/v1/invoice-applications/{missing_app}"),
+            token,
+        )
+        .await;
+        assert_eq!(exist_status, expected, "{label} 申请详情状态不符");
+        assert_eq!(
+            missing_status, expected,
+            "{label} 不存在申请也必须同状态（不泄露存在性）"
+        );
+        let mut exist_norm = exist_body;
+        let mut missing_norm = missing_body;
+        if let Some(object) = exist_norm.as_object_mut() {
+            object.remove("request_id");
+        }
+        if let Some(object) = missing_norm.as_object_mut() {
+            object.remove("request_id");
+        }
+        assert_eq!(exist_norm, missing_norm, "{label} 申请详情响应体不得可区分");
+    }
+
+    // 发票详情：非本人/越范围/缺权限与不存在响应一致。
+    let missing_invoice = format!("INV_NO_SUCH_{tag}");
+    for (label, token, expected) in [
+        (
+            "非本人客户",
+            fx.other_customer_token.as_str(),
+            StatusCode::NOT_FOUND,
+        ),
+        ("跨仓财务", fx.restricted.as_str(), StatusCode::NOT_FOUND),
+        ("无文件权限员工", fx.no_perm.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let (exist_status, exist_body) =
+            get(&fx.router, &format!("/api/v1/invoices/{invoice_no}"), token).await;
+        let (missing_status, missing_body) = get(
+            &fx.router,
+            &format!("/api/v1/invoices/{missing_invoice}"),
+            token,
+        )
+        .await;
+        assert_eq!(exist_status, expected, "{label} 发票详情状态不符");
+        assert_eq!(
+            missing_status, expected,
+            "{label} 不存在发票也必须同状态（不泄露存在性）"
+        );
+        let mut exist_norm = exist_body;
+        let mut missing_norm = missing_body;
+        if let Some(object) = exist_norm.as_object_mut() {
+            object.remove("request_id");
+        }
+        if let Some(object) = missing_norm.as_object_mut() {
+            object.remove("request_id");
+        }
+        assert_eq!(exist_norm, missing_norm, "{label} 发票详情响应体不得可区分");
+    }
+
+    // 跨客户申请：他人订单与不存在订单统一 404 且响应体一致。
+    let (exist_status, exist_body) = post(
+        &fx.router,
+        &apply_uri,
+        &fx.other_customer_token,
+        &format!("apply-other-v2b08-{tag}"),
+        json!({"title_id": title_id, "amount_cent": 100}),
+    )
+    .await;
+    let (missing_status, missing_body) = post(
+        &fx.router,
+        &format!("/api/v1/orders/NO_SUCH_{tag}/invoice-applications"),
+        &fx.other_customer_token,
+        &format!("apply-missing-v2b08-{tag}"),
+        json!({"title_id": title_id, "amount_cent": 100}),
+    )
+    .await;
+    assert_eq!(exist_status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_status, StatusCode::NOT_FOUND);
+    let mut exist_norm = exist_body;
+    let mut missing_norm = missing_body;
+    if let Some(object) = exist_norm.as_object_mut() {
+        object.remove("request_id");
+    }
+    if let Some(object) = missing_norm.as_object_mut() {
+        object.remove("request_id");
+    }
+    assert_eq!(exist_norm, missing_norm, "跨客户申请响应体不得可区分");
 }

@@ -24,12 +24,15 @@ SELECT a.id AS application_id, a.application_no, a.customer_id, a.order_id,
        a.amount_requested_cent, a.status, a.reject_reason,
        a.reviewed_by, a.reviewed_at,
        COALESCE(q.available_cent, 0) AS available_cent,
+       inv.invoice_no, inv.status AS invoice_status, inv.issued_date,
+       inv.file_id AS invoice_file_id,
        o.warehouse_id, cu.salesperson_id AS customer_salesperson_id,
        o.salesperson_id AS order_salesperson_id, o.placed_at
   FROM invoice_applications a
   JOIN orders o ON o.id = a.order_id
   JOIN customers cu ON cu.id = a.customer_id
   LEFT JOIN v_order_invoice_quota q ON q.order_id = a.order_id
+  LEFT JOIN invoices inv ON inv.application_id = a.id
 "#;
 
 const INVOICE_SELECT: &str = r#"
@@ -74,6 +77,10 @@ fn map_application(row: &sqlx::postgres::PgRow) -> Result<InvoiceApplicationReco
         reviewed_by: row.try_get("reviewed_by").map_err(map_sqlx_error)?,
         reviewed_at: row.try_get("reviewed_at").map_err(map_sqlx_error)?,
         available_cent: row.try_get("available_cent").map_err(map_sqlx_error)?,
+        invoice_no: row.try_get("invoice_no").map_err(map_sqlx_error)?,
+        invoice_status: row.try_get("invoice_status").map_err(map_sqlx_error)?,
+        issued_date: row.try_get("issued_date").map_err(map_sqlx_error)?,
+        invoice_file_id: row.try_get("invoice_file_id").map_err(map_sqlx_error)?,
         warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")

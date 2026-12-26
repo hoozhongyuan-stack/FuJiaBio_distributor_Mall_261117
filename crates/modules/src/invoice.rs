@@ -67,6 +67,14 @@ pub struct InvoiceApplicationRecord {
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<DateTime<Utc>>,
     pub available_cent: i64,
+    /// 已开发票号码（未开票为 `None`；取自 `invoices.invoice_no`）。
+    pub invoice_no: Option<String>,
+    /// 已开发票状态（未开票为 `None`；闭集 `issued/partially_red_flushed/fully_red_flushed`）。
+    pub invoice_status: Option<String>,
+    /// 发票开具日期（未开票为 `None`；取自 `invoices.issued_date`，业务日非登记时间）。
+    pub issued_date: Option<NaiveDate>,
+    /// 发票文件 id（未开票为 `None`；私有文件，经 `GET /files/{file_id}` 下载）。
+    pub invoice_file_id: Option<i64>,
     /// 数据范围事实（来自订单/客户）。
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
@@ -939,6 +947,10 @@ pub fn invoice_application_json(record: &InvoiceApplicationRecord) -> Value {
         "available_cent": record.available_cent,
         "reviewed_by": record.reviewed_by,
         "reviewed_at": record.reviewed_at,
+        "invoice_no": record.invoice_no,
+        "invoice_status": record.invoice_status,
+        "issued_date": record.issued_date.map(|date| date.format("%Y-%m-%d").to_string()),
+        "invoice_file_id": record.invoice_file_id,
     })
 }
 
