@@ -1603,8 +1603,10 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
         sqlx::query(
             "INSERT INTO invoice_applications
                (application_no, customer_id, order_id, title_type, title_name, tax_no,
-                amount_requested_cent, status, created_by)
-             VALUES ($1, $2, $3, 'company', '测试抬头', '91310000MA1K123456', 48000, $4, $5)",
+                amount_requested_cent, status, created_by, reviewed_by, reviewed_at)
+             VALUES ($1, $2, $3, 'company', '测试抬头', '91310000MA1K123456', 48000, $4, $5,
+                     CASE WHEN $4 = 'accepted' THEN $5 END,
+                     CASE WHEN $4 = 'accepted' THEN now() END)",
         )
         .bind(format!("FP{tag}{label}"))
         .bind(fx.customer_id)
