@@ -1,7 +1,7 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- E6：加载失败（整页；表单页不铺骨架） -->
   <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -15,7 +15,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -24,7 +24,7 @@
 
   <!-- E3：非业务员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">访</view>
+    <image class="empty__icon" src="/packages/salesman/assets/empty/empty-visit@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能拜访打卡</view>
     <view class="empty__desc">拜访打卡仅对业务员本人开放，请切换业务员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
@@ -75,7 +75,7 @@
         <view class="empty__link" wx:if="{{photoRequestId}}" bindtap="copyRequestId">复制 request_id：{{photoRequestId}}</view>
       </view>
       <view class="photo-placeholder" wx:else bindtap="onTakePhoto">
-        <view class="photo-glyph">拍</view>
+        <image class="photo-glyph" src="/packages/salesman/assets/icons/neutral/camera@3x.png" mode="aspectFit" />
         <view class="muted">{{uploadingPhoto ? '照片上传中…' : '点击现场拍照'}}</view>
       </view>
       <view class="photo-error" wx:if="{{photoError && !photoPath}}">{{photoError}}</view>
@@ -108,7 +108,7 @@
         </view>
       </view>
       <view class="empty empty--inline" wx:elif="{{historyLoaded && history.length === 0}}">
-        <view class="empty__icon empty-glyph">访</view>
+        <image class="empty__icon" src="/packages/salesman/assets/empty/empty-visit@3x.png" mode="aspectFit" />
         <view class="empty__title">还没有拜访记录</view>
         <view class="empty__desc">完成拜访打卡后会显示在这里</view>
       </view>

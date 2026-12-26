@@ -1,7 +1,7 @@
 <view class="page">
   <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
   <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -15,7 +15,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -70,8 +70,8 @@
 
     <view class="card">
       <view class="card-title">签收凭证（选填）</view>
-      <view class="proofs" wx:if="{{proofPath}}">
-        <view class="proof">
+      <view class="proofs">
+        <view class="proof" wx:if="{{proofPath}}">
           <image
             class="proof-image"
             src="{{proofPath}}"
@@ -79,6 +79,14 @@
             bindtap="onPreviewProof"
           ></image>
           <view class="proof-remove" wx:if="{{!uploadingProof}}" bindtap="onRemoveProof">移除</view>
+        </view>
+        <view class="proof" wx:else>
+          <image
+            class="proof-image"
+            src="/packages/delivery/assets/placeholder/ph-proof@3x.png"
+            mode="aspectFill"
+            bindtap="onChooseProof"
+          ></image>
         </view>
       </view>
       <view

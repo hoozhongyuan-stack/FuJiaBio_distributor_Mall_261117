@@ -18,7 +18,7 @@
 
   <!-- E6：加载失败 / 8s 超时 -->
   <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -32,7 +32,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -41,7 +41,7 @@
 
   <!-- E3：非业务员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">业</view>
+    <image class="empty__icon" src="/packages/salesman/assets/empty/empty-performance@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看销售业绩</view>
     <view class="empty__desc">销售业绩仅对业务员本人开放，请切换业务员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>

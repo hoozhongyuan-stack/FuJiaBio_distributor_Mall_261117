@@ -4,7 +4,7 @@
 
   <!-- E6：加载失败 / 可重试 -->
   <view class="empty" wx:elif="{{state === 'error'}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -13,7 +13,7 @@
 
   <!-- 未登录：去登录 -->
   <view class="empty" wx:elif="{{state === 'login'}}">
-    <view class="empty__icon empty-glyph">登</view>
+    <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
     <view class="empty__title">登录后申请采购资格</view>
     <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
     <view class="empty__action" bindtap="goLogin">去登录</view>
@@ -21,7 +21,7 @@
 
   <!-- 非客户身份 403 -->
   <view class="empty" wx:elif="{{state === 'forbidden'}}">
-    <view class="empty__icon empty-glyph">客</view>
+    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不是采购客户</view>
     <view class="empty__desc">采购资格申请仅对采购客户身份开放</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>
@@ -44,7 +44,7 @@
 
   <!-- 停用 -->
   <view class="empty" wx:elif="{{state === 'disabled'}}">
-    <view class="empty__icon empty-glyph">停</view>
+    <image class="empty__icon" src="/assets/empty/empty-review@3x.png" mode="aspectFit" />
     <view class="empty__title">采购账号已停用</view>
     <view class="empty__desc">请联系业务员或商家处理后再下单</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>
@@ -52,7 +52,7 @@
 
   <!-- 已通过 -->
   <view class="empty" wx:elif="{{state === 'approved'}}">
-    <view class="empty__icon empty-glyph">✓</view>
+    <image class="empty__icon" src="/assets/icons/brand/check-circle@3x.png" mode="aspectFit" />
     <view class="empty__title">采购账号已通过审核</view>
     <view class="empty__desc">现在可以查看专属采购价并下单</view>
     <view class="empty__action" bindtap="goCategory">去选购</view>

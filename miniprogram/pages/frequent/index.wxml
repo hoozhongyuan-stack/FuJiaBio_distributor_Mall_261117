@@ -1,7 +1,7 @@
 <view class="page-plain frequent-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- E4：游客态（端点仅客户本人可读，无 token 零请求） -->
   <view class="empty empty--inline" wx:if="{{guest}}">
-    <view class="empty__icon empty-glyph">常</view>
+    <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
     <view class="empty__title">登录后查看常购清单</view>
     <view class="empty__desc">常购清单按您的历史订单整理，仅对已登录客户开放</view>
     <view class="empty__action" bindtap="goLogin">立即登录</view>
@@ -44,7 +44,7 @@
     class="empty"
     wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}"
   >
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -58,7 +58,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -67,7 +67,7 @@
 
   <!-- E3：非客户身份 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">常</view>
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看常购清单</view>
     <view class="empty__desc">常购清单仅对客户账号开放，请切换客户账号后重试</view>
     <view class="empty__action" bindtap="goHome">回到首页</view>
@@ -75,7 +75,7 @@
 
   <!-- E1：还没有常购商品 -->
   <view class="empty" wx:elif="{{loaded && items.length === 0}}">
-    <view class="empty__icon empty-glyph">常</view>
+    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
     <view class="empty__title">还没有常购商品</view>
     <view class="empty__desc">完成订单后，常买商品会显示在这里</view>
     <view class="empty__action" bindtap="goCategory">去下单</view>
@@ -105,7 +105,7 @@
         bindtap="onProductTap"
       >
         <image wx:if="{{item.cover_url}}" class="frequent-cover" src="{{item.cover_url}}" mode="aspectFill" />
-        <view wx:else class="frequent-cover frequent-cover--empty">常</view>
+        <image wx:else class="frequent-cover" src="/assets/placeholder/ph-product-card@3x.png" mode="aspectFill" />
         <view class="frequent-name">{{item.name}}</view>
         <view class="muted frequent-spec">{{item.spec_text}}</view>
         <view class="muted frequent-meta">已购 {{item.order_count}} 单 · 累计 {{item.total_qty}}{{item.unit_name}}</view>
@@ -117,7 +117,7 @@
             wx:if="{{item.can_add_to_cart}}"
             data-sku-unit-id="{{item.sku_unit_id}}"
             catchtap="onAdd"
-          >+</view>
+          ><image class="add-icon" src="/assets/icons/brand/plus@3x.png" mode="aspectFit" /></view>
         </view>
       </view>
     </view>

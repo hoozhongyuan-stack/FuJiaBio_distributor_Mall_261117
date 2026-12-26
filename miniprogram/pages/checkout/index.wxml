@@ -53,7 +53,7 @@
 
   <!-- E6：8s 超时或网络异常（整页） -->
   <view class="empty" wx:elif="{{timedOut || (loadError && loadErrorKind === 'network')}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retryLoad">重新加载</view>
@@ -63,7 +63,7 @@
 
   <!-- 业务态：无可用仓库 / 不可结算 / 不展示价格，不套用 E6 网络文案 -->
   <view class="empty empty--inline" wx:elif="{{loadError}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">{{loadErrorTitle}}</view>
     <view class="empty__desc">{{loadError}}</view>
     <view class="empty__link" bindtap="retryLoad">重新加载</view>
@@ -71,7 +71,7 @@
 
   <!-- 首次报价失败：网络异常走 E6，业务校验走页面内提示 -->
   <view class="empty" wx:elif="{{!quote && errorMessage && quoteErrorKind === 'network'}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retryQuote">重新加载</view>
@@ -79,7 +79,7 @@
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
   <view class="empty empty--inline" wx:elif="{{!quote && errorMessage}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">报价暂不可用</view>
     <view class="empty__desc">{{errorMessage}}</view>
     <view class="empty__link" bindtap="retryQuote">重新试算</view>

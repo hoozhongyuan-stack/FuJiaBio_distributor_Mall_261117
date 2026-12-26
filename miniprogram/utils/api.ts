@@ -195,6 +195,8 @@ export interface CartItem {
   sku_unit_id: number
   product_name: string
   spec_text: string
+  /** 商品封面公开 file_id 字符串（B-13）；无图为 null，不得裸绑到 <image>。 */
+  cover_key: string | null
   unit_name: string
   factor_to_base: number
   qty: number

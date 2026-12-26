@@ -72,7 +72,7 @@
 
   <!-- E6：加载失败 / 8s 超时（整页） -->
   <view class="empty" wx:elif="{{!detail && !forbidden && (timedOut || (loadError && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -86,7 +86,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -95,7 +95,7 @@
 
   <!-- E3：越权访问（不暴露任务存在性） -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">配</view>
+    <image class="empty__icon" src="/packages/delivery/assets/empty/empty-delivery@3x.png" mode="aspectFit" />
     <view class="empty__title">这单不属于你的配送任务</view>
     <view class="empty__desc">转单完成后由新配送员负责，可在工作台查看自己的任务</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
@@ -159,6 +159,7 @@
       <view class="muted inline-empty" wx:if="{{detail.items.length === 0}}">还没有货物明细</view>
       <view class="goods-row" wx:for="{{detail.items}}" wx:key="order_item_id">
         <image class="goods-image" wx:if="{{item.image_path}}" src="{{item.image_path}}" mode="aspectFill" />
+        <image wx:else class="goods-image" src="/packages/delivery/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
         <view class="col goods-main">
           <view class="goods-name">{{item.product_name}}</view>
           <view class="muted goods-desc">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
@@ -184,6 +185,7 @@
           </view>
         </view>
       </view>
+      <image class="route-map" src="/packages/delivery/assets/placeholder/ph-map-route@3x.png" mode="aspectFill" />
       <view class="row-line">
         <view class="muted">收货人</view>
         <view>{{detail.receiver}} {{detail.receiver_phone}}</view>

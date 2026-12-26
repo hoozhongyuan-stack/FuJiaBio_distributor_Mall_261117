@@ -2,11 +2,6 @@
   padding-bottom: 180rpx;
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .sk-hero {
   width: 100%;
@@ -245,6 +240,12 @@
   justify-content: center;
   font-size: var(--font-section-title-size);
   color: var(--color-text-primary);
+}
+
+.stepper-icon {
+  width: 28rpx;
+  height: 28rpx;
+  display: block;
 }
 
 .stepper-input {

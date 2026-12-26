@@ -61,6 +61,13 @@
   margin-top: var(--space-2);
 }
 
+.result-icon {
+  width: var(--empty-icon-size-inline);
+  height: var(--empty-icon-size-inline);
+  display: block;
+  margin: 0 auto 16rpx;
+}
+
 .result-btn {
   margin-top: var(--space-3);
 }

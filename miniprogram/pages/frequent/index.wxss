@@ -35,6 +35,8 @@
 
 .frequent-card {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--color-bg-card);
   border-radius: var(--radius-card);
   padding: 20rpx;
@@ -46,15 +48,6 @@
   height: 220rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-inset);
-}
-
-.frequent-cover--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
 }
 
 /* 名称固定 2 行高度：真实卡与骨架卡行高一致，骨架退场不产生位移（S04） */
@@ -91,7 +84,8 @@
 }
 
 .frequent-foot {
-  margin-top: 12rpx;
+  margin-top: auto;
+  padding-top: 12rpx;
   height: 56rpx;
   align-items: flex-end;
   gap: 8rpx;
@@ -111,13 +105,19 @@
   height: 56rpx;
   flex: none;
   border-radius: var(--radius-pill);
-  background: var(--color-action-primary-bg);
-  color: var(--color-action-primary-text);
+  background: var(--color-bg-selected);
+  color: var(--color-action-primary-bg);
   font-size: var(--font-section-title-size);
   line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.frequent-add .add-icon {
+  width: 32rpx;
+  height: 32rpx;
+  display: block;
 }
 
 .frequent-add--disabled {

@@ -4,7 +4,7 @@
   </view>
 
   <view class="empty" wx:elif="{{loadError}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">地址加载失败</view>
     <view class="empty__desc">{{loadError}}</view>
     <view class="empty__action" bindtap="retryLoad">重新加载</view>

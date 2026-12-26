@@ -1,7 +1,7 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- 游客态（E4）：活动首页仅客户会话可读，无 token 零请求；主按钮 + 文字链两级出口 -->
   <view class="card placeholder" wx:if="{{guest}}">
-    <view class="placeholder__icon">登</view>
+    <image class="placeholder__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
     <view class="placeholder__title">登录后查看活动内容</view>
     <view class="muted">活动首页仅对已登录客户开放</view>
     <view class="empty__action" bindtap="goLogin">登录后查看</view>
@@ -31,7 +31,7 @@
 
   <!-- E6：加载失败 / 8s 超时（整页） -->
   <view class="empty" wx:elif="{{timedOut || (degraded && errorKind !== 'offline')}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -45,7 +45,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -69,7 +69,14 @@
         bindtap="onSlotTap"
       >
         <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
+        <image wx:else class="banner-image" src="/assets/placeholder/ph-banner-marketing@3x.png" mode="aspectFill" />
         <view class="banner-title">{{item.title}}</view>
+      </view>
+    </view>
+    <!-- 运营位未配置 banner 时的无文字占位（不伪造活动文案） -->
+    <view class="banner-list" wx:else>
+      <view class="banner">
+        <image class="banner-image" src="/assets/placeholder/ph-banner-marketing@3x.png" mode="aspectFill" />
       </view>
     </view>
 
@@ -117,7 +124,7 @@
 
     <!-- 后台未配置：占位图文（不是空态） -->
     <view class="card placeholder" wx:if="{{banners.length === 0 && navItems.length === 0 && popupAds.length === 0 && pages.length === 0}}">
-      <view class="placeholder__icon">活</view>
+      <image class="placeholder__icon" src="/assets/icons/neutral/gift@3x.png" mode="aspectFit" />
       <view class="placeholder__title">活动内容准备中</view>
       <view class="muted">后台尚未配置活动首页，配置后会显示在这里</view>
     </view>

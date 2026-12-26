@@ -3,11 +3,6 @@
   padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .dev-mock-notice {
   margin-bottom: 16rpx;
@@ -58,6 +53,12 @@
   justify-content: center;
 }
 
+.avatar-img {
+  width: 56rpx;
+  height: 56rpx;
+  display: block;
+}
+
 .profile-name {
   font-size: var(--font-section-title-size);
   line-height: var(--font-section-title-line-height);
@@ -94,6 +95,12 @@
   padding: 8rpx 0;
 }
 
+.shortcut-glyph-img {
+  width: 40rpx;
+  height: 40rpx;
+  display: block;
+}
+
 .shortcut-glyph {
   width: 72rpx;
   height: 72rpx;
@@ -115,6 +122,33 @@
 
 .entry-row {
   min-height: var(--layout-tap-target-min);
+}
+
+.entry-row-main {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-width: 0;
+}
+
+.row-icon {
+  width: 40rpx;
+  height: 40rpx;
+  flex: none;
+  display: block;
+}
+
+.row-chevron {
+  width: 32rpx;
+  height: 32rpx;
+  flex: none;
+  display: block;
+}
+
+.row-tail {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
 }
 
 .logout {

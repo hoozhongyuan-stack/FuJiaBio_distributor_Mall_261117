@@ -13,14 +13,11 @@
 .poster-glyph {
   width: 96rpx;
   height: 96rpx;
+  padding: 24rpx;
+  box-sizing: border-box;
   border-radius: var(--radius-pill);
   background: var(--color-bg-selected);
-  color: var(--color-text-link);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-section-title-size);
-  font-weight: var(--font-weight-semibold);
+  display: block;
 }
 
 .poster-title {

@@ -26,7 +26,7 @@
 
   <!-- E6：8s 超时 / 首次加载失败 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -44,7 +44,7 @@
   <block wx:elif="{{!loggedIn}}">
     <view class="card">
       <view class="row">
-        <view class="avatar">访</view>
+        <view class="avatar"><image class="avatar-img" src="/assets/icons/brand/avatar@3x.png" mode="aspectFit" /></view>
         <view class="col sk-head-main">
           <view class="profile-name">未登录</view>
           <view class="muted">登录后查看采购档案与订单</view>
@@ -52,7 +52,7 @@
       </view>
     </view>
     <view class="empty empty--inline">
-      <view class="empty__icon empty-glyph">登</view>
+      <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
       <view class="empty__title">登录后查看专属采购价</view>
       <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
       <view class="empty__action" bindtap="goLogin">立即登录</view>
@@ -61,7 +61,7 @@
 
   <!-- 非客户身份 403：E3 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">权</view>
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不是采购客户</view>
     <view class="empty__desc">{{forbiddenKindText}}身份请前往对应工作台</view>
     <view class="empty__action" wx:if="{{forbiddenKind === 'salesperson'}}" bindtap="goSalesman">业务员工作台</view>
@@ -78,7 +78,7 @@
     <!-- 头部档案 / 未建档或审核态 -->
     <view class="card profile-head">
       <view class="row">
-        <view class="avatar">{{avatarGlyph}}</view>
+        <view class="avatar"><image class="avatar-img" src="/assets/icons/brand/avatar@3x.png" mode="aspectFit" /></view>
         <view class="col sk-head-main">
           <view class="profile-name">{{noProfile ? '访客' : (companyName || contactName)}}</view>
           <view class="muted" wx:if="{{approved}}">{{levelText}} · {{phone}}</view>
@@ -107,23 +107,26 @@
     <view class="card" wx:if="{{approved}}">
       <view class="row-line" bindtap="goOrders">
         <view class="card-title">我的订单</view>
-        <view class="muted">全部 ›</view>
+        <view class="row-tail">
+          <view class="muted">全部</view>
+          <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+        </view>
       </view>
       <view class="order-shortcuts">
         <view class="order-shortcut" data-status="pending_payment" bindtap="goOrders">
-          <view class="shortcut-glyph">付</view>
+          <view class="shortcut-glyph"><image class="shortcut-glyph-img" src="/assets/icons/brand/wallet@3x.png" mode="aspectFit" /></view>
           <view class="shortcut-name">待付款</view>
         </view>
         <view class="order-shortcut" data-status="pending_shipment" bindtap="goOrders">
-          <view class="shortcut-glyph">发</view>
+          <view class="shortcut-glyph"><image class="shortcut-glyph-img" src="/assets/icons/brand/package@3x.png" mode="aspectFit" /></view>
           <view class="shortcut-name">待发货</view>
         </view>
         <view class="order-shortcut" data-status="shipping" bindtap="goOrders">
-          <view class="shortcut-glyph">配</view>
+          <view class="shortcut-glyph"><image class="shortcut-glyph-img" src="/assets/icons/brand/truck@3x.png" mode="aspectFit" /></view>
           <view class="shortcut-name">配送中</view>
         </view>
         <view class="order-shortcut" data-status="completed" bindtap="goOrders">
-          <view class="shortcut-glyph">完</view>
+          <view class="shortcut-glyph"><image class="shortcut-glyph-img" src="/assets/icons/brand/check-circle@3x.png" mode="aspectFit" /></view>
           <view class="shortcut-name">已完成</view>
         </view>
       </view>
@@ -134,29 +137,61 @@
       <view class="card-title">更多功能</view>
       <block wx:if="{{approved}}">
         <view class="row-line entry-row" bindtap="goCoupons">
-          <view>优惠券/领券中心</view><view class="muted">›</view>
+          <view class="entry-row-main">
+            <image class="row-icon" src="/assets/icons/neutral/ticket@3x.png" mode="aspectFit" />
+            <view>优惠券/领券中心</view>
+          </view>
+          <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
         </view>
         <view class="row-line entry-row" bindtap="goAddressList">
-          <view>收货地址</view><view class="muted">›</view>
+          <view class="entry-row-main">
+            <image class="row-icon" src="/assets/icons/neutral/map-pin@3x.png" mode="aspectFit" />
+            <view>收货地址</view>
+          </view>
+          <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
         </view>
         <view class="row-line entry-row" bindtap="goInvoice">
-          <view>我的发票</view><view class="muted">›</view>
+          <view class="entry-row-main">
+            <image class="row-icon" src="/assets/icons/neutral/file-text@3x.png" mode="aspectFit" />
+            <view>我的发票</view>
+          </view>
+          <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
         </view>
         <view class="row-line entry-row" bindtap="goAfterSales">
-          <view>我的售后</view><view class="muted">›</view>
+          <view class="entry-row-main">
+            <image class="row-icon" src="/assets/icons/neutral/aftersale@3x.png" mode="aspectFit" />
+            <view>我的售后</view>
+          </view>
+          <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
         </view>
       </block>
       <view class="row-line entry-row" bindtap="goMarketing">
-        <view>活动首页</view><view class="muted">›</view>
+        <view class="entry-row-main">
+          <image class="row-icon" src="/assets/icons/neutral/gift@3x.png" mode="aspectFit" />
+          <view>活动首页</view>
+        </view>
+        <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="row-line entry-row" bindtap="goNotifications">
-        <view>消息中心</view><view class="muted">›</view>
+        <view class="entry-row-main">
+          <image class="row-icon" src="/assets/icons/neutral/bell@3x.png" mode="aspectFit" />
+          <view>消息中心</view>
+        </view>
+        <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="row-line entry-row" bindtap="onServiceTap">
-        <view>联系客服</view><view class="muted">›</view>
+        <view class="entry-row-main">
+          <image class="row-icon" src="/assets/icons/neutral/headset@3x.png" mode="aspectFit" />
+          <view>联系客服</view>
+        </view>
+        <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="row-line entry-row" bindtap="openAgreement" data-code="register">
-        <view>注册协议与隐私协议</view><view class="muted">›</view>
+        <view class="entry-row-main">
+          <image class="row-icon" src="/assets/icons/neutral/shield@3x.png" mode="aspectFit" />
+          <view>注册协议与隐私协议</view>
+        </view>
+        <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
     </view>
 

@@ -15,6 +15,7 @@
   >
     <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
       <view class="row">
+        <view class="skeleton skeleton--block sk-cart-thumb"></view>
         <view class="col item-main">
           <view class="sk-line-wrap sk-cart-name"><view class="skeleton sk-cart-name-bar"></view></view>
           <view class="sk-line-wrap sk-cart-spec"><view class="skeleton sk-cart-spec-bar"></view></view>
@@ -38,7 +39,7 @@
 
   <!-- 8s 超时切 E6 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -54,7 +55,7 @@
 
   <!-- E1 正常无数据：购物车是空的 -->
   <view class="empty" wx:elif="{{loaded && !loading && itemCount === 0}}">
-    <view class="empty__icon empty-glyph">车</view>
+    <image class="empty__icon" src="/assets/empty/empty-cart@3x.png" mode="aspectFit" />
     <view class="empty__title">购物车是空的</view>
     <view class="empty__desc">可切换客户，或让客户先加购商品</view>
     <view class="empty__action" bindtap="onSwitchCustomer">换个客户</view>
@@ -69,6 +70,8 @@
     <block wx:if="{{itemCount > 0}}">
       <view class="cell" wx:for="{{rows}}" wx:key="item_id">
         <view class="row">
+          <image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill" />
+          <image wx:else class="cart-thumb" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
           <view class="col item-main">
             <view class="item-name {{item.settleable ? '' : 'item-invalid'}}">{{item.product_name}}</view>
             <view class="muted">{{item.spec_text}} · {{item.unit_name}}</view>
@@ -89,14 +92,14 @@
               data-id="{{item.item_id}}"
               data-delta="{{-1}}"
               bindtap="onStep"
-            >−</view>
+            ><image class="stepper-icon" src="/packages/salesman/assets/icons/neutral/minus@3x.png" mode="aspectFit" /></view>
             <view class="stepper-qty num">{{item.qty}}</view>
             <view
               class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
               data-id="{{item.item_id}}"
               data-delta="{{1}}"
               bindtap="onStep"
-            >+</view>
+            ><image class="stepper-icon" src="/packages/salesman/assets/icons/neutral/plus@3x.png" mode="aspectFit" /></view>
             <view class="remove" data-id="{{item.item_id}}" bindtap="onRemove">删除</view>
           </view>
         </view>

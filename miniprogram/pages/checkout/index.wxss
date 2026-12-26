@@ -141,11 +141,6 @@
   width: 50%;
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .load-error-detail {
   margin-top: var(--space-2);

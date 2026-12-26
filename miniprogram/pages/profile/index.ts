@@ -56,7 +56,6 @@ type ProfileData = {
   levelText: string
   statusText: string
   rejectReason: string
-  avatarGlyph: string
   serviceVisible: boolean
   serviceLoading: boolean
   serviceError: string
@@ -98,7 +97,6 @@ const initialData: ProfileData = {
   levelText: '',
   statusText: '',
   rejectReason: '',
-  avatarGlyph: '客',
   serviceVisible: false,
   serviceLoading: false,
   serviceError: '',
@@ -224,8 +222,6 @@ Page({
 
   applyProfile(profile: CustomerProfile) {
     const rejectReason = profile.reject_reason === null ? '' : profile.reject_reason
-    const displayName = profile.store_short_name !== '' ? profile.store_short_name : profile.company_name
-    const glyphSource = displayName !== '' ? displayName : profile.contact_name
     this.setData({
       profile,
       approved: profile.status === 'approved',
@@ -238,7 +234,6 @@ Page({
           : profile.level_name,
       statusText: customerProfileStatusText(profile.status),
       rejectReason,
-      avatarGlyph: glyphSource.slice(0, 1) || '客',
     })
   },
 

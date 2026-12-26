@@ -28,21 +28,10 @@
   color: var(--color-text-selected);
 }
 
-.tab-glyph {
+.tab-icon {
   width: 48rpx;
   height: 48rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-input);
-  background: var(--color-bg-inset);
-  font-size: var(--font-caption-size);
-  line-height: 1;
-  font-weight: var(--font-weight-medium);
-}
-
-.tab-item--active .tab-glyph {
-  background: var(--color-bg-selected);
+  display: block;
 }
 
 .tab-text {

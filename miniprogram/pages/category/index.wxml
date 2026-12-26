@@ -1,6 +1,7 @@
 <view class="page category-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="cat-head">
     <view class="search-bar">
+      <image class="search-icon" src="/assets/icons/neutral/search@3x.png" mode="aspectFit" />
       <input
         class="input search-input"
         confirm-type="search"
@@ -23,7 +24,12 @@
       >
         <view class="cat-tab-icon">
           <image wx:if="{{item.icon_path}}" class="cat-tab-img" src="{{item.icon_path}}" mode="aspectFit" />
-          <text wx:else>{{item.glyph}}</text>
+          <image
+            wx:else
+            class="cat-tab-img"
+            src="{{item.id === selectedParentId ? item.icon_active : item.icon_normal}}"
+            mode="aspectFit"
+          />
         </view>
         <view class="cat-tab-text">{{item.name}}</view>
       </view>
@@ -51,7 +57,7 @@
 
   <!-- 8s 超时 / 首屏加载失败 E6 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -67,7 +73,7 @@
 
   <!-- E2 筛选无结果（保留搜索/分类/排序，只替换列表区） -->
   <view class="empty" wx:elif="{{emptyFiltered}}">
-    <view class="empty__icon empty-glyph">搜</view>
+    <image class="empty__icon" src="/assets/empty/empty-search@3x.png" mode="aspectFit" />
     <view class="empty__title">没有符合条件的商品</view>
     <view class="empty__desc">试试调整关键词、规格或每箱瓶数</view>
     <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
@@ -115,7 +121,7 @@
           bindtap="onProductTap"
         >
           <image wx:if="{{item.cover_url}}" class="cat-product-cover" src="{{item.cover_url}}" mode="aspectFill" />
-          <view wx:else class="cat-product-cover cat-product-cover--empty">商</view>
+          <image wx:else class="cat-product-cover" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
           <view class="cat-product-main">
             <view class="cat-product-name">{{item.name}}</view>
             <view class="muted" wx:if="{{item.spec_text}}">{{item.spec_text}}</view>
@@ -126,7 +132,7 @@
                 wx:if="{{item.can_add_to_cart}}"
                 data-id="{{item.product_id}}"
                 catchtap="onQuickPick"
-              >+</view>
+              ><image class="add-icon" src="/assets/icons/brand/plus@3x.png" mode="aspectFit" /></view>
             </view>
           </view>
         </view>
@@ -136,7 +142,7 @@
       </view>
 
       <view class="empty empty--inline" wx:elif="{{!listLoading && items.length === 0}}">
-        <view class="empty__icon empty-glyph">类</view>
+        <image class="empty__icon" src="/assets/empty/empty-category@3x.png" mode="aspectFit" />
         <view class="empty__title">还没有可订购商品</view>
         <view class="empty__desc">商品上架后会显示在这里</view>
         <view class="empty__action" bindtap="retry">重新加载</view>
@@ -150,7 +156,7 @@
   <!-- 底部购物车条（MP-M21） -->
   <view class="cat-cart">
     <view class="cat-cart-info" bindtap="goCart">
-      <view class="cat-cart-glyph">车</view>
+      <view class="cat-cart-glyph"><image class="cat-cart-icon" src="/assets/icons/brand/cart@3x.png" mode="aspectFit" /></view>
       <view class="cat-cart-text">
         <block wx:if="{{cartBarMode === 'member'}}">
           <view class="cat-cart-label">{{cartCount > 0 ? cartAmountText + ' · ' + cartCount + ' 件' : '购物车是空的'}}</view>

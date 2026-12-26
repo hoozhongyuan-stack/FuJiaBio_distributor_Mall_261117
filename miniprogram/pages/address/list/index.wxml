@@ -17,7 +17,7 @@
 
   <!-- E6：8s 超时 / 首屏加载失败 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -25,7 +25,7 @@
 
   <!-- E3：非采购客户身份（代客/其他身份按契约 403） -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">址</view>
+    <image class="empty__icon" src="/assets/empty/empty-address@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份无法管理收货地址</view>
     <view class="empty__desc">收货地址仅采购客户本人可维护</view>
     <view class="empty__action" bindtap="goProfile">回到我的</view>
@@ -41,7 +41,7 @@
 
   <!-- E1：还没有收货地址 -->
   <view class="empty" wx:elif="{{addresses.length === 0}}">
-    <view class="empty__icon empty-glyph">址</view>
+    <image class="empty__icon" src="/assets/empty/empty-address@3x.png" mode="aspectFit" />
     <view class="empty__title">还没有收货地址</view>
     <view class="empty__desc">新增地址后下单时可直接选择</view>
     <view class="empty__action" bindtap="goAdd">新增地址</view>

@@ -41,12 +41,31 @@ const PAGE_SIZE = 10
 /** 排序/瓶数筛选/父级合并查询需要一次取更多行（上限 50）。 */
 const WIDE_PAGE_SIZE = 50
 
+type TempCategoryIcon = 'category' | 'bottle' | 'cup'
+
 interface CategoryTab {
   id: number
   name: string
   icon_url: string
   icon_path: string
-  glyph: string
+  /** 后端未下发类目图时的临时线性图标路径（A 批素材，按名称关键词兜底，正常/选中两态）。 */
+  icon_normal: string
+  icon_active: string
+}
+
+/** 一级类目临时图标：全部/未知用网格，酒类用 bottle，饮品用 cup。 */
+function categoryFallbackIcon(name: string): TempCategoryIcon {
+  if (/(酒|啤|白|红|洋|威士忌|伏特加|朗姆|金酒|清酒|梅酒|黄酒)/.test(name)) return 'bottle'
+  if (/(饮|水|茶|果|奶|咖啡|可乐|汽水|汁)/.test(name)) return 'cup'
+  return 'category'
+}
+
+function tempCategoryIconPaths(name: string): { icon_normal: string; icon_active: string } {
+  const key = categoryFallbackIcon(name)
+  return {
+    icon_normal: `/assets/category/cat-${key}-normal@3x.png`,
+    icon_active: `/assets/category/cat-${key}-active@3x.png`,
+  }
 }
 
 interface SideItem {
@@ -229,12 +248,12 @@ Page({
       id: item.id,
       name: item.name,
       icon_url: item.icon_url ?? '',
-      // 分类 icon_url 是公开 file_id 字符串：已登录经 GET /files/{id} 取图（并发 ≤6）；游客/失败/非数字回退字形占位
+      // 分类 icon_url 是公开 file_id 字符串：已登录经 GET /files/{id} 取图（并发 ≤6）；游客/失败/非数字回退临时线性图标
       icon_path: await resolvePublicFileImage(item.icon_url, downloadPublicImage, authenticated),
-      glyph: item.name.slice(0, 1),
+      ...tempCategoryIconPaths(item.name),
     }))
     const parentTabs: CategoryTab[] = [
-      { id: 0, name: '全部商品', icon_url: '', icon_path: '', glyph: '全' },
+      { id: 0, name: '全部商品', icon_url: '', icon_path: '', ...tempCategoryIconPaths('全部商品') },
       ...parents,
     ]
     this.setData({ categories, parentTabs })

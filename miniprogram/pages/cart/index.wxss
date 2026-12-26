@@ -62,6 +62,13 @@
   height: 24rpx;
 }
 
+.sk-cart-thumb {
+  width: var(--layout-thumb-size);
+  height: var(--layout-thumb-size);
+  flex: none;
+  margin-right: 16rpx;
+}
+
 .sk-cart-step {
   width: 56rpx;
   height: 56rpx;
@@ -92,10 +99,19 @@
   height: 24rpx;
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
+
+.cart-thumb {
+  width: var(--layout-thumb-size);
+  height: var(--layout-thumb-size);
+  flex: none;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.stepper-icon {
+  width: 28rpx;
+  height: 28rpx;
+  display: block;
 }
 
 .item-main {

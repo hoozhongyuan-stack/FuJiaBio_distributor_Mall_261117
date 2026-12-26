@@ -1,7 +1,7 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- 游客态（E4）：微页面仅客户会话可读，无 token 零请求 -->
   <view class="card placeholder" wx:if="{{guest}}">
-    <view class="placeholder__icon">登</view>
+    <image class="placeholder__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
     <view class="placeholder__title">登录后查看活动内容</view>
     <view class="muted">活动页面仅对已登录客户开放</view>
     <view class="placeholder__link" bindtap="goLogin">登录后查看</view>
@@ -26,7 +26,7 @@
 
   <!-- E6：加载失败 / 8s 超时（整页） -->
   <view class="empty" wx:elif="{{timedOut || (degraded && errorKind === 'failed')}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -40,7 +40,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -49,7 +49,7 @@
 
   <!-- 下线页 / 缺少标识：占位图文（规范未定义，补充） -->
   <view class="card placeholder" wx:elif="{{degraded}}">
-    <view class="placeholder__icon">页</view>
+    <image class="placeholder__icon" src="/assets/empty/empty-image@3x.png" mode="aspectFit" />
     <view class="placeholder__title">{{errorMessage || '页面已下线或不存在'}}</view>
     <view class="muted">可返回活动首页查看其他活动</view>
     <view class="placeholder__link" bindtap="goHome">返回活动首页</view>
@@ -88,10 +88,10 @@
                 src="{{product.cover_path}}"
                 mode="aspectFill"
               />
-              <view wx:else class="product-cover product-cover--empty">商</view>
+              <image wx:else class="product-cover" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
             </view>
             <view class="product-name">{{product.name}}</view>
-            <view class="muted product-spec" wx:if="{{product.spec_text}}">{{product.spec_text}}</view>
+            <view class="muted product-spec">{{product.spec_text}}</view>
             <view class="row product-foot">
               <view class="product-price num">{{product.price_text}}</view>
               <view
@@ -99,18 +99,24 @@
                 wx:if="{{product.can_add_to_cart}}"
                 data-id="{{product.product_id}}"
                 catchtap="onAddProduct"
-              >+</view>
+              ><image class="add-icon" src="/assets/icons/brand/plus@3x.png" mode="aspectFit" /></view>
             </view>
           </view>
         </view>
         <view class="grid-placeholder" wx:else>
-          <view class="placeholder__icon">商</view>
+          <image class="placeholder__icon" src="/assets/empty/empty-image@3x.png" mode="aspectFit" />
           <view class="placeholder__title">精选商品准备中</view>
           <view class="muted">商品上架后会显示在这里</view>
         </view>
       </block>
       <block wx:else>
         <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
+        <image
+          wx:if="{{item.component_type === 'banner' && item.image_paths.length === 0}}"
+          class="banner-image"
+          src="/assets/placeholder/ph-banner-marketing@3x.png"
+          mode="aspectFill"
+        />
         <image
           wx:for="{{item.image_paths}}"
           wx:for-item="path"
