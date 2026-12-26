@@ -5,8 +5,9 @@
  * 切换客户必须清空代客范围与价格/地址/券缓存，避免串客户数据。
  */
 
-import { Cart, fetchCart, removeCartItem, updateCartItem } from '../../../../../utils/api'
+import { Cart, downloadPublicImage, fetchCart, removeCartItem, updateCartItem } from '../../../../../utils/api'
 import { CartRowView, summarizeCart } from '../../../../../utils/cart'
+import { mapWithConcurrency, resolvePublicFileImage } from '../../../../../utils/catalog'
 import { DatasetEvent } from '../../../../../utils/events'
 import { getReduceMotion } from '../../../../../utils/reduceMotion'
 import { describeError } from '../../../../../utils/request'
@@ -14,6 +15,7 @@ import {
   clearActingScope,
   getActingCustomerId,
   getActingCustomerProfile,
+  hasToken,
 } from '../../../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../../utils/skeleton'
 
@@ -114,8 +116,10 @@ Page({
       const cart: Cart = await fetchCart()
       if (showSkeleton && gate.isTimedOut()) return
       const summary = summarizeCart(cart)
+      const rows = await this.hydrateCovers(summary.rows)
+      if (showSkeleton && gate.isTimedOut()) return
       this.setData({
-        rows: summary.rows,
+        rows,
         goodsAmountText: summary.goods_amount_text,
         itemCount: summary.item_count,
         canCheckout: summary.can_checkout,
@@ -145,10 +149,32 @@ Page({
     }
   },
 
-  applyCart(cart: Cart) {
+  async hydrateCovers(rows: CartRowView[]): Promise<CartRowView[]> {
+    const existing = new Map<number, { key: string | null; url: string }>(
+      this.data.rows.map((row) => [row.item_id, { key: row.cover_key, url: row.cover_url }]),
+    )
+    const authenticated = hasToken()
+    return mapWithConcurrency(rows, 6, async (row) => {
+      const cached = existing.get(row.item_id)
+      if (cached !== undefined && cached.url !== '' && cached.key === row.cover_key) {
+        return { ...row, cover_url: cached.url }
+      }
+      const coverUrl = await resolvePublicFileImage(row.cover_key, downloadPublicImage, authenticated)
+      return { ...row, cover_url: coverUrl }
+    })
+  },
+
+  onCoverError(event: DatasetEvent<{ id: number }>) {
+    const id = Number(event.currentTarget.dataset.id)
+    const rows = this.data.rows.map((row) => (row.item_id === id ? { ...row, cover_url: '' } : row))
+    this.setData({ rows })
+  },
+
+  async applyCart(cart: Cart) {
     const summary = summarizeCart(cart)
+    const rows = await this.hydrateCovers(summary.rows)
     this.setData({
-      rows: summary.rows,
+      rows,
       goodsAmountText: summary.goods_amount_text,
       itemCount: summary.item_count,
       canCheckout: summary.can_checkout,
@@ -181,7 +207,7 @@ Page({
     this.setData({ updatingItemId: id })
     try {
       const cart = await updateCartItem(id, qty)
-      this.applyCart(cart)
+      await this.applyCart(cart)
     } catch (error) {
       wx.showToast({ title: describeError(error).message, icon: 'none' })
     } finally {

@@ -65,11 +65,6 @@
   margin-bottom: 8rpx;
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .order-cell {
   display: block;

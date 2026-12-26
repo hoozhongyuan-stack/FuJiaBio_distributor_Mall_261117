@@ -2,11 +2,6 @@
   padding-bottom: 180rpx;
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .sk-name {
   width: 220rpx;

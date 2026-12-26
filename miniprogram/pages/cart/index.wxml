@@ -1,7 +1,7 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
   <view class="acting" wx:if="{{actingCustomerId > 0}}">代客购物车（客户 {{actingCustomerId}}）</view>
 
-  <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
+  <!-- 首屏骨架：与真实 .cell 同构（缩略图 + 行内容 + 数量步进） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:if="{{loading && !loaded}}"
@@ -9,6 +9,7 @@
   >
     <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
       <view class="row">
+        <view class="skeleton skeleton--block sk-cart-thumb"></view>
         <view class="col item-main">
           <view class="sk-line-wrap sk-cart-name"><view class="skeleton sk-cart-name-bar"></view></view>
           <view class="sk-line-wrap sk-cart-spec"><view class="skeleton sk-cart-spec-bar"></view></view>
@@ -32,7 +33,7 @@
 
   <!-- 8s 超时切 E6 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -49,7 +50,7 @@
   <!-- E1 正常无数据：购物车是空的 + 去下单（用户 2026-12-26 决策：采 C01，购物车空态改「去下单」） -->
   <block wx:elif="{{itemCount === 0}}">
     <view class="empty">
-      <view class="empty__icon empty-glyph">车</view>
+      <image class="empty__icon" src="/assets/empty/empty-cart@3x.png" mode="aspectFit" />
       <view class="empty__title">购物车是空的</view>
       <view class="empty__action" bindtap="goBrowse">去下单</view>
     </view>
@@ -72,6 +73,8 @@
         >
           <text wx:if="{{item.selected}}">✓</text>
         </view>
+        <image wx:if="{{item.cover_url}}" class="cart-thumb" src="{{item.cover_url}}" mode="aspectFill" binderror="onCoverError" data-id="{{item.item_id}}" />
+        <image wx:else class="cart-thumb" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
         <view class="cart-item-body">
           <view class="row">
             <view class="col item-main">
@@ -100,14 +103,14 @@
                 data-id="{{item.item_id}}"
                 data-delta="{{-1}}"
                 bindtap="onStep"
-              >−</view>
+              ><image class="stepper-icon" src="/assets/icons/neutral/minus@3x.png" mode="aspectFit" /></view>
               <view class="stepper-qty num">{{item.qty}}</view>
               <view
                 class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
                 data-id="{{item.item_id}}"
                 data-delta="{{1}}"
                 bindtap="onStep"
-              >+</view>
+              ><image class="stepper-icon" src="/assets/icons/neutral/plus@3x.png" mode="aspectFit" /></view>
               <view class="remove" data-id="{{item.item_id}}" bindtap="onRemove">删除</view>
             </view>
           </view>
@@ -180,9 +183,9 @@
         <view class="row sku-qty-row">
           <view class="field-label">数量（{{editMinQty}} 起订，上限 {{editMaxQty}}）</view>
           <view class="row-gap">
-            <view class="stepper-btn {{editQty <= editMinQty ? 'btn-disabled' : ''}}" bindtap="onEditQtyMinus">−</view>
+            <view class="stepper-btn {{editQty <= editMinQty ? 'btn-disabled' : ''}}" bindtap="onEditQtyMinus"><image class="stepper-icon" src="/assets/icons/neutral/minus@3x.png" mode="aspectFit" /></view>
             <view class="stepper-qty num">{{editQty}}</view>
-            <view class="stepper-btn {{editQty >= editMaxQty || editMaxQty <= 0 ? 'btn-disabled' : ''}}" bindtap="onEditQtyPlus">+</view>
+            <view class="stepper-btn {{editQty >= editMaxQty || editMaxQty <= 0 ? 'btn-disabled' : ''}}" bindtap="onEditQtyPlus"><image class="stepper-icon" src="/assets/icons/neutral/plus@3x.png" mode="aspectFit" /></view>
           </view>
         </view>
         <view class="muted sku-unavailable" wx:if="{{!editCanAdd}}">当前规格暂时缺货或不可售</view>

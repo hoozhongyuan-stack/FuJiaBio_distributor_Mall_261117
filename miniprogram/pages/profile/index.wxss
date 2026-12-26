@@ -3,11 +3,6 @@
   padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .dev-mock-notice {
   margin-bottom: 16rpx;
@@ -50,12 +45,15 @@
   flex: none;
   border-radius: 50%;
   background: var(--color-bg-selected);
-  color: var(--color-text-link);
-  font-size: var(--font-section-title-size);
-  font-weight: var(--font-weight-semibold);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.avatar-img {
+  width: 56rpx;
+  height: 56rpx;
+  display: block;
 }
 
 .profile-name {
@@ -94,13 +92,17 @@
   padding: 8rpx 0;
 }
 
+.shortcut-glyph-img {
+  width: 40rpx;
+  height: 40rpx;
+  display: block;
+}
+
 .shortcut-glyph {
   width: 72rpx;
   height: 72rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-selected);
-  color: var(--color-action-primary-bg);
-  font-size: var(--font-body-strong-size);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -115,6 +117,33 @@
 
 .entry-row {
   min-height: var(--layout-tap-target-min);
+}
+
+.entry-row-main {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-width: 0;
+}
+
+.row-icon {
+  width: 40rpx;
+  height: 40rpx;
+  flex: none;
+  display: block;
+}
+
+.row-chevron {
+  width: 32rpx;
+  height: 32rpx;
+  flex: none;
+  display: block;
+}
+
+.row-tail {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
 }
 
 .logout {

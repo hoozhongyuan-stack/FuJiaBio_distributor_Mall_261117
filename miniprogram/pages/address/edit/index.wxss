@@ -1,8 +1,4 @@
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
+
 
 .form-loading {
   padding: 64rpx 0;

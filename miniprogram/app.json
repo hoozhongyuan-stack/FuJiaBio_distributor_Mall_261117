@@ -25,19 +25,27 @@
     "list": [
       {
         "pagePath": "pages/index/index",
-        "text": "首页"
+        "text": "首页",
+        "iconPath": "assets/tabbar/tab-home-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-home-active.png"
       },
       {
         "pagePath": "pages/category/index",
-        "text": "分类"
+        "text": "分类",
+        "iconPath": "assets/tabbar/tab-category-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-category-active.png"
       },
       {
         "pagePath": "pages/cart/index",
-        "text": "购物车"
+        "text": "购物车",
+        "iconPath": "assets/tabbar/tab-cart-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-cart-active.png"
       },
       {
         "pagePath": "pages/profile/index",
-        "text": "我的"
+        "text": "我的",
+        "iconPath": "assets/tabbar/tab-profile-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-profile-active.png"
       }
     ]
   },

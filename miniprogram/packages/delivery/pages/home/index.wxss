@@ -116,6 +116,21 @@
   box-sizing: border-box;
 }
 
+.entry-icon {
+  width: 44rpx;
+  height: 44rpx;
+  flex: none;
+  margin-right: 16rpx;
+  display: block;
+}
+
+.entry-chevron {
+  width: 32rpx;
+  height: 32rpx;
+  flex: none;
+  display: block;
+}
+
 .entry-main {
   flex: 1;
   min-width: 0;

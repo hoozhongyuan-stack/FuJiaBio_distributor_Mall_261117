@@ -14,6 +14,10 @@ export interface CartRowView {
   product_name: string
   spec_text: string
   unit_name: string
+  /** 商品封面公开 file_id 字符串（后端 B-13 下发；无图 null）。 */
+  cover_key: string | null
+  /** 换链后的本地临时路径；空串表示无图，由页面渲染无文字占位。 */
+  cover_url: string
   qty: number
   unit_price_text: string
   line_amount_text: string
@@ -46,6 +50,8 @@ function toRow(item: Cart['items'][number]): CartRowView {
     product_name: item.product_name,
     spec_text: item.spec_text,
     unit_name: item.unit_name,
+    cover_key: item.cover_key ?? null,
+    cover_url: '',
     qty: item.qty,
     unit_price_text: fenTextOrDash(item.unit_price_cent),
     line_amount_text: fenTextOrDash(item.line_amount_cent),

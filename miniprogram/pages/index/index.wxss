@@ -82,11 +82,6 @@
   padding-bottom: var(--space-2);
 }
 
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 .login-tip {
   margin: 16rpx 0 24rpx;
@@ -137,13 +132,15 @@
   height: 80rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-selected);
-  color: var(--color-action-primary-bg);
-  font-size: 44rpx;
-  font-weight: var(--font-weight-semibold);
-  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.entry-icon-img {
+  width: 44rpx;
+  height: 44rpx;
+  display: block;
 }
 
 .entry-name {
@@ -193,6 +190,17 @@
   height: 240rpx;
 }
 
+.banner-placeholder {
+  margin-bottom: var(--layout-section-gap);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--color-bg-card);
+}
+
+.banner-placeholder .banner-image {
+  display: block;
+}
+
 .banner-title {
   padding: 16rpx 24rpx;
   font-size: var(--font-body-strong-size);
@@ -201,6 +209,15 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.notice-sheet-header {
+  width: 100%;
+  height: 200rpx;
+  margin-bottom: 24rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  display: block;
 }
 
 .notice-tag {
@@ -242,7 +259,11 @@
 .secondary-entry .entry-icon {
   width: 64rpx;
   height: 64rpx;
-  font-size: 32rpx;
+}
+
+.secondary-entry .entry-icon-img {
+  width: 36rpx;
+  height: 36rpx;
 }
 
 .section-head {
@@ -286,14 +307,6 @@
   background: var(--color-bg-inset);
 }
 
-.product-cover--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
-}
 
 .product-cover-skeleton {
   width: 100%;
@@ -316,6 +329,12 @@
   color: var(--color-text-primary);
 }
 
+.add-icon {
+  width: 32rpx;
+  height: 32rpx;
+  display: block;
+}
+
 .product-foot {
   align-items: flex-end;
 }
@@ -326,8 +345,8 @@
   height: 56rpx;
   flex: none;
   border-radius: var(--radius-pill);
-  background: var(--color-action-primary-bg);
-  color: var(--color-action-primary-text);
+  background: var(--color-bg-selected);
+  color: var(--color-action-primary-bg);
   font-size: var(--font-section-title-size);
   line-height: 1;
   display: flex;

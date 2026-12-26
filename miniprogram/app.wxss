@@ -240,11 +240,6 @@ page {
 }
 
 /* 空态字符图标占位（仓库无线形图标资源，按计划 §8 决策 5 先用中性字符） */
-.empty-glyph {
-  font-size: 64rpx;
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-}
 
 /* 顶部提示条：E7 网络断开 / 静默刷新失败（保留已加载内容） */
 .notice-bar {

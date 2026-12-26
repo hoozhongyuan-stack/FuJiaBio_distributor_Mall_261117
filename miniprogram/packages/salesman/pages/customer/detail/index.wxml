@@ -20,7 +20,7 @@
 
   <!-- E6：加载失败 / 8s 超时 -->
   <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -34,7 +34,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -43,7 +43,7 @@
 
   <!-- E3：客户不存在或不在本人范围 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">客</view>
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">客户不在你的客户范围</view>
     <view class="empty__desc">仅可查看本人名下客户，可返回客户列表重新选择</view>
     <view class="empty__action" bindtap="goBack">回到客户列表</view>
@@ -200,7 +200,7 @@
         </view>
       </view>
       <view class="empty empty--inline" wx:elif="{{ordersLoaded && orders.length === 0}}">
-        <view class="empty__icon empty-glyph">单</view>
+        <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
         <view class="empty__title">还没有订单</view>
         <view class="empty__desc">客户下单后会显示在这里</view>
       </view>

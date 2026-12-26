@@ -54,7 +54,7 @@
 
   <!-- E6：加载失败 / 8s 超时（保留 Tab 与搜索） -->
   <view class="empty" wx:elif="{{!loaded && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -68,7 +68,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -77,7 +77,7 @@
 
   <!-- E1：默认「待配送」无数据（未输入关键词） -->
   <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && (activeTab === 'pending_delivery' || activeTab === 'all') && keyword === ''}}">
-    <view class="empty__icon empty-glyph">单</view>
+    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
     <view class="empty__title">{{emptyText}}</view>
     <view class="empty__desc">新派或抢到的任务会显示在这里</view>
     <view class="empty__action" bindtap="goPool">去抢单</view>
@@ -85,7 +85,7 @@
 
   <!-- E2：按状态/关键词筛选无结果（清空筛选条件，停留本页重置） -->
   <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
-    <view class="empty__icon empty-glyph">单</view>
+    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
     <view class="empty__title">没有符合条件的任务</view>
     <view class="empty__desc">试试调整关键词或切换配送状态</view>
     <view class="empty__action" bindtap="clearFilter">清空筛选条件</view>

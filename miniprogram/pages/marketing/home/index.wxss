@@ -89,14 +89,10 @@
 .placeholder__icon {
   width: var(--empty-icon-size-inline);
   height: var(--empty-icon-size-inline);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 16rpx;
+  box-sizing: border-box;
   border-radius: var(--radius-card);
   background: var(--color-bg-inset);
-  color: var(--empty-icon-color);
-  font-size: 48rpx;
-  font-weight: var(--font-weight-medium);
 }
 
 .placeholder__title {

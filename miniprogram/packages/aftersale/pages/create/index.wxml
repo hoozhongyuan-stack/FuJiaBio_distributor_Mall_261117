@@ -106,6 +106,14 @@
     <view class="card">
       <view class="card-title">举证图片（选填，最多 {{maxProofs}} 张）</view>
       <view class="proofs">
+        <view class="proof" wx:if="{{proofs.length === 0 && pendingProofs.length === 0}}">
+          <image
+            class="proof-image"
+            src="/packages/aftersale/assets/placeholder/ph-proof@3x.png"
+            mode="aspectFill"
+            bindtap="onChooseProof"
+          ></image>
+        </view>
         <view class="proof" wx:for="{{proofs}}" wx:key="file_id">
           <image class="proof-image" src="{{item.path}}" mode="aspectFill"></image>
           <view class="proof-remove" data-index="{{index}}" bindtap="onRemoveProof">删除</view>

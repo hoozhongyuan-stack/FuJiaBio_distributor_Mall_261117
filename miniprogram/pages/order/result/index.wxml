@@ -28,7 +28,7 @@
 
   <!-- 8s 超时 / 加载失败：E6 -->
   <view class="empty" wx:elif="{{!order && (timedOut || loadError)}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>

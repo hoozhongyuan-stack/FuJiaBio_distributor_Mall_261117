@@ -37,7 +37,7 @@
 
   <!-- 8s 超时切 E6（保留 Tab 与筛选） -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -53,7 +53,7 @@
 
   <!-- E1 正常无数据：还没有售后申请 -->
   <view class="empty" wx:elif="{{items.length === 0}}">
-    <view class="empty__icon empty-glyph">售</view>
+    <image class="empty__icon" src="/packages/aftersale/assets/empty/empty-aftersale@3x.png" mode="aspectFit" />
     <view class="empty__title">{{emptyText}}</view>
     <view class="empty__desc">签收后可申请售后，进度会显示在这里</view>
     <view class="empty__action" bindtap="goOrders">去我的订单申请</view>

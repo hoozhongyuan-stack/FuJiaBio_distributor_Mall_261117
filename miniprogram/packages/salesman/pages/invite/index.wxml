@@ -15,7 +15,7 @@
 
   <!-- E6：加载失败 / 8s 超时 -->
   <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -29,7 +29,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -38,7 +38,7 @@
 
   <!-- E3：非业务员 / 无权限 -->
   <view class="empty" wx:elif="{{forbidden}}">
-    <view class="empty__icon empty-glyph">邀</view>
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能邀请客户</view>
     <view class="empty__desc">邀请客户仅对业务员本人开放，请切换业务员账号后重试</view>
     <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
@@ -54,7 +54,7 @@
     <view class="card" wx:if="{{invite}}">
       <view class="card-title">邀请客户</view>
       <view class="poster-placeholder" bindtap="onPosterPlaceholder">
-        <view class="poster-glyph">邀</view>
+        <image class="poster-glyph" src="/packages/salesman/assets/icons/neutral/gift@3x.png" mode="aspectFit" />
         <view class="poster-title">邀请海报生成能力待接入</view>
         <view class="muted poster-desc">后端当前仅返回邀请口令与分享参数，小程序码图片（B-11）与海报排版（N-03）将在后续批次补齐。</view>
         <view class="poster-action">查看占位说明 ›</view>

@@ -6,10 +6,30 @@
  */
 
 export const TAB_BAR_LIST = [
-  { pagePath: '/pages/index/index', text: '首页', glyph: '首' },
-  { pagePath: '/pages/category/index', text: '分类', glyph: '类' },
-  { pagePath: '/pages/cart/index', text: '购物车', glyph: '车' },
-  { pagePath: '/pages/profile/index', text: '我的', glyph: '我' },
+  {
+    pagePath: '/pages/index/index',
+    text: '首页',
+    iconNormal: '/assets/tabbar/tab-home-normal.png',
+    iconActive: '/assets/tabbar/tab-home-active.png',
+  },
+  {
+    pagePath: '/pages/category/index',
+    text: '分类',
+    iconNormal: '/assets/tabbar/tab-category-normal.png',
+    iconActive: '/assets/tabbar/tab-category-active.png',
+  },
+  {
+    pagePath: '/pages/cart/index',
+    text: '购物车',
+    iconNormal: '/assets/tabbar/tab-cart-normal.png',
+    iconActive: '/assets/tabbar/tab-cart-active.png',
+  },
+  {
+    pagePath: '/pages/profile/index',
+    text: '我的',
+    iconNormal: '/assets/tabbar/tab-profile-normal.png',
+    iconActive: '/assets/tabbar/tab-profile-active.png',
+  },
 ]
 
 const CART_BADGE_KEY = 'b2b_cart_badge_count'

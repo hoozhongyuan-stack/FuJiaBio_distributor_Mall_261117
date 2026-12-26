@@ -31,7 +31,7 @@
 
   <!-- E6：加载失败 / 8s 超时（整页，保留重试） -->
   <view class="empty" wx:elif="{{!loaded && !notCourier && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -45,7 +45,7 @@
       <view class="notice-bar__text">网络已断开</view>
     </view>
     <view class="empty">
-      <view class="empty__icon empty-glyph">!</view>
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
       <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
@@ -54,7 +54,7 @@
 
   <!-- E3：非配送员 / 无配送权限（整页，不先展示部分内容） -->
   <view class="empty" wx:elif="{{notCourier}}">
-    <view class="empty__icon empty-glyph">配</view>
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能接单配送</view>
     <view class="empty__desc">仅配送员可进入配送工作台，请切换配送员身份后重试</view>
     <view class="empty__action" bindtap="goBack">回到首页</view>
@@ -99,22 +99,25 @@
     <view class="card">
       <view class="card-title">待办入口</view>
       <view class="entry-row" bindtap="goPool">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/zap@3x.png" mode="aspectFit" />
         <view class="col entry-main">
           <view class="entry-title">抢单大厅</view>
           <view class="muted entry-desc">查看待抢任务，先到先得</view>
         </view>
-        <view class="arrow">›</view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goTasks">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/receipt@3x.png" mode="aspectFit" />
         <view class="col entry-main">
           <view class="entry-title">我的配送</view>
           <view class="muted entry-desc">{{pendingCount}} 单待处理 · 全部 / 待配送 / 配送中 / 异常 / 已签收</view>
         </view>
-        <view class="arrow">›</view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goTransferRequests">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/transfer@3x.png" mode="aspectFit" />
         <view class="col entry-main">
           <view class="entry-title">转单申请</view>
           <view class="muted entry-desc" wx:if="{{transferLoaded}}">{{transferCountText}} · 申请转单与待我确认</view>
@@ -122,15 +125,16 @@
           <view class="muted entry-desc" wx:else>{{transferCountText}} · 加载中…</view>
         </view>
         <view class="retry-link" wx:if="{{transferError}}" catchtap="retryTransferCount">重试</view>
-        <view class="arrow" wx:else>›</view>
+        <image class="entry-chevron" wx:else src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goFees">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/wallet@3x.png" mode="aspectFit" />
         <view class="col entry-main">
           <view class="entry-title">我的配送费</view>
           <view class="muted entry-desc">已结算 / 待结算 / 待签收预估与逐单明细</view>
         </view>
-        <view class="arrow">›</view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>
     </view>
 

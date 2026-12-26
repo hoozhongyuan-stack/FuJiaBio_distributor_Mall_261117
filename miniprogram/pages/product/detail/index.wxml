@@ -23,7 +23,7 @@
 
   <!-- E6 加载失败 / 8s 超时 -->
   <view class="empty" wx:elif="{{timedOut}}">
-    <view class="empty__icon empty-glyph">!</view>
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
     <view class="empty__action" bindtap="retry">重新加载</view>
@@ -31,7 +31,7 @@
 
   <!-- 商品不存在/已下架 -->
   <view class="empty" wx:elif="{{notFound}}">
-    <view class="empty__icon empty-glyph">商</view>
+    <image class="empty__icon" src="/assets/empty/empty-image@3x.png" mode="aspectFit" />
     <view class="empty__title">商品不存在或已下架</view>
     <view class="empty__desc">可以回首页看看其他在售商品</view>
     <view class="empty__action" bindtap="goIndex">回到首页</view>
@@ -53,7 +53,7 @@
 
     <view class="detail-hero">
       <image wx:if="{{cover_url}}" class="detail-hero-image" src="{{cover_url}}" mode="aspectFill" />
-      <view wx:else class="detail-hero-image detail-hero-empty">商</view>
+      <image wx:else class="detail-hero-image" src="/assets/placeholder/ph-product-hero@3x.png" mode="aspectFill" />
     </view>
 
     <view class="card">
@@ -104,7 +104,7 @@
 
       <view class="sku-summary">
         <image wx:if="{{cover_url}}" class="sku-thumb" src="{{cover_url}}" mode="aspectFill" />
-        <view wx:else class="sku-thumb sku-thumb--empty">商</view>
+        <image wx:else class="sku-thumb" src="/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
         <view class="sku-summary-main">
           <view class="sku-name">{{name}}</view>
           <view class="sku-price num">{{unitPriceText}}</view>
@@ -138,9 +138,9 @@
       <view class="row sku-qty-row">
         <view class="field-label">数量（{{minOrderQty}} 起订，上限 {{maxQty}}）</view>
         <view class="stepper">
-          <view class="stepper-btn {{qty <= minOrderQty ? 'btn-disabled' : ''}}" bindtap="onQtyMinus">−</view>
+          <view class="stepper-btn {{qty <= minOrderQty ? 'btn-disabled' : ''}}" bindtap="onQtyMinus"><image class="stepper-icon" src="/assets/icons/neutral/minus@3x.png" mode="aspectFit" /></view>
           <input class="stepper-input num" type="number" value="{{qty}}" bindblur="onQtyInput" />
-          <view class="stepper-btn {{qty >= maxQty || maxQty <= 0 ? 'btn-disabled' : ''}}" bindtap="onQtyPlus">+</view>
+          <view class="stepper-btn {{qty >= maxQty || maxQty <= 0 ? 'btn-disabled' : ''}}" bindtap="onQtyPlus"><image class="stepper-icon" src="/assets/icons/neutral/plus@3x.png" mode="aspectFit" /></view>
         </view>
       </view>
       <view class="muted sku-unavailable" wx:if="{{!canAddNow}}">当前规格暂时缺货或不可售</view>

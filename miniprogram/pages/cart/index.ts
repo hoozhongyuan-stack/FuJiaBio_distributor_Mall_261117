@@ -9,6 +9,7 @@
 import {
   Cart,
   createQuote,
+  downloadPublicImage,
   fetchCart,
   fetchProductDetail,
   fetchProducts,
@@ -35,6 +36,7 @@ import {
   summarizeCart,
   summarizeCartSelection,
 } from '../../utils/cart'
+import { mapWithConcurrency, resolvePublicFileImage } from '../../utils/catalog'
 import { DatasetEvent } from '../../utils/events'
 import { fenToYuan } from '../../utils/money'
 import { getReduceMotion } from '../../utils/reduceMotion'
@@ -47,6 +49,9 @@ interface RowDataset {
   id: number
   delta: number
 }
+
+/** 购物车封面换链并发上限（与分类/常购一致）。 */
+const CART_COVER_CONCURRENCY = 6
 
 interface CartData {
   loading: boolean
@@ -177,7 +182,7 @@ Page({
     try {
       const cart: Cart = await fetchCart()
       if (showSkeleton && gate.isTimedOut()) return
-      this.applyCart(cart)
+      await this.applyCart(cart)
       if (showSkeleton) {
         gate.finish()
       } else {
@@ -198,7 +203,7 @@ Page({
     }
   },
 
-  applyCart(cart: Cart) {
+  async applyCart(cart: Cart) {
     const summary = summarizeCart(cart)
     const settleableIds = summary.rows.filter((row) => row.settleable).map((row) => row.item_id)
     let selectedIds: number[]
@@ -208,10 +213,11 @@ Page({
       selectedIds = this.data.selectedIds.filter((id) => settleableIds.indexOf(id) >= 0)
     }
     const selection = summarizeCartSelection(cart, selectedIds)
+    const rows = await this.hydrateCovers(selection.rows)
     setCartBadge(cart.items.reduce((sum, item) => sum + item.qty, 0))
     this.setData({
       lastCart: cart,
-      rows: selection.rows,
+      rows,
       goodsAmountText: selection.goods_amount_text,
       selectedAmountText: selection.selected_amount_text,
       selectedCount: selection.selected_count,
@@ -226,6 +232,32 @@ Page({
       actingCustomerId: cart.acting_customer_id === null ? 0 : cart.acting_customer_id,
     })
     void this.loadQuote(cart, selection.selected_ids)
+  },
+
+  /**
+   * 购物车封面换链（B-13）：`cover_key` 经 `resolvePublicFileImage` → `GET /files/{id}`；
+   * 无 token 时 `resolvePublicFileImage` 直接返回空串、不发起图片请求；失败同样降级为空串走占位图。
+   */
+  async hydrateCovers(rows: CartSelectionRow[]): Promise<CartSelectionRow[]> {
+    const existing = new Map<number, { key: string | null; url: string }>(
+      this.data.rows.map((row) => [row.item_id, { key: row.cover_key, url: row.cover_url }]),
+    )
+    const authenticated = hasToken()
+    return mapWithConcurrency(rows, CART_COVER_CONCURRENCY, async (row) => {
+      const cached = existing.get(row.item_id)
+      if (cached !== undefined && cached.url !== '' && cached.key === row.cover_key) {
+        return { ...row, cover_url: cached.url }
+      }
+      const coverUrl = await resolvePublicFileImage(row.cover_key, downloadPublicImage, authenticated)
+      return { ...row, cover_url: coverUrl }
+    })
+  },
+
+  /** 封面加载失败（过期/被清理）回退到无文字占位，不阻断行渲染。 */
+  onCoverError(event: DatasetEvent<{ id: number }>) {
+    const id = Number(event.currentTarget.dataset.id)
+    const rows = this.data.rows.map((row) => (row.item_id === id ? { ...row, cover_url: '' } : row))
+    this.setData({ rows })
   },
 
   /** 购物车起送差额与券抵扣预览：复用 `POST /quotes`（不占库存/券）；失败静默降级。 */
@@ -277,8 +309,13 @@ Page({
     if (currentCart === null) return
     const selection = summarizeCartSelection(currentCart, selectedIds)
     const summary = summarizeCart(currentCart)
+    const coverByItem = new Map<number, string>(this.data.rows.map((row) => [row.item_id, row.cover_url]))
+    const rows = selection.rows.map((row) => ({
+      ...row,
+      cover_url: row.cover_url !== '' ? row.cover_url : (coverByItem.get(row.item_id) ?? ''),
+    }))
     this.setData({
-      rows: selection.rows,
+      rows,
       selectedAmountText: selection.selected_amount_text,
       selectedCount: selection.selected_count,
       allSelected: selection.all_selected,
@@ -316,7 +353,7 @@ Page({
     this.setData({ updatingItemId: itemId })
     try {
       const cart = await updateCartItem(itemId, qty)
-      this.applyCart(cart)
+      await this.applyCart(cart)
     } catch (error) {
       const view = describeError(error)
       wx.showToast({ title: view.message, icon: 'none' })
@@ -575,7 +612,7 @@ Page({
         choice.unit.sku_unit_id,
       )
       this.setData({ editModifying: false, editSheetVisible: false })
-      this.applyCart(cart)
+      await this.applyCart(cart)
       wx.showToast({ title: '已修改', icon: 'success' })
     } catch (error) {
       let fieldError = ''
