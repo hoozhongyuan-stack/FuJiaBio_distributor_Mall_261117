@@ -1345,6 +1345,30 @@ async fn m2_cart_and_quote() {
     }
 
     // 归属业务员 A 正向：加购 / 报价 / 下单全链路通过。
+    let self_address = call(
+        &router,
+        Method::POST,
+        "/api/v1/customers/me/addresses",
+        Some(&token_a),
+        None,
+        Some(json!({
+            "receiver": "甲老板",
+            "phone": phone_a,
+            "province": "上海市",
+            "city": "上海市",
+            "district": "浦东新区",
+            "detail": "M2 代客路 1 号",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(
+        self_address.0,
+        StatusCode::OK,
+        "种客户地址失败：{}",
+        self_address.2
+    );
+    let self_address_id = self_address.2["address_id"].as_i64().expect("address_id");
     let (status, _, cart_ok) = call(
         &router,
         Method::POST,
@@ -1367,6 +1391,7 @@ async fn m2_cart_and_quote() {
         Some(customer_a),
         Some(json!({
             "warehouse_id": warehouse_id,
+            "address_id": self_address_id,
             "items": [{"sku_unit_id": box_unit, "qty": 2}],
             "expected_slot": "am"
         })),
