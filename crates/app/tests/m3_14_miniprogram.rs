@@ -1238,7 +1238,8 @@ async fn seed_coupon(
         "INSERT INTO coupons
            (name, kind, face_cent, threshold_cent, total_qty, remaining_qty, issued_qty,
             per_user_limit, valid_from, valid_to, status)
-         VALUES ($1, 'threshold', $2, 50000, $3, $4, $5, 1, now() - interval '1 day', $6, $7)
+         VALUES ($1, 'threshold', $2, 50000, $3, $4, $5, 1,
+                 $6::timestamptz - interval '14 days', $6, $7)
          RETURNING id",
     )
     .bind(format!("M14券{tag}{label}"))
