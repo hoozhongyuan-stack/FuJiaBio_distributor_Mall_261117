@@ -46,7 +46,7 @@
     </view>
   </view>
 
-  <!-- E1 正常无数据：购物车是空的 + 去下单（D1 裁决采纳状态规范 C01） -->
+  <!-- E1 正常无数据：购物车是空的 + 去下单（用户 2026-12-26 决策：采 C01，购物车空态改「去下单」） -->
   <block wx:elif="{{itemCount === 0}}">
     <view class="empty">
       <view class="empty__icon empty-glyph">车</view>

@@ -106,3 +106,10 @@
   line-height: var(--font-body-strong-line-height);
   font-weight: var(--font-weight-semibold);
 }
+
+.placeholder__link {
+  margin-top: var(--space-2);
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}

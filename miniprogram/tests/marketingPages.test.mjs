@@ -293,9 +293,15 @@ test('营销首页游客态：无 token 零请求 /home-layout 与 GET /files，
   wxState.switchTab.length = 0
   page.goLogin()
   assert.equal(wxState.switchTab.at(-1).url, '/pages/index/index')
+  page.goCategory()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
   const wxml = readFileSync(path.join(ROOT, 'pages/marketing/home/index.wxml'), 'utf8')
-  assert.ok(wxml.includes('bindtap="goLogin"'))
+  const wxss = readFileSync(path.join(ROOT, 'pages/marketing/home/index.wxss'), 'utf8')
+  assert.ok(wxml.includes('class="empty__action" bindtap="goLogin"'))
+  assert.ok(wxml.includes('class="placeholder__link" bindtap="goCategory"'))
   assert.ok(wxml.includes('登录后查看活动内容'))
+  assert.ok(wxss.includes('.placeholder__link {'), '游客文字链样式必须在 home 页本地定义')
+  assert.ok(wxss.includes('var(--color-text-link)'))
 })
 
 test('微页面游客态：无 token 零请求 /pages/{slug} 与 GET /files，保留登录与返回出口', async () => {

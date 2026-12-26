@@ -162,6 +162,10 @@ Page({
     wx.switchTab({ url: '/pages/index/index' })
   },
 
+  goCategory() {
+    wx.switchTab({ url: '/pages/category/index' })
+  },
+
   retry() {
     void this.load()
   },
