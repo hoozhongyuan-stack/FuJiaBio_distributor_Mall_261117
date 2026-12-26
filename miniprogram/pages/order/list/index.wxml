@@ -1,5 +1,5 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
-  <view class="tabs tabs--pill">
+  <view class="tabs tabs--pill tabs--six">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"
       wx:for="{{tabs}}"
@@ -7,6 +7,31 @@
       data-index="{{index}}"
       bindtap="onTabTap"
     >{{item.label}}</view>
+  </view>
+
+  <!-- 筛选条：下单日期区间 + 关键词（GET /orders 既有能力；设计稿疑点 #15） -->
+  <view class="filter-bar">
+    <view class="filter-row">
+      <picker class="filter-picker" mode="date" value="{{dateFrom}}" bindchange="onDateFromChange">
+        <view class="filter-date">{{dateFrom || '开始日期'}}</view>
+      </picker>
+      <view class="muted">至</view>
+      <picker class="filter-picker" mode="date" value="{{dateTo}}" bindchange="onDateToChange">
+        <view class="filter-date">{{dateTo || '结束日期'}}</view>
+      </picker>
+      <view class="muted filter-clear" wx:if="{{hasActiveFilters}}" bindtap="onClearFilters">清空</view>
+    </view>
+    <view class="filter-row">
+      <input
+        class="input filter-input"
+        placeholder="订单号 / 收货人 / 收货手机号"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        confirm-type="search"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">查询</view>
+    </view>
   </view>
 
   <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
@@ -31,7 +56,7 @@
     </view>
   </view>
 
-  <!-- 8s 超时切 E6（保留 Tab） -->
+  <!-- 8s 超时切 E6（保留 Tab 与筛选） -->
   <view class="empty" wx:elif="{{timedOut}}">
     <view class="empty__icon empty-glyph">!</view>
     <view class="empty__title">内容没加载出来</view>
@@ -47,7 +72,15 @@
     </view>
   </view>
 
-  <!-- E1 正常无数据：五 Tab 共用，按 Tab 微调首句 -->
+  <!-- E2 筛选无结果（保留 Tab 与筛选条） -->
+  <view class="empty" wx:elif="{{filteredEmpty || (items.length === 0 && hasActiveFilters)}}">
+    <view class="empty__icon empty-glyph">筛</view>
+    <view class="empty__title">没有符合条件的订单</view>
+    <view class="empty__desc">试试调整订单状态或日期范围</view>
+    <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
+  </view>
+
+  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句 -->
   <view class="empty" wx:elif="{{items.length === 0}}">
     <view class="empty__icon empty-glyph">单</view>
     <view class="empty__title">{{emptyText}}</view>
@@ -74,6 +107,7 @@
         <view class="order-status tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
       </view>
       <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
+      <view class="muted order-summary" wx:if="{{item.summary_text}}">{{item.summary_text}}</view>
       <view class="row order-foot">
         <view class="muted">{{item.placed_text}}</view>
         <view class="col order-amount">

@@ -6,7 +6,13 @@
  * 开始配送带幂等键（重试复用同一把），409 读顶层 `current_status` / `allowed_actions` 刷新。
  */
 
-import { CourierTaskDetail, fetchCourierTask, startTask } from '../../../../../utils/api'
+import {
+  CourierTaskDetail,
+  downloadPublicImage,
+  fetchCourierTask,
+  startTask,
+} from '../../../../../utils/api'
+import { resolvePublicFileImage } from '../../../../../utils/catalog'
 import {
   deliveryTaskStatusText,
   deliveryTaskStatusTone,
@@ -38,6 +44,24 @@ interface SignView {
   items_text: string
 }
 
+interface GoodsView {
+  order_item_id: number
+  product_name: string
+  spec_text: string
+  unit_name: string
+  qty: number
+  image_key: string
+  image_path: string
+}
+
+interface HistoryView {
+  key: string
+  at_text: string
+  event_text: string
+  result_text: string
+  operator_text: string
+}
+
 interface DetailView {
   task_no: string
   order_no: string
@@ -60,12 +84,33 @@ interface DetailView {
   abnormal_reason: string
   started_text: string
   signed_text: string
+  items: GoodsView[]
+  history: HistoryView[]
   transfers: TransferView[]
   sign: SignView | null
   can_start: boolean
   can_transfer: boolean
   can_reject: boolean
   can_sign: boolean
+}
+
+function historyEventText(event: string): string {
+  switch (event) {
+    case 'grab_published':
+      return '发布抢单'
+    case 'grab_withdrawn':
+      return '撤回抢单'
+    case 'delivery_assigned':
+      return '指派配送'
+    case 'delivery_started':
+      return '开始配送'
+    case 'signed':
+      return '签收完成'
+    case 'rejected':
+      return '拒收 / 异常'
+    default:
+      return event
+  }
 }
 
 interface DetailData {
@@ -156,6 +201,22 @@ function toView(task: CourierTaskDetail): DetailView {
     abnormal_reason: task.abnormal_reason === null ? '' : task.abnormal_reason,
     started_text: formatDateTime(task.started_at),
     signed_text: formatDateTime(task.signed_at),
+    items: (task.items === undefined ? [] : task.items).map((item) => ({
+      order_item_id: item.order_item_id,
+      product_name: item.product_name,
+      spec_text: item.spec_text,
+      unit_name: item.unit_name,
+      qty: item.qty,
+      image_key: item.image_key === undefined || item.image_key === null ? '' : item.image_key,
+      image_path: '',
+    })),
+    history: (task.history === undefined ? [] : task.history).map((entry, index) => ({
+      key: `h-${index}`,
+      at_text: formatDateTime(entry.at),
+      event_text: historyEventText(entry.event),
+      result_text: entry.result,
+      operator_text: entry.operator === null || entry.operator === '' ? '系统' : entry.operator,
+    })),
     transfers: task.transfers.map((item) => ({
       request_id: item.request_id,
       text: `${item.initiated_by === 'staff' ? '后台强制' : '配送员申请'} · ${transferStatusText(item.status)} · ${item.reason}`,
@@ -279,6 +340,7 @@ Page({
           forbidden: false,
         })
       }
+      this.loadItemImages(view)
     } catch (error) {
       if (isSessionTerminated(error)) return
       if (showSkeleton && gate.isTimedOut()) return
@@ -318,6 +380,25 @@ Page({
         })
       }
     }
+  },
+
+  async loadItemImages(view: DetailView) {
+    if (view.items.every((item) => item.image_key === '')) return
+    const detail = this.data.detail
+    if (detail === null || detail.task_no !== view.task_no) return
+    const items = await Promise.all(
+      view.items.map(async (item) => ({
+        ...item,
+        image_path: await resolvePublicFileImage(item.image_key, downloadPublicImage, true),
+      })),
+    )
+    const current = this.data.detail
+    if (current === null || current.task_no !== view.task_no) return
+    this.setData({ detail: { ...current, items } })
+  },
+
+  goFees() {
+    wx.navigateTo({ url: '/packages/delivery/pages/fees/index' })
   },
 
   copyRequestId() {

@@ -214,6 +214,16 @@ export function transferStatusText(status: string): string {
   return pick(TRANSFER_STATUS_TEXT, status)
 }
 
+const COMMISSION_KIND_TEXT: Record<string, string> = {
+  none: '不计提',
+  fixed: '固定金额',
+  ratio: '按比例',
+}
+
+export function commissionKindText(kind: string): string {
+  return pick(COMMISSION_KIND_TEXT, kind)
+}
+
 export function payChannelText(channel: string | null | undefined): string {
   if (channel === null || channel === undefined || channel === '') return '—'
   return pick(PAY_CHANNEL_TEXT, channel)

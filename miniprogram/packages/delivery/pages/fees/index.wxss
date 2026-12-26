@@ -58,6 +58,15 @@
   color: var(--color-text-tertiary);
 }
 
+.pending-sign-row {
+  margin-top: 16rpx;
+  min-height: 44rpx;
+}
+
+.fee-tabs {
+  margin-bottom: var(--layout-section-gap);
+}
+
 .settle-tip {
   margin: 16rpx 0;
   line-height: var(--font-caption-line-height);

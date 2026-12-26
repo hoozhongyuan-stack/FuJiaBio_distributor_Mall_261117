@@ -11,7 +11,7 @@ import {
   SalesmanCommissionItem,
   SalesmanCommissionReversal,
 } from '../../../../utils/api'
-import { formatDateTime } from '../../../../utils/format'
+import { commissionKindText, formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError, isSessionTerminated } from '../../../../utils/request'
@@ -27,7 +27,17 @@ interface CommissionItemView {
   commission_text: string
   status_text: string
   status_tone: string
+  settled: boolean
+  rule_text: string
 }
+
+type ItemFilter = 'all' | 'pending' | 'settled'
+
+const FILTER_TABS: Array<{ key: ItemFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'pending', label: '待结算' },
+  { key: 'settled', label: '已结算' },
+]
 
 interface CommissionReversalView {
   after_sale_item_id: number
@@ -53,6 +63,10 @@ interface CommissionData {
   accrualText: string
   reversalText: string
   items: CommissionItemView[]
+  filteredItems: CommissionItemView[]
+  filterTabs: Array<{ key: ItemFilter; label: string }>
+  activeFilter: ItemFilter
+  expandedItemId: number
   reversals: CommissionReversalView[]
   errorMessage: string
   requestId: string
@@ -96,7 +110,15 @@ function toView(item: SalesmanCommissionItem): CommissionItemView {
     commission_text: `¥${fenToYuan(item.commission_cent)}`,
     status_text: item.settled ? '已结算' : '待结算',
     status_tone: item.settled ? 'completed' : 'commission-pending',
+    settled: item.settled,
+    rule_text: commissionKindText(item.commission_kind),
   }
+}
+
+function filterItems(items: CommissionItemView[], filter: ItemFilter): CommissionItemView[] {
+  if (filter === 'pending') return items.filter((item) => !item.settled)
+  if (filter === 'settled') return items.filter((item) => item.settled)
+  return items
 }
 
 function toReversalView(item: SalesmanCommissionReversal): CommissionReversalView {
@@ -126,6 +148,10 @@ Page({
     accrualText: '¥0.00',
     reversalText: '¥0.00',
     items: [],
+    filteredItems: [],
+    filterTabs: FILTER_TABS,
+    activeFilter: 'all',
+    expandedItemId: 0,
     reversals: [],
     errorMessage: '',
     requestId: '',
@@ -172,6 +198,7 @@ Page({
       errorMessage: '',
       requestId: '',
       errorKind: '',
+      expandedItemId: 0,
     })
     void this.load('month', month)
   },
@@ -254,6 +281,7 @@ Page({
       if ((showFullSkeleton || monthMode) && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
+      const items = commission.items.map(toView)
       const patch = {
         month: commission.month,
         summaryMonth: commission.month,
@@ -263,7 +291,9 @@ Page({
         totalText: `¥${fenToYuan(commission.total_cent)}`,
         accrualText: `¥${fenToYuan(commission.accrual_cent)}`,
         reversalText: `¥${fenToYuan(commission.reversal_cent)}`,
-        items: commission.items.map(toView),
+        items,
+        filteredItems: filterItems(items, this.data.activeFilter),
+        expandedItemId: 0,
         reversals: commission.reversals.map(toReversalView),
       }
       if (showFullSkeleton) {
@@ -342,6 +372,32 @@ Page({
         })
       }
     }
+  },
+
+  onFilterTap(event: { currentTarget: { dataset: { key?: string } } }) {
+    const raw = event.currentTarget.dataset.key
+    const filter: ItemFilter =
+      raw === 'pending' || raw === 'settled' ? raw : 'all'
+    if (filter === this.data.activeFilter) return
+    this.setData({
+      activeFilter: filter,
+      filteredItems: filterItems(this.data.items, filter),
+      expandedItemId: 0,
+    })
+  },
+
+  clearItemFilter() {
+    this.setData({
+      activeFilter: 'all',
+      filteredItems: this.data.items,
+      expandedItemId: 0,
+    })
+  },
+
+  onToggleItem(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = Number(event.currentTarget.dataset.id)
+    if (id <= 0) return
+    this.setData({ expandedItemId: this.data.expandedItemId === id ? 0 : id })
   },
 
   copyRequestId() {

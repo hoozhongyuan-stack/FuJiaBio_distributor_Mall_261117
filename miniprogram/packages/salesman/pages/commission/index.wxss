@@ -107,17 +107,47 @@
   text-overflow: clip;
 }
 
-/* 提成状态语义：待结算中性 / 已冲减信息蓝，不借 to-ship / exception */
-.tag--status.status-tone--commission-pending {
-  background: var(--color-status-commission-pending-bg);
-  color: var(--color-status-commission-pending-fg);
-  border-color: var(--color-status-commission-pending-border);
+/* 提成状态语义：待结算中性 / 已冲减信息蓝，全局在 app.wxss 定义（消费 --color-status-commission-*） */
+.filter-tabs {
+  display: flex;
+  gap: 12rpx;
+  margin: 0 4rpx 16rpx;
 }
 
-.tag--status.status-tone--commission-reversal {
-  background: var(--color-status-commission-reversal-bg);
-  color: var(--color-status-commission-reversal-fg);
-  border-color: var(--color-status-commission-reversal-border);
+.filter-tab {
+  position: relative;
+  flex: 1;
+  min-height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.filter-tab::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--layout-tap-target-min);
+  transform: translateY(-50%);
+}
+
+.filter-tab--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}
+
+.expand-hint {
+  margin-top: 8rpx;
+  text-align: right;
+  color: var(--color-text-link);
 }
 
 .load-error-detail {

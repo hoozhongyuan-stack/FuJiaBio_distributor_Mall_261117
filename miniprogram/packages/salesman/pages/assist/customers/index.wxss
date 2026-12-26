@@ -94,6 +94,12 @@
   margin-top: 8rpx;
 }
 
+.customer-actions {
+  margin-top: 12rpx;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .list-tip {
   text-align: center;
   padding: 24rpx 0;

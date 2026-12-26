@@ -1,0 +1,76 @@
+.head-row {
+  min-height: 44rpx;
+}
+
+.head-title {
+  margin-bottom: 0;
+}
+
+.hero-label {
+  margin-top: var(--space-2);
+}
+
+.hero-value {
+  margin-top: 8rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+/* 2×2 指标格：金额允许换行/自适应，不省略 ¥12,840.00 等完整金额 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: var(--space-3);
+}
+
+.metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
+  text-align: center;
+}
+
+.metric-value {
+  max-width: 100%;
+  line-height: var(--font-body-strong-line-height);
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  white-space: normal;
+  word-break: break-all;
+}
+
+.metric-label {
+  height: 24rpx;
+  line-height: 24rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
+}
+
+.tip {
+  margin-top: var(--space-3);
+  line-height: var(--font-caption-line-height);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-title-row {
+  height: 44rpx;
+}
+
+.sk-title-bar {
+  width: 180rpx;
+  height: 32rpx;
+}

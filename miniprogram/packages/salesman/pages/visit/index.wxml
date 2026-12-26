@@ -1,0 +1,128 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- E6：加载失败（整页；表单页不铺骨架） -->
+  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{loadError && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非业务员 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">访</view>
+    <view class="empty__title">当前身份不能拜访打卡</view>
+    <view class="empty__desc">拜访打卡仅对业务员本人开放，请切换业务员账号后重试</view>
+    <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
+  </view>
+
+  <block wx:else>
+    <view class="card">
+      <view class="card-title">拜访客户</view>
+      <block wx:if="{{customers.length > 0}}">
+        <picker
+          mode="selector"
+          range="{{customers}}"
+          range-key="label"
+          value="{{customerIndex}}"
+          bindchange="onCustomerChange"
+        >
+          <view class="picker-row">
+            <view class="picker-value">{{selectedLabel}} ›</view>
+          </view>
+        </picker>
+        <view class="muted customer-line">{{selectedContact}}</view>
+        <view class="muted customer-line">客户地址　{{selectedAddress || '未维护客户地址'}}</view>
+      </block>
+      <view class="muted customer-line" wx:else>名下还没有客户，联系管理员分配后可拜访打卡</view>
+    </view>
+
+    <view class="card">
+      <view class="row card-head">
+        <view class="card-title card-head-title">现场位置</view>
+        <view class="btn btn-plain btn-small" bindtap="onLocate">{{locating ? '定位中…' : '获取定位'}}</view>
+      </view>
+      <view class="muted location-line">{{locationText}}</view>
+      <view class="muted location-error" wx:if="{{locationError}}">{{locationError}}</view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">现场照片</view>
+      <view class="muted photo-tip">仅支持现场拍摄，请拍清客户门店。</view>
+      <view class="photo-box" wx:if="{{photoPath}}">
+        <image class="photo-preview" src="{{photoPath}}" mode="aspectFill" bindtap="onPreviewPhoto" />
+        <view class="muted photo-state" wx:if="{{uploadingPhoto}}">照片上传中…</view>
+        <view class="muted photo-state" wx:elif="{{photoFileId !== null}}">照片已上传</view>
+        <view class="photo-error" wx:elif="{{photoError}}">{{photoError}}</view>
+        <view class="row-gap photo-actions">
+          <view class="btn btn-plain btn-small" bindtap="onRetryPhoto" wx:if="{{photoError && photoFileId === null && !uploadingPhoto}}">重新上传</view>
+          <view class="btn btn-plain btn-small" bindtap="onRemovePhoto" wx:if="{{!uploadingPhoto}}">重新拍照</view>
+        </view>
+        <view class="empty__link" wx:if="{{photoRequestId}}" bindtap="copyRequestId">复制 request_id：{{photoRequestId}}</view>
+      </view>
+      <view class="photo-placeholder" wx:else bindtap="onTakePhoto">
+        <view class="photo-glyph">拍</view>
+        <view class="muted">{{uploadingPhoto ? '照片上传中…' : '点击现场拍照'}}</view>
+      </view>
+      <view class="photo-error" wx:if="{{photoError && !photoPath}}">{{photoError}}</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="muted field-error-line" wx:for="{{fieldErrors}}" wx:key="field">{{item.label}}：{{item.reason}}</view>
+      <view class="error-actions" wx:if="{{submitRequestId}}" bindtap="copyRequestId">复制 request_id：{{submitRequestId}}</view>
+    </view>
+
+    <view
+      class="btn btn-primary submit-btn {{submitting ? 'btn-disabled' : ''}}"
+      bindtap="onSubmit"
+    >
+      {{submitting ? '打卡中…' : '确认打卡'}}
+    </view>
+
+    <view class="card history-card">
+      <view class="row card-head">
+        <view class="card-title card-head-title">拜访记录 · {{selectedLabel}}</view>
+        <view class="muted" wx:if="{{historyLoaded}}" bindtap="retryHistory">刷新</view>
+      </view>
+      <view class="muted inline-state" wx:if="{{historyLoading}}">加载中…</view>
+      <view class="error-box" wx:elif="{{historyError}}">
+        <view>{{historyError}}</view>
+        <view class="error-actions">
+          <view bindtap="retryHistory">重新加载</view>
+          <view wx:if="{{historyRequestId}}" bindtap="copyRequestId">复制 request_id：{{historyRequestId}}</view>
+        </view>
+      </view>
+      <view class="empty empty--inline" wx:elif="{{historyLoaded && history.length === 0}}">
+        <view class="empty__icon empty-glyph">访</view>
+        <view class="empty__title">还没有拜访记录</view>
+        <view class="empty__desc">完成拜访打卡后会显示在这里</view>
+      </view>
+      <block wx:else>
+        <view class="history-row" wx:for="{{history}}" wx:key="visit_id">
+          <view class="row">
+            <view class="tag">拜访打卡</view>
+            <view class="muted">{{item.checked_in_at_text}}</view>
+          </view>
+          <view class="muted history-line">{{item.address_text}}</view>
+          <view class="muted history-line">{{item.location_text}}</view>
+          <view class="history-link" data-id="{{item.photo_file_id}}" bindtap="onPreviewHistoryPhoto">查看现场照片 ›</view>
+        </view>
+      </block>
+    </view>
+  </block>
+</view>

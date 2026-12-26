@@ -2,6 +2,24 @@
   padding-bottom: 48rpx;
 }
 
+.tasks-head {
+  min-height: var(--layout-tap-target-min);
+  margin-bottom: var(--space-2);
+}
+
+.tasks-title {
+  margin-bottom: 0;
+}
+
+.transfer-link {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
 .search {
   display: flex;
   align-items: center;

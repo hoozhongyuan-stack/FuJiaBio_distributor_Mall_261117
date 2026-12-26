@@ -1,0 +1,160 @@
+/* Tab 页：内容底部为自定义 TabBar 预留空间 */
+.profile-page {
+  padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.dev-mock-notice {
+  margin-bottom: 16rpx;
+  color: var(--color-text-warning);
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+}
+
+.sk-avatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sk-head-main {
+  margin-left: 20rpx;
+  gap: 12rpx;
+}
+
+.sk-name {
+  width: 240rpx;
+  height: 36rpx;
+}
+
+.sk-meta {
+  width: 320rpx;
+  height: 26rpx;
+}
+
+.sk-block {
+  width: 40%;
+  height: 32rpx;
+  margin-bottom: 8rpx;
+}
+
+.profile-head .avatar {
+  width: 96rpx;
+  height: 96rpx;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-weight-semibold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.profile-name {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-section-title-weight);
+  color: var(--color-text-primary);
+}
+
+.head-tip {
+  margin-top: 20rpx;
+  line-height: var(--font-body-line-height);
+}
+
+.head-btn {
+  width: 100%;
+  margin-top: 24rpx;
+}
+
+.reject-box {
+  margin-top: 20rpx;
+}
+
+.order-shortcuts {
+  display: flex;
+  margin-top: 16rpx;
+}
+
+.order-shortcut {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8rpx 0;
+}
+
+.shortcut-glyph {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-selected);
+  color: var(--color-action-primary-bg);
+  font-size: var(--font-body-strong-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shortcut-name {
+  margin-top: 12rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-secondary);
+}
+
+.entry-row {
+  min-height: var(--layout-tap-target-min);
+}
+
+.logout {
+  margin-top: 32rpx;
+  text-align: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  padding: 24rpx;
+}
+
+.service-note {
+  line-height: var(--font-body-line-height);
+}
+
+.agreement-tabs {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: 20rpx;
+}
+
+.agreement-tab {
+  min-height: 64rpx;
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: 64rpx;
+}
+
+.agreement-tab--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}
+
+.agreement-html {
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}

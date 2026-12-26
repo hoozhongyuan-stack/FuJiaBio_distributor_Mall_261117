@@ -12,6 +12,109 @@
   margin-top: 12rpx;
 }
 
+.read-only-bar {
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+}
+
+.remark-row {
+  align-items: flex-start;
+}
+
+.remark-text {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+  text-align: right;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.detail-bar-actions {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.detail-bar-actions .bar-total {
+  flex: 1;
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.invoice-tip {
+  margin-top: 16rpx;
+}
+
+.invoice-title-item {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-height: var(--layout-tap-target-min);
+  padding: 12rpx 16rpx;
+  margin-bottom: 12rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.invoice-title-item--active {
+  border-color: var(--color-border-focus);
+  background: var(--color-bg-selected);
+}
+
+.invoice-title-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.invoice-title-add {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.inv-type-row {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: var(--space-3);
+}
+
+.inv-type {
+  flex: 1;
+  min-height: 72rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: 72rpx;
+  text-align: center;
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.inv-type--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  border-color: var(--color-border-focus);
+}
+
+.invoice-actions {
+  justify-content: flex-start;
+  margin-bottom: var(--space-3);
+}
+
 /* 骨架按真实首屏卡片结构：状态卡 / 商品明细卡 / 金额卡逐项同构 */
 .sk-line-wrap {
   display: flex;

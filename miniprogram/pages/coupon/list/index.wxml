@@ -1,4 +1,8 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="row center-entry" bindtap="goCouponCenter">
+    <view class="card-title center-entry-title">领券中心</view>
+    <view class="center-entry-link">去领取 ›</view>
+  </view>
   <view class="tabs tabs--pill">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"

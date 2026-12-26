@@ -1,0 +1,83 @@
+<view class="page address-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：列表形态（联系人行 + 地址行 + 操作按钮行） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{(loading || skeletonState !== 'done') && !loaded && !timedOut && !errorMessage && !forbidden}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="skeleton sk-name"></view>
+        <view class="skeleton sk-tag"></view>
+      </view>
+      <view class="skeleton sk-address"></view>
+      <view class="skeleton sk-actions"></view>
+    </view>
+  </view>
+
+  <!-- E6：8s 超时 / 首屏加载失败 -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <!-- E3：非采购客户身份（代客/其他身份按契约 403） -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">址</view>
+    <view class="empty__title">当前身份无法管理收货地址</view>
+    <view class="empty__desc">收货地址仅采购客户本人可维护</view>
+    <view class="empty__action" bindtap="goProfile">回到我的</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- E1：还没有收货地址 -->
+  <view class="empty" wx:elif="{{addresses.length === 0}}">
+    <view class="empty__icon empty-glyph">址</view>
+    <view class="empty__title">还没有收货地址</view>
+    <view class="empty__desc">新增地址后下单时可直接选择</view>
+    <view class="empty__action" bindtap="goAdd">新增地址</view>
+  </view>
+
+  <block wx:else>
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="cell address-cell" wx:for="{{addresses}}" wx:key="address_id">
+      <view class="row">
+        <view class="address-contact">
+          <text class="strong">{{item.receiver}}</text>
+          <text class="muted address-phone num">{{item.phone}}</text>
+        </view>
+        <view class="tag" wx:if="{{item.is_default}}">默认地址</view>
+      </view>
+      <view class="address-detail">{{item.full_address}}</view>
+      <view class="row address-actions">
+        <view class="row-gap address-action-group">
+          <view
+            class="mini-btn mini-btn--plain"
+            wx:if="{{!item.is_default}}"
+            data-id="{{item.address_id}}"
+            bindtap="onSetDefault"
+          >设为默认</view>
+          <view class="mini-btn mini-btn--plain" data-id="{{item.address_id}}" bindtap="goEdit">编辑</view>
+          <view class="mini-btn address-delete" data-id="{{item.address_id}}" bindtap="onDelete">删除</view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{addresses.length > 0 && skeletonState === 'done'}}">
+    <view class="btn btn-primary address-add" bindtap="goAdd">＋ 新增地址</view>
+  </view>
+</view>

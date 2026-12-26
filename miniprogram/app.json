@@ -1,16 +1,45 @@
 {
   "pages": [
     "pages/index/index",
+    "pages/category/index",
     "pages/cart/index",
+    "pages/profile/index",
     "pages/checkout/index",
+    "pages/product/detail/index",
+    "pages/address/list/index",
+    "pages/address/edit/index",
+    "pages/register/index",
     "pages/order/result/index",
     "pages/order/list/index",
     "pages/order/detail/index",
     "pages/coupon/list/index",
+    "pages/coupon/center/index",
+    "pages/invoice/list/index",
     "pages/marketing/home/index",
     "pages/marketing/page/index",
     "pages/notifications/index"
   ],
+  "tabBar": {
+    "custom": true,
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/category/index",
+        "text": "分类"
+      },
+      {
+        "pagePath": "pages/cart/index",
+        "text": "购物车"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的"
+      }
+    ]
+  },
   "subPackages": [
     {
       "root": "packages/salesman",
@@ -19,7 +48,12 @@
         "pages/home/index",
         "pages/assist/customers/index",
         "pages/assist/cart/index",
-        "pages/commission/index"
+        "pages/commission/index",
+        "pages/customer/detail/index",
+        "pages/performance/index",
+        "pages/follow-up/index",
+        "pages/visit/index",
+        "pages/invite/index"
       ]
     },
     {
@@ -52,6 +86,12 @@
     "navigationBarTextStyle": "black",
     "backgroundColor": "#f5f6f8"
   },
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于拜访打卡记录现场位置"
+    }
+  },
+  "requiredPrivateInfos": ["getLocation"],
   "style": "v2",
   "lazyCodeLoading": "requiredComponents",
   "sitemapLocation": "sitemap.json"

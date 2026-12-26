@@ -19,6 +19,7 @@ export interface HomeLayout {
   banners: MarketingSlot[]
   nav_items: MarketingSlot[]
   popup_ads: MarketingSlot[]
+  notices?: MarketingSlot[]
   pages: Array<{ slug: string; title: string }>
 }
 
@@ -58,6 +59,7 @@ export interface HomeView {
   banners: SlotView[]
   navItems: SlotView[]
   popupAds: SlotView[]
+  notices: SlotView[]
   pages: Array<{ slug: string; title: string }>
 }
 
@@ -144,6 +146,7 @@ export function buildHomeView(layout: HomeLayout): HomeView {
     banners: active(layout.banners),
     navItems: active(layout.nav_items),
     popupAds: active(layout.popup_ads),
+    notices: active(layout.notices),
     pages: (layout.pages ?? []).filter(
       (page) => typeof page.slug === 'string' && page.slug !== '' && typeof page.title === 'string',
     ),

@@ -6,6 +6,8 @@
  */
 
 import { fetchCourierTask, rejectTask } from '../../../../utils/api'
+import { fieldLabel } from '../../../../utils/customer'
+import { composeIssueReason, DELIVERY_ISSUE_TYPES } from '../../../../utils/delivery'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, deliveryTaskStatusTone } from '../../../../utils/format'
 import {
@@ -32,6 +34,12 @@ function isOfflineError(error: unknown): boolean {
   )
 }
 
+interface RejectFieldError {
+  field: string
+  label: string
+  reason: string
+}
+
 interface RejectData {
   taskNo: string
   loading: boolean
@@ -40,13 +48,15 @@ interface RejectData {
   loadError: string
   errorKind: string
   requestId: string
+  issueTypes: string[]
+  issueType: string
   reason: string
   action: RejectAction
   submitting: boolean
   rejectKey: string
   result: RejectResultView | null
   errorMessage: string
-  fieldErrors: { field: string; reason: string }[]
+  fieldErrors: RejectFieldError[]
 }
 
 Page({
@@ -58,6 +68,8 @@ Page({
     loadError: '',
     errorKind: '',
     requestId: '',
+    issueTypes: DELIVERY_ISSUE_TYPES,
+    issueType: '',
     reason: '',
     action: 'retry',
     submitting: false,
@@ -115,6 +127,16 @@ Page({
     this.setData({ reason: event.detail.value })
   },
 
+  onIssueType(event: DatasetEvent<{ type: string }>) {
+    const type = event.currentTarget.dataset.type
+    if (type === undefined) return
+    this.setData({
+      issueType: type === this.data.issueType ? '' : type,
+      errorMessage: '',
+      fieldErrors: [],
+    })
+  },
+
   onAction(event: DatasetEvent<{ action: RejectAction }>) {
     this.setData({ action: event.currentTarget.dataset.action })
   },
@@ -130,24 +152,48 @@ Page({
 
   async onSubmit() {
     if (this.data.submitting) return
-    this.setData({ submitting: true, errorMessage: '', requestId: '', fieldErrors: [] })
-    const reason = this.data.reason.trim()
-    if (reason === '') {
+    const composed = composeIssueReason(this.data.issueType, this.data.reason)
+    if (composed === '') {
       this.setData({
-        submitting: false,
         errorMessage: '请填写拒收/异常原因',
-        fieldErrors: [{ field: 'reason', reason: '原因不能为空' }],
+        fieldErrors: [{ field: 'reason', label: fieldLabel('reason'), reason: '原因不能为空' }],
       })
       return
     }
-    if (reason.length > 200) {
+    if (this.data.reason.trim().length > 80) {
       this.setData({
-        submitting: false,
-        errorMessage: '原因不得超过 200 字',
-        fieldErrors: [{ field: 'reason', reason: '原因不得超过 200 字' }],
+        errorMessage: '补充说明不得超过 80 字',
+        fieldErrors: [
+          { field: 'reason', label: fieldLabel('reason'), reason: '补充说明不得超过 80 字' },
+        ],
       })
       return
     }
+    if (composed.length > 200) {
+      this.setData({
+        errorMessage: '原因不得超过 200 字',
+        fieldErrors: [{ field: 'reason', label: fieldLabel('reason'), reason: '原因不得超过 200 字' }],
+      })
+      return
+    }
+    if (this.data.action === 'return') {
+      wx.showModal({
+        title: '确认退回仓库？',
+        content: '整单拒收将作废配送任务并生成退货入库单，配送费为 0，仓库验收后关单。',
+        confirmText: '确认退仓',
+        cancelText: '再想想',
+        success: (res) => {
+          if (res.confirm) void this.submitReject(composed)
+        },
+      })
+      return
+    }
+    await this.submitReject(composed)
+  },
+
+  async submitReject(reason: string) {
+    if (this.data.submitting) return
+    this.setData({ submitting: true, errorMessage: '', requestId: '', fieldErrors: [] })
     const action = this.data.action
     const key = this.data.rejectKey !== '' ? this.data.rejectKey : newIdempotencyKey('reject')
     this.setData({ rejectKey: key })
@@ -190,12 +236,17 @@ Page({
       }
       if (isApiError(error) && error.status === 422) {
         const details = error.details === undefined ? [] : error.details
+        const fieldErrors = details.map((item) => ({
+          field: item.field,
+          label: fieldLabel(item.field),
+          reason: item.reason,
+        }))
         this.setData({
           submitting: false,
           rejectKey: '',
           errorMessage: details.length > 0 ? details[0].reason : error.message,
           requestId: error.request_id,
-          fieldErrors: details,
+          fieldErrors,
         })
         return
       }

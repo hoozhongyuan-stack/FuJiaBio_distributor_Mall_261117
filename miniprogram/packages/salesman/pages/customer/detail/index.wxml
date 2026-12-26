@@ -1,0 +1,235 @@
+<view class="page-plain detail-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：客户资料 + 地址/订单卡占位 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="sk-line-wrap sk-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+    </view>
+    <view class="card">
+      <view class="sk-line-wrap sk-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar"></view></view>
+      <view class="sk-line-wrap sk-line"><view class="skeleton sk-line-bar sk-line-bar--mid"></view></view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：客户不存在或不在本人范围 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">客</view>
+    <view class="empty__title">客户不在你的客户范围</view>
+    <view class="empty__desc">仅可查看本人名下客户，可返回客户列表重新选择</view>
+    <view class="empty__action" bindtap="goBack">回到客户列表</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="col company-main">
+          <view class="company-name">{{companyName}}</view>
+          <view class="muted company-meta" wx:if="{{shortName}}">{{shortName}}</view>
+        </view>
+        <view class="tag">{{statusText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">联系人</view>
+        <view>{{contactName}} · {{phone}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">客户等级</view>
+        <view>{{levelText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">公司分组</view>
+        <view>{{groupName || '—'}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">支付方式</view>
+        <view>{{paymentText || '—'}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">身份编码</view>
+        <view class="mono num">{{identityCode || '—'}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">建档时间</view>
+        <view>{{createdText}}</view>
+      </view>
+      <view class="row-line" wx:if="{{rejectReason}}">
+        <view class="muted">驳回原因</view>
+        <view class="reject-text">{{rejectReason}}</view>
+      </view>
+      <view class="muted memo-placeholder">内部备注：后续批次开放（客户内部备注字段尚未接入）</view>
+      <view class="row-gap actions-row">
+        <view class="btn btn-plain btn-small" bindtap="onStartEdit">编辑资料</view>
+        <view class="btn btn-primary btn-small" bindtap="onAssist">代客下单</view>
+      </view>
+    </view>
+
+    <!-- 编辑资料表单 -->
+    <view class="card" wx:if="{{editing}}">
+      <view class="card-title">编辑资料</view>
+      <view class="field">
+        <view class="field-label">公司名称</view>
+        <input class="input field-control" value="{{editCompany}}" data-field="company_name" bindinput="onEditInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">门店简称</view>
+        <input class="input field-control" value="{{editShort}}" data-field="store_short_name" bindinput="onEditInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">公司分组</view>
+        <input class="input field-control" value="{{editGroup}}" data-field="group_name" bindinput="onEditInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">联系人</view>
+        <input class="input field-control" value="{{editContact}}" data-field="contact_name" bindinput="onEditInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">手机号</view>
+        <input class="input field-control" value="{{editPhone}}" data-field="phone" bindinput="onEditInput" />
+      </view>
+      <view class="error-box" wx:if="{{saveError}}">
+        <view>{{saveError}}</view>
+        <view class="muted field-error-line" wx:for="{{saveFieldErrors}}" wx:key="field">{{item.label}}：{{item.reason}}</view>
+        <view class="error-actions" wx:if="{{saveRequestId}}" bindtap="copyRequestId">复制 request_id：{{saveRequestId}}</view>
+      </view>
+      <view class="row-gap actions-row">
+        <view class="btn btn-plain btn-small" bindtap="onCancelEdit">取消</view>
+        <view class="btn btn-primary btn-small {{saving ? 'btn-disabled' : ''}}" bindtap="onSaveEdit">{{saving ? '保存中…' : '保存资料'}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">拜访与跟进</view>
+      <view class="row-gap actions-row">
+        <view class="btn btn-plain btn-small" bindtap="goVisit">拜访打卡</view>
+        <view class="btn btn-plain btn-small" bindtap="goFollowUp">跟进记录</view>
+      </view>
+      <view class="muted section-subtitle">跟进历史</view>
+      <view class="muted inline-state" wx:if="{{followUpsLoading}}">加载中…</view>
+      <view class="error-box" wx:elif="{{followUpsError}}">
+        <view>{{followUpsError}}</view>
+        <view class="error-actions">
+          <view bindtap="retryFollowUps">重新加载</view>
+          <view wx:if="{{followUpsRequestId}}" bindtap="copyRequestId">复制 request_id：{{followUpsRequestId}}</view>
+        </view>
+      </view>
+      <view class="muted inline-state" wx:elif="{{followUpsLoaded && followUps.length === 0}}">还没有跟进记录</view>
+      <view class="history-row" wx:for="{{followUps}}" wx:key="follow_up_id">
+        <view class="history-content">{{item.content}}</view>
+        <view class="muted history-time">{{item.created_at_text}}</view>
+      </view>
+
+      <view class="muted section-subtitle">拜访历史</view>
+      <view class="muted inline-state" wx:if="{{visitsLoading}}">加载中…</view>
+      <view class="error-box" wx:elif="{{visitsError}}">
+        <view>{{visitsError}}</view>
+        <view class="error-actions">
+          <view bindtap="retryVisits">重新加载</view>
+          <view wx:if="{{visitsRequestId}}" bindtap="copyRequestId">复制 request_id：{{visitsRequestId}}</view>
+        </view>
+      </view>
+      <view class="muted inline-state" wx:elif="{{visitsLoaded && visits.length === 0}}">还没有拜访记录</view>
+      <view class="history-row" wx:for="{{visits}}" wx:key="visit_id">
+        <view class="row">
+          <view class="tag">拜访打卡</view>
+          <view class="muted">{{item.checked_in_at_text}}</view>
+        </view>
+        <view class="muted history-time">{{item.address_text}} · {{item.location_text}}</view>
+        <view class="history-link" data-id="{{item.photo_file_id}}" bindtap="onPreviewVisitPhoto">查看现场照片 ›</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">收货地址</view>
+      <view class="muted inline-state" wx:if="{{addresses.length === 0}}">还没有收货地址</view>
+      <view class="address-row" wx:for="{{addresses}}" wx:key="address_id">
+        <view class="row">
+          <view class="strong">{{item.receiver}} · {{item.phone}}</view>
+          <view class="tag" wx:if="{{item.is_default}}">默认</view>
+        </view>
+        <view class="muted address-line">{{item.full_address}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row section-head">
+        <view class="card-title section-head-title">客户订单</view>
+        <view class="muted num">共 {{ordersTotal}} 单</view>
+      </view>
+      <view class="muted inline-state" wx:if="{{ordersLoading && orders.length === 0}}">加载中…</view>
+      <view class="error-box" wx:elif="{{ordersError}}">
+        <view>{{ordersError}}</view>
+        <view class="error-actions">
+          <view bindtap="retryOrders">重新加载</view>
+          <view wx:if="{{ordersRequestId}}" bindtap="copyRequestId">复制 request_id：{{ordersRequestId}}</view>
+        </view>
+      </view>
+      <view class="empty empty--inline" wx:elif="{{ordersLoaded && orders.length === 0}}">
+        <view class="empty__icon empty-glyph">单</view>
+        <view class="empty__title">还没有订单</view>
+        <view class="empty__desc">客户下单后会显示在这里</view>
+      </view>
+      <block wx:else>
+        <view
+          class="order-row"
+          wx:for="{{orders}}"
+          wx:key="order_no"
+          data-no="{{item.order_no}}"
+          bindtap="goOrderDetail"
+        >
+          <view class="row">
+            <view class="strong mono num order-no">{{item.order_no}}</view>
+            <view class="tag--status status-tone--{{item.status_tone}} order-status">{{item.status_text}}</view>
+          </view>
+          <view class="muted order-line">{{item.warehouse_name}} · {{item.placed_text}}</view>
+          <view class="muted order-line" wx:if="{{item.summary_text}}">{{item.summary_text}}</view>
+          <view class="row order-foot">
+            <view class="muted">应付</view>
+            <view class="price num">¥{{item.payable_text}}</view>
+          </view>
+        </view>
+        <view class="load-more" wx:if="{{!ordersFinished}}">
+          <view class="btn btn-plain btn-small {{ordersLoading ? 'btn-disabled' : ''}}" bindtap="loadMoreOrders">
+            {{ordersLoading ? '加载中…' : '加载更多'}}
+          </view>
+        </view>
+        <view class="muted list-tip" wx:else>没有更多了</view>
+      </block>
+    </view>
+  </block>
+</view>

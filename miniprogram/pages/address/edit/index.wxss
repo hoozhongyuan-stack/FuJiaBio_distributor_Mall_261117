@@ -1,0 +1,26 @@
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.form-loading {
+  padding: 64rpx 0;
+  text-align: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-body-size);
+}
+
+.field-row {
+  display: flex;
+  gap: 16rpx;
+}
+
+.field-half {
+  flex: 1;
+  min-width: 0;
+}
+
+.form-submit {
+  width: 100%;
+}
