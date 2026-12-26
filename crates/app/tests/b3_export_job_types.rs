@@ -237,7 +237,11 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     fields
 }
 
+static EXPORT_PROCESS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn process_exports(fx: &Fixture, job_nos: &[String]) {
+    // 同一测试进程内两个导出用例共享数据库与 worker，串行驱动避免互相认领后在途竞态。
+    let _guard = EXPORT_PROCESS_LOCK.lock().await;
     let workflow = fx.state.report_workflow();
     for _ in 0..40 {
         let mut all_done = true;
