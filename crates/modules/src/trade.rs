@@ -105,6 +105,30 @@ pub struct OrderSummaryItemView {
     pub line_amount_cent: i64,
 }
 
+/// 常购清单行（V2-B-05，`GET /customers/me/frequent-products`）。
+///
+/// 聚合口径：客户本人近 365 天有效订单按 `sku_unit_id` 去重聚合；
+/// 仅返回当前可售项（商品/规格/销售单位均在售且 `sellable=true`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrequentProductView {
+    pub product_id: i64,
+    pub sku_id: i64,
+    pub sku_unit_id: i64,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    /// 商品封面键（`products.image_keys[1]`；无图为 `None`）。
+    pub cover_key: Option<String>,
+    pub min_order_qty: i64,
+    /// 去重订单数（有效订单）。
+    pub order_count: i64,
+    /// 累计件数（销售单位数量合计）。
+    pub total_qty: i64,
+    /// 最近有效订单行的成交单价（分）；价格不可见时由用例层置空。
+    pub last_unit_price_cent: i64,
+    pub last_ordered_at: DateTime<Utc>,
+}
+
 /// 业务员本人业绩汇总（`GET /salesman/performance`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SalespersonPerformanceView {
@@ -408,6 +432,19 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         customer_id: CustomerId,
         filter: &'a OrderListFilter,
     ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>>;
+
+    /// 常购清单聚合（V2-B-05）：客户本人 `since` 之后有效订单按销售单位聚合，
+    /// 仅返回当前可售项（下架/停售/停用单位/已删除由 SQL 过滤），排序与分页在 SQL 内完成。
+    fn list_frequent_products<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _since: DateTime<Utc>,
+        _page: i64,
+        _page_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<FrequentProductView>, i64), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::list_frequent_products")) })
+    }
 
     /// 业务员本人业绩汇总（仅本人订单归属；时间段由调用方按店铺时区换算）。
     fn salesperson_performance<'a>(
@@ -744,6 +781,20 @@ impl TradeFacade {
     ) -> Result<(Vec<OrderSummaryView>, i64), AppError> {
         self.orders
             .list_customer_orders(tx, customer_id, filter)
+            .await
+    }
+
+    /// 常购清单聚合（V2-B-05）：客户本人近 `since` 之后有效订单按销售单位聚合。
+    pub async fn list_frequent_products(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        since: DateTime<Utc>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<FrequentProductView>, i64), AppError> {
+        self.orders
+            .list_frequent_products(tx, customer_id, since, page, page_size)
             .await
     }
 

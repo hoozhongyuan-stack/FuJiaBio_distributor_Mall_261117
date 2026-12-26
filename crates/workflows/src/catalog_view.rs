@@ -40,6 +40,7 @@ pub struct ProductSummaryView {
     pub sku_unit_id: Option<i64>,
     pub sku_id: Option<i64>,
     pub unit_name: Option<String>,
+    pub spec_text: Option<String>,
     pub min_order_qty: Option<i64>,
     /// 是否至少有一个可加购单位（上架商品 + 上架规格 + 可售单位）。
     pub can_add_to_cart: bool,
@@ -238,6 +239,7 @@ impl CatalogQueryWorkflow {
                     sku_unit_id: default_unit.map(|(_, unit)| unit.sku_unit_id.get()),
                     sku_id: default_unit.map(|(sku, _)| sku.sku_id.get()),
                     unit_name: default_unit.map(|(_, unit)| unit.unit_name.clone()),
+                    spec_text: default_unit.map(|(sku, _)| sku.spec_text.clone()),
                     min_order_qty: default_unit.map(|(_, unit)| unit.min_order_qty),
                     can_add_to_cart: default_unit.is_some(),
                     price_range_cent: range,

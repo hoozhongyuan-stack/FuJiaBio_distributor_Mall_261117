@@ -20,10 +20,10 @@ use b2b_core::{
 };
 
 use b2b_modules::{
-    AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
-    OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryItemView, OrderSummaryView,
-    OrderTimelineEntry, RefundLineSettlement, SalespersonPerformanceView, SubmitOrderInput,
-    customer_status_of,
+    AdminOrderFilter, FrequentProductView, OrderCouponView, OrderDetailView, OrderLineView,
+    OrderListFilter, OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryItemView,
+    OrderSummaryView, OrderTimelineEntry, RefundLineSettlement, SalespersonPerformanceView,
+    SubmitOrderInput, customer_status_of,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -246,6 +246,124 @@ impl OrderRepository for PgOrders {
                 .map(|row| map_summary(row, filter.cod_overdue_before))
                 .collect::<Result<Vec<_>, AppError>>()?;
             attach_summary_items(tx, &mut items).await?;
+            Ok((items, total))
+        })
+    }
+
+    fn list_frequent_products<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        since: DateTime<Utc>,
+        page: i64,
+        requested_size: i64,
+    ) -> BoxFuture<'a, Result<(Vec<FrequentProductView>, i64), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 口径（V2-B-05）：
+            // - 仅客户本人（customer_id 由用例层从会话解析）；
+            // - 时间窗：`placed_at >= since`（近 365 天，since 由用例层按 Clock 计算）；
+            // - 有效订单状态：已确认/履约中/已完成（排除 pending_payment 未支付、cancelled、closed）；
+            // - 去重：按 sku_unit_id 聚合（同一销售单位一行；不同规格/单位分行）；
+            // - 最近成交价：最近一笔有效订单的 unit_price_cent（同时间按 order_id 倒序稳定取值）；
+            // - 可售过滤：仅 products.status='on' 且 skus.status='on' 且
+            //   sku_units.status='on' 且 sellable=true；下架/草稿/停售/停用单位/已删除（无当前商品行）
+            //   一律不计入列表与 total；
+            // - 排序：复购订单数降序 → 累计件数降序 → 最近下单时间降序 → sku_id/sku_unit_id 升序。
+            const VALID_ITEMS_CTE: &str = "
+                WITH valid_items AS (
+                    SELECT o.id AS order_id, o.placed_at, oi.sku_id, oi.sku_unit_id,
+                           oi.qty, oi.unit_price_cent
+                      FROM orders o
+                      JOIN order_items oi ON oi.order_id = o.id
+                     WHERE o.customer_id = $1
+                       AND o.placed_at >= $2
+                       AND o.status IN ('pending_print', 'pending_outbound', 'pending_assign',
+                                        'pending_grab', 'pending_delivery', 'delivering',
+                                        'completed')
+                ),
+                agg AS (
+                    SELECT sku_id, sku_unit_id,
+                           COUNT(DISTINCT order_id)::bigint AS order_count,
+                           SUM(qty)::bigint AS total_qty,
+                           MAX(placed_at) AS last_ordered_at
+                      FROM valid_items
+                     GROUP BY sku_id, sku_unit_id
+                )
+            ";
+            let count_sql = format!(
+                "{VALID_ITEMS_CTE}
+                SELECT count(*)
+                  FROM agg a
+                  JOIN sku_units su ON su.id = a.sku_unit_id
+                  JOIN skus s ON s.id = a.sku_id
+                  JOIN products p ON p.id = s.product_id
+                 WHERE su.status = 'on'
+                   AND su.sellable = true
+                   AND s.status = 'on'
+                   AND p.status = 'on'"
+            );
+            let total: i64 = sqlx::query_scalar(&count_sql)
+                .bind(customer_id.get())
+                .bind(since)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let list_sql = format!(
+                "{VALID_ITEMS_CTE},
+                latest AS (
+                    SELECT DISTINCT ON (sku_id, sku_unit_id)
+                           sku_id, sku_unit_id, unit_price_cent AS last_unit_price_cent
+                      FROM valid_items
+                     ORDER BY sku_id, sku_unit_id, placed_at DESC, order_id DESC
+                )
+                SELECT a.sku_id, a.sku_unit_id, s.product_id,
+                       p.name AS product_name, s.spec_text, su.unit_name,
+                       p.image_keys[1] AS cover_key, su.min_order_qty::bigint AS min_order_qty,
+                       a.order_count, a.total_qty, l.last_unit_price_cent, a.last_ordered_at
+                  FROM agg a
+                  JOIN latest l ON l.sku_id = a.sku_id AND l.sku_unit_id = a.sku_unit_id
+                  JOIN sku_units su ON su.id = a.sku_unit_id
+                  JOIN skus s ON s.id = a.sku_id
+                  JOIN products p ON p.id = s.product_id
+                 WHERE su.status = 'on'
+                   AND su.sellable = true
+                   AND s.status = 'on'
+                   AND p.status = 'on'
+                 ORDER BY a.order_count DESC, a.total_qty DESC, a.last_ordered_at DESC,
+                          a.sku_id ASC, a.sku_unit_id ASC
+                 LIMIT $3 OFFSET $4"
+            );
+            let rows = sqlx::query(&list_sql)
+                .bind(customer_id.get())
+                .bind(since)
+                .bind(page_size(requested_size))
+                .bind(offset(page, requested_size))
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            let items = rows
+                .iter()
+                .map(|row| {
+                    Ok(FrequentProductView {
+                        product_id: row.try_get("product_id").map_err(map_sqlx_error)?,
+                        sku_id: row.try_get("sku_id").map_err(map_sqlx_error)?,
+                        sku_unit_id: row.try_get("sku_unit_id").map_err(map_sqlx_error)?,
+                        product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+                        spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
+                        unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                        cover_key: row.try_get("cover_key").map_err(map_sqlx_error)?,
+                        min_order_qty: row.try_get("min_order_qty").map_err(map_sqlx_error)?,
+                        order_count: row.try_get("order_count").map_err(map_sqlx_error)?,
+                        total_qty: row.try_get("total_qty").map_err(map_sqlx_error)?,
+                        last_unit_price_cent: row
+                            .try_get("last_unit_price_cent")
+                            .map_err(map_sqlx_error)?,
+                        last_ordered_at: row.try_get("last_ordered_at").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
             Ok((items, total))
         })
     }

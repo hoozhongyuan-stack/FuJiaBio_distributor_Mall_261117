@@ -28,6 +28,9 @@ use crate::viewer::ViewerResolver;
 /// 幂等作用域（与契约 `order.cancel` 一致）。
 pub const CANCEL_ORDER_SCOPE: &str = "order.cancel";
 
+/// 常购清单聚合时间窗（天，V2-B-05）：近 365 天有效订单。
+pub const FREQUENT_WINDOW_DAYS: i64 = 365;
+
 /// 客户侧订单列表请求。
 #[derive(Debug, Clone)]
 pub struct OrderListRequest {
@@ -275,6 +278,71 @@ impl OrderWorkflow {
         let result = async {
             let (items, total) = self.trade.list_admin_orders(&mut *tx, &filter).await?;
             Ok(list_response(&items, total, filter.page, filter.page_size))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 常购清单（V2-B-05，`GET /customers/me/frequent-products`）。
+    ///
+    /// 身份与数据范围：仅客户本人（客户会话 + 本人客户档案，不接受 customer_id 参数；
+    /// 员工/业务员 403，匿名 401）。聚合口径见仓库实现（近 365 天有效订单按 sku_unit_id 聚合，
+    /// 仅当前可售项，下架/停售/停用单位/已删除过滤）；价格不可见（未审核/驳回/停用）时
+    /// `last_unit_price_cent` 置空，与 PRD §3.2 一致。
+    pub async fn frequent_products(
+        &self,
+        session: Option<&SessionView>,
+        customer_id: CustomerId,
+        page: i64,
+        page_size: i64,
+    ) -> Result<Value, AppError> {
+        let since = self.clock.now() - Duration::days(FREQUENT_WINDOW_DAYS);
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let session = session.ok_or(AppError::AuthRequired)?;
+            if session.session.identity_kind != IdentityKind::Customer {
+                return Err(AppError::Forbidden);
+            }
+            let profile = self
+                .customer
+                .find_by_identity(&mut *tx, session.session.identity_id)
+                .await?
+                .ok_or(AppError::Forbidden)?;
+            if profile.customer_id != customer_id {
+                return Err(AppError::Forbidden);
+            }
+            let viewer = self.viewer().resolve(&mut *tx, Some(session), None).await?;
+            let can_view_price = viewer.can_view_price();
+            let (items, total) = self
+                .trade
+                .list_frequent_products(&mut *tx, customer_id, since, page, page_size)
+                .await?;
+            Ok(json!({
+                "items": items.iter().map(|item| json!({
+                    "product_id": item.product_id,
+                    "sku_id": item.sku_id,
+                    "sku_unit_id": item.sku_unit_id,
+                    "name": item.product_name,
+                    "spec_text": item.spec_text,
+                    "unit_name": item.unit_name,
+                    "cover_key": item.cover_key,
+                    "min_order_qty": item.min_order_qty,
+                    "order_count": item.order_count,
+                    "total_qty": item.total_qty,
+                    "last_unit_price_cent": if can_view_price {
+                        Some(item.last_unit_price_cent)
+                    } else {
+                        None
+                    },
+                    "last_ordered_at": item.last_ordered_at.to_rfc3339(),
+                })).collect::<Vec<_>>(),
+                "page": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                },
+                "window_days": FREQUENT_WINDOW_DAYS,
+            }))
         }
         .await;
         finish(tx, result).await

@@ -148,6 +148,8 @@ impl ProductView {
 pub struct ProductFilter {
     pub category_id: Option<CategoryId>,
     pub keyword: Option<String>,
+    /// 按商品 id 批量查询（V2-B-06 装修 `product_grid.ref_ids` 解析）：非空时按传入顺序返回。
+    pub ids: Option<Vec<i64>>,
     pub only_on_sale: bool,
     /// 后台列表按商品状态筛选（`draft` / `on` / `off`）。
     pub status: Option<String>,

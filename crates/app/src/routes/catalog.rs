@@ -19,6 +19,8 @@ use crate::state::AppState;
 pub struct ProductQuery {
     pub category_id: Option<i64>,
     pub keyword: Option<String>,
+    /// V2-B-06 批量按 id 查询（逗号分隔正整数，去重后 1..=100）。
+    pub ids: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
     /// 后台列表用：包含已下架/草稿。
@@ -60,6 +62,7 @@ pub struct ProductSummaryBody {
     pub sku_unit_id: Option<i64>,
     pub sku_id: Option<i64>,
     pub unit_name: Option<String>,
+    pub spec_text: Option<String>,
     pub min_order_qty: Option<i64>,
     pub can_add_to_cart: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,29 +207,48 @@ pub async fn warehouses(
     ))
 }
 
-/// `GET /api/v1/products`（搜索即 keyword）
+/// `GET /api/v1/products`（搜索即 keyword；`ids` 批量解析装修 `product_grid.ref_ids`）
 pub async fn products(
     State(state): State<AppState>,
     OptionalSession(session): OptionalSession,
     ActingCustomer(acting): ActingCustomer,
     Query(query): Query<ProductQuery>,
 ) -> Result<Json<ProductListResponse>, ApiError> {
-    let (page, normalized_size) = b2b_core::pagination::normalize_page(
+    let ids = query.ids.as_deref().map(parse_product_ids).transpose()?;
+    let (mut page, normalized_size) = b2b_core::pagination::normalize_page(
         query.page.unwrap_or(1),
         query.page_size.unwrap_or(20),
     );
-    let page_size = normalized_size.min(50);
+    let mut page_size = normalized_size.min(50);
     let is_staff = session
         .as_ref()
         .is_some_and(|view| view.session.identity_kind != b2b_modules::IdentityKind::Customer);
 
-    let filter = ProductFilter {
-        category_id: query.category_id.map(b2b_core::CategoryId::new),
-        keyword: query.keyword,
-        only_on_sale: !(is_staff && query.include_off_sale.unwrap_or(false)),
-        status: None,
-        page,
-        page_size,
+    let filter = if let Some(ids) = ids {
+        // ids 批量模式：忽略 category_id/keyword/page/page_size，固定只返回上架商品，
+        // 按传入顺序返回（最多 100 个，不分页）；游客价格仍由 ViewerResolver 脱敏。
+        let requested = ids.len() as i64;
+        page = 1;
+        page_size = requested;
+        ProductFilter {
+            category_id: None,
+            keyword: None,
+            ids: Some(ids),
+            only_on_sale: true,
+            status: None,
+            page,
+            page_size,
+        }
+    } else {
+        ProductFilter {
+            category_id: query.category_id.map(b2b_core::CategoryId::new),
+            keyword: query.keyword,
+            ids: None,
+            only_on_sale: !(is_staff && query.include_off_sale.unwrap_or(false)),
+            status: None,
+            page,
+            page_size,
+        }
     };
 
     let (items, total) = state
@@ -248,6 +270,7 @@ pub async fn products(
                 sku_unit_id: item.sku_unit_id,
                 sku_id: item.sku_id,
                 unit_name: item.unit_name,
+                spec_text: item.spec_text,
                 min_order_qty: item.min_order_qty,
                 can_add_to_cart: item.can_add_to_cart,
                 price_range_cent: item
@@ -261,6 +284,30 @@ pub async fn products(
             total,
         },
     }))
+}
+
+/// 解析 `ids` 查询参数：逗号分隔正整数，去重保序，去重后 1..=100。
+fn parse_product_ids(raw: &str) -> Result<Vec<i64>, ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid("ids", "ids 不能为空，需为逗号分隔的正整数"));
+    }
+    let mut ids: Vec<i64> = Vec::new();
+    for part in trimmed.split(',') {
+        let token = part.trim();
+        let id = token
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid("ids", "ids 必须为逗号分隔的正整数"))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > 100 {
+        return Err(invalid("ids", "ids 最多 100 个商品 id"));
+    }
+    Ok(ids)
 }
 
 /// `GET /api/v1/products/{product_id}`（分享页 = 无会话调用同一接口）
@@ -372,4 +419,34 @@ pub fn invalid(field: &str, reason: &str) -> ApiError {
     ApiError(AppError::Validation(vec![b2b_core::FieldError::new(
         field, reason,
     )]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_product_ids;
+
+    #[test]
+    fn parse_product_ids_dedupes_and_preserves_order() {
+        assert_eq!(
+            parse_product_ids("3, 1,3,2").expect("合法 ids"),
+            vec![3, 1, 2]
+        );
+        assert_eq!(parse_product_ids("7").expect("单个 id"), vec![7]);
+    }
+
+    #[test]
+    fn parse_product_ids_rejects_empty_invalid_and_over_limit() {
+        assert!(parse_product_ids("").is_err());
+        assert!(parse_product_ids("   ").is_err());
+        assert!(parse_product_ids("1,,2").is_err());
+        assert!(parse_product_ids("0,1").is_err());
+        assert!(parse_product_ids("-1").is_err());
+        assert!(parse_product_ids("abc").is_err());
+        assert!(parse_product_ids("1.5").is_err());
+        let over: String = (1..=101)
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(parse_product_ids(&over).is_err());
+    }
 }
