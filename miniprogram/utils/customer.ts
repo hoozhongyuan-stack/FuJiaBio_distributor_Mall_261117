@@ -36,6 +36,10 @@ const FIELD_LABELS: Record<string, string> = {
   title_id: '发票抬头',
   sku_unit_id: '规格/单位',
   qty: '数量',
+  address_id: '收货地址',
+  payment_method: '支付方式',
+  expected_slot: '期望时段',
+  remark: '备注',
 }
 
 export function fieldLabel(field: string): string {

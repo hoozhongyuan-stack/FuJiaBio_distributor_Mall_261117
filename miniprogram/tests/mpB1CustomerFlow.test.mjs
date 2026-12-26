@@ -491,6 +491,10 @@ test('MP-B1 纯逻辑：注册/地址/发票表单项校验与金额解析（无
   )
   assert.equal(customer.fieldLabel('sku_unit_id'), '规格/单位')
   assert.equal(customer.fieldLabel('qty'), '数量')
+  assert.equal(customer.fieldLabel('address_id'), '收货地址')
+  assert.equal(customer.fieldLabel('payment_method'), '支付方式')
+  assert.equal(customer.fieldLabel('expected_slot'), '期望时段')
+  assert.equal(customer.fieldLabel('remark'), '备注')
   assert.equal(customer.fieldLabel('unknown_field'), 'unknown_field')
 
   const addr = customer.validateAddressForm({
@@ -2123,6 +2127,59 @@ test('返工：结算页 422 字段错误中文化（走 fieldLabel，不裸显�
   const checkoutWxml = readFileSync(path.join(ROOT, 'pages/checkout/index.wxml'), 'utf8')
   assert.ok(!checkoutWxml.includes('{{item.field}}'), 'WXML 不得裸显后端字段名')
   assert.ok(checkoutWxml.includes('{{item.label}}：{{item.reason}}'))
+})
+
+test('终审：无 token 直接调 loadBanners 短路，不请求 /home-layout', async () => {
+  resetWx()
+  let layoutCalls = 0
+  let imageCalls = 0
+  const { page } = loadPage(
+    'pages/index/index.ts',
+    {
+      fetchHomeLayout: async () => {
+        layoutCalls += 1
+        return {
+          banners: [{ id: 1, title: 'Banner', image_file_id: 11, link_type: 'none', link_ref: '', sort_no: 1, status: 'enabled' }],
+          nav_items: [],
+          popup_ads: [],
+          notices: [],
+          pages: [],
+        }
+      },
+      downloadPublicImage: async () => {
+        imageCalls += 1
+        return 'should-not-download'
+      },
+    },
+    { token: '' },
+  )
+  await page.loadBanners()
+  assert.equal(layoutCalls, 0, '无 token 不得请求需客户会话的 /home-layout')
+  assert.equal(imageCalls, 0)
+  assert.deepEqual(page.data.banners, [])
+  assert.deepEqual(page.data.notices, [])
+})
+
+test('终审：结算报价 422（address_id）走 fieldLabel，fieldErrors 为 {label, reason}', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('pages/checkout/index.ts', {
+    fetchCart: async () => makeCart(),
+    fetchWarehouses: async () => [{ warehouse_id: 9, code: 'SZ', name: '深圳仓', is_default: true }],
+    fetchAddresses: async () => [],
+    fetchCoupons: async () => ({ items: [], page: { page: 1, page_size: 20, total: 0 } }),
+    createQuote: async () => {
+      throw apiError(422, '参数校验失败', {
+        details: [{ field: 'address_id', reason: '收货地址不可用' }],
+      })
+    },
+  })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.deepEqual(page.data.fieldErrors, [{ label: '收货地址', reason: '收货地址不可用' }])
+  assert.equal(page.data.quoteErrorKind, 'business')
+  assert.equal(page.data.errorMessage, '参数校验失败')
 })
 
 test('返工：utils/api fetchOrders 筛选参数映射（空值省略、keyword 去空白）', async () => {
