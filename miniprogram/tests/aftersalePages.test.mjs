@@ -389,6 +389,7 @@ const CREATE_PAGE = 'packages/aftersale/pages/create/index.ts'
 const DETAIL_PAGE = 'packages/aftersale/pages/detail/index.ts'
 const HOME_PAGE = 'packages/aftersale/pages/home/index.ts'
 const INDEX_PAGE = 'pages/index/index.ts'
+const PROFILE_PAGE = 'pages/profile/index.ts'
 const ORDER_DETAIL_PAGE = 'pages/order/detail/index.ts'
 
 // ---------- create 页：onSubmit 错误分支 ----------
@@ -1018,15 +1019,21 @@ test('home：点击行跳详情，点申请售后跳创建页', () => {
 
 // ---------- index 页与订单详情入口 ----------
 
-test('index：已登录入口 goAfterSales 跳「我的售后」首页', () => {
-  const env = loadPageConfig(INDEX_PAGE)
+test('profile：功能区 goAfterSales 跳「我的售后」首页（首页重复入口已收敛）', () => {
+  const env = loadPageConfig(PROFILE_PAGE)
   const page = createPage(env.config)
-  page.setData({ loggedIn: true })
   assert.equal(typeof env.config.goAfterSales, 'function')
 
   page.goAfterSales()
 
   assert.deepEqual(wxCalls.navigateTo, [{ url: '/packages/aftersale/pages/home/index' }])
+
+  const indexWxml = readFileSync(new URL('../pages/index/index.wxml', import.meta.url), 'utf8')
+  assert.ok(!indexWxml.includes('我的售后'), '首页不再保留重复的「我的售后」入口')
+  assert.ok(!indexWxml.includes('bindtap="goAfterSales"'), '首页不再绑定 goAfterSales')
+  const profileWxml = readFileSync(new URL('../pages/profile/index.wxml', import.meta.url), 'utf8')
+  assert.ok(profileWxml.includes('我的售后'))
+  assert.ok(profileWxml.includes('bindtap="goAfterSales"'))
 })
 
 test('order/detail：goAfterSales 带 order_no 跳「我的售后」', () => {
@@ -1041,10 +1048,10 @@ test('order/detail：goAfterSales 带 order_no 跳「我的售后」', () => {
   ])
 })
 
-test('WXML：首页与订单详情的售后入口与处理器成对存在', () => {
-  const indexWxml = readFileSync(new URL('../pages/index/index.wxml', import.meta.url), 'utf8')
-  assert.ok(indexWxml.includes('我的售后'))
-  assert.ok(indexWxml.includes('bindtap="goAfterSales"'))
+test('WXML：我的页与订单详情的售后入口与处理器成对存在', () => {
+  const profileWxml = readFileSync(new URL('../pages/profile/index.wxml', import.meta.url), 'utf8')
+  assert.ok(profileWxml.includes('我的售后'))
+  assert.ok(profileWxml.includes('bindtap="goAfterSales"'))
 
   const orderDetailWxml = readFileSync(
     new URL('../pages/order/detail/index.wxml', import.meta.url),
@@ -1060,8 +1067,8 @@ test('WXML：首页与订单详情的售后入口与处理器成对存在', () =
   assert.ok(homeWxml.includes('仅看该订单'))
   assert.ok(homeWxml.includes('bindtap="clearOrderFilter"'))
 
-  const indexEnv = loadPageConfig(INDEX_PAGE)
-  assert.equal(typeof indexEnv.config.goAfterSales, 'function')
+  const profileEnv = loadPageConfig(PROFILE_PAGE)
+  assert.equal(typeof profileEnv.config.goAfterSales, 'function')
   const orderEnv = loadPageConfig(ORDER_DETAIL_PAGE)
   assert.equal(typeof orderEnv.config.goAfterSales, 'function')
 })

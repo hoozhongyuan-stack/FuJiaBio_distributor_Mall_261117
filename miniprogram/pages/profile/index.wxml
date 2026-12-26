@@ -129,25 +129,29 @@
       </view>
     </view>
 
-    <!-- 工作台入口（非代客时为业务员/配送员保留入口） -->
-    <view class="card" wx:if="{{approved}}">
-      <view class="card-title">更多功能</view>
-      <view class="row-line entry-row" bindtap="goCoupons">
-        <view>我的优惠券</view><view class="muted">›</view>
-      </view>
-      <view class="row-line entry-row" bindtap="goAddressList">
-        <view>收货地址</view><view class="muted">›</view>
-      </view>
-      <view class="row-line entry-row" bindtap="goInvoice">
-        <view>我的发票</view><view class="muted">›</view>
-      </view>
-      <view class="row-line entry-row" bindtap="goAfterSales">
-        <view>我的售后</view><view class="muted">›</view>
-      </view>
-    </view>
-
-    <!-- 协议 / 客服（客服配置来自公开端点 GET /shop-info） -->
+    <!-- 功能区：单一列表，入口唯一归「我的」（C-22 / D7）；采购类入口保持审核通过后展示 -->
     <view class="card">
+      <view class="card-title">更多功能</view>
+      <block wx:if="{{approved}}">
+        <view class="row-line entry-row" bindtap="goCoupons">
+          <view>优惠券/领券中心</view><view class="muted">›</view>
+        </view>
+        <view class="row-line entry-row" bindtap="goAddressList">
+          <view>收货地址</view><view class="muted">›</view>
+        </view>
+        <view class="row-line entry-row" bindtap="goInvoice">
+          <view>我的发票</view><view class="muted">›</view>
+        </view>
+        <view class="row-line entry-row" bindtap="goAfterSales">
+          <view>我的售后</view><view class="muted">›</view>
+        </view>
+      </block>
+      <view class="row-line entry-row" bindtap="goMarketing">
+        <view>活动首页</view><view class="muted">›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="goNotifications">
+        <view>消息中心</view><view class="muted">›</view>
+      </view>
       <view class="row-line entry-row" bindtap="onServiceTap">
         <view>联系客服</view><view class="muted">›</view>
       </view>
