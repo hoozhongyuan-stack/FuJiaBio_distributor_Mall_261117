@@ -1751,7 +1751,6 @@ async fn finance_scope_self_assigned_all_invoice_endpoints() {
     let title_id = fx
         .create_title(&fx.customer_token, "company", Some("91310000MA1K123456"))
         .await;
-    let (file_id, _) = fx.upload_pdf(&fx.finance, "scope").await;
 
     for (index, scope) in ["self", "assigned", "all"].iter().enumerate() {
         let (login, identity_id) = add_staff_scoped(
@@ -1780,6 +1779,7 @@ async fn finance_scope_self_assigned_all_invoice_endpoints() {
             .execute(&fx.pool)
             .await
             .expect("订单快照归属范围员工");
+        let (file_id, _) = fx.upload_pdf(&fx.finance, &format!("fs{scope}")).await;
         let invoice_no = format!("INV{tag}{scope}");
         fx.create_and_issue_invoice(
             &order.order_no,
