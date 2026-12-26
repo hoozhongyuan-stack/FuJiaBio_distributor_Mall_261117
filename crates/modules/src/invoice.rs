@@ -67,6 +67,14 @@ pub struct InvoiceApplicationRecord {
     pub reviewed_by: Option<i64>,
     pub reviewed_at: Option<DateTime<Utc>>,
     pub available_cent: i64,
+    /// 已开发票号码（未开票为 `None`；取自 `invoices.invoice_no`）。
+    pub invoice_no: Option<String>,
+    /// 已开发票状态（未开票为 `None`；闭集 `issued/partially_red_flushed/fully_red_flushed`）。
+    pub invoice_status: Option<String>,
+    /// 发票开具日期（未开票为 `None`；取自 `invoices.issued_date`，业务日非登记时间）。
+    pub issued_date: Option<NaiveDate>,
+    /// 发票文件 id（未开票为 `None`；私有文件，经 `GET /files/{file_id}` 下载）。
+    pub invoice_file_id: Option<i64>,
     /// 数据范围事实（来自订单/客户）。
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
@@ -144,6 +152,8 @@ pub struct InvoiceListFilter {
     /// `None` = 全部仓库；`Some([])` 由用例层 fail-closed 返回空页。
     pub scope_warehouse_ids: Option<Vec<i64>>,
     pub scope_owner_salesperson: Option<i64>,
+    /// 员工 `salesperson_scope=self/assigned` 时收敛为本人订单快照（`orders.salesperson_id`）。
+    pub scope_order_salesperson: Option<i64>,
     pub scope_placed_after: Option<DateTime<Utc>>,
     pub page: i64,
     pub page_size: i64,
@@ -160,6 +170,8 @@ pub struct FileBasicRecord {
     pub owner_id: Option<i64>,
     /// 上传人（`files.created_by`）；用于「不得引用他人私有附件」判定。
     pub created_by: Option<i64>,
+    /// 是否已被其它业务单据（退款/结算/签收/导出/素材等）引用；发票认领前必须为 false。
+    pub referenced_elsewhere: bool,
 }
 
 /// 附件鉴权所需的资源主体事实（D-M4-12）。
@@ -939,6 +951,10 @@ pub fn invoice_application_json(record: &InvoiceApplicationRecord) -> Value {
         "available_cent": record.available_cent,
         "reviewed_by": record.reviewed_by,
         "reviewed_at": record.reviewed_at,
+        "invoice_no": record.invoice_no,
+        "invoice_status": record.invoice_status,
+        "issued_date": record.issued_date.map(|date| date.format("%Y-%m-%d").to_string()),
+        "invoice_file_id": record.invoice_file_id,
     })
 }
 

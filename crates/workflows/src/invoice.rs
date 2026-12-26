@@ -522,6 +522,7 @@ impl InvoiceWorkflow {
             customer_id: None,
             scope_warehouse_ids: scope.warehouse_ids,
             scope_owner_salesperson: scope.owner_salesperson,
+            scope_order_salesperson: scope.order_salesperson,
             scope_placed_after: scope.months_after,
             page,
             page_size,
@@ -823,7 +824,15 @@ impl InvoiceWorkflow {
                     details: vec![FieldError::new("file_id", "发票附件不存在或上传失败")],
                 });
             };
-            ensure_claimable_file(&file, "发票")?;
+            let customer_user_id = self
+                .customer_user_id(&mut *tx, locked.customer_id, "发票")
+                .await?;
+            ensure_claimable_file(
+                &file,
+                "发票",
+                session.session.user_id.get(),
+                customer_user_id,
+            )?;
             // 额度复核：申请中已包含本申请，登记时将其替换为实际发票金额。
             let quota = self.invoices.order_quota(&mut *tx, order.order_id).await?;
             let available_excluding_self = quota
@@ -994,6 +1003,7 @@ impl InvoiceWorkflow {
             customer_id: None,
             scope_warehouse_ids: scope.warehouse_ids,
             scope_owner_salesperson: scope.owner_salesperson,
+            scope_order_salesperson: scope.order_salesperson,
             scope_placed_after: scope.months_after,
             page,
             page_size,
@@ -1110,7 +1120,15 @@ impl InvoiceWorkflow {
                     details: vec![FieldError::new("file_id", "红字发票附件不存在")],
                 });
             };
-            ensure_claimable_file(&file, "红字发票")?;
+            let customer_user_id = self
+                .customer_user_id(&mut *tx, locked.customer_id, "红字发票")
+                .await?;
+            ensure_claimable_file(
+                &file,
+                "红字发票",
+                session.session.user_id.get(),
+                customer_user_id,
+            )?;
             let remaining = locked.amount_cent - locked.red_flushed_cent;
             if request.amount_cent > remaining
                 || !self
@@ -1480,12 +1498,21 @@ impl InvoiceWorkflow {
     ) -> Result<FileDownload, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         let now = self.clock.now();
+        let is_customer = session.session.identity_kind == IdentityKind::Customer;
+        // 是否具备任意文件下载相关权限（用于权限前置判定；客户由本人归属判定）。
+        let has_any_file_permission = !is_customer && has_any_file_permission(session);
         let mut tx = self.uow.begin().await?;
         let record = match self.invoices.find_file_for_auth(&mut *tx, file_id).await {
             Ok(Some(record)) => record,
             Ok(None) => {
                 let _ = tx.rollback().await;
-                return Err(AppError::NotFound);
+                // 完全无文件权限的会话统一 403（与存在对象同口径，避免探测存在性）；
+                // 其余已认证会话按不存在 404。
+                return Err(if is_customer || has_any_file_permission {
+                    AppError::NotFound
+                } else {
+                    AppError::Forbidden
+                });
             }
             Err(error) => {
                 let _ = tx.rollback().await;
@@ -1500,17 +1527,25 @@ impl InvoiceWorkflow {
                 record.invoice_customer_id,
                 record.invoice_warehouse_id,
             ) {
-                if session.session.identity_kind == IdentityKind::Customer {
+                // 发票附件（V2-B-08 契约）：仅发票所属客户本人；员工须 invoice.manage
+                // 且通过现有财务四维数据范围。不存在/非本人/超范围统一 404（不泄露存在性）；
+                // 完全缺文件权限的会话 403。
+                if is_customer {
                     let own = self.customer_id(&mut *tx, session).await?;
                     if own != customer_id {
-                        return Err(AppError::Forbidden);
+                        return Err(AppError::NotFound);
                     }
+                } else if !session.group.has_permission("invoice.manage") {
+                    return Err(if has_any_file_permission {
+                        AppError::NotFound
+                    } else {
+                        AppError::Forbidden
+                    });
                 } else {
-                    ensure_invoice_staff(session)?;
                     let Some(placed_at) = record.invoice_placed_at else {
-                        return Err(AppError::Forbidden);
+                        return Err(AppError::NotFound);
                     };
-                    ensure_finance_scope_with_order(
+                    if ensure_finance_scope_with_order(
                         session,
                         "invoice.manage",
                         warehouse_id.get(),
@@ -1518,7 +1553,11 @@ impl InvoiceWorkflow {
                         record.invoice_salesperson_id,
                         Some(placed_at),
                         now,
-                    )?;
+                    )
+                    .is_err()
+                    {
+                        return Err(AppError::NotFound);
+                    }
                 }
             } else if let Some(customer_id) = record.after_sale_customer_id {
                 if session.session.identity_kind == IdentityKind::Customer {
@@ -1559,7 +1598,7 @@ impl InvoiceWorkflow {
                 // M5-02：公开营销素材（未绑定单据主体、visibility='public'）——
                 // 任意已认证主体可读（仍要求登录，不匿名）；私有文件未识别主体继续 fail-closed。
             } else {
-                // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed。
+                // 其它主体（如签收凭证）按资源类型由对应模块处理；未识别主体 fail-closed 403。
                 return Err(AppError::Forbidden);
             }
             Ok(())
@@ -1667,6 +1706,35 @@ impl InvoiceWorkflow {
         }
     }
 
+    async fn customer_user_id(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        customer_id: CustomerId,
+        subject: &str,
+    ) -> Result<i64, AppError> {
+        let profile = self
+            .customers
+            .find_by_id(tx, customer_id)
+            .await?
+            .ok_or_else(|| AppError::InvoiceAttachmentRequired {
+                details: vec![FieldError::new(
+                    "file_id",
+                    format!("{subject}所属客户不存在，无法校验附件归属"),
+                )],
+            })?;
+        let identity = self
+            .customers
+            .identity_profile(tx, profile.identity_id)
+            .await?
+            .ok_or_else(|| AppError::InvoiceAttachmentRequired {
+                details: vec![FieldError::new(
+                    "file_id",
+                    format!("{subject}所属客户账号不存在，无法校验附件归属"),
+                )],
+            })?;
+        Ok(identity.user_id.get())
+    }
+
     async fn customer_id(
         &self,
         tx: &mut dyn b2b_core::TransactionHandle,
@@ -1762,6 +1830,19 @@ fn ensure_invoice_staff(session: &SessionView) -> Result<(), AppError> {
         return Err(AppError::Forbidden);
     }
     Ok(())
+}
+
+/// 会话是否具备任一文件下载相关权限（V2-B-08 下载鉴权的前置能力判定）。
+fn has_any_file_permission(session: &SessionView) -> bool {
+    [
+        "invoice.manage",
+        "after_sale.view",
+        "after_sale.manage",
+        "after_sale.receive",
+        "export.execute",
+    ]
+    .into_iter()
+    .any(|code| session.group.has_permission(code))
 }
 
 fn normalize_title(
@@ -2009,8 +2090,14 @@ fn ensure_upload_permission(session: &SessionView) -> Result<(), AppError> {
     }
 }
 
-/// B1：附件认领前的归属判重——已被任何发票占用的附件不得复用、不得改写归属。
-fn ensure_claimable_file(file: &FileBasicRecord, subject: &str) -> Result<(), AppError> {
+/// B1（V2-B-08 安全评审）：附件认领前校验——私有、未占用、未被其它业务表引用，
+/// 且上传人必须是当前操作者或该发票所属客户；任一不满足即拒绝，绝不覆盖既有归属。
+fn ensure_claimable_file(
+    file: &FileBasicRecord,
+    subject: &str,
+    operator_user_id: i64,
+    customer_user_id: i64,
+) -> Result<(), AppError> {
     if file.visibility != "private" {
         return Err(AppError::InvoiceAttachmentRequired {
             details: vec![FieldError::new(
@@ -2019,13 +2106,31 @@ fn ensure_claimable_file(file: &FileBasicRecord, subject: &str) -> Result<(), Ap
             )],
         });
     }
-    match (file.owner_type.as_deref(), file.owner_id) {
-        (None, _) | (Some("invoice"), None) => Ok(()),
-        (Some("invoice"), Some(_)) => Err(AppError::InvoiceAttachmentRequired {
-            details: vec![FieldError::new("file_id", "该附件已绑定其它发票，不得复用")],
-        }),
-        (Some(_), _) => Err(AppError::InvoiceAttachmentRequired {
-            details: vec![FieldError::new("file_id", "该附件已被其它单据占用")],
+    if file.owner_type.is_some() || file.owner_id.is_some() {
+        return Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new(
+                "file_id",
+                "该附件已被其它单据占用，不得复用",
+            )],
+        });
+    }
+    if file.referenced_elsewhere {
+        return Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new(
+                "file_id",
+                "该附件已被其它业务单据引用，不得认领为发票附件",
+            )],
+        });
+    }
+    match file.created_by {
+        Some(created_by) if created_by == operator_user_id || created_by == customer_user_id => {
+            Ok(())
+        }
+        _ => Err(AppError::InvoiceAttachmentRequired {
+            details: vec![FieldError::new(
+                "file_id",
+                "附件必须由当前操作者或该发票所属客户上传",
+            )],
         }),
     }
 }

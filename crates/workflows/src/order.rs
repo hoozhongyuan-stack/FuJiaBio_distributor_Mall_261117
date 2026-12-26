@@ -497,6 +497,9 @@ impl OrderWorkflow {
                         "reviewed_at": application.reviewed_at,
                         "invoice_no": issued.as_ref().map(|record| record.invoice_no.as_str()),
                         "invoice_status": issued.as_ref().map(|record| record.status.as_str()),
+                        "issued_date": issued.as_ref().map(|record| {
+                            record.issued_date.format("%Y-%m-%d").to_string()
+                        }),
                         "invoice_file_id": issued.as_ref().map(|record| record.file_id),
                     })
                 }

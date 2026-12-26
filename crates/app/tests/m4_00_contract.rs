@@ -662,3 +662,131 @@ fn nine_m4_permission_codes_are_registered_and_split() {
         "提成结算与配送费结算必须各自独立存在于 PERMISSION_CODES"
     );
 }
+
+/// V2-B-08：发票号/发票文件字段闭集与下载鉴权契约（不依赖数据库）。
+#[test]
+fn v2_b_08_invoice_contract_fields_and_download_auth_clauses() {
+    let app = schema("InvoiceApplication");
+    let app_props = field(app, "properties")
+        .and_then(Value::as_mapping)
+        .expect("InvoiceApplication.properties");
+    for name in [
+        "invoice_no",
+        "invoice_status",
+        "issued_date",
+        "invoice_file_id",
+    ] {
+        assert!(
+            field(app, "properties")
+                .and_then(|p| field(p, name))
+                .is_some(),
+            "InvoiceApplication 缺少 V2-B-08 字段 {name}"
+        );
+        assert!(
+            field(app, "required")
+                .and_then(Value::as_sequence)
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name))),
+            "InvoiceApplication.required 必须包含 {name}"
+        );
+    }
+    assert!(
+        !app_props.keys().any(|key| key.as_str() == Some("file_url")),
+        "InvoiceApplication 不得出现 file_url"
+    );
+    assert_eq!(
+        field(app, "additionalProperties").and_then(Value::as_bool),
+        Some(false),
+        "InvoiceApplication 必须声明 additionalProperties: false"
+    );
+
+    let invoice = schema("Invoice");
+    assert_eq!(
+        field(invoice, "additionalProperties").and_then(Value::as_bool),
+        Some(false),
+        "Invoice 必须声明 additionalProperties: false"
+    );
+    let invoice_props = field(invoice, "properties")
+        .and_then(Value::as_mapping)
+        .expect("Invoice.properties");
+    assert!(
+        invoice_props
+            .keys()
+            .any(|key| key.as_str() == Some("file_id"))
+    );
+    assert!(
+        !invoice_props
+            .keys()
+            .any(|key| key.as_str() == Some("file_url")),
+        "Invoice 不得出现 file_url（唯一文件字段为 file_id）"
+    );
+
+    let order_invoice = field(schema("Order"), "properties")
+        .and_then(|props| field(props, "invoice"))
+        .expect("Order.invoice 摘要");
+    let order_invoice_props = field(order_invoice, "properties")
+        .and_then(Value::as_mapping)
+        .expect("Order.invoice.properties");
+    for name in [
+        "invoice_no",
+        "invoice_status",
+        "issued_date",
+        "invoice_file_id",
+    ] {
+        assert!(
+            field(order_invoice, "properties")
+                .and_then(|p| field(p, name))
+                .is_some(),
+            "Order.invoice 缺少 V2-B-08 字段 {name}"
+        );
+    }
+    assert!(
+        !order_invoice_props
+            .keys()
+            .any(|key| key.as_str() == Some("file_url")),
+        "Order.invoice 不得出现 file_url"
+    );
+    assert_eq!(
+        field(order_invoice, "additionalProperties").and_then(Value::as_bool),
+        Some(false),
+        "Order.invoice 必须声明 additionalProperties: false"
+    );
+
+    let files_get = field(
+        field(contract(), "paths").expect("paths"),
+        "/files/{file_id}",
+    )
+    .and_then(|path| field(path, "get"))
+    .expect("GET /files/{file_id}");
+    let responses = field(files_get, "responses").expect("responses");
+    for code in ["200", "401", "403", "404", "500"] {
+        assert!(
+            field(responses, code).is_some(),
+            "GET /files/{{file_id}} 缺少 {code} 响应"
+        );
+    }
+    let desc = field(files_get, "description")
+        .and_then(Value::as_str)
+        .expect("下载鉴权说明");
+    for marker in [
+        "仅发票所属客户本人",
+        "invoice.manage",
+        "四维数据范围",
+        "salesperson_scope",
+        "orders.salesperson_id",
+        "统一返回 404",
+        "不泄露文件是否存在",
+        "404 不可枚举仅限发票附件",
+        "request_id",
+        "GET /files/0",
+        "visibility='private'",
+        "invoice_file_id",
+        "不提供 `file_url`",
+        "GET /files/{file_id}",
+        "Cache-Control: private, no-store",
+    ] {
+        assert!(
+            desc.contains(marker),
+            "GET /files/{{file_id}} 鉴权/私有存储说明缺少口径标记：{marker}"
+        );
+    }
+}
