@@ -5,8 +5,30 @@
  * 再回查一次详情把时间线补齐。
  */
 
-import { cancelOrder, createPayment, fetchOrder, Order } from '../../../utils/api'
-import { afterSaleEntryHint, canApplyAfterSale } from '../../../utils/aftersale'
+import {
+  applyInvoice,
+  cancelOrder,
+  createInvoiceTitle,
+  createPayment,
+  fetchInvoiceTitles,
+  fetchMyAfterSales,
+  fetchMyInvoiceApplications,
+  fetchOrder,
+  InvoiceApplication,
+  InvoiceTitle,
+  Order,
+} from '../../../utils/api'
+import {
+  afterSaleEntryHint,
+  afterSaleStatusText,
+  canApplyAfterSale,
+} from '../../../utils/aftersale'
+import {
+  invoiceApplicationStatusText,
+  parseInvoiceAmount,
+  toInvoiceTitleInput,
+  validateInvoiceTitleForm,
+} from '../../../utils/customer'
 import {
   channelText,
   customerStatusText,
@@ -19,7 +41,7 @@ import {
   slotText,
   statusText,
 } from '../../../utils/format'
-import { fenTextOrDash } from '../../../utils/money'
+import { fenTextOrDash, fenToYuan } from '../../../utils/money'
 import { invokeWechatPay } from '../../../utils/payment'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
@@ -84,6 +106,31 @@ type DetailData = {
   canApplyAfterSale: boolean
   afterSaleHint: string
   timeline: TimelineView[]
+  remarkText: string
+  afterSaleNo: string
+  afterSaleStatusText: string
+  afterSaleStatusTone: string
+  invoiceApplicationNo: string
+  invoiceStatusText: string
+  invoiceAmountText: string
+  invoiceTitleLabel: string
+  invoiceRejectReason: string
+  invoiceVisible: boolean
+  invoiceDetailView: boolean
+  invoiceLoading: boolean
+  invoiceTitles: Array<{ id: number; label: string; selected: boolean }>
+  selectedTitleId: number
+  invoiceNewMode: boolean
+  invType: string
+  invName: string
+  invTax: string
+  invContact: string
+  invoiceFieldErrors: Record<string, string>
+  invoiceError: string
+  invoiceRequestId: string
+  invoiceSubmitting: boolean
+  invoiceCreating: boolean
+  invoiceKey: string
   canPay: boolean
   canCancel: boolean
   actionHint: string
@@ -132,6 +179,31 @@ Page({
     canApplyAfterSale: false,
     afterSaleHint: '',
     timeline: [],
+    remarkText: '无',
+    afterSaleNo: '',
+    afterSaleStatusText: '',
+    afterSaleStatusTone: 'cancelled',
+    invoiceApplicationNo: '',
+    invoiceStatusText: '',
+    invoiceAmountText: '—',
+    invoiceTitleLabel: '',
+    invoiceRejectReason: '',
+    invoiceVisible: false,
+    invoiceDetailView: false,
+    invoiceLoading: false,
+    invoiceTitles: [],
+    selectedTitleId: 0,
+    invoiceNewMode: false,
+    invType: 'company',
+    invName: '',
+    invTax: '',
+    invContact: '',
+    invoiceFieldErrors: {},
+    invoiceError: '',
+    invoiceRequestId: '',
+    invoiceSubmitting: false,
+    invoiceCreating: false,
+    invoiceKey: '',
     canPay: false,
     canCancel: false,
     actionHint: '',
@@ -196,6 +268,7 @@ Page({
       const order = await fetchOrder(this.data.orderNo)
       if (showSkeleton && gate.isTimedOut()) return
       this.applyOrder(order)
+      void this.loadRelated()
       if (showSkeleton) {
         gate.finish()
       } else {
@@ -282,10 +355,265 @@ Page({
       canApplyAfterSale: canApplyAfterSale(order, new Date()),
       afterSaleHint: afterSaleEntryHint(order, new Date()),
       timeline,
+      remarkText:
+        order.remark === null || order.remark === undefined || order.remark.trim() === ''
+          ? '无'
+          : order.remark.trim(),
       canPay: order.payment_method === 'online' && (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
       canCancel: actions.indexOf('cancel') >= 0 || order.status === 'pending_payment',
       actionHint: order.status === 'pending_payment' ? '' : '已出库订单不能取消，如需取消请联系业务员',
     })
+  },
+
+  /** 补充展示：售后编号/状态回显 + 发票申请摘要（不阻塞订单主信息）。 */
+  async loadRelated() {
+    await Promise.all([this.loadAfterSaleInfo(), this.loadInvoiceInfo()])
+  },
+
+  async loadAfterSaleInfo() {
+    try {
+      const response = await fetchMyAfterSales({ order_no: this.data.orderNo, page: 1, page_size: 5 })
+      const items = response.items === undefined ? [] : response.items
+      // 与发票路径一致：按 order_no 精确匹配当前订单，避免拿到其它订单的售后单
+      const latest = items.find((item) => item.order_no === this.data.orderNo) ?? null
+      if (latest === null) {
+        this.setData({ afterSaleNo: '', afterSaleStatusText: '', afterSaleStatusTone: 'cancelled' })
+        return
+      }
+      this.setData({
+        afterSaleNo: latest.after_sale_no,
+        afterSaleStatusText: afterSaleStatusText(latest.status),
+        afterSaleStatusTone: latest.status === 'refunded' ? 'completed' : latest.status === 'rejected' ? 'exception' : 'delivering',
+      })
+    } catch {
+      // 售后信息只做补充回显，失败不影响订单详情
+    }
+  },
+
+  async loadInvoiceInfo() {
+    try {
+      const response = await fetchMyInvoiceApplications(1, 50)
+      const items = response.items === undefined ? [] : response.items
+      this.applyInvoiceApplication(items.find((item) => item.order_no === this.data.orderNo) ?? null)
+    } catch {
+      // 发票摘要只做补充回显，失败不影响订单详情
+    }
+  },
+
+  applyInvoiceApplication(application: InvoiceApplication | null) {
+    if (application === null) {
+      this.setData({
+        invoiceApplicationNo: '',
+        invoiceStatusText: '',
+        invoiceAmountText: '—',
+        invoiceTitleLabel: '',
+        invoiceRejectReason: '',
+      })
+      return
+    }
+    this.setData({
+      invoiceApplicationNo: application.application_no,
+      invoiceStatusText: invoiceApplicationStatusText(application.status),
+      invoiceAmountText: fenTextOrDash(application.amount_requested_cent),
+      invoiceTitleLabel: `${application.title_name}${application.tax_no === null ? '' : `（${application.tax_no}）`}`,
+      invoiceRejectReason: application.reject_reason === null ? '' : application.reject_reason,
+    })
+  },
+
+  /** 完成订单「申请发票」入口（W-10）：已申请则看申请详情，未申请则选/建抬头并提交。 */
+  async onOpenInvoice() {
+    const order = this.data.order
+    if (order === null) return
+    if (order.status !== 'completed') {
+      wx.showToast({ title: '订单签收完成后才能申请开票', icon: 'none' })
+      return
+    }
+    if (this.data.invoiceApplicationNo !== '') {
+      this.setData({
+        invoiceVisible: true,
+        invoiceDetailView: true,
+        invoiceError: '',
+        invoiceRequestId: '',
+      })
+      return
+    }
+    this.setData({
+      invoiceVisible: true,
+      invoiceDetailView: false,
+      invoiceLoading: true,
+      invoiceError: '',
+      invoiceRequestId: '',
+      invoiceFieldErrors: {},
+      invoiceTitles: [],
+      selectedTitleId: 0,
+      invoiceNewMode: false,
+      invType: 'company',
+      invName: '',
+      invTax: '',
+      invContact: '',
+    })
+    try {
+      const response = await fetchInvoiceTitles()
+      const titles: InvoiceTitle[] = response.items === undefined ? [] : response.items
+      const views = titles.map((title) => ({
+        id: title.id,
+        label: `${title.title_name}${title.tax_no === null || title.tax_no === '' ? '' : `（${title.tax_no}）`}`,
+        selected: title.id === (titles[0] === undefined ? 0 : titles[0].id),
+      }))
+      this.setData({
+        invoiceLoading: false,
+        invoiceTitles: views,
+        selectedTitleId: titles[0] === undefined ? 0 : titles[0].id,
+        invoiceNewMode: titles.length === 0,
+      })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({
+        invoiceLoading: false,
+        invoiceNewMode: true,
+        invoiceError: view.message,
+        invoiceRequestId: view.request_id,
+      })
+    }
+  },
+
+  closeInvoice() {
+    if (this.data.invoiceSubmitting || this.data.invoiceCreating) return
+    this.setData({ invoiceVisible: false })
+  },
+
+  noop() {
+    // 阻止弹层内容区冒泡
+  },
+
+  onSelectInvoiceTitle(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = Number(event.currentTarget.dataset.id)
+    if (id <= 0) return
+    this.setData({
+      selectedTitleId: id,
+      // 申请参数（title_id）变化：换新幂等键
+      invoiceKey: '',
+      invoiceTitles: this.data.invoiceTitles.map((item) => ({ ...item, selected: item.id === id })),
+    })
+  },
+
+  copyInvoiceRequestId() {
+    if (this.data.invoiceRequestId === '') return
+    wx.setClipboardData({ data: this.data.invoiceRequestId })
+  },
+
+  onShowNewTitle() {
+    this.setData({ invoiceNewMode: true, invoiceFieldErrors: {}, invoiceError: '' })
+  },
+
+  onCancelNewTitle() {
+    if (this.data.invoiceTitles.length === 0) return
+    this.setData({ invoiceNewMode: false, invoiceFieldErrors: {}, invoiceError: '' })
+  },
+
+  onInvTypeTap(event: { currentTarget: { dataset: { type?: string } } }) {
+    const type = event.currentTarget.dataset.type === 'personal' ? 'personal' : 'company'
+    this.setData({ invType: type, invTax: type === 'personal' ? '' : this.data.invTax, invoiceFieldErrors: {} })
+  },
+
+  onInvFieldInput(event: { detail: { value: string }; currentTarget: { dataset: { field?: string } } }) {
+    const field = event.currentTarget.dataset.field
+    if (field === 'invName') this.setData({ invName: event.detail.value, invoiceError: '' })
+    if (field === 'invTax') this.setData({ invTax: event.detail.value, invoiceError: '' })
+    if (field === 'invContact') this.setData({ invContact: event.detail.value, invoiceError: '' })
+  },
+
+  async onSubmitNewTitle() {
+    if (this.data.invoiceCreating) return
+    const input = {
+      title_type: this.data.invType === 'personal' ? ('personal' as const) : ('company' as const),
+      title_name: this.data.invName,
+      tax_no: this.data.invTax,
+      contact_phone: this.data.invContact,
+    }
+    const issues = validateInvoiceTitleForm(input)
+    if (issues.length > 0) {
+      const map: Record<string, string> = {}
+      for (const issue of issues) map[issue.field] = issue.message
+      this.setData({ invoiceFieldErrors: map })
+      wx.showToast({ title: issues[0].message, icon: 'none' })
+      return
+    }
+    this.setData({ invoiceCreating: true, invoiceFieldErrors: {}, invoiceError: '', invoiceRequestId: '' })
+    try {
+      const created = await createInvoiceTitle(toInvoiceTitleInput(input))
+      const label = `${created.title_name}${created.tax_no === null || created.tax_no === '' ? '' : `（${created.tax_no}）`}`
+      const titles = this.data.invoiceTitles
+        .map((item) => ({ ...item, selected: false }))
+        .concat([{ id: created.id, label, selected: true }])
+      this.setData({
+        invoiceCreating: false,
+        invoiceTitles: titles,
+        selectedTitleId: created.id,
+        invoiceNewMode: false,
+        invoiceKey: '',
+        invName: '',
+        invTax: '',
+        invContact: '',
+        invType: 'company',
+      })
+      wx.showToast({ title: '抬头已保存', icon: 'success' })
+    } catch (error) {
+      const next: Record<string, unknown> = { invoiceCreating: false }
+      if (isApiError(error) && error.details !== undefined) {
+        const map: Record<string, string> = {}
+        for (const detail of error.details) map[detail.field] = detail.reason
+        next.invoiceFieldErrors = map
+      }
+      const view = describeError(error)
+      next.invoiceError = view.message
+      next.invoiceRequestId = view.request_id
+      this.setData(next)
+    }
+  },
+
+  async onSubmitInvoice() {
+    if (this.data.invoiceSubmitting) return
+    const order = this.data.order
+    if (order === null) return
+    if (this.data.selectedTitleId <= 0) {
+      wx.showToast({ title: '请先选择或新增发票抬头', icon: 'none' })
+      return
+    }
+    const amount = parseInvoiceAmount(fenToYuan(order.payable_cent))
+    if (amount.cent === null) {
+      wx.showToast({ title: amount.error, icon: 'none' })
+      return
+    }
+    const key = this.data.invoiceKey === '' ? newIdempotencyKey('invoice') : this.data.invoiceKey
+    this.setData({
+      invoiceSubmitting: true,
+      invoiceKey: key,
+      invoiceFieldErrors: {},
+      invoiceError: '',
+      invoiceRequestId: '',
+    })
+    try {
+      const application = await applyInvoice(order.order_no, this.data.selectedTitleId, amount.cent, key)
+      this.setData({ invoiceSubmitting: false, invoiceKey: '', invoiceVisible: false })
+      this.applyInvoiceApplication(application)
+      wx.showToast({ title: '已提交开票申请', icon: 'success' })
+    } catch (error) {
+      // 失败保留幂等键：网络重试复用首次键；仅 409（状态/参数冲突）或参数变化时换键
+      const next: Record<string, unknown> = { invoiceSubmitting: false }
+      if (isApiError(error) && error.status === 409) {
+        next.invoiceKey = ''
+      }
+      if (isApiError(error) && error.details !== undefined) {
+        const map: Record<string, string> = {}
+        for (const detail of error.details) map[detail.field] = detail.reason
+        next.invoiceFieldErrors = map
+      }
+      const view = describeError(error)
+      next.invoiceError = view.message
+      next.invoiceRequestId = view.request_id
+      this.setData(next)
+    }
   },
 
   copyRequestId() {

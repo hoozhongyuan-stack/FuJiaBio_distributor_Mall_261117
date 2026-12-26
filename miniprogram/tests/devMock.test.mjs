@@ -59,6 +59,9 @@ function installWx(options = {}) {
     navigateTo: (entry) => {
       state.navigate.push(entry)
     },
+    switchTab: (entry) => {
+      state.navigate.push(entry)
+    },
     showToast: (entry) => {
       state.toast.push(entry)
     },

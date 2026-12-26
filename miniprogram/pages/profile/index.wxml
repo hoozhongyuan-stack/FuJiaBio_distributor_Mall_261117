@@ -1,0 +1,192 @@
+<view class="page-plain profile-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
+
+  <!-- 首屏骨架：卡片形态（头部档案 + 订单卡 + 4 宫格） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{(loading || skeletonState !== 'done') && !loaded && !timedOut && !errorMessage}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row">
+        <view class="skeleton sk-avatar"></view>
+        <view class="col sk-head-main">
+          <view class="skeleton sk-name"></view>
+          <view class="skeleton sk-meta"></view>
+        </view>
+      </view>
+    </view>
+    <view class="card">
+      <view class="skeleton sk-block"></view>
+      <view class="skeleton-card__grid">
+        <view class="skeleton skeleton-card__cell" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this"></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：8s 超时 / 首次加载失败 -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- E4 未登录 -->
+  <block wx:elif="{{!loggedIn}}">
+    <view class="card">
+      <view class="row">
+        <view class="avatar">访</view>
+        <view class="col sk-head-main">
+          <view class="profile-name">未登录</view>
+          <view class="muted">登录后查看采购档案与订单</view>
+        </view>
+      </view>
+    </view>
+    <view class="empty empty--inline">
+      <view class="empty__icon empty-glyph">登</view>
+      <view class="empty__title">登录后查看专属采购价</view>
+      <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+      <view class="empty__action" bindtap="goLogin">立即登录</view>
+    </view>
+  </block>
+
+  <!-- 非客户身份 403：E3 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">权</view>
+    <view class="empty__title">当前身份不是采购客户</view>
+    <view class="empty__desc">{{forbiddenKindText}}身份请前往对应工作台</view>
+    <view class="empty__action" wx:if="{{forbiddenKind === 'salesperson'}}" bindtap="goSalesman">业务员工作台</view>
+    <view class="empty__action" wx:elif="{{forbiddenKind === 'courier'}}" bindtap="goDelivery">配送工作台</view>
+    <view class="empty__link" bindtap="goLogin">回到首页</view>
+  </view>
+
+  <block wx:else>
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <!-- 头部档案 / 未建档或审核态 -->
+    <view class="card profile-head">
+      <view class="row">
+        <view class="avatar">{{avatarGlyph}}</view>
+        <view class="col sk-head-main">
+          <view class="profile-name">{{noProfile ? '访客' : (companyName || contactName)}}</view>
+          <view class="muted" wx:if="{{approved}}">{{levelText}} · {{phone}}</view>
+          <view class="muted" wx:elif="{{!noProfile}}">{{statusText}} · {{phone}}</view>
+          <view class="muted" wx:else>审核通过后可查看采购价</view>
+        </view>
+        <view class="tag" wx:if="{{approved}}">采购客户</view>
+        <view class="tag tag-warn" wx:elif="{{!noProfile}}">{{statusText}}</view>
+      </view>
+
+      <block wx:if="{{noProfile}}">
+        <view class="muted head-tip">提交公司资料后由商家审核，通过后可查看专属采购价。</view>
+        <view class="btn btn-primary head-btn" bindtap="goRegister">申请采购资格</view>
+      </block>
+      <block wx:elif="{{!approved && profile}}">
+        <view class="notice-bar reject-box" wx:if="{{rejectReason}}">驳回原因：{{rejectReason}}</view>
+        <view class="muted head-tip" wx:if="{{profile.status === 'pending'}}">资料审核中，审核结果会通过订阅消息通知。</view>
+        <view class="muted head-tip" wx:elif="{{profile.status === 'disabled'}}">采购账号已停用，请联系业务员或商家处理。</view>
+        <view class="btn btn-primary head-btn" wx:if="{{profile.status !== 'disabled'}}" bindtap="goRegister">
+          {{profile.status === 'pending' ? '查看审核进度' : '重新提交资料'}}
+        </view>
+      </block>
+    </view>
+
+    <!-- 我的订单卡（仅已审核客户展示快捷状态） -->
+    <view class="card" wx:if="{{approved}}">
+      <view class="row-line" bindtap="goOrders">
+        <view class="card-title">我的订单</view>
+        <view class="muted">全部 ›</view>
+      </view>
+      <view class="order-shortcuts">
+        <view class="order-shortcut" data-status="pending_payment" bindtap="goOrders">
+          <view class="shortcut-glyph">付</view>
+          <view class="shortcut-name">待付款</view>
+        </view>
+        <view class="order-shortcut" data-status="pending_shipment" bindtap="goOrders">
+          <view class="shortcut-glyph">发</view>
+          <view class="shortcut-name">待发货</view>
+        </view>
+        <view class="order-shortcut" data-status="shipping" bindtap="goOrders">
+          <view class="shortcut-glyph">配</view>
+          <view class="shortcut-name">配送中</view>
+        </view>
+        <view class="order-shortcut" data-status="completed" bindtap="goOrders">
+          <view class="shortcut-glyph">完</view>
+          <view class="shortcut-name">已完成</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 工作台入口（非代客时为业务员/配送员保留入口） -->
+    <view class="card" wx:if="{{approved}}">
+      <view class="card-title">更多功能</view>
+      <view class="row-line entry-row" bindtap="goCoupons">
+        <view>我的优惠券</view><view class="muted">›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="goAddressList">
+        <view>收货地址</view><view class="muted">›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="onInvoicePlaceholder">
+        <view>我的发票</view><view class="muted">后续批次开放 ›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="goAfterSales">
+        <view>我的售后</view><view class="muted">›</view>
+      </view>
+    </view>
+
+    <!-- 协议 / 客服（客服公开配置缺端点 B-12，先占位不伪造热线） -->
+    <view class="card">
+      <view class="row-line entry-row" bindtap="onServiceTap">
+        <view>联系客服</view><view class="muted">›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="openAgreement" data-code="register">
+        <view>注册协议与隐私协议</view><view class="muted">›</view>
+      </view>
+      <view class="row-line entry-row" bindtap="goCategory">
+        <view>去分类选购</view><view class="muted">›</view>
+      </view>
+    </view>
+
+    <view class="logout" bindtap="onLogout">退出登录</view>
+  </block>
+
+  <!-- 客服中心弹层（MP-M09：缺公开端点 B-12，按占位处理，不伪造电话） -->
+  <view class="sheet-mask" wx:if="{{serviceVisible}}" bindtap="closeService">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">客服中心</view>
+        <view class="sheet-close" bindtap="closeService">关闭</view>
+      </view>
+      <view class="muted service-note">店铺暂未公开客服配置，请联系您的业务员或商家处理订单、售后与发票问题。</view>
+    </view>
+  </view>
+
+  <!-- 协议预览弹层（MP-M10）：当前生效版本，正文来自 GET /agreements/{code} -->
+  <view class="sheet-mask" wx:if="{{agreementVisible}}" bindtap="closeAgreement">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">{{agreementTitle}}</view>
+        <view class="sheet-close" bindtap="closeAgreement">关闭</view>
+      </view>
+      <view class="agreement-tabs">
+        <view class="agreement-tab {{agreementCode === 'register' ? 'agreement-tab--active' : ''}}" data-code="register" bindtap="switchAgreement">采购注册协议</view>
+        <view class="agreement-tab {{agreementCode === 'privacy' ? 'agreement-tab--active' : ''}}" data-code="privacy" bindtap="switchAgreement">隐私协议</view>
+      </view>
+      <view class="muted" wx:if="{{agreementLoading}}">协议加载中…</view>
+      <view class="muted" wx:elif="{{agreementError}}">{{agreementError}}</view>
+      <rich-text class="agreement-html" wx:else nodes="{{agreementContent}}"></rich-text>
+    </view>
+  </view>
+</view>

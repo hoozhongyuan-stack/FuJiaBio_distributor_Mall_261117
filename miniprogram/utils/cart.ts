@@ -88,9 +88,91 @@ export function summarizeCart(cart: Cart | null): CartSummary {
   }
 }
 
-/** 报价/下单用的行（只取可结算行）。 */
-export function cartQuoteLines(cart: Cart): QuoteLineInput[] {
+/** 报价/下单用的行（只取可结算行；传 selectedIds 时只取勾选行，保持购物车可见顺序）。 */
+export function cartQuoteLines(cart: Cart, selectedIds?: number[]): QuoteLineInput[] {
+  const selected = selectedIds === undefined ? null : new Set(selectedIds)
   return cart.items
     .filter((item) => item.invalid_reason === null && item.min_order_met)
+    .filter((item) => selected === null || selected.has(item.item_id))
     .map((item) => ({ sku_unit_id: item.sku_unit_id, qty: item.qty }))
+}
+
+export interface CartSelectionRow extends CartRowView {
+  selected: boolean
+  selectable: boolean
+}
+
+export interface CartSelectionSummary {
+  rows: CartSelectionRow[]
+  /** 当前勾选的 item_id（仅含可结算行）。 */
+  selected_ids: number[]
+  selected_count: number
+  all_selected: boolean
+  /** 勾选行合计（分）；有勾选行金额缺失（价格不可见）时为 null。 */
+  selected_amount_cent: number | null
+  selected_amount_text: string
+  can_checkout: boolean
+  blocked: boolean
+  block_reason: string
+  price_visible: boolean
+  item_count: number
+  goods_amount_text: string
+}
+
+/**
+ * 勾选态汇总（W-04）：失效/未达起订量的行不可勾选；只有勾选行参与合计与结算。
+ * 「全选」只针对可结算行；选中合计直接累加后端 `line_amount_cent` 整数分，不做前端乘除。
+ */
+export function summarizeCartSelection(cart: Cart | null, selectedIds: number[]): CartSelectionSummary {
+  if (cart === null) {
+    return {
+      rows: [],
+      selected_ids: [],
+      selected_count: 0,
+      all_selected: false,
+      selected_amount_cent: null,
+      selected_amount_text: '—',
+      can_checkout: false,
+      blocked: false,
+      block_reason: '',
+      price_visible: false,
+      item_count: 0,
+      goods_amount_text: '—',
+    }
+  }
+  const selectedSet = new Set(selectedIds)
+  const settleableIds = cart.items
+    .filter((item) => item.invalid_reason === null && item.min_order_met)
+    .map((item) => item.item_id)
+  const rows: CartSelectionRow[] = cart.items.map((item) => {
+    const row = toRow(item)
+    const selectable = row.settleable
+    return { ...row, selectable, selected: selectable && selectedSet.has(item.item_id) }
+  })
+  const selectedRows = rows.filter((row) => row.selected)
+  const selectedIdsFinal = selectedRows.map((row) => row.item_id)
+  const amountItems = cart.items.filter((item) => selectedIdsFinal.indexOf(item.item_id) >= 0)
+  let sum: number | null = 0
+  for (const item of amountItems) {
+    if (item.line_amount_cent === null || item.line_amount_cent === undefined) {
+      sum = null
+      break
+    }
+    sum += item.line_amount_cent
+  }
+  const selectedAmountCent = selectedRows.length === 0 ? null : sum
+  return {
+    rows,
+    selected_ids: selectedIdsFinal,
+    selected_count: selectedRows.length,
+    all_selected: settleableIds.length > 0 && selectedRows.length === settleableIds.length,
+    selected_amount_cent: selectedAmountCent,
+    selected_amount_text: selectedAmountCent === null ? '—' : fenTextOrDash(selectedAmountCent),
+    can_checkout: selectedRows.length > 0 && cart.price_visible,
+    blocked: false,
+    block_reason: '',
+    price_visible: cart.price_visible,
+    item_count: rows.length,
+    goods_amount_text: fenTextOrDash(cart.goods_amount_cent),
+  }
 }

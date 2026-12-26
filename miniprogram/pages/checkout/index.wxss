@@ -169,6 +169,33 @@
   line-height: 1.5;
 }
 
+.addr-foot {
+  align-items: center;
+  gap: 16rpx;
+  min-height: var(--layout-tap-target-min);
+}
+
+.addr-row-link {
+  min-height: var(--layout-tap-target-min);
+}
+
+.addr-foot .addr-detail {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.addr-manage {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  padding: 8rpx 0 8rpx 16rpx;
+}
+
 .addr-hint {
   max-width: 460rpx;
   text-align: right;

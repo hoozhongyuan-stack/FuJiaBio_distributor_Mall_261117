@@ -1,0 +1,108 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="card" wx:if="{{loading}}">
+    <view class="form-loading">正在加载地址…</view>
+  </view>
+
+  <view class="empty" wx:elif="{{loadError}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">地址加载失败</view>
+    <view class="empty__desc">{{loadError}}</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+  </view>
+
+  <block wx:else>
+    <view class="card">
+      <view class="field">
+        <view class="field-label">联系人</view>
+        <input
+          class="input field-control"
+          placeholder="请输入收货人姓名"
+          value="{{receiver}}"
+          data-field="receiver"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.receiver}}">{{fieldErrors.receiver}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">联系电话</view>
+        <input
+          class="input field-control"
+          type="number"
+          maxlength="20"
+          placeholder="请输入联系电话"
+          value="{{phone}}"
+          data-field="phone"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.phone}}">{{fieldErrors.phone}}</view>
+      </view>
+
+      <view class="field-row">
+        <view class="field field-half">
+          <view class="field-label">省份</view>
+          <input
+            class="input field-control"
+            placeholder="如：广东省"
+            value="{{province}}"
+            data-field="province"
+            bindinput="onFieldInput"
+          />
+          <view class="field-error" wx:if="{{fieldErrors.province}}">{{fieldErrors.province}}</view>
+        </view>
+        <view class="field field-half">
+          <view class="field-label">城市</view>
+          <input
+            class="input field-control"
+            placeholder="如：深圳市"
+            value="{{city}}"
+            data-field="city"
+            bindinput="onFieldInput"
+          />
+          <view class="field-error" wx:if="{{fieldErrors.city}}">{{fieldErrors.city}}</view>
+        </view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">区县</view>
+        <input
+          class="input field-control"
+          placeholder="如：福田区"
+          value="{{district}}"
+          data-field="district"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.district}}">{{fieldErrors.district}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">详细地址</view>
+        <textarea
+          class="textarea field-control"
+          maxlength="200"
+          placeholder="街道、门牌号、楼层等"
+          value="{{detail}}"
+          data-field="detail"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.detail}}">{{fieldErrors.detail}}</view>
+      </view>
+
+      <view class="check-row" bindtap="onToggleDefault">
+        <view class="check-box {{isDefault ? 'check-box--active' : ''}}">
+          <text wx:if="{{isDefault}}">✓</text>
+        </view>
+        <view>设为默认收货地址</view>
+      </view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+
+    <view class="btn btn-primary form-submit {{submitting ? 'btn-disabled' : ''}}" bindtap="onSubmit">
+      {{submitting ? '保存中…' : '保存地址'}}
+    </view>
+  </block>
+</view>

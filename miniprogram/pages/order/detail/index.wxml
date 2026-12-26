@@ -90,6 +90,14 @@
         <view class="muted">支付截止</view>
         <view>{{payDeadlineText}}</view>
       </view>
+      <view class="row-line" wx:if="{{afterSaleNo}}">
+        <view class="muted">售后编号</view>
+        <view class="num">{{afterSaleNo}} · <text class="status-tone--{{afterSaleStatusTone}}">{{afterSaleStatusText}}</text></view>
+      </view>
+      <view class="row-line" wx:if="{{invoiceApplicationNo}}">
+        <view class="muted">发票申请编号</view>
+        <view class="num">{{invoiceApplicationNo}} · {{invoiceStatusText}}</view>
+      </view>
       <view class="muted action-hint" wx:if="{{actionHint}}">{{actionHint}}</view>
     </view>
 
@@ -138,6 +146,10 @@
       <view class="row-line">
         <view class="muted">已退款</view>
         <view class="num">¥{{refundedText}}</view>
+      </view>
+      <view class="row-line remark-row">
+        <view class="muted">留言</view>
+        <view class="remark-text">{{remarkText}}</view>
       </view>
     </view>
 
@@ -201,15 +213,112 @@
   </block>
 
   <view class="bar" wx:if="{{order}}">
-    <view class="bar-total">
+    <view class="bar-total" wx:if="{{order.status === 'pending_payment'}}">
       <view class="muted">应付</view>
       <view class="price total num">¥{{payableText}}</view>
     </view>
-    <view class="row-gap">
+    <view class="row-gap detail-bar-actions" wx:if="{{order.status === 'pending_payment'}}">
       <view class="btn btn-danger btn-small {{canCancel ? '' : 'btn-disabled'}}" bindtap="onCancel">取消订单</view>
       <view class="btn btn-primary btn-small {{canPay && !paying ? '' : 'btn-disabled'}}" bindtap="onPay">
         {{paying ? '支付中…' : '去支付'}}
       </view>
+    </view>
+    <view class="row-gap detail-bar-actions" wx:elif="{{order.status === 'completed'}}">
+      <view class="btn btn-plain btn-small {{canApplyAfterSale ? '' : 'btn-disabled'}}" bindtap="onApplyAfterSale">申请售后</view>
+      <view class="btn btn-primary btn-small" bindtap="onOpenInvoice">申请发票</view>
+    </view>
+    <view class="row-gap detail-bar-actions" wx:else>
+      <view class="bar-total">
+        <view class="muted">应付</view>
+        <view class="price total num">¥{{payableText}}</view>
+      </view>
+      <view class="btn btn-plain btn-small" wx:if="{{afterSaleNo}}" bindtap="goAfterSales">查看售后</view>
+    </view>
+  </view>
+
+  <!-- 发票申请弹层（MP-M06：抬头选择/新增 + 开票金额 + 提交；已申请则回显申请详情） -->
+  <view class="sheet-mask" wx:if="{{invoiceVisible}}" bindtap="closeInvoice">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">{{invoiceDetailView ? '发票申请详情' : '申请电子发票'}}</view>
+        <view class="sheet-close" bindtap="closeInvoice">关闭</view>
+      </view>
+
+      <block wx:if="{{invoiceDetailView}}">
+        <view class="row-line"><view class="muted">申请编号</view><view class="num">{{invoiceApplicationNo}}</view></view>
+        <view class="row-line"><view class="muted">申请状态</view><view>{{invoiceStatusText}}</view></view>
+        <view class="row-line"><view class="muted">发票抬头</view><view>{{invoiceTitleLabel}}</view></view>
+        <view class="row-line"><view class="muted">开票金额</view><view class="num">¥{{invoiceAmountText}}</view></view>
+        <view class="error-box" wx:if="{{invoiceRejectReason}}">驳回原因：{{invoiceRejectReason}}</view>
+        <view class="muted invoice-tip">商家受理并开具后，可在「我的发票」查看（后续批次开放）。</view>
+      </block>
+
+      <block wx:else>
+        <view class="row-line">
+          <view class="muted">开票金额</view>
+          <view class="price num">¥{{payableText}}</view>
+        </view>
+
+        <view class="muted" wx:if="{{invoiceLoading}}">正在加载发票抬头…</view>
+
+        <block wx:elif="{{!invoiceNewMode}}">
+          <view class="field-label">选择发票抬头</view>
+          <view
+            class="invoice-title-item {{item.selected ? 'invoice-title-item--active' : ''}}"
+            wx:for="{{invoiceTitles}}"
+            wx:key="id"
+            data-id="{{item.id}}"
+            bindtap="onSelectInvoiceTitle"
+          >
+            <view class="check-box {{item.selected ? 'check-box--active' : ''}}">
+              <text wx:if="{{item.selected}}">✓</text>
+            </view>
+            <view class="invoice-title-label">{{item.label}}</view>
+          </view>
+          <view class="invoice-title-add" bindtap="onShowNewTitle">＋ 新增发票抬头</view>
+        </block>
+
+        <block wx:if="{{invoiceNewMode}}">
+          <view class="field-label">新增发票抬头</view>
+          <view class="inv-type-row">
+            <view class="inv-type {{invType === 'company' ? 'inv-type--active' : ''}}" data-type="company" bindtap="onInvTypeTap">企业</view>
+            <view class="inv-type {{invType === 'personal' ? 'inv-type--active' : ''}}" data-type="personal" bindtap="onInvTypeTap">个人</view>
+          </view>
+          <view class="field">
+            <view class="field-label">抬头名称</view>
+            <input class="input field-control" value="{{invName}}" data-field="invName" bindinput="onInvFieldInput" placeholder="企业名称或个人姓名" />
+            <view class="field-error" wx:if="{{invoiceFieldErrors.title_name}}">{{invoiceFieldErrors.title_name}}</view>
+          </view>
+          <view class="field" wx:if="{{invType === 'company'}}">
+            <view class="field-label">纳税人识别号</view>
+            <input class="input field-control" value="{{invTax}}" data-field="invTax" bindinput="onInvFieldInput" placeholder="15–20 位数字或大写字母" />
+            <view class="field-error" wx:if="{{invoiceFieldErrors.tax_no}}">{{invoiceFieldErrors.tax_no}}</view>
+          </view>
+          <view class="field">
+            <view class="field-label">联系方式（选填）</view>
+            <input class="input field-control" value="{{invContact}}" data-field="invContact" bindinput="onInvFieldInput" placeholder="手机号或邮箱" />
+            <view class="field-error" wx:if="{{invoiceFieldErrors.contact_phone}}">{{invoiceFieldErrors.contact_phone}}</view>
+          </view>
+          <view class="row-gap invoice-actions">
+            <view class="btn btn-plain btn-small {{invoiceTitles.length === 0 ? 'btn-disabled' : ''}}" bindtap="onCancelNewTitle">取消</view>
+            <view class="btn btn-plain btn-small {{invoiceCreating ? 'btn-disabled' : ''}}" bindtap="onSubmitNewTitle">
+              {{invoiceCreating ? '保存中…' : '保存抬头'}}
+            </view>
+          </view>
+        </block>
+
+        <view class="error-box" wx:if="{{invoiceError}}">
+          <view>{{invoiceError}}</view>
+          <view class="error-actions" wx:if="{{invoiceRequestId}}" bindtap="copyInvoiceRequestId">复制 request_id：{{invoiceRequestId}}</view>
+        </view>
+        <view class="error-box" wx:if="{{invoiceFieldErrors.amount_cent}}">{{invoiceFieldErrors.amount_cent}}</view>
+
+        <view
+          class="btn btn-primary btn-full {{selectedTitleId > 0 && !invoiceSubmitting && !invoiceLoading ? '' : 'btn-disabled'}}"
+          wx:if="{{!invoiceNewMode}}"
+          bindtap="onSubmitInvoice"
+        >{{invoiceSubmitting ? '提交中…' : '提交开票申请'}}</view>
+      </block>
     </view>
   </view>
 </view>

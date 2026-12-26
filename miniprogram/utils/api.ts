@@ -12,7 +12,7 @@ import {
   hasDevMockToken,
   isDevMockEnabled,
 } from './devMock'
-import { del, downloadStoredFile, get, PageMeta, patch, post, upload } from './request'
+import { del, downloadStoredFile, get, PageInfo, PageMeta, patch, post, put, upload } from './request'
 import { setIdentityKind } from './session'
 
 // ---------- 会话 ----------
@@ -93,11 +93,73 @@ export interface ProductSummary {
   cover_url: string | null
   status: string
   sku_count: number
+  /** 默认可加购销售单位（首个上架规格的可售单位）；无可用单位时为 null。 */
+  sku_unit_id?: number | null
+  sku_id?: number | null
+  unit_name?: string | null
+  min_order_qty?: number | null
+  /** 是否至少有一个可加购单位（只表示可加入购物车，不校验库存）。 */
+  can_add_to_cart?: boolean
   /** 未获准查看价格时后端不返回该字段。 */
   price_range_cent?: {
     min: number
     max: number
   }
+}
+
+export interface Category {
+  id: number
+  name: string
+  parent_id: number | null
+  icon_url: string | null
+  sort_no: number
+  product_count: number
+}
+
+export function fetchCategories(): Promise<Category[]> {
+  return get<Category[]>('/categories')
+}
+
+export interface ProductUnit {
+  sku_unit_id: number
+  unit_name: string
+  factor_to_base: number
+  base_price_cent: number | null
+  min_order_qty: number
+  /** 未获准查看价格时为 null 且不返回 price_source。 */
+  price_cent: number | null
+  price_source?: string | null
+  coupon_allowed: boolean
+  /** 可用=实际−锁定；未获准查看价格时不返回。 */
+  stock_available?: number | null
+  can_add_to_cart: boolean
+  estimated_weight_gram?: number | null
+}
+
+export interface ProductSku {
+  sku_id: number
+  code: string
+  spec_text: string
+  base_unit: string
+  weight_kg: number | null
+  units: ProductUnit[]
+}
+
+export interface ProductDetail {
+  product_id: number
+  name: string
+  code: string
+  category_id: number
+  category_name: string
+  status: string
+  detail_html: string
+  images: string[]
+  skus: ProductSku[]
+}
+
+/** 商品详情（游客可访问，价格/库存按资格脱敏）。 */
+export function fetchProductDetail(productId: number): Promise<ProductDetail> {
+  return get<ProductDetail>(`/products/${productId}`)
 }
 
 export interface ProductListQuery {
@@ -150,8 +212,11 @@ export function addCartItem(skuUnitId: number, qty: number): Promise<Cart> {
   return post<Cart>('/cart/items', { sku_unit_id: skuUnitId, qty })
 }
 
-export function updateCartItem(itemId: number, qty: number): Promise<Cart> {
-  return patch<Cart>(`/cart/items/${itemId}`, { qty })
+/** 改数量或换单位（契约 PATCH /cart/items/{item_id} 支持 `qty` 与 `sku_unit_id`）。 */
+export function updateCartItem(itemId: number, qty: number, skuUnitId?: number): Promise<Cart> {
+  const payload: Record<string, unknown> = { qty }
+  if (skuUnitId !== undefined) payload.sku_unit_id = skuUnitId
+  return patch<Cart>(`/cart/items/${itemId}`, payload)
 }
 
 export function removeCartItem(itemId: number): Promise<void> {
@@ -250,6 +315,9 @@ export interface OrderSummary {
   cod_overdue: boolean
   pay_deadline_at: string | null
   placed_at: string
+  /** 商品种数 / 总件数（后端既有字段；无商品行明细 B-04）。 */
+  item_kind_count?: number
+  total_qty?: number
 }
 
 export interface OrderItem {
@@ -334,11 +402,20 @@ export interface Order {
   delivery: OrderDelivery | null
   documents: OrderDocuments
   after_sale_deadline_at: string | null
+  /** 下单留言（后端订单详情已返回；契约 Order 未列出，见 W-10）。 */
+  remark?: string | null
   allowed_actions?: string[]
 }
 
 export interface OrderListQuery {
+  /** 不传表示「全部」；其余为客户侧 5 态闭集。 */
   customer_status?: string
+  /** 下单业务日起（含，YYYY-MM-DD，按店铺时区换算）。 */
+  date_from?: string
+  /** 下单业务日止（含，YYYY-MM-DD）。 */
+  date_to?: string
+  /** 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。 */
+  keyword?: string
   page?: number
   page_size?: number
 }
@@ -353,7 +430,12 @@ export interface SubmitOrderInput {
 
 export function fetchOrders(query: OrderListQuery): Promise<PageMeta<OrderSummary>> {
   const data: Record<string, unknown> = {}
-  if (query.customer_status !== undefined) data.customer_status = query.customer_status
+  if (query.customer_status !== undefined && query.customer_status !== '') {
+    data.customer_status = query.customer_status
+  }
+  if (query.date_from !== undefined && query.date_from !== '') data.date_from = query.date_from
+  if (query.date_to !== undefined && query.date_to !== '') data.date_to = query.date_to
+  if (query.keyword !== undefined && query.keyword.trim() !== '') data.keyword = query.keyword.trim()
   if (query.page !== undefined) data.page = query.page
   if (query.page_size !== undefined) data.page_size = query.page_size
   return get<PageMeta<OrderSummary>>('/orders', data)
@@ -430,6 +512,113 @@ export interface Address {
  */
 export function fetchAddresses(): Promise<Address[]> {
   return get<Address[]>('/customers/me/addresses', undefined, { skipAuthRedirect: true })
+}
+
+export interface AddressInput {
+  receiver: string
+  phone: string
+  province: string
+  city: string
+  district: string
+  detail: string
+  area_id?: number | null
+  is_default?: boolean
+}
+
+function addressPayload(input: AddressInput): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    receiver: input.receiver,
+    phone: input.phone,
+    province: input.province,
+    city: input.city,
+    district: input.district,
+    detail: input.detail,
+    is_default: input.is_default === true,
+  }
+  if (input.area_id !== undefined && input.area_id !== null) payload.area_id = input.area_id
+  return payload
+}
+
+export function createAddress(input: AddressInput): Promise<Address> {
+  return post<Address>('/customers/me/addresses', addressPayload(input))
+}
+
+export function updateAddress(addressId: number, input: AddressInput): Promise<Address> {
+  return put<Address>(`/customers/me/addresses/${addressId}`, addressPayload(input))
+}
+
+export function deleteAddress(addressId: number): Promise<void> {
+  return del<void>(`/customers/me/addresses/${addressId}`)
+}
+
+export function setDefaultAddress(addressId: number): Promise<Address> {
+  return post<Address>(`/customers/me/addresses/${addressId}/default`, {})
+}
+
+// ---------- 客户档案与采购资格申请（W-06 / W-07） ----------
+
+export interface CustomerProfile {
+  customer_id: number
+  status: string
+  company_name: string
+  store_short_name: string
+  group_name: string
+  contact_name: string
+  phone: string
+  level_id: number | null
+  level_name: string | null
+  discount_bps: number | null
+  payment_methods: string[]
+  reject_reason: string | null
+}
+
+export interface CustomerApplicationInput {
+  company_name: string
+  store_short_name?: string
+  group_name?: string
+  contact_name: string
+  phone: string
+}
+
+/** 我的客户档案（未提交申请时后端返回 404）。 */
+export function fetchCustomerProfile(): Promise<CustomerProfile> {
+  return get<CustomerProfile>('/customers/me')
+}
+
+/** 提交/重新提交注册资料（驳回后重提回到 pending，不新建档案）。 */
+export function submitCustomerApplication(
+  input: CustomerApplicationInput,
+): Promise<{ customer_id: number; status: string }> {
+  const payload: Record<string, unknown> = {
+    company_name: input.company_name,
+    contact_name: input.contact_name,
+    phone: input.phone,
+  }
+  if (input.store_short_name !== undefined && input.store_short_name !== '') {
+    payload.store_short_name = input.store_short_name
+  }
+  if (input.group_name !== undefined && input.group_name !== '') {
+    payload.group_name = input.group_name
+  }
+  return post<{ customer_id: number; status: string }>('/customers/applications', payload)
+}
+
+// ---------- 协议（B3/S10，匿名可读） ----------
+
+export interface PublicAgreement {
+  code: string
+  name: string
+  version_no: number
+  title: string
+  content_html: string
+  published_at: string
+}
+
+export type AgreementCode = 'register' | 'privacy'
+
+/** 当前生效协议（仅 published 版本；无生效版本 404）。 */
+export function fetchAgreement(code: AgreementCode): Promise<PublicAgreement> {
+  return get<PublicAgreement>(`/agreements/${code}`)
 }
 
 export interface CouponInstanceItem {
@@ -1036,6 +1225,7 @@ export interface HomeLayout {
   banners: MarketingSlot[]
   nav_items: MarketingSlot[]
   popup_ads: MarketingSlot[]
+  notices?: MarketingSlot[]
   pages: Array<{ slug: string; title: string }>
 }
 
@@ -1070,6 +1260,82 @@ export function fetchPublishedPage(slug: string): Promise<PublishedPage> {
 /** 公开营销素材（visibility=public）按已认证会话下载为本地临时路径。 */
 export function downloadPublicImage(fileId: number): Promise<string> {
   return downloadStoredFile(`/files/${fileId}`)
+}
+
+// ---------- 发票抬头 / 开票申请（M4，订单详情入口 W-10；我的发票页 W-08 属 MP-B2） ----------
+
+export interface InvoiceTitle {
+  id: number
+  customer_id: number
+  title_type: string
+  title_name: string
+  tax_no: string | null
+  contact_phone: string
+}
+
+export interface InvoiceTitleInput {
+  title_type: 'personal' | 'company'
+  title_name: string
+  tax_no?: string | null
+  contact_phone?: string
+}
+
+export interface InvoiceApplication {
+  application_no: string
+  order_no: string
+  customer_id: number
+  title_type: string
+  title_name: string
+  tax_no: string | null
+  amount_requested_cent: number
+  status: string
+  reject_reason: string | null
+  available_cent: number
+  reviewed_by: number | null
+  reviewed_at: string | null
+}
+
+export function fetchInvoiceTitles(): Promise<{ items: InvoiceTitle[]; page: PageInfo }> {
+  return get<{ items: InvoiceTitle[]; page: PageInfo }>('/customers/me/invoice-titles')
+}
+
+export function createInvoiceTitle(input: InvoiceTitleInput): Promise<InvoiceTitle> {
+  const payload: Record<string, unknown> = {
+    title_type: input.title_type,
+    title_name: input.title_name,
+  }
+  if (input.tax_no !== undefined && input.tax_no !== null && input.tax_no !== '') {
+    payload.tax_no = input.tax_no
+  }
+  if (input.contact_phone !== undefined && input.contact_phone !== '') {
+    payload.contact_phone = input.contact_phone
+  }
+  return post<InvoiceTitle>('/customers/me/invoice-titles', payload)
+}
+
+/** 申请开票：`Idempotency-Key` 必填，重复点击/重试复用同一把键。 */
+export function applyInvoice(
+  orderNo: string,
+  titleId: number,
+  amountCent: number,
+  idempotencyKey: string,
+): Promise<InvoiceApplication> {
+  return post<InvoiceApplication>(
+    `/orders/${encodeURIComponent(orderNo)}/invoice-applications`,
+    { title_id: titleId, amount_cent: amountCent },
+    { idempotencyKey },
+  )
+}
+
+/** 我的发票申请列表（后端当前忽略 order_no 查询参数，订单详情按返回项前端匹配，见 B-05）。 */
+export function fetchMyInvoiceApplications(
+  page = 1,
+  pageSize = 50,
+): Promise<{ items: InvoiceApplication[]; page: PageInfo }> {
+  return get<{ items: InvoiceApplication[]; page: PageInfo }>('/customers/me/invoice-applications', {
+    page,
+    page_size: pageSize,
+  })
 }
 
 // ---------- 通知中心与订阅（M5-03） ----------

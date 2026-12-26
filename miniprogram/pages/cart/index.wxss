@@ -168,6 +168,147 @@
   margin: 8rpx 4rpx 0;
 }
 
+.cart-head {
+  padding: 8rpx 4rpx 16rpx;
+}
+
+.cart-delete {
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  padding: 12rpx 0 12rpx 24rpx;
+}
+
+.cart-delete--disabled {
+  color: var(--color-text-disabled);
+}
+
+.cart-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.cart-item .check-box {
+  margin-top: 6rpx;
+}
+
+.check-box--disabled {
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-default);
+}
+
+.cart-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.coupon-cell {
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+}
+
+.coupon-label {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+}
+
+.coupon-gap {
+  padding-bottom: 8rpx;
+}
+
+.bar-check {
+  flex: none;
+  margin-right: 8rpx;
+}
+
+.bar .bar-total {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-spec-link {
+  padding: 4rpx 0;
+}
+
+.sku-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-body-strong-weight);
+  color: var(--color-text-primary);
+  margin-bottom: 8rpx;
+}
+
+.sku-meta {
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: var(--space-3);
+}
+
+.sku-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.sku-option {
+  min-height: 72rpx;
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: 72rpx;
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.sku-option--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  border-color: var(--color-border-focus);
+  font-weight: var(--font-weight-medium);
+}
+
+.sku-option--disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-hairline);
+}
+
+.sku-unavailable {
+  margin: -4rpx 0 var(--space-2);
+}
+
+.sku-qty-row {
+  margin: var(--space-3) 0;
+}
+
+.sku-qty-row .field-label {
+  margin-bottom: 0;
+}
+
+.sku-subtotal {
+  margin-bottom: var(--space-3);
+}
+
+.btn-full {
+  width: 100%;
+}
+
+/* Tab 页固定底栏：锚在自定义 TabBar 之上，避免被 TabBar 遮挡（设计评审 P0） */
+.page {
+  padding-bottom: calc(180rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
+.page .bar {
+  bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+  padding-bottom: 16rpx;
+}
+
 .total {
   font-size: var(--font-price-size);
   line-height: var(--font-price-line-height);

@@ -1,0 +1,159 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 查询审核状态中：表单页不用骨架，只给轻量加载态 -->
+  <view class="card state-loading" wx:if="{{state === 'checking'}}">正在查询审核状态…</view>
+
+  <!-- E6：加载失败 / 可重试 -->
+  <view class="empty" wx:elif="{{state === 'error'}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- 未登录：去登录 -->
+  <view class="empty" wx:elif="{{state === 'login'}}">
+    <view class="empty__icon empty-glyph">登</view>
+    <view class="empty__title">登录后申请采购资格</view>
+    <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+    <view class="empty__action" bindtap="goLogin">去登录</view>
+  </view>
+
+  <!-- 非客户身份 403 -->
+  <view class="empty" wx:elif="{{state === 'forbidden'}}">
+    <view class="empty__icon empty-glyph">客</view>
+    <view class="empty__title">当前身份不是采购客户</view>
+    <view class="empty__desc">采购资格申请仅对采购客户身份开放</view>
+    <view class="empty__action" bindtap="goProfile">回到我的</view>
+  </view>
+
+  <!-- E5 审核中 -->
+  <block wx:elif="{{state === 'pending'}}">
+    <view class="card">
+      <view class="state-title">采购账号审核中</view>
+      <view class="muted state-desc">审核结果会通过订阅消息通知，也可在此查看进度</view>
+      <view class="state-info" wx:if="{{profile}}">
+        <view class="row-line"><view class="muted">公司名称</view><view>{{profile.company_name}}</view></view>
+        <view class="row-line"><view class="muted">联系人</view><view>{{profile.contact_name}}</view></view>
+        <view class="row-line"><view class="muted">手机号</view><view class="num">{{profile.phone}}</view></view>
+        <view class="row-line"><view class="muted">当前状态</view><view class="tag tag-warn">{{statusText}}</view></view>
+      </view>
+      <view class="btn btn-primary state-btn" bindtap="loadStatus">查看审核进度</view>
+    </view>
+  </block>
+
+  <!-- 停用 -->
+  <view class="empty" wx:elif="{{state === 'disabled'}}">
+    <view class="empty__icon empty-glyph">停</view>
+    <view class="empty__title">采购账号已停用</view>
+    <view class="empty__desc">请联系业务员或商家处理后再下单</view>
+    <view class="empty__action" bindtap="goProfile">回到我的</view>
+  </view>
+
+  <!-- 已通过 -->
+  <view class="empty" wx:elif="{{state === 'approved'}}">
+    <view class="empty__icon empty-glyph">✓</view>
+    <view class="empty__title">采购账号已通过审核</view>
+    <view class="empty__desc">现在可以查看专属采购价并下单</view>
+    <view class="empty__action" bindtap="goCategory">去选购</view>
+  </view>
+
+  <!-- 申请采购资格表单 -->
+  <block wx:elif="{{state === 'form'}}">
+    <view class="card">
+      <view class="state-title">申请采购资格</view>
+      <view class="muted state-desc" wx:if="{{profile && profile.status === 'rejected'}}">
+        上次审核未通过，请修改资料后重新提交
+      </view>
+
+      <view class="error-box" wx:if="{{rejectReason}}">
+        <view>驳回原因：{{rejectReason}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">公司名称</view>
+        <input
+          class="input field-control"
+          placeholder="公司或门店全称"
+          value="{{companyName}}"
+          data-field="companyName"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.company_name}}">{{fieldErrors.company_name}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">门店简称（选填）</view>
+        <input
+          class="input field-control"
+          placeholder="便于识别的简称"
+          value="{{storeShortName}}"
+          data-field="storeShortName"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.store_short_name}}">{{fieldErrors.store_short_name}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">联系人</view>
+        <input
+          class="input field-control"
+          placeholder="请输入联系人姓名"
+          value="{{contactName}}"
+          data-field="contactName"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.contact_name}}">{{fieldErrors.contact_name}}</view>
+      </view>
+
+      <view class="field">
+        <view class="field-label">手机号码</view>
+        <input
+          class="input field-control"
+          type="number"
+          maxlength="20"
+          placeholder="请输入手机号"
+          value="{{phone}}"
+          data-field="phone"
+          bindinput="onFieldInput"
+        />
+        <view class="field-error" wx:if="{{fieldErrors.phone}}">{{fieldErrors.phone}}</view>
+      </view>
+
+      <view class="check-row" bindtap="onToggleAgree">
+        <view class="check-box {{agreed ? 'check-box--active' : ''}}">
+          <text wx:if="{{agreed}}">✓</text>
+        </view>
+        <view class="agree-text">
+          已阅读并同意
+          <text class="agree-link" data-code="register" catchtap="openAgreement">《采购注册协议》</text>
+          及
+          <text class="agree-link" data-code="privacy" catchtap="openAgreement">《隐私协议》</text>
+        </view>
+      </view>
+      <view class="field-error" wx:if="{{fieldErrors.agreed}}">{{fieldErrors.agreed}}</view>
+
+      <view class="error-box" wx:if="{{errorMessage}}">
+        <view>{{errorMessage}}</view>
+        <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+      </view>
+
+      <view class="btn btn-primary state-btn {{submitting ? 'btn-disabled' : ''}}" bindtap="onSubmit">
+        {{submitting ? '提交中…' : '提交审核'}}
+      </view>
+    </view>
+  </block>
+
+  <!-- 协议预览弹层（MP-M10） -->
+  <view class="sheet-mask" wx:if="{{agreementVisible}}" bindtap="closeAgreement">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">{{agreementTitle}}</view>
+        <view class="sheet-close" bindtap="closeAgreement">关闭</view>
+      </view>
+      <view class="muted" wx:if="{{agreementLoading}}">协议加载中…</view>
+      <view class="muted" wx:elif="{{agreementError}}">{{agreementError}}</view>
+      <rich-text class="agreement-html" wx:else nodes="{{agreementContent}}"></rich-text>
+    </view>
+  </view>
+</view>

@@ -413,6 +413,16 @@ export function patch<T>(path: string, data?: Record<string, unknown>, extra?: R
   })
 }
 
+export function put<T>(path: string, data?: Record<string, unknown>, extra?: RequestExtra): Promise<T> {
+  return request<T>({
+    path,
+    method: 'PUT',
+    data,
+    idempotencyKey: extra?.idempotencyKey,
+    skipAuthRedirect: extra?.skipAuthRedirect,
+  })
+}
+
 /** 删除类请求；后端 `DELETE /cart/items/{item_id}` 返回 204（无响应体）。 */
 export function del<T = void>(path: string, data?: Record<string, unknown>, extra?: RequestExtra): Promise<T> {
   return request<T>({

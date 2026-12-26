@@ -24,6 +24,7 @@ import {
   Warehouse,
 } from '../../utils/api'
 import { CartRowView, cartQuoteLines, summarizeCart } from '../../utils/cart'
+import { fieldLabel } from '../../utils/customer'
 import { DatasetEvent, InputEvent } from '../../utils/events'
 import { fenTextOrDash, fenToYuan } from '../../utils/money'
 import { formatDateTime, paymentMethodText, thresholdText } from '../../utils/format'
@@ -31,6 +32,15 @@ import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../utils/request'
 import { getActingCustomerProfile, readScopedCache, writeScopedCache } from '../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
+
+interface FieldErrorView {
+  label: string
+  reason: string
+}
+
+function toFieldErrorViews(details: Array<{ field: string; reason: string }>): FieldErrorView[] {
+  return details.map((detail) => ({ label: fieldLabel(detail.field), reason: detail.reason }))
+}
 
 interface CouponOptionView {
   coupon_instance_id: number
@@ -101,9 +111,12 @@ type CheckoutData = {
   slotLabels: string[]
   slotIndex: number
   remark: string
+  /** 从购物车勾选带入的行 item_id（空数组表示全部可结算行，兼容代客购物车入口）。 */
+  selectedItemIds: number[]
+  needsAddressRefresh: boolean
   submitting: boolean
   quoting: boolean
-  fieldErrors: Array<{ field: string; reason: string }>
+  fieldErrors: FieldErrorView[]
   errorMessage: string
   quoteErrorKind: string
   reduceMotion: boolean
@@ -155,6 +168,8 @@ const initialData: CheckoutData = {
   slotLabels: ['不限', '上午', '下午'],
   slotIndex: 0,
   remark: '',
+  selectedItemIds: [],
+  needsAddressRefresh: false,
   submitting: false,
   quoting: false,
   fieldErrors: [],
@@ -169,12 +184,34 @@ const initialData: CheckoutData = {
 Page({
   data: initialData,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const rawIds = query === undefined || query.item_ids === undefined ? '' : query.item_ids
+    const selectedItemIds = rawIds
+      .split(',')
+      .map((part) => Number(part))
+      .filter((id) => Number.isFinite(id) && id > 0)
+    this.setData({ selectedItemIds })
     void this.init()
   },
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    if (this.data.needsAddressRefresh) {
+      this.setData({ needsAddressRefresh: false })
+      if (this.data.cart !== null) {
+        void this.refreshAddressesAndQuote()
+      }
+    }
+  },
+
+  async refreshAddressesAndQuote() {
+    await this.loadAddresses()
+    await this.requestQuote()
+  },
+
+  goAddressList() {
+    this.setData({ needsAddressRefresh: true })
+    wx.navigateTo({ url: '/pages/address/list/index' })
   },
 
   async init() {
@@ -225,7 +262,20 @@ Page({
         gate.finish()
         return
       }
-      this.setData({ cart, items: summary.rows })
+      const selectedRows =
+        this.data.selectedItemIds.length === 0
+          ? summary.rows
+          : summary.rows.filter((row) => this.data.selectedItemIds.indexOf(row.item_id) >= 0)
+      if (selectedRows.length === 0) {
+        this.setData({
+          loadError: '购物车没有勾选可结算商品',
+          loadErrorKind: 'empty-cart',
+          loadErrorTitle: '购物车没有可结算商品',
+        })
+        gate.finish()
+        return
+      }
+      this.setData({ cart, items: selectedRows })
 
       const warehouses = await fetchWarehouses()
       if (gate.isTimedOut()) return
@@ -418,7 +468,9 @@ Page({
   async requestQuote() {
     const cart = this.data.cart
     if (cart === null) return
-    const lines = cartQuoteLines(cart)
+    const selected =
+      this.data.selectedItemIds.length === 0 ? undefined : this.data.selectedItemIds
+    const lines = cartQuoteLines(cart, selected)
     if (lines.length === 0) return
 
     const seq = this.data.quoteSeq + 1
@@ -461,7 +513,7 @@ Page({
       if (seq !== this.data.quoteSeq) return
       if (retrySkeleton && gate.isTimedOut()) return
       if (isApiError(error) && error.details !== undefined) {
-        this.setData({ fieldErrors: error.details })
+        this.setData({ fieldErrors: toFieldErrorViews(error.details) })
       }
       const view = describeError(error)
       const networkError =
@@ -619,7 +671,7 @@ Page({
         return
       }
       if (isApiError(error) && error.status === 422 && error.details !== undefined) {
-        this.setData({ fieldErrors: error.details })
+        this.setData({ fieldErrors: toFieldErrorViews(error.details) })
       }
       const view = describeError(error)
       this.setData({ errorMessage: view.message, requestId: view.request_id })
