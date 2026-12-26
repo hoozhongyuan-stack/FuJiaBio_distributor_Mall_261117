@@ -66,16 +66,61 @@
     </view>
     <view class="card" wx:for="{{blocks}}" wx:key="key">
       <view class="block-title" wx:if="{{item.title}}">{{item.title}}</view>
-      <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
-      <image
-        wx:for="{{item.image_paths}}"
-        wx:for-item="path"
-        wx:key="*this"
-        class="block-image"
-        src="{{path}}"
-        mode="widthFix"
-      />
-      <view class="muted" wx:if="{{item.columns}}">每行 {{item.columns}} 列</view>
+      <!-- 精选专题商品网格（V2-B-06）：ref_ids 经 /products?ids= 解析；不存在/下架项省略，不占位 -->
+      <block wx:if="{{item.component_type === 'product_grid'}}">
+        <view
+          class="product-grid"
+          wx:if="{{item.products.length > 0}}"
+          style="grid-template-columns: repeat({{item.columns || 2}}, minmax(0, 1fr));"
+        >
+          <view
+            class="product-card"
+            wx:for="{{item.products}}"
+            wx:for-item="product"
+            wx:key="product_id"
+            data-id="{{product.product_id}}"
+            bindtap="onProductTap"
+          >
+            <view class="product-cover-wrap">
+              <image
+                wx:if="{{product.cover_path}}"
+                class="product-cover"
+                src="{{product.cover_path}}"
+                mode="aspectFill"
+              />
+              <view wx:else class="product-cover product-cover--empty">商</view>
+            </view>
+            <view class="product-name">{{product.name}}</view>
+            <view class="muted product-spec" wx:if="{{product.spec_text}}">{{product.spec_text}}</view>
+            <view class="row product-foot">
+              <view class="product-price num">{{product.price_text}}</view>
+              <view
+                class="product-add {{!product.price_visible || addingProductId !== 0 ? 'product-add--disabled' : ''}}"
+                wx:if="{{product.can_add_to_cart}}"
+                data-id="{{product.product_id}}"
+                catchtap="onAddProduct"
+              >+</view>
+            </view>
+          </view>
+        </view>
+        <view class="grid-placeholder" wx:else>
+          <view class="placeholder__icon">商</view>
+          <view class="placeholder__title">精选商品准备中</view>
+          <view class="muted">商品上架后会显示在这里</view>
+        </view>
+      </block>
+      <block wx:else>
+        <view class="block-text" wx:if="{{item.text}}"><text selectable="{{true}}">{{item.text}}</text></view>
+        <image
+          wx:for="{{item.image_paths}}"
+          wx:for-item="path"
+          wx:key="*this"
+          class="block-image"
+          src="{{path}}"
+          mode="widthFix"
+        />
+        <view class="muted" wx:if="{{item.columns}}">每行 {{item.columns}} 列</view>
+      </block>
     </view>
   </block>
 </view>

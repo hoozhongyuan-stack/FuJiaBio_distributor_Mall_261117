@@ -1914,8 +1914,8 @@ test('首页：公告来自 /home-layout notices、快捷入口与商品卡跳�
   assert.equal(added.length, 1)
   assert.equal(wxState.toast.at(-1).title, '该商品暂不可加购')
 
-  page.onComingSoon()
-  assert.match(wxState.toast.at(-1).title, /常购清单/)
+  page.goFrequent()
+  assert.equal(wxState.navigateTo.at(-1).url, '/pages/frequent/index')
   page.goCategory()
   assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
   page.goCart()

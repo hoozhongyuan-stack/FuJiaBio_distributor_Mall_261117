@@ -2,7 +2,7 @@
  * 入口页：登录态展示 + 功能入口。
  *
  * 未登录给手机号直登（开发期后端 `/auth/mini/login`）；已登录首屏保留搜索、Banner、公告、
- * 4 个主快捷入口与角色工作台卡；活动/消息/券/售后等入口统一归「我的」（C-22 / D7）。
+ * 4 个主快捷入口（含常购清单 MP-P10）与角色工作台卡；活动/消息/券/售后等入口统一归「我的」（C-22 / D7）。
  */
 
 import {
@@ -250,9 +250,9 @@ Page({
     this.openBannerLink(notice.link)
   },
 
-  /** 常购清单（N-01）属 MP-B5 全新开发，这里只做占位提示，不造演示数据。 */
-  onComingSoon() {
-    wx.showToast({ title: '常购清单正在准备中，敬请期待', icon: 'none' })
+  /** 常购清单（MP-P10 / V2-B-05）：客户历史订单聚合页。 */
+  goFrequent() {
+    wx.navigateTo({ url: '/pages/frequent/index' })
   },
 
   /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */

@@ -3,7 +3,13 @@
  *
  * 服务端已做 sanitize（config 白名单 + 纯文本 + 公开文件过滤）；客户端再做一次
  * 防御性清洗（去 HTML 标签、仅允许 http(s) 外链），保证小程序只用纯文本节点渲染。
+ *
+ * V2-B-06：`product_grid.ref_ids` 由页面经 `GET /products?ids=` 批量解析为商品卡
+ * （`/pages/{slug}` 仍只返回装修配置，不含价格/库存字段）。
  */
+
+import type { ProductSummary } from './api'
+import { mapWithConcurrency, productSummaryPriceText, resolvePublicFileImage } from './catalog'
 
 export interface MarketingSlot {
   id: number
@@ -63,6 +69,22 @@ export interface HomeView {
   pages: Array<{ slug: string; title: string }>
 }
 
+export interface ProductGridCard {
+  product_id: number
+  name: string
+  spec_text: string
+  unit_name: string
+  price_text: string
+  /** 当前客户是否可见价格；不可见时加购按钮置灰（审核通过后可用）。 */
+  price_visible: boolean
+  /** `/products` 返回的公开封面 file_id 字符串（无图为 null）；页面换链后写入 `cover_path`。 */
+  cover_url: string | null
+  cover_path: string
+  sku_unit_id: number | null
+  min_order_qty: number
+  can_add_to_cart: boolean
+}
+
 export interface RenderBlock {
   key: string
   component_type: string
@@ -73,6 +95,10 @@ export interface RenderBlock {
   columns: number | null
   link: MarketingLink
   image_paths?: string[]
+  /** `product_grid` 引用的商品 id（正整数、去重保序、最多 100）；其余组件为空数组。 */
+  product_ids: number[]
+  /** `product_grid` 解析后的商品卡（不存在/下架项已省略，不占位）；其余组件为空数组。 */
+  products: ProductGridCard[]
 }
 
 /** 客户端防御性纯文本清洗：去 HTML 标签与控制字符，截断最大字符数。 */
@@ -157,6 +183,32 @@ function positiveInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
 }
 
+const PRODUCT_GRID_IDS_MAX = 100
+const PRODUCT_GRID_IMAGE_CONCURRENCY = 6
+/** 已登录但无看价权限（待审核/驳回/停用）的价格位文案；未登录 E4 才使用「登录查看」。 */
+export const PRODUCT_GRID_PRICE_HIDDEN_TEXT = '审核通过后查看'
+
+/** `product_grid.ref_ids` 防御性整理：正整数、去重保序、上限 100（与 `/products?ids=` 契约一致）。 */
+function normalizeProductIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  const ids: number[] = []
+  for (const entry of value) {
+    const id = positiveInt(entry)
+    if (id === null || ids.includes(id)) continue
+    ids.push(id)
+    if (ids.length >= PRODUCT_GRID_IDS_MAX) break
+  }
+  return ids
+}
+
+/**
+ * 手机窄屏列数兜底：仅显式 1 列保留，其余（2 列、3–6 列、越界/缺失）统一按 2 列渲染。
+ * 3–6 列在手机宽度下单卡可用宽度不足，会导致价格折行/挤压与封面极端裁切（设计评审阻断）。
+ */
+function normalizeGridColumns(value: unknown): number {
+  return positiveInt(value) === 1 ? 1 : 2
+}
+
 /** 已发布微页面组件 → 纯文本渲染块（按 sort_no 升序；仅接受闭集组件类型）。 */
 export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock[] {
   const blocks: RenderBlock[] = []
@@ -184,6 +236,8 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
           image_file_ids: [],
           columns: null,
           link,
+          product_ids: [],
+          products: [],
         })
         break
       case 'image':
@@ -197,6 +251,8 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
           image_file_ids: imageIds,
           columns: null,
           link,
+          product_ids: [],
+          products: [],
         })
         break
       case 'banner':
@@ -213,9 +269,25 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
           image_file_ids: imageIds,
           columns: null,
           link,
+          product_ids: [],
+          products: [],
         })
         break
-      case 'product_grid':
+      case 'product_grid': {
+        blocks.push({
+          key: `product_grid-${component.sort_no}`,
+          component_type: 'product_grid',
+          sort_no: component.sort_no,
+          title,
+          text: '',
+          image_file_ids: [],
+          columns: normalizeGridColumns(config.columns),
+          link,
+          product_ids: normalizeProductIds(component.ref_ids),
+          products: [],
+        })
+        break
+      }
       case 'category_grid':
       case 'coupon_grid': {
         const columns = positiveInt(config.columns)
@@ -228,6 +300,8 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
           image_file_ids: [],
           columns: columns !== null && columns <= 6 ? columns : null,
           link,
+          product_ids: [],
+          products: [],
         })
         break
       }
@@ -274,6 +348,88 @@ export async function hydrateBlockImages(
         }
       }
       return { ...block, image_paths: paths }
+    }),
+  )
+}
+
+function toProductGridCard(item: ProductSummary): ProductGridCard {
+  const skuUnitId = positiveInt(item.sku_unit_id)
+  const minOrderQty = positiveInt(item.min_order_qty)
+  const priceRange = item.price_range_cent
+  const priceVisible = priceRange !== undefined && priceRange !== null
+  return {
+    product_id: item.product_id,
+    name: item.name,
+    spec_text: item.spec_text === undefined || item.spec_text === null ? '' : item.spec_text,
+    unit_name: item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name,
+    price_text: priceVisible ? productSummaryPriceText(item) : PRODUCT_GRID_PRICE_HIDDEN_TEXT,
+    price_visible: priceVisible,
+    cover_url: item.cover_url === undefined ? null : item.cover_url,
+    cover_path: '',
+    sku_unit_id: skuUnitId,
+    min_order_qty: minOrderQty === null ? 1 : minOrderQty,
+    can_add_to_cart: item.can_add_to_cart === true && skuUnitId !== null,
+  }
+}
+
+/**
+ * V2-B-06：把微页面 `product_grid.ref_ids` 经 `GET /products?ids=` 批量解析为商品卡。
+ *
+ * - 跨块合并去重后按 100 个一批请求；结果按块内 `ref_ids` 顺序回填；
+ * - 不存在/下架商品后端已省略，前端按 id 映射时再次兜底省略，不占位；
+ * - `ref_ids` 为空或全部缺失时该块 `products=[]`，由页面渲染既有占位体系。
+ */
+export async function resolveProductGrids(
+  blocks: RenderBlock[],
+  fetcher: (ids: number[]) => Promise<ProductSummary[]>,
+): Promise<RenderBlock[]> {
+  const gridBlocks = blocks.filter((block) => block.component_type === 'product_grid')
+  if (gridBlocks.length === 0) return blocks
+  const allIds: number[] = []
+  for (const block of gridBlocks) {
+    for (const id of block.product_ids) {
+      if (!allIds.includes(id)) allIds.push(id)
+    }
+  }
+  if (allIds.length === 0) return blocks
+  const byId = new Map<number, ProductSummary>()
+  for (let offset = 0; offset < allIds.length; offset += PRODUCT_GRID_IDS_MAX) {
+    const chunk = allIds.slice(offset, offset + PRODUCT_GRID_IDS_MAX)
+    const items = await fetcher(chunk)
+    for (const item of items ?? []) {
+      if (positiveInt(item.product_id) !== null) byId.set(item.product_id, item)
+    }
+  }
+  return blocks.map((block) => {
+    if (block.component_type !== 'product_grid') return block
+    const products: ProductGridCard[] = []
+    for (const id of block.product_ids) {
+      const summary = byId.get(id)
+      if (summary === undefined) continue
+      products.push(toProductGridCard(summary))
+    }
+    return { ...block, products }
+  })
+}
+
+/** 换链 `product_grid` 商品卡封面（公开 file_id → 本地路径，并发 ≤6；失败走无图占位）。 */
+export async function hydrateProductGridImages(
+  blocks: RenderBlock[],
+  loader: (fileId: number) => Promise<string>,
+  authenticated = true,
+): Promise<RenderBlock[]> {
+  return Promise.all(
+    blocks.map(async (block) => {
+      if (block.component_type !== 'product_grid' || block.products.length === 0) return block
+      const products = await mapWithConcurrency(
+        block.products,
+        PRODUCT_GRID_IMAGE_CONCURRENCY,
+        async (product) => ({
+          ...product,
+          cover_path: await resolvePublicFileImage(product.cover_url, loader, authenticated),
+        }),
+      )
+      return { ...block, products }
     }),
   )
 }

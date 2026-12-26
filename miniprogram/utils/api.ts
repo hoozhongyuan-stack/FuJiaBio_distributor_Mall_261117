@@ -97,6 +97,7 @@ export interface ProductSummary {
   sku_unit_id?: number | null
   sku_id?: number | null
   unit_name?: string | null
+  spec_text?: string | null
   min_order_qty?: number | null
   /** 是否至少有一个可加购单位（只表示可加入购物车，不校验库存）。 */
   can_add_to_cart?: boolean
@@ -165,16 +166,25 @@ export function fetchProductDetail(productId: number): Promise<ProductDetail> {
 export interface ProductListQuery {
   category_id?: number
   keyword?: string
+  /**
+   * V2-B-06：装修 `product_grid.ref_ids` 批量解析（逗号分隔正整数，去重后 1..100）。
+   * 提供 `ids` 时忽略 `category_id`/`keyword`/`page`/`page_size`，后端按传入顺序仅回上架商品。
+   */
+  ids?: number[]
   page?: number
   page_size?: number
 }
 
 export function fetchProducts(query: ProductListQuery): Promise<PageMeta<ProductSummary>> {
   const data: Record<string, unknown> = {}
-  if (query.category_id !== undefined) data.category_id = query.category_id
-  if (query.keyword !== undefined && query.keyword !== '') data.keyword = query.keyword
-  if (query.page !== undefined) data.page = query.page
-  if (query.page_size !== undefined) data.page_size = query.page_size
+  if (query.ids !== undefined) {
+    data.ids = query.ids.join(',')
+  } else {
+    if (query.category_id !== undefined) data.category_id = query.category_id
+    if (query.keyword !== undefined && query.keyword !== '') data.keyword = query.keyword
+    if (query.page !== undefined) data.page = query.page
+    if (query.page_size !== undefined) data.page_size = query.page_size
+  }
   return get<PageMeta<ProductSummary>>('/products', data)
 }
 
@@ -458,6 +468,43 @@ export function fetchOrders(query: OrderListQuery): Promise<PageMeta<OrderSummar
 
 export function fetchOrder(orderNo: string): Promise<Order> {
   return get<Order>(`/orders/${orderNo}`)
+}
+
+// ---------- 常购清单（V2-B-05，仅客户本人历史订单聚合） ----------
+
+export interface FrequentProduct {
+  product_id: number
+  sku_id: number
+  sku_unit_id: number
+  name: string
+  spec_text: string
+  unit_name: string
+  cover_key: string | null
+  min_order_qty: number
+  order_count: number
+  total_qty: number
+  /** 最近有效订单成交单价（分）；当前客户不具备看价资格时为 null。 */
+  last_unit_price_cent: number | null
+  last_ordered_at: string
+}
+
+export interface FrequentProductList {
+  items: FrequentProduct[]
+  page: PageInfo
+  /** 聚合时间窗（天），当前固定 365。 */
+  window_days: number
+}
+
+export interface FrequentProductQuery {
+  page?: number
+  page_size?: number
+}
+
+export function fetchFrequentProducts(query: FrequentProductQuery = {}): Promise<FrequentProductList> {
+  const data: Record<string, unknown> = {}
+  if (query.page !== undefined) data.page = query.page
+  if (query.page_size !== undefined) data.page_size = query.page_size
+  return get<FrequentProductList>('/customers/me/frequent-products', data)
 }
 
 /** 提交订单：`Idempotency-Key` 必须由调用方复用（重复点击同一单）。 */
