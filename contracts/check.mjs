@@ -3131,20 +3131,48 @@ for (const path of M5_05_PATHS) {
       `MP-B3 ${method.toUpperCase()} ${path} 必须声明 403 响应`,
     )
   }
-  const actingDesc = String(
-    doc?.components?.parameters?.ActingCustomerId?.description ?? '',
+  const flatten = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
+  const actingDesc = flatten(doc?.components?.parameters?.ActingCustomerId?.description)
+  check(
+    actingDesc.includes(
+      '**携带代客头但校验失败**（缺 `sales.edit`、客户不归属当前业务员、客户状态不可采购、 `salesperson_scope` 不符）统一返回 403 且无副作用',
+    ) &&
+      actingDesc.includes(
+        '`GET /cart`、`POST /cart/items` 等购物车读写使用**该员工本人的用户购物车**',
+      ) &&
+      actingDesc.includes('`acting_customer_id` 为 null、`price_visible=false`、不展示客户价格') &&
+      actingDesc.includes('报价/下单/取价 按非客户身份返回 403'),
+    'MP-B3 ActingCustomerId 说明必须精确写明：携带头校验失败才 403；员工无头购物车用本人的用户购物车，报价/下单/取价 403',
   )
   check(
-    actingDesc.includes('sales.edit') &&
-      actingDesc.includes('salesperson_scope') &&
-      actingDesc.includes('归属') &&
-      actingDesc.includes('不带该头'),
-    'MP-B3 ActingCustomerId 说明必须写明 sales.edit、归属、salesperson_scope 与员工无代客头口径',
+    !actingDesc.includes('不满足统一返回 403') &&
+      !actingDesc.includes('读写不使用**该员工本人的用户购物车**'),
+    'MP-B3 ActingCustomerId 不得保留旧宽泛口径或语义反写',
   )
+  const cartGetDesc = flatten(doc?.paths?.['/cart']?.get?.description)
   check(
-    String(ordersGet?.description ?? '').includes('客户本人分支') &&
-      String(ordersGet?.description ?? '').includes('员工分支'),
-    'MP-B3 GET /orders 说明必须区分客户本人分支与员工分支，避免矛盾',
+    cartGetDesc.includes('时读取**该员工本人的用户购物车**') &&
+      cartGetDesc.includes('`acting_customer_id` 为 null、 `price_visible=false`、不展示客户价格') &&
+      cartGetDesc.includes('带代客头但校验失败') &&
+      cartGetDesc.includes('返回 403 且无副作用'),
+    'MP-B3 GET /cart 说明必须写明员工无头读本人用户购物车、带代客头校验失败 403 且无副作用',
+  )
+  const cartItemsDesc = flatten(doc?.paths?.['/cart/items']?.post?.description)
+  check(
+    cartItemsDesc.includes('时写入**该员工本人的用户购物车**') &&
+      cartItemsDesc.includes('`acting_customer_id` 为 null、 `price_visible=false`、不展示客户价格') &&
+      cartItemsDesc.includes('带代客头但校验失败') &&
+      cartItemsDesc.includes('返回 403 且不写入'),
+    'MP-B3 POST /cart/items 说明必须写明员工无头写本人用户购物车、带代客头校验失败 403 且不写入',
+  )
+  const ordersDesc = flatten(ordersGet?.description)
+  check(
+    ordersDesc.includes('客户本人分支：所有条件叠加在会话客户 `customer_id` 之上') &&
+      ordersDesc.includes(
+        '员工分支：按下方 B-15 解析目标客户 `customer_id`，并叠加 `scope_of` 四维范围',
+      ) &&
+      !ordersDesc.includes('所有条件都叠加在会话客户 `customer_id` 之上'),
+    'MP-B3 GET /orders 说明必须分分支精确表述，不得保留旧的全量叠加口径',
   )
   for (const name of ['page', 'page_size']) {
     const param = (doc?.paths?.['/admin/orders']?.get?.parameters ?? []).find(

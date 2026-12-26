@@ -495,6 +495,9 @@ paths:
       description: |
         代客购物车按「业务员 + 客户」隔离，切换客户后重新取价，
         不带入其他客户的商品、优惠券或地址（PRD §7.1）。
+        员工不带 `X-Acting-Customer-Id` 时读取**该员工本人的用户购物车**（`acting_customer_id` 为 null、
+        `price_visible=false`、不展示客户价格）；带代客头但校验失败（缺 `sales.edit`、客户不归属当前业务员、
+        客户状态不可采购、`salesperson_scope` 不符）返回 403 且无副作用。
       parameters:
         - $ref: '#/components/parameters/ActingCustomerId'
       responses:
@@ -511,6 +514,12 @@ paths:
     post:
       tags: [cart]
       summary: 加购（同规格同单位合并）
+      description: |
+        代客购物车按「业务员 + 客户」隔离，切换客户后重新取价，
+        不带入其他客户的商品、优惠券或地址（PRD §7.1）。
+        员工不带 `X-Acting-Customer-Id` 时写入**该员工本人的用户购物车**（`acting_customer_id` 为 null、
+        `price_visible=false`、不展示客户价格）；带代客头但校验失败（缺 `sales.edit`、客户不归属当前业务员、
+        客户状态不可采购、`salesperson_scope` 不符）返回 403 且不写入。
       parameters:
         - $ref: '#/components/parameters/ActingCustomerId'
       requestBody:
@@ -715,7 +724,8 @@ paths:
         日期区间按**下单时间**（`orders.placed_at`）与
         店铺时区 `SHOP_TZ_OFFSET_MINUTES` 换算为 UTC 半开区间（`date_from` 当日 00:00 起、`date_to` 次日 00:00 止），
         不是数据库会话时区；`keyword` 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。
-        所有条件都叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描。
+        客户本人分支：所有条件叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描；
+        员工分支：按下方 B-15 解析目标客户 `customer_id`，并叠加 `scope_of` 四维范围（仓库 / `customer_scope` / `salesperson_scope` / 月份上限）。
         **B-15 按客户筛选（安全加固）**：`customer_id` 供业务员/员工查询归属客户订单（避免用代客头污染上下文）；
         客户身份只可传本人 id（传他人 403）；员工/业务员需既有 `order.view`（不新增权限码，拒绝写 `access.denied`），
         同时受 `customer_scope` 与 `salesperson_scope` 约束：`salesperson_scope=self/assigned` 同时限定
@@ -12129,9 +12139,13 @@ components:
         业务员/员工代客（购物车读写、取价、报价、下单）时必填。服务端要求：
         ① 登录身份非 `customer` 且持有现有权限码 `sales.edit`；
         ② 目标客户状态为 approved 且归属当前业务员身份（`customers.salesperson_id == 当前身份`），
-           与 `customer_scope` 取值无关；并叠加 `salesperson_scope`（`self/assigned/all` 均不放宽归属）；
-        ③ 不满足统一返回 403 且无副作用。客户侧调用该头无效（始终按登录客户本人处理）。
-        员工不带该头时：购物车/报价/下单/取价按非客户身份 403；目录/商品列表只返回基础价（StaffBase）。
+           与 `customer_scope` 取值无关；并叠加 `salesperson_scope`（`self/assigned/all` 均不放宽归属）。
+        ③ **携带代客头但校验失败**（缺 `sales.edit`、客户不归属当前业务员、客户状态不可采购、
+           `salesperson_scope` 不符）统一返回 403 且无副作用（不写购物车/报价/订单/幂等键）。
+        客户侧调用该头无效（始终按登录客户本人处理）。
+        员工不带该头时：`GET /cart`、`POST /cart/items` 等购物车读写使用**该员工本人的用户购物车**
+        （`acting_customer_id` 为 null、`price_visible=false`、不展示客户价格）；报价/下单/取价
+        按非客户身份返回 403；目录/商品列表只返回基础价（StaffBase）。
     OrderNo:
       name: order_no
       in: path

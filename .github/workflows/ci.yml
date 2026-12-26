@@ -412,7 +412,7 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: |
           mkdir -p /tmp/b2b-files
-          cargo test -p b2b-app --test m4_05_invoice -- --nocapture
+          cargo test -p b2b-app --test m4_05_invoice -- --include-ignored --nocapture
 
       # M4-06 结算与对账（真库）：U155–U160 / U162 / U158 / U159。
       - name: M4-06 结算与对账（真库）
@@ -1275,6 +1275,17 @@ jobs:
           again=$(MIGRATIONS_DIR=/tmp/migrations-0030 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
+
+      # M3-10 财务代收与回单（真库）：fail-closed 夹具，必须显式注入库与文件目录。
+      - name: M3-10 代收交款与纸质回单（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m3_10_finance -- --include-ignored --nocapture
 
       # M2 交易主链入口：多券/报价版本/在途支付/通知四类基线（0004 迁移 + 契约一致性）。
       # 未设置 B2B_TEST_DATABASE_URL 时测试自行跳过，这里显式注入以保证真实执行。

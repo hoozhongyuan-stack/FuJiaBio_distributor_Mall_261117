@@ -3,9 +3,9 @@
 //! 运行方式（CI sqlx job 注入）：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
-//!   cargo test -p b2b-app --test m4_04_refund_execution -- --nocapture
+//!   cargo test -p b2b-app --test m4_04_refund_execution -- --include-ignored --nocapture
 //! ```
-//! 未设置时整条测试跳过。
+//! 必须设置 `B2B_TEST_DATABASE_URL`；未设置直接 panic（fail-closed，不得静默跳过）。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -568,13 +568,12 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     body["token"].as_str().expect("token").to_owned()
 }
 
-async fn fixture(tag: &str) -> Option<Fixture> {
+async fn fixture(tag: &str) -> Fixture {
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            return None;
-        }
+        _ => panic!(
+            "m4_04_refund_execution 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"
+        ),
     };
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
@@ -707,7 +706,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let no_perm = staff_login(&router, &no_perm_login).await;
     let ops = staff_login(&router, &ops_login).await;
 
-    Some(Fixture {
+    Fixture {
         tag: tag.to_owned(),
         pool,
         state,
@@ -724,16 +723,12 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         restricted,
         no_perm,
         ops,
-    })
+    }
 }
 
 /// 验收补片（U135/U137/U185）的 fail-closed 夹具：缺 `B2B_TEST_DATABASE_URL` 显式失败。
 async fn fixture_required(tag: &str) -> Fixture {
-    match std::env::var("B2B_TEST_DATABASE_URL") {
-        Ok(url) if !url.trim().is_empty() => {}
-        _ => panic!("M4-11 验收用例必须设置 B2B_TEST_DATABASE_URL（不得静默跳过）"),
-    }
-    fixture(tag).await.expect("连接测试库失败")
+    fixture(tag).await
 }
 
 /// 构造一条本地网关可验签的退款回调。
@@ -994,11 +989,10 @@ const RETURN_PENDING: SeededRefundInput<'_> = SeededRefundInput {
 };
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u132_u136_u145_online_refund_success_coupon_rollback_and_idempotency() {
     let tag = format!("m404a{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, coupon_instance) = fx
         .seed_order("a", "online", 52_000, 4_000, 48_000, 0, true)
         .await;
@@ -1237,11 +1231,10 @@ async fn u132_u136_u145_online_refund_success_coupon_rollback_and_idempotency() 
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u133_mismatch_and_zero_or_partial_received_refund_rejected() {
     let tag = format!("m404m{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
 
     let cases = [
         ("a", true, 2, 1, 1, 2),
@@ -1294,11 +1287,10 @@ async fn u133_mismatch_and_zero_or_partial_received_refund_rejected() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u134_offline_refund_requires_fields_and_confirm_in_funds_tx() {
     let tag = format!("m404o{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx.seed_order("o", "cod", 48_000, 0, 0, 48_000, false).await;
     let after_sale_no = fx
         .seed_after_sale(
@@ -1428,11 +1420,10 @@ async fn u134_offline_refund_requires_fields_and_confirm_in_funds_tx() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u140_unknown_query_success_converges_once() {
     let tag = format!("m404q{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let expected_query_refund_id = format!("WXRF-QUERY-{tag}");
     let scripted = Arc::new(ScriptedGateway::new(
         LocalGateway::new(LocalGatewayConfig::development_default()),
@@ -1514,11 +1505,10 @@ async fn u140_unknown_query_success_converges_once() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u141_failed_refund_retry_creates_new_attempt_and_succeeds_once() {
     let tag = format!("m404r{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let gateway = LocalGateway::new(LocalGatewayConfig::development_default());
     let scripted = Arc::new(ScriptedGateway::new(
         gateway.clone(),
@@ -1647,11 +1637,10 @@ async fn u141_failed_refund_retry_creates_new_attempt_and_succeeds_once() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u142_duplicate_concurrent_callbacks_only_credit_once() {
     let tag = format!("m404c{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, coupon_instance) = fx
         .seed_order("c", "online", 52_000, 4_000, 48_000, 0, true)
         .await;
@@ -1717,11 +1706,10 @@ async fn u142_duplicate_concurrent_callbacks_only_credit_once() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn concurrent_refund_initiation_only_one_succeeds() {
     let tag = format!("m404s{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("s", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -1757,11 +1745,10 @@ async fn concurrent_refund_initiation_only_one_succeeds() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn b1_coupon_restore_never_steals_coupon_used_by_another_order() {
     let tag = format!("m404b1{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     // 订单 A：券 4000 分、实付 48000；先退 2 箱 9600 → 回退 800 并恢复 available。
     let (order_a, coupon_instance) = fx
         .seed_order("a", "online", 52_000, 4_000, 48_000, 0, true)
@@ -1912,11 +1899,10 @@ async fn b1_coupon_restore_never_steals_coupon_used_by_another_order() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn u138_full_refund_pending_print_closes_order_blocks_print_outbound_and_cleans_assets() {
     let tag = format!("m404u138{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, coupon_instance) = fx
         .seed_order("u", "online", 52_000, 4_000, 48_000, 0, true)
         .await;
@@ -2165,11 +2151,10 @@ async fn u138_full_refund_pending_print_closes_order_blocks_print_outbound_and_c
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn p2_1_inflight_same_key_returns_existing_refund_not_500() {
     let tag = format!("m404p21{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let blocking = Arc::new(BlockingGateway::new(LocalGateway::new(
         LocalGatewayConfig::development_default(),
     )));
@@ -2241,11 +2226,10 @@ async fn p2_1_inflight_same_key_returns_existing_refund_not_500() {
 /// P1：退款两阶段租约必须覆盖渠道 IO（10–30s 常见）；超过旧 10s 租约后仍不得被接管，
 /// 同键同参仍返回 200 已有退款（不撞唯一索引 500、不退化 409）。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn p1_refund_long_channel_io_uses_long_lease_and_same_key_replays_200() {
     let tag = format!("m404long{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let blocking = Arc::new(BlockingGateway::new(LocalGateway::new(
         LocalGatewayConfig::development_default(),
     )));
@@ -2347,11 +2331,10 @@ async fn p1_refund_long_channel_io_uses_long_lease_and_same_key_replays_200() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn p2_2_pending_online_refund_query_converges_to_succeeded() {
     let tag = format!("m404p22{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let expected_channel_id = format!("WXRF-PENDING-{tag}");
     let scripted = Arc::new(ScriptedGateway::new(
         LocalGateway::new(LocalGatewayConfig::development_default()),
@@ -2594,11 +2577,10 @@ async fn add_courier(pool: &PgPool, tag: &str) -> (i64, String) {
 
 /// R1：同键并发查单——跨事务窗口内第二个请求必须 200（回读当前退款单），不得 500。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r1_query_same_key_in_flight_returns_200_not_500() {
     let tag = format!("m404r1a{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let expected = format!("WXRF-R1A-{tag}");
     let blocking = Arc::new(QueryBlockingGateway::new(
         LocalGateway::new(LocalGatewayConfig::development_default()),
@@ -2661,11 +2643,10 @@ async fn r1_query_same_key_in_flight_returns_200_not_500() {
 
 /// R1：不同键并发查单——败者读到 `succeeded` 时幂等收敛 200，不得 409，且只入账一次。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r1_query_different_keys_converge_to_200() {
     let tag = format!("m404r1b{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let expected = format!("WXRF-R1B-{tag}");
     let blocking = Arc::new(QueryBlockingGateway::new(
         LocalGateway::new(LocalGatewayConfig::development_default()),
@@ -2746,11 +2727,10 @@ async fn r1_query_different_keys_converge_to_200() {
 
 /// R2：在途（`delivering`）订单全额 `refund_only` 退款后，签收必须 409，不得落签收/代收。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r2_sign_after_full_refund_only_is_rejected_with_409() {
     let tag = format!("m404r2{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("r2", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -2870,11 +2850,10 @@ async fn r2_sign_after_full_refund_only_is_rejected_with_409() {
 
 /// R3：未出库订单部分退款后，确认出库必须 409（已退款行不得随单发出），库存/预留不动。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r3_partial_refund_blocks_outbound_confirm() {
     let tag = format!("m404r3{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("r3", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -2992,11 +2971,10 @@ async fn r3_partial_refund_blocks_outbound_confirm() {
 
 /// R2（M4-09）：`pending_delivery` 订单全额退款后，**开始配送**必须 409（钱已退、货不能再送）。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r2_pending_delivery_full_refund_blocks_start() {
     let tag = format!("m404r2b{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("r2b", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -3053,11 +3031,10 @@ async fn r2_pending_delivery_full_refund_blocks_start() {
 
 /// R2（M4-09）：在途全额退款后，拒收退回与异常重派都必须 409，且不改任务状态。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r2_reject_and_retry_blocked_after_full_refund() {
     let tag = format!("m404r2c{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("r2c", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -3124,11 +3101,10 @@ async fn r2_reject_and_retry_blocked_after_full_refund() {
 
 /// R3（M4-09）：部分退款 → 出库 409（`allowed_actions=['cancel']`）→ 退款并关单 → 终态。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn r3_refund_and_close_reaches_terminal_state() {
     let tag = format!("m404r3b{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("r3b", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -3295,11 +3271,10 @@ async fn r3_refund_and_close_reaches_terminal_state() {
 /// 复评 P1-1：已支付订单调 `/cancel` 必须拒绝并指向 `refund-and-close`，
 /// 随后「退款并关单」一次收口（避免「取消被拒 → 只能退款 → 订单悬空」绕圈）。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn p1_paid_order_cancel_points_to_refund_and_close() {
     let tag = format!("m404p1c{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("p1c", "online", 48_000, 0, 48_000, 0, false)
         .await;
@@ -3384,11 +3359,10 @@ async fn p1_paid_order_cancel_points_to_refund_and_close() {
 
 /// 复评 P2：退款并关单必须直接断言券回退、纸单/版本/打印任务作废、配送任务取消。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn p2_refund_and_close_restores_coupon_and_voids_documents_and_task() {
     let tag = format!("m404p2d{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     // 带券订单：商品 48 000 − 券 4 800 = 实付 43 200。
     let (order, coupon_instance) = fx
         .seed_order("p2d", "online", 48_000, 4_800, 43_200, 0, true)
@@ -3545,11 +3519,10 @@ async fn p2_refund_and_close_restores_coupon_and_voids_documents_and_task() {
 
 /// M4-10：售后详情附最近一笔退款摘要（进度展示）；我的售后列表支持按订单号过滤。
 #[tokio::test]
+#[ignore = "需要真库：由 CI sqlx job 的 M4-04 步骤注入 B2B_TEST_DATABASE_URL 并 --include-ignored 执行"]
 async fn m4_10_after_sale_detail_carries_refund_summary_and_list_filters_by_order() {
     let tag = format!("m404m10{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (order, _) = fx
         .seed_order("m10", "online", 48_000, 0, 48_000, 0, false)
         .await;

@@ -3,9 +3,9 @@
 //! 开启方式：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
-//!   cargo test -p b2b-app --test m2_features -- --nocapture
+//!   cargo test -p b2b-app --test m2_features -- --include-ignored --nocapture
 //! ```
-//! 未设置时整条测试跳过（CI 的 sqlx job 会显式注入）。
+//! 必须设置 `B2B_TEST_DATABASE_URL`；未设置直接 panic（fail-closed，CI 的 sqlx job 会显式注入）。
 //!
 //! M2-00 只建立入口与 0004 基线证据，业务用例（U05/U06/U09/U23/U27/U33/U41–U70）
 //! 随切片 M2-02 起逐条补进本文件；此处先守住「迁移到位的结构事实」，
@@ -1504,6 +1504,105 @@ async fn m2_cart_and_quote() {
     assert_eq!(status, StatusCode::OK, "越界分页应夹紧为 200：{clamped}");
     assert_eq!(clamped["page"]["page"], 1);
     assert_eq!(clamped["page"]["page_size"], 50);
+
+    // ---------- /admin/orders status / placed_from / placed_to 过滤（手工解析与 serde 同行为） ----------
+    let filter_order_no = order_ok["order_no"].as_str().expect("订单号");
+    let filter_status = order_ok["status"].as_str().expect("订单状态");
+    let now = Utc::now();
+    let next_day = (now + chrono::Duration::days(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let prev_day = (now - chrono::Duration::days(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let future_day = (now + chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let past_day = (now - chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+
+    // 合法值命中：status、placed_from/placed_to、与 order_no 叠加。
+    for raw_query in [
+        format!("order_no={filter_order_no}&status={filter_status}"),
+        format!("order_no={filter_order_no}&placed_from={prev_day}&placed_to={next_day}"),
+        format!(
+            "order_no={filter_order_no}&status={filter_status}&placed_from={prev_day}&placed_to={next_day}"
+        ),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "合法过滤应 200：{raw_query} {body}");
+        assert_eq!(
+            body["page"]["total"], 1,
+            "合法过滤应命中：{raw_query} {body}"
+        );
+        assert_eq!(body["items"][0]["order_no"], filter_order_no);
+    }
+    // 无匹配为空：错误状态 / 未来起点 / 过去终点 / 叠加后无匹配。
+    for raw_query in [
+        format!("order_no={filter_order_no}&status=cancelled"),
+        format!("order_no={filter_order_no}&placed_from={future_day}"),
+        format!("order_no={filter_order_no}&placed_to={past_day}"),
+        format!(
+            "order_no={filter_order_no}&status=cancelled&placed_from={prev_day}&placed_to={next_day}"
+        ),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "无匹配过滤应 200：{raw_query} {body}"
+        );
+        assert_eq!(body["page"]["total"], 0, "无匹配应为空：{raw_query} {body}");
+    }
+    // 任意 status 字符串按过滤值处理（与旧 serde 一致，不 422）。
+    let (status, _, unknown_status) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/admin/orders?order_no={filter_order_no}&status=not_a_real_status"),
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "未知 status 按过滤无匹配：{unknown_status}"
+    );
+    assert_eq!(unknown_status["page"]["total"], 0);
+    // 非法时间格式：统一 JSON 422 字段定位。
+    let (status, _, bad_date) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/orders?placed_from=not-a-date",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_date}");
+    assert_eq!(bad_date["code"].as_str(), Some("VALIDATION_FAILED"));
+    assert_eq!(
+        bad_date["details"][0]["field"].as_str(),
+        Some("placed_from")
+    );
 
     pool.close().await;
 }

@@ -3,9 +3,9 @@
 //! 运行方式（CI 的 sqlx job 注入）：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
-//!   cargo test -p b2b-app --test m3_10_finance -- --nocapture
+//!   cargo test -p b2b-app --test m3_10_finance -- --include-ignored --nocapture
 //! ```
-//! 未设置时整条测试跳过。
+//! 必须设置 `B2B_TEST_DATABASE_URL`；未设置直接 panic（fail-closed，不得静默跳过）。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -531,13 +531,10 @@ async fn add_staff_scoped(
     (login_name, identity_id)
 }
 
-async fn fixture(tag: &str) -> Option<Fixture> {
+async fn fixture(tag: &str) -> Fixture {
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            return None;
-        }
+        _ => panic!("m3_10_finance 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"),
     };
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)
@@ -785,7 +782,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let owner_only = staff_login(&router, &owner_only).await;
     let recent_only = staff_login(&router, &recent_only).await;
 
-    Some(Fixture {
+    Fixture {
         tag: tag.to_owned(),
         pool,
         router,
@@ -805,7 +802,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         empty_scope,
         owner_only,
         recent_only,
-    })
+    }
 }
 
 async fn cleanup(pool: &PgPool, tag: &str) {
@@ -906,11 +903,10 @@ async fn cleanup(pool: &PgPool, tag: &str) {
 
 /// U82 / U98 / U118 / U123：代收交款累加、超额 422、同键不重复累加、三轴隔离与列表。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u82_u98_u118_u123_cash_collection_confirm_and_list() {
     let tag = format!("u82{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let order = fx.seed_order("a", "completed", "cod", 48_000, 0).await;
     let signed_at = Utc::now();
     let task_no = format!("PS2026{tag}a");
@@ -1235,11 +1231,10 @@ async fn u82_u98_u118_u123_cash_collection_confirm_and_list() {
 
 /// U83 / U119 / U123：PJ2 回单应交行生成、逐页登记、聚合/明细与三轴隔离。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
     let tag = format!("u83{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let order = fx.seed_order("p", "pending_print", "cod", 48_000, 0).await;
     let (note_no, version_id, job_id) = fx.seed_note(order.order_id, "p", 2, "pending").await;
 
@@ -1689,11 +1684,10 @@ async fn u83_u119_u123_paper_receipts_generate_receive_and_list() {
 
 /// 评审 LEO #1 + P2 #4 + P1 #3：财务四维数据范围（仓库/客户归属/月份）与店铺时区业务日筛选。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn finance_data_scope_and_business_day() {
     let tag = format!("scope{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
 
     // 主单：本仓、当前时间、配送员 A；通过打印确认生成回单行。
     let main = fx.seed_order("m", "pending_print", "cod", 48_000, 0).await;
@@ -2090,11 +2084,10 @@ async fn finance_data_scope_and_business_day() {
 /// 三种 `salesperson_scope` 在归属 + 快照匹配时正向通过；跨归属/快照不符 403；
 /// 空仓库范围 fail-closed 403。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn finance_scope_self_assigned_all_paper_receipts() {
     let tag = format!("m310fs{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (empty_login, _) = add_staff_scoped(
         &fx.pool,
         &tag,

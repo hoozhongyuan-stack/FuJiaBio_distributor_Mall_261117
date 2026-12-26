@@ -4,10 +4,9 @@
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
 //! FILE_STORAGE_DIR=/tmp/b2b-files \
-//!   cargo test -p b2b-app --test m4_05_invoice -- --nocapture
+//!   cargo test -p b2b-app --test m4_05_invoice -- --include-ignored --nocapture
 //! ```
-//! 未设置 `B2B_TEST_DATABASE_URL` 时整条测试跳过；附件上传/下载必须给 `FILE_STORAGE_DIR`
-//! （未设置时上传与下载按 500 失败，用例断言真实字节，避免「空真」）。
+//! 必须设置 `B2B_TEST_DATABASE_URL` 与 `FILE_STORAGE_DIR`；未设置直接 panic（fail-closed）。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -513,13 +512,10 @@ async fn add_staff_scoped(
     (login_name, identity_id)
 }
 
-async fn fixture(tag: &str) -> Option<Fixture> {
+async fn fixture(tag: &str) -> Fixture {
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            return None;
-        }
+        _ => panic!("m4_05_invoice 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"),
     };
     assert!(
         std::env::var_os("FILE_STORAGE_DIR").is_some(),
@@ -623,7 +619,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let restricted = staff_login(&router, &restricted_login).await;
     let no_perm = staff_login(&router, &no_perm_login).await;
 
-    Some(Fixture {
+    Fixture {
         tag: tag.to_owned(),
         pool,
         router,
@@ -637,15 +633,14 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         no_perm,
         sku_id,
         box_unit_id,
-    })
+    }
 }
 
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
     let tag = format!("m405a{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     // U154：抬头校验（企业缺税号 / 个人带税号 422；合法抬头 CRUD）
     let (status, body) = post_no_idem(
         &fx.router,
@@ -970,11 +965,10 @@ async fn u147_u148_u149_u185_u186_quota_application_review_issue_and_auth() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u150_u151_red_flush_keeps_original_and_caps() {
     let tag = format!("m405b{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let title_id = fx
         .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
         .await;
@@ -1135,11 +1129,10 @@ async fn u150_u151_red_flush_keeps_original_and_caps() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
     let tag = format!("m405c{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let title_id = fx
         .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
         .await;
@@ -1330,11 +1323,10 @@ async fn u139_u153_file_auth_and_refund_marks_invoice_check_required() {
 
 /// U149：并发申请/登记只成功一次；跨客户、跨仓越权分支；B1 附件复用负例。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn u149_concurrent_apply_issue_and_scope_branches() {
     let tag = format!("m405d{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let title_id = fx
         .create_title(&fx.customer_token, "company", Some("91310000MA1FL0XX9K"))
         .await;
@@ -1582,11 +1574,10 @@ async fn u149_concurrent_apply_issue_and_scope_branches() {
 
 /// P2-6：附件上传端点（类型/大小/魔数限制、created_by 归属、默认 private、落盘）。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn p2_6_upload_endpoint_limits_and_ownership() {
     let tag = format!("m405e{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
 
     // 未登录 401
     let (status, body) = upload(
@@ -1721,11 +1712,10 @@ async fn p2_6_upload_endpoint_limits_and_ownership() {
 /// `self`、`assigned`、`all` 三种 `salesperson_scope` 在归属 + 快照匹配时正向通过；
 /// 跨归属/快照不符 403；空仓库范围 fail-closed 403。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn finance_scope_self_assigned_all_invoice_endpoints() {
     let tag = format!("m405fs{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let (empty_login, _) = add_staff_scoped(
         &fx.pool,
         &tag,
