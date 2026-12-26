@@ -503,9 +503,9 @@ async fn add_staff_scoped(
     .fetch_one(pool)
     .await
     .expect("种范围权限组");
-    let login_name = format!("m3_fin_{suffix}_{tag}");
+    let login_name = format!("m3_fin_scope_{suffix}_{tag}");
     let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
-        .bind(format!("m3_fin_staff_{suffix}_{tag}"))
+        .bind(format!("m3_fin_scope_staff_{suffix}_{tag}"))
         .fetch_one(pool)
         .await
         .expect("种员工用户");
