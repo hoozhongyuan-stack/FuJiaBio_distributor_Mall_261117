@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="702" height="480" viewBox="0 0 702 480" fill="none"><defs><linearGradient id="phbg" x1="0" y1="0" x2="1" y2="1">
+     <stop offset="0" stop-color="#F0F4FC"/><stop offset="1" stop-color="#F8F9FB"/>
+   </linearGradient></defs>
+   <rect width="702" height="480" fill="url(#phbg)"/>
+   <circle cx="560" cy="120" r="120" fill="#DCE7FD" opacity=".7"/>
+   <circle cx="120" cy="380" r="90" fill="#DCE7FD" opacity=".55"/>
+   <circle cx="620" cy="380" r="14" fill="#B9CFFB"/>
+   <circle cx="92" cy="96" r="10" fill="#B9CFFB"/>
+   <g stroke="#8FB2F8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M273.148 170 h25.704 v21 l11.424000000000001 25.2 V367.4 a11.424000000000001 11.424000000000001 0 0 1 -11.424000000000001 11.424000000000001 h-45.696000000000005 a11.424000000000001 11.424000000000001 0 0 1 -11.424000000000001 -11.424000000000001 V216.2 l11.424000000000001 -25.2 Z" fill="#fff" fill-opacity=".55"/>
+    <path d="M256.012 291.8 h59.976 M256.012 329.6 h59.976"/>
+  </g>
+   <g stroke="#B9CFFB" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M349.7184 212 h20.563200000000002 v16.8 l9.1392 20.16 V369.92 a9.1392 9.1392 0 0 1 -9.1392 9.1392 h-36.5568 a9.1392 9.1392 0 0 1 -9.1392 -9.1392 V248.96 l9.1392 -20.16 Z" fill="#fff" fill-opacity=".55"/>
+    <path d="M336.0096 309.44 h47.9808 M336.0096 339.68 h47.9808"/>
+  </g>
+   <g stroke="#8FB2F8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M392 306.56 h120 v73.44 h-120 Z" fill="#fff" fill-opacity=".5"/>
+    <path d="M392 306.56 l16.8 -28.560000000000002 h86.39999999999999 l16.8 28.560000000000002 Z" fill="#fff" fill-opacity=".7"/>
+    <path d="M452 278 v102 M425.6 329 h52.8"/>
+  </g>
+   <g stroke="#C4CDDC" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M175.76 298.88 h64.48 l-7.7376000000000005 81.12 h-49.0048 Z" fill="#fff" fill-opacity=".55"/>
+    <path d="M240.24 315.52 h14.1856 a20.8 20.8 0 0 1 0 41.6 h-17.4096"/>
+    <path d="M187.3664 325.92 h41.2672"/>
+  </g>
+   <path d="M150 380 h402" stroke="#D7DEEA" stroke-width="4" stroke-linecap="round"/></svg>

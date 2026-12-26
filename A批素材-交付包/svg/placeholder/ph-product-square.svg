@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" fill="#F8F9FB"/>
+   <circle cx="72" cy="66" r="38" fill="#F0F4FC"/>
+   <circle cx="112" cy="30" r="7" fill="#DCE7FD"/>
+   <circle cx="28" cy="108" r="5" fill="#DCE7FD"/>
+   <g stroke="#8FB2F8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M54.4504 46 h7.099200000000001 v5.800000000000001 l3.1552000000000007 6.96 V100.52 a3.1552000000000007 3.1552000000000007 0 0 1 -3.1552000000000007 3.1552000000000007 h-12.620800000000003 a3.1552000000000007 3.1552000000000007 0 0 1 -3.1552000000000007 -3.1552000000000007 V58.76 l3.1552000000000007 -6.96 Z" fill="#fff" fill-opacity=".55"/>
+    <path d="M49.7176 79.64 h16.5648 M49.7176 90.08 h16.5648"/>
+  </g>
+   <g stroke="#8FB2F8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M71 82.4 h34 v21.599999999999998 h-34 Z" fill="#fff" fill-opacity=".5"/>
+    <path d="M71 82.4 l4.760000000000001 -8.4 h24.48 l4.760000000000001 8.4 Z" fill="#fff" fill-opacity=".7"/>
+    <path d="M88 74 v30 M80.52 89 h14.96"/>
+  </g>
+   <path d="M34 104 h76" stroke="#D7DEEA" stroke-width="2.6" stroke-linecap="round"/></svg>

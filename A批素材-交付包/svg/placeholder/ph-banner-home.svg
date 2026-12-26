@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="702" height="240" viewBox="0 0 702 240" fill="none"><defs><linearGradient id="bh" x1="0" y1="0" x2="1" y2="1">
+     <stop offset="0" stop-color="#F0F4FC"/><stop offset="1" stop-color="#DCE7FD"/>
+   </linearGradient></defs>
+   <rect width="702" height="240" fill="url(#bh)"/>
+   <circle cx="600" cy="40" r="92" fill="#FFFFFF" opacity=".5"/>
+   <circle cx="120" cy="220" r="70" fill="#FFFFFF" opacity=".45"/>
+   <path d="M60 168 C180 120 250 196 360 150 C452 112 520 128 648 96" stroke="#B9CFFB" stroke-width="4" stroke-dasharray="2 12" stroke-linecap="round" fill="none"/>
+   <g stroke="#8FB2F8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M76 135.6 h84 v50.4 h-84 Z" fill="#fff" fill-opacity=".5"/>
+    <path d="M76 135.6 l11.760000000000002 -19.6 h60.48 l11.760000000000002 19.6 Z" fill="#fff" fill-opacity=".7"/>
+    <path d="M118 116 v70 M99.52 151 h36.96"/>
+  </g>
+   <g stroke="#8FB2F8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M192.656 66 h14.688 v12 l6.5280000000000005 14.399999999999999 V178.8 a6.5280000000000005 6.5280000000000005 0 0 1 -6.5280000000000005 6.5280000000000005 h-26.112000000000002 a6.5280000000000005 6.5280000000000005 0 0 1 -6.5280000000000005 -6.5280000000000005 V92.4 l6.5280000000000005 -14.399999999999999 Z" fill="#fff" fill-opacity=".55"/>
+    <path d="M182.864 135.6 h34.272000000000006 M182.864 157.2 h34.272000000000006"/>
+  </g>
+   <g stroke="#2463EB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+     <path d="M408 120 h118 v70 h-118 z" fill="#FFFFFF" fill-opacity=".35"/>
+     <path d="M526 138 h30 l26 26 v26 h-56 z" fill="#FFFFFF" fill-opacity=".35"/>
+     <circle cx="442" cy="196" r="12" fill="#DCE7FD"/>
+     <circle cx="548" cy="196" r="12" fill="#DCE7FD"/>
+   </g>
+   <circle cx="442" cy="196" r="5" fill="#2463EB"/>
+   <circle cx="548" cy="196" r="5" fill="#2463EB"/></svg>
