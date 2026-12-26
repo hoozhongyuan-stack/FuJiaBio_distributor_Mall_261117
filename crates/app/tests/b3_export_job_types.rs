@@ -1344,6 +1344,11 @@ async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
         .await
         .expect("fixture 订单快照归属 sp");
 
+    let warehouse_id: i64 = sqlx::query_scalar("SELECT warehouse_id FROM orders WHERE id = $1")
+        .bind(fx.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读取 fixture 订单仓库");
     let mut new_order_nos = Vec::new();
     for (label, salesperson) in [("own", sp_identity_id), ("other", other_identity_id)] {
         let quote_id: i64 = sqlx::query_scalar(
@@ -1353,7 +1358,7 @@ async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
              VALUES ($1, 'self', $2, 1200, 0, 1200, now() + interval '1 day') RETURNING id",
         )
         .bind(fx.customer_id)
-        .bind(fx.order_id)
+        .bind(warehouse_id)
         .fetch_one(&fx.pool)
         .await
         .expect("种导出订单报价");
@@ -1364,8 +1369,7 @@ async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
                 payment_method, status, goods_amount_cent, discount_cent, payable_cent,
                 paid_cent, collected_cent, refunded_cent, receiver, receiver_phone,
                 receiver_address, placed_at, salesperson_id)
-             VALUES ($1, $2, $3, $4, 'self',
-                     (SELECT warehouse_id FROM orders WHERE id = $5),
+             VALUES ($1, $2, $3, $4, 'self', $5,
                      'online', 'completed', 1200, 0, 1200,
                      1200, 0, 0, '收货人', '13800000000', 'B3-0029 地址', now(), $6)",
         )
@@ -1373,7 +1377,7 @@ async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
         .bind(quote_id)
         .bind(fx.customer_id)
         .bind(fx.exporter_user_id)
-        .bind(fx.order_id)
+        .bind(warehouse_id)
         .bind(salesperson)
         .execute(&fx.pool)
         .await
