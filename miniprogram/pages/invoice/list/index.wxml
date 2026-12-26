@@ -1,4 +1,12 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="row title-entry" bindtap="onOpenTitles">
+    <view class="col title-entry-main">
+      <view class="title-entry-name">发票抬头</view>
+      <view class="muted">管理常用抬头，申请开票时快速选择</view>
+    </view>
+    <view class="title-entry-link">管理 ›</view>
+  </view>
+
   <view class="tabs tabs--pill tabs--five">
     <view
       class="tab {{item.key === activeStatus ? 'tab-active' : ''}}"
@@ -13,6 +21,7 @@
     <input
       class="input filter-input"
       placeholder="按订单号筛选"
+      maxlength="64"
       value="{{orderNo}}"
       bindinput="onOrderNoInput"
       confirm-type="search"
@@ -159,6 +168,85 @@
         <view class="muted reject-line" wx:if="{{detailItem.reject_reason}}">驳回原因：{{detailItem.reject_reason}}</view>
         <view class="muted file-notice">{{fileNotice}}</view>
         <view class="btn btn-plain btn-small file-btn btn-disabled" bindtap="onFileEntry">发票文件（后续开放）</view>
+      </block>
+    </view>
+  </view>
+
+  <!-- 发票抬头管理弹层（列表/新增/编辑/删除，复用订单详情抬头表单字段与校验） -->
+  <view class="sheet-mask" wx:if="{{titlesVisible}}" bindtap="closeTitles">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">发票抬头</view>
+        <view class="sheet-close" bindtap="closeTitles">关闭</view>
+      </view>
+
+      <view class="muted" wx:if="{{titlesLoading}}">正在加载发票抬头…</view>
+      <view class="error-box" wx:elif="{{titlesError}}">
+        <view>{{titlesError}}</view>
+        <view class="error-actions">
+          <view bindtap="retryTitles">重新加载</view>
+          <view wx:if="{{titlesRequestId}}" bindtap="copyTitlesRequestId">复制 request_id：{{titlesRequestId}}</view>
+        </view>
+      </view>
+
+      <block wx:else>
+        <view class="empty empty--inline" wx:if="{{titles.length === 0 && !titleFormVisible}}">
+          <view class="empty__icon empty-glyph">票</view>
+          <view class="empty__title">还没有发票抬头</view>
+          <view class="empty__desc">新增抬头后申请开票时可快速选择</view>
+          <view class="empty__action" bindtap="onStartCreateTitle">新增抬头</view>
+        </view>
+
+        <view class="title-row" wx:for="{{titles}}" wx:key="id">
+          <view class="row">
+            <view class="title-name">{{item.title_name}}</view>
+            <view class="tag">{{item.type_text}}</view>
+          </view>
+          <view class="muted title-line" wx:if="{{item.title_type === 'company'}}">税号 {{item.tax_no_text}}</view>
+          <view class="muted title-line">联系方式 {{item.contact_text}}</view>
+          <view class="row-gap title-actions">
+            <view class="mini-btn mini-btn--plain" data-id="{{item.id}}" bindtap="onStartEditTitle">编辑</view>
+            <view class="mini-btn title-delete" data-id="{{item.id}}" bindtap="onDeleteTitle">
+              {{deletingTitleId === item.id ? '删除中…' : '删除'}}
+            </view>
+          </view>
+        </view>
+
+        <view class="title-add" wx:if="{{!titleFormVisible && titles.length > 0}}" bindtap="onStartCreateTitle">＋ 新增发票抬头</view>
+
+        <block wx:if="{{titleFormVisible}}">
+          <view class="field-label">{{titleFormMode === 'edit' ? '编辑发票抬头' : '新增发票抬头'}}</view>
+          <view class="inv-type-row">
+            <view class="inv-type {{invType === 'company' ? 'inv-type--active' : ''}}" data-type="company" bindtap="onTitleTypeTap">企业</view>
+            <view class="inv-type {{invType === 'personal' ? 'inv-type--active' : ''}}" data-type="personal" bindtap="onTitleTypeTap">个人</view>
+          </view>
+          <view class="field">
+            <view class="field-label">抬头名称</view>
+            <input class="input field-control" value="{{invName}}" data-field="invName" bindinput="onTitleFieldInput" placeholder="企业名称或个人姓名" />
+            <view class="field-error" wx:if="{{titleFieldErrors.title_name}}">{{titleFieldErrors.title_name}}</view>
+          </view>
+          <view class="field" wx:if="{{invType === 'company'}}">
+            <view class="field-label">纳税人识别号</view>
+            <input class="input field-control" value="{{invTax}}" data-field="invTax" bindinput="onTitleFieldInput" placeholder="15–20 位数字或大写字母" />
+            <view class="field-error" wx:if="{{titleFieldErrors.tax_no}}">{{titleFieldErrors.tax_no}}</view>
+          </view>
+          <view class="field">
+            <view class="field-label">联系方式（选填）</view>
+            <input class="input field-control" value="{{invContact}}" data-field="invContact" bindinput="onTitleFieldInput" placeholder="手机号或邮箱" />
+            <view class="field-error" wx:if="{{titleFieldErrors.contact_phone}}">{{titleFieldErrors.contact_phone}}</view>
+          </view>
+          <view class="field-error" wx:if="{{titleFieldErrors.title_type}}">{{titleFieldErrors.title_type}}</view>
+          <view class="error-box" wx:if="{{titleError}}">
+            <view>{{titleError}}</view>
+            <view class="error-actions" wx:if="{{titleRequestId}}" bindtap="copyTitleRequestId">复制 request_id：{{titleRequestId}}</view>
+          </view>
+          <view class="row-gap title-form-actions">
+            <view class="btn btn-plain btn-small {{titleSubmitting ? 'btn-disabled' : ''}}" bindtap="onCancelTitleForm">取消</view>
+            <view class="btn btn-primary btn-small {{titleSubmitting ? 'btn-disabled' : ''}}" bindtap="onSubmitTitle">
+              {{titleSubmitting ? '保存中…' : '保存抬头'}}
+            </view>
+          </view>
+        </block>
       </block>
     </view>
   </view>

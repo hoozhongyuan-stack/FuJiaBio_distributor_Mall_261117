@@ -12,6 +12,11 @@
   margin-top: 12rpx;
 }
 
+.read-only-bar {
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+}
+
 .remark-row {
   align-items: flex-start;
 }

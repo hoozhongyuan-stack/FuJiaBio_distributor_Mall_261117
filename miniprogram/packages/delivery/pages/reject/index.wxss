@@ -23,6 +23,7 @@
 }
 
 .issue-type {
+  position: relative;
   min-height: 64rpx;
   display: inline-flex;
   align-items: center;
@@ -32,6 +33,16 @@
   color: var(--color-text-secondary);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
+}
+
+.issue-type::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--layout-tap-target-min);
+  transform: translateY(-50%);
 }
 
 .issue-type--active {

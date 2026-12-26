@@ -1,8 +1,8 @@
 /**
  * 我的配送费：`GET /couriers/me/delivery-fees?month=YYYY-MM`。
  *
- * 展示本月签收单量、配送费、已结/待结与逐单计费依据；当前仅展示计提、不结算，
- * `settled_cent` 恒为 0，结算入口暂未开放（置灰提示）。
+ * 展示本月签收单量、配送费、已结算/待结算/待签收预估与逐单计费依据；
+ * 结算入口暂未开放（置灰提示）；403 非配送员走 E3 不落通用 E6。
  */
 
 import { fetchDeliveryFees } from '../../../../utils/api'
@@ -10,7 +10,7 @@ import { DatasetEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
-import { describeError, isSessionTerminated } from '../../../../utils/request'
+import { describeError, isApiError, isSessionTerminated } from '../../../../utils/request'
 import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
@@ -68,6 +68,7 @@ interface FeesData {
   errorMessage: string
   requestId: string
   errorKind: string
+  forbidden: boolean
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -117,6 +118,7 @@ Page({
     errorMessage: '',
     requestId: '',
     errorKind: '',
+    forbidden: false,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -148,6 +150,7 @@ Page({
       loaded: false,
       errorMessage: '',
       requestId: '',
+      forbidden: false,
     })
     void this.load()
   },
@@ -203,6 +206,7 @@ Page({
       loading: true,
       timedOut: false,
       skeletonSlow: false,
+      forbidden: false,
       errorKind: '',
       errorMessage: '',
       requestId: '',
@@ -212,7 +216,7 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
-      const items: FeeItemView[] = fees.items.map((item) => {
+      const items: FeeItemView[] = (fees.items === undefined ? [] : fees.items).map((item) => {
         const settled = item.settled === true
         return {
           task_no: item.task_no,
@@ -226,7 +230,8 @@ Page({
           warehouse: item.warehouse_name === undefined ? '' : item.warehouse_name,
         }
       })
-      const pendingSource = fees.pending_items === undefined ? [] : fees.pending_items
+      const pendingListProvided = fees.pending_items !== undefined
+      const pendingSource = pendingListProvided ? fees.pending_items ?? [] : []
       const pendingItems: PendingFeeView[] = pendingSource.map((item) => ({
         task_no: item.task_no,
         order_no: item.order_no,
@@ -235,15 +240,25 @@ Page({
         company: item.customer_company,
         warehouse: item.warehouse_name,
       }))
+      // 兜底：pending_settle_cent 缺失时按未结算明细逐单求和（不依赖 total-settled 推导）。
       const pendingSettleCent =
-        fees.pending_settle_cent === undefined
-          ? fees.total_cent - fees.settled_cent
-          : fees.pending_settle_cent
+        fees.pending_settle_cent !== undefined
+          ? fees.pending_settle_cent
+          : (fees.items === undefined ? [] : fees.items)
+              .filter((item) => item.settled !== true)
+              .reduce(
+                (sum, item) => sum + (item.courier_fee_cent === null ? 0 : item.courier_fee_cent),
+                0,
+              )
       const pendingSignCent = fees.pending_sign_cent === undefined ? 0 : fees.pending_sign_cent
-      const pendingSignCount =
-        fees.pending_sign_count === undefined ? pendingItems.length : fees.pending_sign_count
+      // 一致性守卫：一旦下发 pending_items 就以明细列表长度为准；缺失列表再取服务端计数。
+      const pendingSignCount = pendingListProvided
+        ? pendingItems.length
+        : fees.pending_sign_count === undefined
+          ? 0
+          : fees.pending_sign_count
       const patch = {
-        count: fees.items.length,
+        count: items.length,
         totalText: `¥${fenToYuan(fees.total_cent)}`,
         settledText: `¥${fenToYuan(fees.settled_cent)}`,
         unsettledText: `¥${fenToYuan(pendingSettleCent)}`,
@@ -264,6 +279,19 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       const settled = settleFailure(request.seq, this.data.loadSeq)
       if (settled === null) return
+      if (isApiError(error) && error.status === 403) {
+        if (showSkeleton) gate.cancel()
+        this.setData({
+          forbidden: true,
+          loading: false,
+          loaded: false,
+          skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
+          errorKind: '',
+          errorMessage: '',
+          requestId: '',
+        })
+        return
+      }
       const view = describeError(error)
       const errorKind = isOfflineError(error) ? 'offline' : 'failed'
       if (showSkeleton) {
@@ -296,6 +324,10 @@ Page({
 
   retry() {
     void this.load()
+  },
+
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
   },
 
   onSettle() {

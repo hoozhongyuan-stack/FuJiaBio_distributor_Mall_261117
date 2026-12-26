@@ -64,6 +64,13 @@
   padding: 0;
 }
 
+.handover-line {
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+  padding: 8rpx 0;
+}
+
 /* 路线节点（route8）：取货用主色、送达用完成态既有色，不新造绿色 */
 .route8 {
   display: flex;

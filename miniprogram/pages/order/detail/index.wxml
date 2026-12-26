@@ -67,6 +67,10 @@
   </view>
 
   <block wx:elif="{{order}}">
+    <view class="notice-bar read-only-bar" wx:if="{{staffReadOnly}}">
+      <view class="notice-bar__text">业务员只读：仅查看订单信息，不可代为支付、取消、申请售后或开票。</view>
+    </view>
+
     <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条（含重试） -->
     <view class="notice-bar" wx:if="{{noticeMessage}}">
       <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
@@ -181,7 +185,7 @@
           <view class="muted">售后截止日</view>
           <view>{{afterSaleDeadlineText}}</view>
         </view>
-        <view class="row-gap after-sale-actions">
+        <view class="row-gap after-sale-actions" wx:if="{{!staffReadOnly}}">
           <view
             class="btn btn-plain btn-small after-sale-btn"
             wx:if="{{canApplyAfterSale}}"
@@ -212,7 +216,7 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{order}}">
+  <view class="bar" wx:if="{{order && !staffReadOnly}}">
     <view class="bar-total" wx:if="{{order.status === 'pending_payment'}}">
       <view class="muted">应付</view>
       <view class="price total num">¥{{payableText}}</view>

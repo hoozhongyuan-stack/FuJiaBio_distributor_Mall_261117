@@ -1579,7 +1579,7 @@ export function fetchInvoiceTitles(): Promise<{ items: InvoiceTitle[]; page: Pag
   return get<{ items: InvoiceTitle[]; page: PageInfo }>('/customers/me/invoice-titles')
 }
 
-export function createInvoiceTitle(input: InvoiceTitleInput): Promise<InvoiceTitle> {
+function invoiceTitlePayload(input: InvoiceTitleInput): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     title_type: input.title_type,
     title_name: input.title_name,
@@ -1590,7 +1590,19 @@ export function createInvoiceTitle(input: InvoiceTitleInput): Promise<InvoiceTit
   if (input.contact_phone !== undefined && input.contact_phone !== '') {
     payload.contact_phone = input.contact_phone
   }
-  return post<InvoiceTitle>('/customers/me/invoice-titles', payload)
+  return payload
+}
+
+export function createInvoiceTitle(input: InvoiceTitleInput): Promise<InvoiceTitle> {
+  return post<InvoiceTitle>('/customers/me/invoice-titles', invoiceTitlePayload(input))
+}
+
+export function updateInvoiceTitle(titleId: number, input: InvoiceTitleInput): Promise<InvoiceTitle> {
+  return put<InvoiceTitle>(`/customers/me/invoice-titles/${titleId}`, invoiceTitlePayload(input))
+}
+
+export function deleteInvoiceTitle(titleId: number): Promise<{ deleted: boolean; id: number }> {
+  return del<{ deleted: boolean; id: number }>(`/customers/me/invoice-titles/${titleId}`)
 }
 
 /** 申请开票：`Idempotency-Key` 必填，重复点击/重试复用同一把键。 */

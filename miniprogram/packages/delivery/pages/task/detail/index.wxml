@@ -239,6 +239,12 @@
     </view>
 
     <view class="card">
+      <view class="card-title">交接要求</view>
+      <view class="handover-line">取货时请核对箱数与三联单，确认无误后再装车。</view>
+      <view class="handover-line">送达签收后请客户在送货单上签字，并留存客户联；回单交回仓库。</view>
+    </view>
+
+    <view class="card">
       <view class="card-title">更多操作</view>
       <view class="row-line link-row" bindtap="goFees">
         <view>查看配送费</view>

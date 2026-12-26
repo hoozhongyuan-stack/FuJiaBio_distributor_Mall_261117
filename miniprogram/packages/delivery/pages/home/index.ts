@@ -46,6 +46,9 @@ interface HomeData {
   todayFeeText: string
   todayFeeCount: number
   transferCount: number
+  transferLoaded: boolean
+  transferError: string
+  transferCountText: string
   cashLoaded: boolean
   cashOutstandingText: string
   cashItems: CashItemView[]
@@ -131,6 +134,9 @@ Page({
     todayFeeText: '¥0.00',
     todayFeeCount: 0,
     transferCount: 0,
+    transferLoaded: false,
+    transferError: '',
+    transferCountText: '—',
     cashLoaded: false,
     cashOutstandingText: '¥0.00',
     cashItems: [],
@@ -284,11 +290,25 @@ Page({
   async loadTransferCount() {
     try {
       const rows = await fetchIncomingTransfers()
-      this.setData({ transferCount: rows.length })
-    } catch {
-      // 转单待确认数量失败不阻断工作台；入口仍可进入转单页查看。
-      this.setData({ transferCount: 0 })
+      this.setData({
+        transferCount: rows.length,
+        transferLoaded: true,
+        transferError: '',
+        transferCountText: `${rows.length} 单待确认`,
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      // 失败不伪装为 0 单：保留占位「—」+ 错误文案与重试入口，不阻断工作台。
+      this.setData({
+        transferLoaded: false,
+        transferError: describeError(error).message,
+        transferCountText: '—',
+      })
     }
+  },
+
+  retryTransferCount() {
+    void this.loadTransferCount()
   },
 
   copyRequestId() {

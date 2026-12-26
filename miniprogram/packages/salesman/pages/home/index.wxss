@@ -30,10 +30,10 @@
   border-radius: var(--radius-tag);
 }
 
-/* 指标 4 格：数字条 40rpx + 标签条 24rpx，gap 12rpx；与真实值同高 */
+/* 2×2 指标格：金额允许换行/自适应，不省略 ¥12,840.00 等完整金额 */
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16rpx;
   margin-top: 24rpx;
 }
@@ -49,14 +49,12 @@
 
 .metric-value {
   max-width: 100%;
-  height: 40rpx;
-  line-height: 40rpx;
+  line-height: var(--font-body-strong-line-height);
   font-size: var(--font-body-strong-size);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-all;
 }
 
 .metric-label {

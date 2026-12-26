@@ -93,7 +93,36 @@
 }
 
 .claim-btn {
+  position: relative;
   min-height: 56rpx;
+}
+
+.claim-btn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--layout-tap-target-min);
+  transform: translateY(-50%);
+}
+
+.center-footer {
+  margin-top: var(--space-3);
+  padding: 24rpx 0 40rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.center-note {
+  text-align: center;
+  line-height: var(--font-caption-line-height);
+}
+
+.center-shopping {
+  width: 100%;
 }
 
 .claim-btn--disabled {

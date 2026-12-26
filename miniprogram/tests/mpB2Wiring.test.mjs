@@ -533,6 +533,71 @@ function makeFees(overrides = {}) {
   }
 }
 
+function makeTitle(overrides = {}) {
+  return {
+    id: 1,
+    customer_id: 9,
+    title_type: 'company',
+    title_name: '甲便利店有限公司',
+    tax_no: '91440300MA5TEST01X',
+    contact_phone: '13800138000',
+    ...overrides,
+  }
+}
+
+function makeOrder(overrides = {}) {
+  return {
+    order_no: 'SO-2026-0001',
+    status: 'pending_payment',
+    customer_status: 'pending_payment',
+    channel: 'self',
+    payment_method: 'online',
+    warehouse_id: 1,
+    goods_amount_cent: 12000,
+    discount_cent: 0,
+    payable_cent: 12000,
+    paid_cent: 0,
+    refunded_cent: 0,
+    recovery_cent: 0,
+    items: [
+      {
+        order_item_id: 11,
+        product_name: '青屿小麦啤酒',
+        spec_text: '500ml×12',
+        unit_name: '箱',
+        factor_to_base: 12,
+        qty: 2,
+        unit_price_cent: 6000,
+        price_source: 'base',
+        line_amount_cent: 12000,
+        discount_share_cent: 0,
+        net_amount_cent: 12000,
+        delivery_fee_cent: 0,
+        returned_qty: 0,
+        refunded_cent: 0,
+        qty_received: null,
+      },
+    ],
+    coupons: [],
+    receiver: { name: '张三', phone: '13800138000', address: '南山区科技南路 16 号' },
+    expected_slot: 'pm',
+    pay_deadline_at: '2026-12-26T10:00:00Z',
+    timeline: [],
+    delivery: null,
+    documents: {
+      note_no: null,
+      version_no: null,
+      print_status: null,
+      receipt_status: null,
+      collection_status: null,
+    },
+    after_sale_deadline_at: null,
+    remark: null,
+    allowed_actions: ['pay', 'cancel'],
+    ...overrides,
+  }
+}
+
 // ---------- API 映射 ----------
 
 test('API 映射：B3 新端点与查询参数（券/发票/订单/业绩/客户/跟进拜访邀请/代收/配送费）', async () => {
@@ -551,7 +616,10 @@ test('API 映射：B3 新端点与查询参数（券/发票/订单/业绩/客户
       return {}
     },
     patch: async () => ({}),
-    del: async () => ({}),
+    del: async (requestPath, data) => {
+      calls.push({ method: 'DELETE', path: requestPath, data })
+      return {}
+    },
     upload: async () => ({}),
     downloadStoredFile: async () => '',
   }
@@ -586,6 +654,13 @@ test('API 映射：B3 新端点与查询参数（券/发票/订单/业绩/客户
   })
   await api.createSalesInvite({ share_target: 'home' })
   await api.fetchCourierCashCollections()
+  await api.updateInvoiceTitle(4, {
+    title_type: 'company',
+    title_name: '新抬头有限公司',
+    tax_no: '91440300MA5NEW01X',
+    contact_phone: '13800138000',
+  })
+  await api.deleteInvoiceTitle(4)
 
   const findCall = (method, requestPath) =>
     calls.filter((call) => call.method === method && call.path === requestPath)
@@ -626,6 +701,13 @@ test('API 映射：B3 新端点与查询参数（券/发票/订单/业绩/客户
   })
   assert.deepEqual(findCall('POST', '/sales/invites')[0].data, { share_target: 'home' })
   assert.equal(findCall('GET', '/couriers/me/cash-collections').length, 1)
+  assert.deepEqual(findCall('PUT', '/customers/me/invoice-titles/4')[0].data, {
+    title_type: 'company',
+    title_name: '新抬头有限公司',
+    tax_no: '91440300MA5NEW01X',
+    contact_phone: '13800138000',
+  })
+  assert.equal(findCall('DELETE', '/customers/me/invoice-titles/4').length, 1)
 })
 
 // ---------- MP-P08 领券中心 ----------
@@ -723,6 +805,9 @@ test('领券中心领取：成功刷新；网络失败复用幂等键，409 清�
       keys.push({ couponId, key })
       if (claimMode === 'net') throw apiError(500, '服务暂时不可用')
       if (claimMode === 'conflict') throw apiError(409, '已领完')
+      if (claimMode === 'paused') {
+        throw apiError(409, '', { current_status: 'paused', allowed_actions: ['claim'] })
+      }
       return { coupon_instance_id: 9, coupon_id: couponId }
     },
   })
@@ -768,6 +853,27 @@ test('领券中心领取：成功刷新；网络失败复用幂等键，409 清�
   await page.onClaim({ currentTarget: { dataset: { id: 1 } } })
   assert.equal(page.data.claimKey, '')
   assert.equal(page.data.claimError, '已领完')
+  assert.equal(page.data.claimingId, 0)
+
+  // 409 读取顶层 current_status / allowed_actions，不猜状态
+  page.setData({
+    items: [
+      {
+        ...page.data.items[0],
+        can_claim: true,
+        state: 'claimable',
+        action_text: '立即领取',
+        disabled: false,
+        reason: '',
+      },
+    ],
+  })
+  claimMode = 'paused'
+  await page.onClaim({ currentTarget: { dataset: { id: 1 } } })
+  assert.equal(page.data.claimKey, '')
+  assert.equal(page.data.claimConflictStatus, 'paused')
+  assert.deepEqual(page.data.claimAllowedActions, ['claim'])
+  assert.match(page.data.claimError, /已暂停/)
   assert.equal(page.data.claimingId, 0)
 })
 
@@ -934,7 +1040,7 @@ test('客户详情：资料/地址/跟进拜访、客户订单分页与空态、
   page.goOrderDetail({ currentTarget: { dataset: { no: 'XS20261220001' } } })
   assert.equal(
     wxState.navigateTo.at(-1).url,
-    '/pages/order/detail/index?orderNo=XS20261220001',
+    '/pages/order/detail/index?orderNo=XS20261220001&source=staff',
   )
 })
 
@@ -1515,6 +1621,9 @@ test('配送员工作台：本月/今日配送费、待处理/转单计数、代
   assert.equal(page.data.todaySigned, 1)
   assert.equal(page.data.todayFeeText, '¥20.00')
   assert.equal(page.data.transferCount, 2)
+  assert.equal(page.data.transferLoaded, true)
+  assert.equal(page.data.transferError, '')
+  assert.equal(page.data.transferCountText, '2 单待确认')
   assert.equal(page.data.cashLoaded, true)
   assert.equal(page.data.cashOutstandingText, '¥13.20')
   assert.equal(page.data.cashItems.length, 1)
@@ -1725,6 +1834,386 @@ test('我的配送费：B3 汇总（已结算/待结算/待签收）、明细 Ta
   assert.equal(page.data.visibleItems.length, 2)
 })
 
+// ---------- 返工：发票抬头管理 ----------
+
+function loadInvoiceWithTitles(t, overrides = {}) {
+  const { page, calls } = loadPage('pages/invoice/list/index.ts', {
+    fetchMyInvoiceApplications: async () => ({
+      items: [],
+      page: { page: 1, page_size: 20, total: 0 },
+    }),
+    fetchInvoiceTitles: async () => ({
+      items: [makeTitle()],
+      page: { page: 1, page_size: 50, total: 1 },
+    }),
+    ...overrides,
+  })
+  page.onLoad()
+  return { page, calls }
+}
+
+test('发票抬头：打开弹层加载列表与新增（校验 + 保存 + 更新列表）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const created = []
+  const { page } = loadInvoiceWithTitles(t, {
+    createInvoiceTitle: async (input) => {
+      created.push(input)
+      return makeTitle({
+        id: 2,
+        title_type: input.title_type,
+        title_name: input.title_name,
+        tax_no: input.tax_no,
+        contact_phone: input.contact_phone,
+      })
+    },
+  })
+  await settle(t)
+  page.onOpenTitles()
+  await flush()
+  assert.equal(page.data.titlesVisible, true)
+  assert.equal(page.data.titlesLoaded, true)
+  assert.equal(page.data.titles.length, 1)
+  assert.equal(page.data.titles[0].type_text, '企业')
+  assert.equal(page.data.titles[0].tax_no_text, '91440300MA5TEST01X')
+
+  page.onStartCreateTitle()
+  assert.equal(page.data.titleFormVisible, true)
+  assert.equal(page.data.titleFormMode, 'create')
+  page.onTitleFieldInput({ currentTarget: { dataset: { field: 'invName' } }, detail: { value: '新抬头有限公司' } })
+  page.onTitleFieldInput({ currentTarget: { dataset: { field: 'invTax' } }, detail: { value: '123' } })
+  await page.onSubmitTitle()
+  assert.equal(created.length, 0)
+  assert.equal(page.data.titleFieldErrors.tax_no, '企业税号需为 15–20 位数字或大写字母')
+  assert.match(page.data.titleError, /纳税人识别号：/)
+
+  page.onTitleFieldInput({
+    currentTarget: { dataset: { field: 'invTax' } },
+    detail: { value: '91440300ma5new01x' },
+  })
+  page.onTitleFieldInput({ currentTarget: { dataset: { field: 'invContact' } }, detail: { value: '13800138001' } })
+  await page.onSubmitTitle()
+  await flush()
+  assert.equal(created.length, 1)
+  assert.deepEqual(created[0], {
+    title_type: 'company',
+    title_name: '新抬头有限公司',
+    tax_no: '91440300MA5NEW01X',
+    contact_phone: '13800138001',
+  })
+  assert.equal(page.data.titles.length, 2)
+  assert.equal(page.data.titles[1].title_name, '新抬头有限公司')
+  assert.equal(page.data.titleFormVisible, false)
+  assert.equal(wxState.toast.at(-1).title, '抬头已保存')
+})
+
+test('发票抬头：编辑回填并保存更新（PUT）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const updates = []
+  const { page } = loadInvoiceWithTitles(t, {
+    updateInvoiceTitle: async (id, input) => {
+      updates.push({ id, input })
+      return makeTitle({
+        id,
+        title_type: input.title_type,
+        title_name: input.title_name,
+        tax_no: input.tax_no,
+        contact_phone: input.contact_phone,
+      })
+    },
+  })
+  await settle(t)
+  page.onOpenTitles()
+  await flush()
+  page.onStartEditTitle({ currentTarget: { dataset: { id: 1 } } })
+  assert.equal(page.data.titleFormMode, 'edit')
+  assert.equal(page.data.editingTitleId, 1)
+  assert.equal(page.data.invName, '甲便利店有限公司')
+  assert.equal(page.data.invTax, '91440300MA5TEST01X')
+  assert.equal(page.data.invContact, '13800138000')
+
+  page.onTitleTypeTap({ currentTarget: { dataset: { type: 'personal' } } })
+  assert.equal(page.data.invType, 'personal')
+  assert.equal(page.data.invTax, '')
+  page.onTitleFieldInput({ currentTarget: { dataset: { field: 'invName' } }, detail: { value: '张三' } })
+  page.onTitleFieldInput({ currentTarget: { dataset: { field: 'invContact' } }, detail: { value: '13900139000' } })
+  await page.onSubmitTitle()
+  assert.equal(updates.length, 1)
+  assert.equal(updates[0].id, 1)
+  assert.deepEqual(updates[0].input, {
+    title_type: 'personal',
+    title_name: '张三',
+    contact_phone: '13900139000',
+  })
+  assert.equal(page.data.titles[0].title_type, 'personal')
+  assert.equal(page.data.titles[0].title_name, '张三')
+  assert.equal(page.data.titleFormVisible, false)
+  assert.equal(wxState.toast.at(-1).title, '抬头已更新')
+})
+
+test('发票抬头：删除二次确认后移除（DELETE）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const deleted = []
+  const { page } = loadInvoiceWithTitles(t, {
+    fetchInvoiceTitles: async () => ({
+      items: [makeTitle(), makeTitle({ id: 2, title_type: 'personal', title_name: '张三', tax_no: null })],
+      page: { page: 1, page_size: 50, total: 2 },
+    }),
+    deleteInvoiceTitle: async (id) => {
+      deleted.push(id)
+      return { deleted: true, id }
+    },
+  })
+  await settle(t)
+  page.onOpenTitles()
+  await flush()
+  assert.equal(page.data.titles.length, 2)
+  page.onDeleteTitle({ currentTarget: { dataset: { id: 1 } } })
+  assert.equal(wxState.modal.at(-1).title, '删除该发票抬头？')
+  await flush()
+  assert.deepEqual(deleted, [1])
+  assert.equal(page.data.titles.length, 1)
+  assert.equal(page.data.titles[0].id, 2)
+  assert.equal(page.data.deletingTitleId, 0)
+  assert.equal(wxState.toast.at(-1).title, '抬头已删除')
+})
+
+test('我的发票：搜索 422 字段中文化（订单号/状态走 fieldLabel）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let mode = 'ok'
+  const { page } = loadPage('pages/invoice/list/index.ts', {
+    fetchMyInvoiceApplications: async () => {
+      if (mode === '422') {
+        throw apiError(422, '参数校验失败', {
+          details: [{ field: 'order_no', reason: 'order_no 最长 64 字符且不得包含控制字符' }],
+        })
+      }
+      return { items: [], page: { page: 1, page_size: 20, total: 0 } }
+    },
+  })
+  page.onLoad()
+  await settle(t)
+  mode = '422'
+  page.onOrderNoInput({ detail: { value: 'X'.repeat(65) } })
+  page.onSearch()
+  await flush()
+  assert.equal(page.data.errorMessage, '订单号：order_no 最长 64 字符且不得包含控制字符')
+  assert.equal(page.data.requestId, 'req-422')
+  assert.equal(page.data.loaded, false)
+})
+
+// ---------- 返工：业务员看订单只读 ----------
+
+test('订单详情员工只读：按登录身份判定（非 query）；隐藏并拦截客户动作，显示业务员只读提示', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page, calls } = loadPage(
+    'pages/order/detail/index.ts',
+    {
+      fetchOrder: async () => makeOrder({ allowed_actions: ['pay', 'cancel'] }),
+      fetchMyAfterSales: async () => ({ items: [], page: { page: 1, page_size: 5, total: 0 } }),
+      fetchMyInvoiceApplications: async () => ({
+        items: [],
+        page: { page: 1, page_size: 50, total: 0 },
+      }),
+      createPayment: async () => {
+        throw new Error('员工只读不得支付')
+      },
+      cancelOrder: async () => makeOrder({ status: 'cancelled' }),
+    },
+    { kind: 'salesperson' },
+  )
+  page.onLoad({ orderNo: 'SO-2026-0001', source: 'staff' })
+  await settle(t)
+  assert.equal(page.data.staffReadOnly, true)
+  assert.notEqual(page.data.order, null)
+  assert.equal(page.data.canPay, false)
+  assert.equal(page.data.canCancel, false)
+  assert.equal(page.data.canApplyAfterSale, false)
+  assert.equal(page.data.actionHint, '')
+  // 客户自助补充数据也不发起（仅员工订单读取）
+  assert.equal(calls.fetchMyAfterSales || 0, 0)
+  assert.equal(calls.fetchMyInvoiceApplications || 0, 0)
+
+  // 直接调用客户自助 handler 也被拦截，不发请求/不跳转
+  page.onCancel()
+  assert.equal(wxState.modal.length, 0)
+  assert.match(wxState.toast.at(-1).title, /只读/)
+  await page.onPay()
+  assert.equal(calls.createPayment || 0, 0)
+  await page.onOpenInvoice()
+  assert.equal(calls.fetchInvoiceTitles || 0, 0)
+  page.onApplyAfterSale()
+  page.goAfterSales()
+  assert.equal(wxState.navigateTo.length, 0)
+  assert.match(wxState.toast.at(-1).title, /只读/)
+
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/detail/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('业务员只读'))
+  assert.ok(wxml.includes('wx:if="{{order && !staffReadOnly}}"'))
+  assert.ok(wxml.includes('wx:if="{{!staffReadOnly}}"'))
+})
+
+test('订单详情客户模式不变：即使 query 带 source=staff 仍按客户身份展示自助动作', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage(
+    'pages/order/detail/index.ts',
+    {
+      fetchOrder: async () => makeOrder({ allowed_actions: ['pay', 'cancel'] }),
+      fetchMyAfterSales: async () => ({ items: [], page: { page: 1, page_size: 5, total: 0 } }),
+      fetchMyInvoiceApplications: async () => ({
+        items: [],
+        page: { page: 1, page_size: 50, total: 0 },
+      }),
+      cancelOrder: async () => makeOrder({ status: 'cancelled', customer_status: 'cancelled' }),
+    },
+    { kind: 'customer' },
+  )
+  page.onLoad({ orderNo: 'SO-2026-0001', source: 'staff' })
+  await settle(t)
+  assert.equal(page.data.staffReadOnly, false)
+  assert.equal(page.data.canPay, true)
+  assert.equal(page.data.canCancel, true)
+  page.onCancel()
+  assert.equal(wxState.modal.at(-1).title, '取消订单')
+})
+
+// ---------- 返工：配送台转单失败占位 / 配送费兜底 / E3 / 客户订单 403 ----------
+
+test('配送员工作台：转单待确认失败保留「—」占位与错误重试（不得伪装 0 单）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let fail = true
+  const { page } = loadPage('packages/delivery/pages/home/index.ts', {
+    fetchMe: async () => ({
+      user_id: 1,
+      identity_id: 3,
+      identity_code: 'PS0001',
+      identity_kind: 'courier',
+      group_name: '配送组',
+      permissions: [],
+      can_view_cost: false,
+    }),
+    fetchDeliveryTasks: async () => ({
+      items: [makeTask()],
+      meta: { page: 1, page_size: 100, total: 1 },
+    }),
+    fetchDeliveryFees: async () => makeFees(),
+    fetchCourierCashCollections: async () => ({ outstanding_cent: 0, items: [] }),
+    fetchIncomingTransfers: async () => {
+      if (fail) throw apiError(500, '服务暂时不可用')
+      return [
+        { request_id: 1, task_no: 'SH-1', from_courier_id: 4, from_courier_name: '赵六', reason: '顺路', status: 'pending', created_at: '2026-12-26T01:00:00Z' },
+        { request_id: 2, task_no: 'SH-2', from_courier_id: 5, from_courier_name: '孙七', reason: '急事', status: 'pending', created_at: '2026-12-26T02:00:00Z' },
+      ]
+    },
+  })
+  page.onShow()
+  await settle(t)
+  await flush()
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.transferLoaded, false)
+  assert.equal(page.data.transferError, '服务暂时不可用')
+  assert.equal(page.data.transferCountText, '—')
+  assert.notEqual(page.data.transferCountText, '0 单待确认')
+  assert.equal(page.data.errorMessage, '')
+
+  fail = false
+  page.retryTransferCount()
+  await flush()
+  assert.equal(page.data.transferLoaded, true)
+  assert.equal(page.data.transferError, '')
+  assert.equal(page.data.transferCount, 2)
+  assert.equal(page.data.transferCountText, '2 单待确认')
+})
+
+test('我的配送费兜底：pending_settle_cent 缺失按未结算明细求和；pending_sign_count 缺失取列表长度；不一致以明细为准', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let payload = {
+    month: '2026-12',
+    total_cent: 5000,
+    settled_cent: 0,
+    pending_sign_cent: 800,
+    items: [
+      { task_no: 'SH-1', order_no: 'XS-1', signed_at: '2026-12-26T03:00:00Z', courier_fee_cent: 2000, settled: true },
+      { task_no: 'SH-2', order_no: 'XS-2', signed_at: '2026-12-20T03:00:00Z', courier_fee_cent: 3000, settled: false },
+    ],
+    pending_items: [
+      { task_no: 'SH-P1', order_no: 'XS-P1', status: 'pending_delivery', courier_fee_cent: 400, customer_company: '丙商行', warehouse_name: '深圳仓' },
+      { task_no: 'SH-P2', order_no: 'XS-P2', status: 'delivering', courier_fee_cent: 400, customer_company: '丁商行', warehouse_name: '深圳仓' },
+    ],
+  }
+  const { page } = loadPage('packages/delivery/pages/fees/index.ts', {
+    fetchDeliveryFees: async () => payload,
+  })
+  page.onLoad()
+  await settle(t)
+  // pending_settle_cent 缺失：按未结算明细求和 3000（而非 total-settled=5000）
+  assert.equal(page.data.unsettledText, '¥30.00')
+  // pending_sign_count 缺失：取 pending_items 列表长度 2
+  assert.equal(page.data.pendingSignCount, 2)
+
+  // 服务端给 5 但明细仅 2 条：一致性守卫以明细列表长度为准
+  payload = { ...payload, pending_sign_count: 5 }
+  page.retry()
+  await flush()
+  assert.equal(page.data.pendingSignCount, 2)
+
+  // 列表与计数均缺失时落 0，不抛错
+  const { pending_items: _items, pending_sign_count: _count, ...rest } = payload
+  payload = rest
+  page.retry()
+  await flush()
+  assert.equal(page.data.pendingSignCount, 0)
+})
+
+test('我的配送费：403 显示 E3「当前身份不能查看配送费」并可返回工作台，不落 E6', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('packages/delivery/pages/fees/index.ts', {
+    fetchDeliveryFees: async () => {
+      throw apiError(403, '仅配送员本人')
+    },
+  })
+  page.onLoad()
+  await settle(t)
+  assert.equal(page.data.forbidden, true)
+  assert.equal(page.data.loaded, false)
+  assert.equal(page.data.errorMessage, '')
+  assert.equal(page.data.skeletonState, 'done')
+  page.goWorkbench()
+  assert.equal(wxState.reLaunch.at(-1).url, '/packages/delivery/pages/home/index')
+  const wxml = readFileSync(path.join(ROOT, 'packages/delivery/pages/fees/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('当前身份不能查看配送费'))
+  assert.ok(wxml.includes('bindtap="goWorkbench"'))
+})
+
+test('客户详情：客户订单 403 文案为「无权查看该客户订单」', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('packages/salesman/pages/customer/detail/index.ts', {
+    fetchCustomerDetail: async () => makeCustomerDetail(),
+    fetchOrders: async () => {
+      throw apiError(403, '没有权限执行该操作')
+    },
+    fetchSalesFollowUps: async () => ({ items: [] }),
+    fetchSalesVisits: async () => ({ items: [] }),
+  })
+  page.onLoad({ customer_id: '5' })
+  await settle(t)
+  await flush()
+  assert.equal(page.data.loaded, true)
+  assert.equal(page.data.ordersLoaded, false)
+  assert.equal(page.data.ordersError, '无权查看该客户订单')
+  assert.equal(page.data.ordersRequestId, 'req-403')
+  assert.equal(page.data.orders.length, 0)
+})
+
 // ---------- 静态守卫 ----------
 
 test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点、token-only、无原生 button 与「暂无」', () => {
@@ -1814,4 +2303,35 @@ test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点�
   assert.ok(customerWxml.includes('还没有订单'))
   assert.ok(customerWxml.includes('还没有跟进记录'))
   assert.ok(customerWxml.includes('bindtap="onSaveEdit"'))
+
+  // 返工静态守卫
+  assert.ok(read('pages/invoice/list/index.wxml').includes('bindtap="onOpenTitles"'))
+  assert.ok(read('pages/invoice/list/index.wxml').includes('maxlength="64"'))
+  assert.ok(read('pages/invoice/list/index.wxml').includes('还没有发票抬头'))
+  assert.ok(read('pages/order/detail/index.wxml').includes('业务员只读'))
+  assert.ok(read('pages/order/detail/index.wxml').includes('wx:if="{{order && !staffReadOnly}}"'))
+  assert.ok(!read('packages/delivery/pages/fees/index.ts').includes('settled_cent` 恒为 0'))
+  assert.ok(read('packages/delivery/pages/fees/index.wxml').includes('当前身份不能查看配送费'))
+  assert.ok(read('pages/coupon/center/index.wxml').includes('center-footer'))
+  assert.ok(read('pages/coupon/center/index.wxml').includes('claimingId !== 0'))
+  assert.ok(read('pages/coupon/center/index.wxss').includes('.claim-btn::after'))
+  assert.ok(read('pages/coupon/center/index.wxss').includes('var(--layout-tap-target-min)'))
+  assert.ok(read('packages/salesman/pages/commission/index.wxss').includes('.filter-tab::after'))
+  assert.ok(read('packages/delivery/pages/reject/index.wxss').includes('.issue-type::after'))
+  assert.ok(read('packages/delivery/pages/task/detail/index.wxml').includes('交接要求'))
+  assert.ok(read('packages/delivery/pages/task/detail/index.wxml').includes('取货时请核对箱数与三联单'))
+  const deliveryHomeWxss = read('packages/delivery/pages/home/index.wxss')
+  assert.ok(deliveryHomeWxss.includes('.hero-link') && deliveryHomeWxss.includes('min-height: var(--layout-tap-target-min)'))
+  assert.ok(!deliveryHomeWxss.includes('min-height: 44rpx'))
+  const appWxss = read('app.wxss')
+  assert.ok(appWxss.includes('.tag--status.status-tone--commission-pending'))
+  assert.ok(appWxss.includes('var(--color-status-commission-pending-fg)'))
+  for (const rel of [
+    'packages/salesman/pages/performance/index.wxss',
+    'packages/salesman/pages/home/index.wxss',
+  ]) {
+    const wxss = read(rel)
+    assert.ok(wxss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'), `${rel} 指标格改 2×2`)
+    assert.ok(!wxss.includes('text-overflow: ellipsis'), `${rel} 指标金额不得省略`)
+  }
 })

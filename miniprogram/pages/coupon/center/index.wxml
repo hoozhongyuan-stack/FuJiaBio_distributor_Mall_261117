@@ -87,7 +87,7 @@
         <view class="row coupon-foot">
           <view class="muted suite-tip">每单限用一张</view>
           <view
-            class="mini-btn mini-btn--primary claim-btn {{item.disabled ? 'claim-btn--disabled' : ''}} {{claimingId === item.coupon_id ? 'claim-btn--disabled' : ''}}"
+            class="mini-btn mini-btn--primary claim-btn {{item.disabled || claimingId !== 0 ? 'claim-btn--disabled' : ''}}"
             wx:if="{{!item.disabled}}"
             data-id="{{item.coupon_id}}"
             bindtap="onClaim"
@@ -97,6 +97,11 @@
           <view class="mini-btn claim-btn claim-btn--disabled" wx:else>{{item.action_text}}</view>
         </view>
       </view>
+    </view>
+
+    <view class="center-footer" wx:if="{{items.length > 0}}">
+      <view class="muted center-note">优惠券使用规则以结算页报价为准；每单限用一张。</view>
+      <view class="btn btn-plain center-shopping" bindtap="goCategory">去选购</view>
     </view>
   </block>
 </view>

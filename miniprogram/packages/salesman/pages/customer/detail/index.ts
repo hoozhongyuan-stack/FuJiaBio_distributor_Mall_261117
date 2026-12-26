@@ -602,7 +602,9 @@ Page({
   goOrderDetail(event: DatasetEvent<{ no: string }>) {
     const orderNo = event.currentTarget.dataset.no
     if (orderNo === undefined || orderNo === '') return
-    wx.navigateTo({ url: `/pages/order/detail/index?orderNo=${encodeURIComponent(orderNo)}` })
+    wx.navigateTo({
+      url: `/pages/order/detail/index?orderNo=${encodeURIComponent(orderNo)}&source=staff`,
+    })
   },
 
   loadMoreOrders() {

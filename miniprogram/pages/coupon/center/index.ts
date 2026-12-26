@@ -57,6 +57,8 @@ interface CenterData {
   claimingId: number
   claimKey: string
   claimCouponId: number
+  claimConflictStatus: string
+  claimAllowedActions: string[]
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -69,6 +71,21 @@ function isOfflineError(error: unknown): boolean {
     typeof error === 'object' &&
     (error as { status?: unknown }).status === 0
   )
+}
+
+function couponActivityStatusText(status: string): string {
+  switch (status) {
+    case 'active':
+      return '进行中'
+    case 'paused':
+      return '已暂停'
+    case 'ended':
+      return '已结束'
+    case 'draft':
+      return '未开始'
+    default:
+      return status
+  }
 }
 
 function parseTimestamp(value: string | null): number | null {
@@ -152,6 +169,8 @@ Page({
     claimingId: 0,
     claimKey: '',
     claimCouponId: 0,
+    claimConflictStatus: '',
+    claimAllowedActions: [],
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -263,6 +282,8 @@ Page({
       claimKey: key,
       claimError: '',
       claimRequestId: '',
+      claimConflictStatus: '',
+      claimAllowedActions: [],
     })
     try {
       await claimCoupon(couponId, key)
@@ -271,11 +292,23 @@ Page({
       await this.load()
     } catch (error) {
       if (isApiError(error) && error.status === 409) {
-        const message = error.message === '' ? '该券暂不可领取' : error.message
+        // 409 读取顶层 current_status / allowed_actions，不猜状态；清键并刷新列表。
+        const current = error.current_status === undefined ? '' : error.current_status
+        const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
+        const baseMessage =
+          error.message !== ''
+            ? error.message
+            : current === ''
+              ? '该券暂不可领取'
+              : `优惠券状态已变为「${couponActivityStatusText(current)}」`
+        const message =
+          current === '' ? baseMessage : `${baseMessage}（当前状态：${couponActivityStatusText(current)}）`
         this.setData({
           claimingId: 0,
           claimKey: '',
           claimCouponId: 0,
+          claimConflictStatus: current,
+          claimAllowedActions: allowed,
           claimError: message,
           claimRequestId: error.request_id,
         })
@@ -292,6 +325,8 @@ Page({
           claimingId: 0,
           claimKey: '',
           claimCouponId: 0,
+          claimConflictStatus: '',
+          claimAllowedActions: [],
           claimError: message,
           claimRequestId: error.request_id,
         })

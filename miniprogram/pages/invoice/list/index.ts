@@ -1,16 +1,27 @@
 /**
  * 我的发票（MP-P14 / W-08）：
  * - 申请列表：`GET /customers/me/invoice-applications`，支持 `status` 与 `order_no` 筛选（B3/B-05）、分页；
+ * - 发票抬头管理：顶部入口打开弹层，复用 `GET/POST/PUT/DELETE /customers/me/invoice-titles*` 与订单详情抬头表单校验；
  * - 详情/文件入口按权限占位：后端申请摘要不含发票号/文件字段，详情弹层只展示已有字段并明确提示文件入口未开放；
  * - 空态区分 E1（正常无申请，引导去已完成订单申请开票）与 E2（筛选无结果，清空筛选条件）；
- * - 403 走 E3，8s 超时 E6，离线 E7，骨架/空态/提示条按规范。
+ * - 403 走 E3，8s 超时 E6，离线 E7，骨架/空态/提示条按规范；422 字段走 fieldLabel 中文。
  */
 
 import {
+  createInvoiceTitle,
+  deleteInvoiceTitle,
+  fetchInvoiceTitles,
   fetchMyInvoiceApplications,
   InvoiceApplication,
+  InvoiceTitle,
+  updateInvoiceTitle,
 } from '../../../utils/api'
-import { invoiceApplicationStatusText } from '../../../utils/customer'
+import {
+  fieldLabel,
+  invoiceApplicationStatusText,
+  toInvoiceTitleInput,
+  validateInvoiceTitleForm,
+} from '../../../utils/customer'
 import { DatasetEvent, InputEvent } from '../../../utils/events'
 import { fenTextOrDash } from '../../../utils/money'
 import { getReduceMotion } from '../../../utils/reduceMotion'
@@ -30,6 +41,15 @@ interface InvoiceRowView {
   status_text: string
   status_tone: string
   reject_reason: string
+}
+
+interface TitleView {
+  id: number
+  title_type: string
+  type_text: string
+  title_name: string
+  tax_no_text: string
+  contact_text: string
 }
 
 interface InvoiceListData {
@@ -53,6 +73,24 @@ interface InvoiceListData {
   detailVisible: boolean
   detailItem: InvoiceRowView | null
   fileNotice: string
+  titlesVisible: boolean
+  titlesLoading: boolean
+  titlesLoaded: boolean
+  titlesError: string
+  titlesRequestId: string
+  titles: TitleView[]
+  titleFormVisible: boolean
+  titleFormMode: 'create' | 'edit'
+  editingTitleId: number
+  invType: 'company' | 'personal'
+  invName: string
+  invTax: string
+  invContact: string
+  titleFieldErrors: Record<string, string>
+  titleError: string
+  titleRequestId: string
+  titleSubmitting: boolean
+  deletingTitleId: number
   reduceMotion: boolean
   skeletonState: string
   skeletonSlow: boolean
@@ -104,6 +142,32 @@ function isOfflineError(error: unknown): boolean {
   )
 }
 
+/** 422 字段错误中文化（订单号/状态等字段走 fieldLabel），其余沿用后端文案。 */
+function requestErrorMessage(error: unknown): string {
+  if (isApiError(error) && error.status === 422) {
+    const details = error.details === undefined ? [] : error.details
+    if (details.length > 0) {
+      return details.map((item) => `${fieldLabel(item.field)}：${item.reason}`).join('；')
+    }
+  }
+  return describeError(error).message
+}
+
+function toTitleView(title: InvoiceTitle): TitleView {
+  return {
+    id: title.id,
+    title_type: title.title_type,
+    type_text: title.title_type === 'personal' ? '个人' : '企业',
+    title_name: title.title_name,
+    tax_no_text:
+      title.tax_no === null || title.tax_no === '' ? '未填写税号' : title.tax_no,
+    contact_text:
+      title.contact_phone === undefined || title.contact_phone === ''
+        ? '未填写联系方式'
+        : title.contact_phone,
+  }
+}
+
 Page({
   data: {
     tabs: TABS,
@@ -126,6 +190,24 @@ Page({
     detailVisible: false,
     detailItem: null,
     fileNotice: '发票文件下载入口按权限占位：当前申请摘要不含发票号与文件字段，开票完成后的文件下载将在后续批次接入。',
+    titlesVisible: false,
+    titlesLoading: false,
+    titlesLoaded: false,
+    titlesError: '',
+    titlesRequestId: '',
+    titles: [],
+    titleFormVisible: false,
+    titleFormMode: 'create',
+    editingTitleId: 0,
+    invType: 'company',
+    invName: '',
+    invTax: '',
+    invContact: '',
+    titleFieldErrors: {},
+    titleError: '',
+    titleRequestId: '',
+    titleSubmitting: false,
+    deletingTitleId: 0,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -274,6 +356,7 @@ Page({
         return
       }
       const view = describeError(error)
+      const message = requestErrorMessage(error)
       const errorKind = isOfflineError(error) ? 'offline' : 'failed'
       if (showSkeleton) {
         gate.cancel()
@@ -282,7 +365,7 @@ Page({
           loaded: false,
           skeletonState: 'done',
           errorKind,
-          errorMessage: view.message,
+          errorMessage: message,
           requestId: view.request_id,
         })
       } else {
@@ -290,7 +373,7 @@ Page({
           loading: false,
           loaded: true,
           errorKind,
-          errorMessage: view.message,
+          errorMessage: message,
           requestId: view.request_id,
         })
       }
@@ -321,7 +404,7 @@ Page({
       this.setData({
         loadingMore: false,
         errorKind: isOfflineError(error) ? 'offline' : 'failed',
-        errorMessage: view.message,
+        errorMessage: requestErrorMessage(error),
         requestId: view.request_id,
       })
     }
@@ -345,6 +428,223 @@ Page({
 
   onFileEntry() {
     wx.showToast({ title: '发票文件下载后续开放', icon: 'none' })
+  },
+
+  onOpenTitles() {
+    this.setData({
+      titlesVisible: true,
+      titleFormVisible: false,
+      titleFieldErrors: {},
+      titleError: '',
+      titleRequestId: '',
+    })
+    if (!this.data.titlesLoaded) {
+      void this.loadTitles()
+    }
+  },
+
+  closeTitles() {
+    if (this.data.titleSubmitting || this.data.deletingTitleId !== 0) return
+    this.setData({ titlesVisible: false, titleFormVisible: false })
+  },
+
+  async loadTitles() {
+    this.setData({ titlesLoading: true, titlesError: '', titlesRequestId: '' })
+    try {
+      const response = await fetchInvoiceTitles()
+      const items = response.items === undefined ? [] : response.items
+      this.setData({
+        titlesLoading: false,
+        titlesLoaded: true,
+        titles: items.map(toTitleView),
+        titlesError: '',
+        titlesRequestId: '',
+      })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({
+        titlesLoading: false,
+        titlesLoaded: false,
+        titlesError: requestErrorMessage(error),
+        titlesRequestId: view.request_id,
+      })
+    }
+  },
+
+  onStartCreateTitle() {
+    this.setData({
+      titleFormVisible: true,
+      titleFormMode: 'create',
+      editingTitleId: 0,
+      invType: 'company',
+      invName: '',
+      invTax: '',
+      invContact: '',
+      titleFieldErrors: {},
+      titleError: '',
+      titleRequestId: '',
+    })
+  },
+
+  onStartEditTitle(event: DatasetEvent<{ id: number }>) {
+    const titleId = Number(event.currentTarget.dataset.id)
+    const target = this.data.titles.find((item) => item.id === titleId)
+    if (target === undefined) return
+    this.setData({
+      titleFormVisible: true,
+      titleFormMode: 'edit',
+      editingTitleId: target.id,
+      invType: target.title_type === 'personal' ? 'personal' : 'company',
+      invName: target.title_name,
+      invTax: target.tax_no_text === '未填写税号' ? '' : target.tax_no_text,
+      invContact: target.contact_text === '未填写联系方式' ? '' : target.contact_text,
+      titleFieldErrors: {},
+      titleError: '',
+      titleRequestId: '',
+    })
+  },
+
+  onCancelTitleForm() {
+    if (this.data.titleSubmitting) return
+    this.setData({ titleFormVisible: false, titleFieldErrors: {}, titleError: '', titleRequestId: '' })
+  },
+
+  onTitleTypeTap(event: DatasetEvent<{ type: string }>) {
+    const type = event.currentTarget.dataset.type === 'personal' ? 'personal' : 'company'
+    this.setData({
+      invType: type,
+      invTax: type === 'personal' ? '' : this.data.invTax,
+      titleFieldErrors: {},
+      titleError: '',
+    })
+  },
+
+  onTitleFieldInput(event: InputEvent & DatasetEvent<{ field: string }>) {
+    const field = event.currentTarget.dataset.field
+    const value = event.detail.value
+    if (field === 'invName') this.setData({ invName: value, titleError: '' })
+    if (field === 'invTax') this.setData({ invTax: value, titleError: '' })
+    if (field === 'invContact') this.setData({ invContact: value, titleError: '' })
+  },
+
+  async onSubmitTitle() {
+    if (this.data.titleSubmitting) return
+    const input = {
+      title_type: this.data.invType === 'personal' ? ('personal' as const) : ('company' as const),
+      title_name: this.data.invName,
+      tax_no: this.data.invTax,
+      contact_phone: this.data.invContact,
+    }
+    const issues = validateInvoiceTitleForm(input)
+    if (issues.length > 0) {
+      const map: Record<string, string> = {}
+      for (const issue of issues) map[issue.field] = issue.message
+      this.setData({
+        titleFieldErrors: map,
+        titleError: `${fieldLabel(issues[0].field)}：${issues[0].message}`,
+      })
+      return
+    }
+    const mode = this.data.titleFormMode
+    const editingId = this.data.editingTitleId
+    this.setData({
+      titleSubmitting: true,
+      titleFieldErrors: {},
+      titleError: '',
+      titleRequestId: '',
+    })
+    try {
+      const payload = toInvoiceTitleInput(input)
+      const saved =
+        mode === 'edit' && editingId > 0
+          ? await updateInvoiceTitle(editingId, payload)
+          : await createInvoiceTitle(payload)
+      const view = toTitleView(saved)
+      const titles =
+        mode === 'edit' && editingId > 0
+          ? this.data.titles.map((item) => (item.id === editingId ? view : item))
+          : this.data.titles.concat([view])
+      this.setData({
+        titleSubmitting: false,
+        titles,
+        titlesLoaded: true,
+        titleFormVisible: false,
+        titleFormMode: 'create',
+        editingTitleId: 0,
+        invType: 'company',
+        invName: '',
+        invTax: '',
+        invContact: '',
+        titleFieldErrors: {},
+        titleError: '',
+        titleRequestId: '',
+      })
+      wx.showToast({ title: mode === 'edit' ? '抬头已更新' : '抬头已保存', icon: 'success' })
+    } catch (error) {
+      const next: Record<string, unknown> = { titleSubmitting: false }
+      const view = describeError(error)
+      if (isApiError(error) && error.details !== undefined) {
+        const map: Record<string, string> = {}
+        for (const detail of error.details) map[detail.field] = detail.reason
+        next.titleFieldErrors = map
+      }
+      next.titleError = requestErrorMessage(error)
+      next.titleRequestId = view.request_id
+      this.setData(next)
+    }
+  },
+
+  onDeleteTitle(event: DatasetEvent<{ id: number }>) {
+    const titleId = Number(event.currentTarget.dataset.id)
+    const target = this.data.titles.find((item) => item.id === titleId)
+    if (target === undefined || this.data.deletingTitleId !== 0 || this.data.titleSubmitting) return
+    wx.showModal({
+      title: '删除该发票抬头？',
+      content: `${target.title_name}${target.tax_no_text === '未填写税号' ? '' : `（${target.tax_no_text}）`}`,
+      confirmText: '确认删除',
+      success: (res) => {
+        if (res.confirm) void this.deleteTitle(titleId)
+      },
+    })
+  },
+
+  async deleteTitle(titleId: number) {
+    if (this.data.deletingTitleId !== 0) return
+    this.setData({ deletingTitleId: titleId, titleError: '', titleRequestId: '' })
+    try {
+      await deleteInvoiceTitle(titleId)
+      this.setData({
+        deletingTitleId: 0,
+        titles: this.data.titles.filter((item) => item.id !== titleId),
+        titleFormVisible:
+          this.data.titleFormMode === 'edit' && this.data.editingTitleId === titleId
+            ? false
+            : this.data.titleFormVisible,
+        editingTitleId: this.data.editingTitleId === titleId ? 0 : this.data.editingTitleId,
+      })
+      wx.showToast({ title: '抬头已删除', icon: 'success' })
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({
+        deletingTitleId: 0,
+        titleError: requestErrorMessage(error),
+        titleRequestId: view.request_id,
+      })
+    }
+  },
+
+  retryTitles() {
+    void this.loadTitles()
+  },
+
+  copyTitleRequestId() {
+    if (this.data.titleRequestId === '') return
+    wx.setClipboardData({ data: this.data.titleRequestId })
+  },
+
+  copyTitlesRequestId() {
+    if (this.data.titlesRequestId === '') return
+    wx.setClipboardData({ data: this.data.titlesRequestId })
   },
 
   copyRequestId() {

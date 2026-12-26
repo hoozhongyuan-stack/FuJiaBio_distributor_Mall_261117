@@ -45,6 +45,7 @@ import { fenTextOrDash, fenToYuan } from '../../../utils/money'
 import { invokeWechatPay } from '../../../utils/payment'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
+import { getIdentityKind } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 interface OrderItemView {
@@ -144,6 +145,19 @@ type DetailData = {
   skeletonSlow: boolean
   timedOut: boolean
   forbidden: boolean
+  /** 员工/业务员跨身份查看订单：按登录身份判定只读，不信任 query 来源标记。 */
+  staffReadOnly: boolean
+}
+
+/** 按已登录身份判定员工只读；会话模块缺失/未识别身份时按客户流程处理（兼容测试桩）。 */
+function isStaffViewer(): boolean {
+  try {
+    if (typeof getIdentityKind !== 'function') return false
+    const kind = getIdentityKind()
+    return kind !== '' && kind !== 'customer'
+  } catch {
+    return false
+  }
 }
 
 Page({
@@ -217,11 +231,14 @@ Page({
     skeletonSlow: false,
     timedOut: false,
     forbidden: false,
+    staffReadOnly: false,
   } as DetailData,
 
   onLoad(query: Record<string, string | undefined>) {
     const orderNo = query.orderNo === undefined ? '' : query.orderNo
-    this.setData({ orderNo })
+    // 只读口径以登录身份为准：业务员/员工/配送员等非客户身份一律只读；query 的 source=staff 仅作入口标记。
+    const staffReadOnly = isStaffViewer()
+    this.setData({ orderNo, staffReadOnly })
     if (orderNo === '') {
       this.setData({ loading: false, loadError: '缺少订单号' })
       return
@@ -268,7 +285,9 @@ Page({
       const order = await fetchOrder(this.data.orderNo)
       if (showSkeleton && gate.isTimedOut()) return
       this.applyOrder(order)
-      void this.loadRelated()
+      if (!this.data.staffReadOnly) {
+        void this.loadRelated()
+      }
       if (showSkeleton) {
         gate.finish()
       } else {
@@ -351,17 +370,26 @@ Page({
       signedAtText:
         delivery === null ? '—' : formatDateTime(delivery.signed_at),
       afterSaleDeadlineText: formatDateTime(order.after_sale_deadline_at),
-      // 入口条件与后端客户自助分支同口径：已签收完成且未过售后时限。
-      canApplyAfterSale: canApplyAfterSale(order, new Date()),
-      afterSaleHint: afterSaleEntryHint(order, new Date()),
+      // 入口条件与后端客户自助分支同口径：已签收完成且未过售后时限；员工只读模式一律关闭。
+      canApplyAfterSale: !this.data.staffReadOnly && canApplyAfterSale(order, new Date()),
+      afterSaleHint: this.data.staffReadOnly ? '' : afterSaleEntryHint(order, new Date()),
       timeline,
       remarkText:
         order.remark === null || order.remark === undefined || order.remark.trim() === ''
           ? '无'
           : order.remark.trim(),
-      canPay: order.payment_method === 'online' && (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
-      canCancel: actions.indexOf('cancel') >= 0 || order.status === 'pending_payment',
-      actionHint: order.status === 'pending_payment' ? '' : '已出库订单不能取消，如需取消请联系业务员',
+      canPay:
+        !this.data.staffReadOnly &&
+        order.payment_method === 'online' &&
+        (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
+      canCancel:
+        !this.data.staffReadOnly &&
+        (actions.indexOf('cancel') >= 0 || order.status === 'pending_payment'),
+      actionHint: this.data.staffReadOnly
+        ? ''
+        : order.status === 'pending_payment'
+          ? ''
+          : '已出库订单不能取消，如需取消请联系业务员',
     })
   },
 
@@ -426,6 +454,10 @@ Page({
 
   /** 完成订单「申请发票」入口（W-10）：已申请则看申请详情，未申请则选/建抬头并提交。 */
   async onOpenInvoice() {
+    if (this.data.staffReadOnly) {
+      wx.showToast({ title: '业务员只读，不能代客户申请开票', icon: 'none' })
+      return
+    }
     const order = this.data.order
     if (order === null) return
     if (order.status !== 'completed') {
@@ -635,6 +667,10 @@ Page({
   },
 
   onApplyAfterSale() {
+    if (this.data.staffReadOnly) {
+      wx.showToast({ title: '业务员只读，不能代客户申请售后', icon: 'none' })
+      return
+    }
     if (!this.data.canApplyAfterSale) {
       wx.showToast({ title: this.data.afterSaleHint === '' ? '当前订单不能申请售后' : this.data.afterSaleHint, icon: 'none' })
       return
@@ -651,6 +687,10 @@ Page({
 
   /** 查看该订单的售后记录：带 order_no 打开「我的售后」，列表按订单过滤。 */
   goAfterSales() {
+    if (this.data.staffReadOnly) {
+      wx.showToast({ title: '业务员只读模式下不进入客户售后列表', icon: 'none' })
+      return
+    }
     if (this.data.orderNo === '') return
     wx.navigateTo({
       url: `/packages/aftersale/pages/home/index?order_no=${encodeURIComponent(this.data.orderNo)}`,
@@ -659,6 +699,10 @@ Page({
 
   /** 取消订单：弹窗收集原因；同一次取消重试复用同一把幂等键。 */
   onCancel() {
+    if (this.data.staffReadOnly) {
+      wx.showToast({ title: '业务员只读，不能代客户取消订单', icon: 'none' })
+      return
+    }
     if (!this.data.canCancel) {
       wx.showToast({ title: '当前状态不可取消', icon: 'none' })
       return
@@ -714,6 +758,10 @@ Page({
   },
 
   async onPay() {
+    if (this.data.staffReadOnly) {
+      wx.showToast({ title: '业务员只读，不能代客户支付', icon: 'none' })
+      return
+    }
     if (!this.data.canPay || this.data.paying) return
     const payKey = this.data.payKey === '' ? newIdempotencyKey('pay') : this.data.payKey
     this.setData({ paying: true, payKey, errorMessage: '', requestId: '', payHint: '' })

@@ -117,9 +117,12 @@
       <view class="entry-row" bindtap="goTransferRequests">
         <view class="col entry-main">
           <view class="entry-title">转单申请</view>
-          <view class="muted entry-desc">{{transferCount}} 单待确认 · 申请转单与待我确认</view>
+          <view class="muted entry-desc" wx:if="{{transferLoaded}}">{{transferCountText}} · 申请转单与待我确认</view>
+          <view class="muted entry-desc" wx:elif="{{transferError}}">待确认数量获取失败（{{transferCountText}}）</view>
+          <view class="muted entry-desc" wx:else>{{transferCountText}} · 加载中…</view>
         </view>
-        <view class="arrow">›</view>
+        <view class="retry-link" wx:if="{{transferError}}" catchtap="retryTransferCount">重试</view>
+        <view class="arrow" wx:else>›</view>
       </view>
       <view class="divider"></view>
       <view class="entry-row" bindtap="goFees">
