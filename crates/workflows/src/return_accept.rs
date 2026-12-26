@@ -155,6 +155,7 @@ impl ReturnAcceptWorkflow {
                 "order.view",
                 inbound.warehouse_id.get(),
                 inbound.order_customer_salesperson_id,
+                inbound.order_salesperson_id,
                 inbound.order_placed_at,
                 now,
             )?;
@@ -210,6 +211,7 @@ impl ReturnAcceptWorkflow {
                 "outbound.confirm",
                 probe.warehouse_id.get(),
                 probe.order_customer_salesperson_id,
+                probe.order_salesperson_id,
                 probe.order_placed_at,
                 now,
             )?;
@@ -890,6 +892,7 @@ mod tests {
             order_no: "XS1".to_owned(),
             order_status: "delivering".to_owned(),
             order_customer_salesperson_id: None,
+            order_salesperson_id: None,
             order_placed_at: Utc.with_ymd_and_hms(2026, 12, 19, 1, 0, 0).unwrap(),
             warehouse_id: WarehouseId::new(1),
             delivery_task_id: (source != "cancel_after_outbound").then_some(1),

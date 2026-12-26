@@ -23,7 +23,8 @@ const AFTER_SALE_SELECT: &str = r#"
            a.reviewed_at, a.warehouse_id, a.received_by, a.received_at, a.received_mismatch,
            a.received_remark, a.invoice_check_required, a.created_at, a.cancelled_at,
            a.closed_at, a.version, o.warehouse_id AS scope_warehouse_id,
-           c.salesperson_id AS customer_salesperson_id, o.placed_at AS order_placed_at
+           c.salesperson_id AS customer_salesperson_id,
+           o.salesperson_id AS order_salesperson_id, o.placed_at AS order_placed_at
       FROM after_sales a
       JOIN orders o ON o.id = a.order_id
       JOIN customers c ON c.id = a.customer_id
@@ -622,6 +623,10 @@ fn map_record(row: &sqlx::postgres::PgRow) -> Result<AfterSaleRecord, AppError> 
         scope_warehouse_id: row.try_get("scope_warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
         order_placed_at: row.try_get("order_placed_at").map_err(map_sqlx_error)?,

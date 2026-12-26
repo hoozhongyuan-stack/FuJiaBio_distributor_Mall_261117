@@ -292,7 +292,9 @@ impl ReturnInboundRepository for PgReturnInbounds {
 const RETURN_SELECT: &str = r#"
 SELECT r.id AS inbound_id, r.inbound_no, r.source, r.cancellation_id,
        cn.cancel_no AS cancellation_no, r.order_id, o.order_no,
-       o.status AS order_status, c.salesperson_id AS order_salesperson_id,
+       o.status AS order_status,
+       c.salesperson_id AS order_customer_salesperson_id,
+       o.salesperson_id AS order_salesperson_id,
        o.placed_at, r.warehouse_id, r.delivery_task_id, t.task_no AS delivery_task_no,
        r.status, r.accepted_by, r.accepted_at, r.remark
   FROM return_inbounds r
@@ -354,6 +356,10 @@ fn return_record(row: &sqlx::postgres::PgRow) -> Result<ReturnInboundRecord, App
         order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
         order_status: row.try_get("order_status").map_err(map_sqlx_error)?,
         order_customer_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
             .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),

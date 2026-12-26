@@ -1279,7 +1279,7 @@ impl ReportWorkflow {
                             scope: OrderScope {
                                 warehouse_ids: scope.warehouse_ids.clone(),
                                 owner_salesperson: scope.owner_salesperson.map(IdentityId::new),
-                                order_salesperson: None,
+                                order_salesperson: scope.order_salesperson.map(IdentityId::new),
                                 months_limit: scope.months_limit,
                             },
                             page,
@@ -2311,6 +2311,8 @@ fn canonical_datetime(filters: &Value, key: &str) -> Result<Option<DateTime<Utc>
 struct ExportScope {
     warehouse_ids: Option<Vec<i64>>,
     owner_salesperson: Option<i64>,
+    /// 订单导出专用：`salesperson_scope=self/assigned` 同时约束订单归属快照 `o.salesperson_id`。
+    order_salesperson: Option<i64>,
     months_limit: Option<i32>,
     months_after: Option<DateTime<Utc>>,
     empty_warehouses: bool,
@@ -2329,6 +2331,7 @@ fn finance_scope_from_staff(staff: &StaffDataScope, now: DateTime<Utc>) -> Expor
         owner_salesperson: data
             .customer_owner_filter(staff.identity_id)
             .map(IdentityId::get),
+        order_salesperson: None,
         months_limit: data.months_limit,
         months_after,
         empty_warehouses,
@@ -2339,11 +2342,18 @@ fn order_scope_from_staff(staff: &StaffDataScope) -> ExportScope {
     let data = &staff.data;
     let warehouse_ids = data.visible_warehouses().map(<[i64]>::to_vec);
     let empty_warehouses = warehouse_ids.as_ref().is_some_and(Vec::is_empty);
+    // 与 `/orders` 的 `scope_of` 同口径：self/assigned 同时约束客户当前归属与订单快照归属。
+    let salesperson_limited = !matches!(data.salesperson_scope, b2b_modules::SalespersonScope::All);
+    let owner_salesperson =
+        if salesperson_limited || matches!(data.customer_scope, b2b_modules::CustomerScope::Own) {
+            Some(staff.identity_id.get())
+        } else {
+            None
+        };
     ExportScope {
         warehouse_ids,
-        owner_salesperson: data
-            .customer_owner_filter(staff.identity_id)
-            .map(IdentityId::get),
+        owner_salesperson,
+        order_salesperson: salesperson_limited.then(|| staff.identity_id.get()),
         months_limit: data.months_limit,
         months_after: None,
         empty_warehouses,

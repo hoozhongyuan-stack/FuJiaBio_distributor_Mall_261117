@@ -78,11 +78,13 @@ fn database_url() -> String {
 }
 
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
-        .unwrap_or(0)
-        .to_string()
+        .unwrap_or(0);
+    format!("{nanos}{}", SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
 fn utc(raw: &str) -> DateTime<Utc> {
@@ -112,6 +114,44 @@ async fn get(router: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
         .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("构造请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+async fn get_acting(
+    router: &Router,
+    uri: &str,
+    token: &str,
+    acting_customer_id: i64,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("X-Acting-Customer-Id", acting_customer_id.to_string())
+        .body(Body::empty())
+        .expect("构造代客请求");
+    let (status, _, value) = send(router, request).await;
+    (status, value)
+}
+
+async fn post_acting_with_key(
+    router: &Router,
+    uri: &str,
+    token: &str,
+    acting_customer_id: i64,
+    key: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("idempotency-key", key)
+        .header("X-Acting-Customer-Id", acting_customer_id.to_string())
+        .body(Body::from(body.to_string()))
+        .expect("构造代客请求");
     let (status, _, value) = send(router, request).await;
     (status, value)
 }
@@ -1597,9 +1637,11 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
 
     // B-05：订单详情无申请时为 null；两张申请按订单筛选互不串。
     assert!(detail["invoice"].is_null());
-    for (order, label, status_value) in
-        [(&order1, "fp1", "submitted"), (&order2, "fp2", "accepted")]
-    {
+    for (order, label, status_value) in [
+        (&order1, "fp1", "submitted"),
+        (&order2, "fp2", "accepted"),
+        (&order2, "fp3", "issued"),
+    ] {
         sqlx::query(
             "INSERT INTO invoice_applications
                (application_no, customer_id, order_id, title_type, title_name, tax_no,
@@ -1639,7 +1681,8 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     .await;
     assert_eq!(status, StatusCode::OK, "{by_status}");
     let submitted = by_status["items"].as_array().expect("items");
-    assert!(!submitted.is_empty());
+    assert_eq!(submitted.len(), 1, "submitted 仅夹具 1 条：{by_status}");
+    assert_eq!(by_status["page"]["total"], 1);
     assert!(
         submitted.iter().all(|item| item["status"] == "submitted"),
         "status 过滤必须只返回 submitted：{by_status}"
@@ -1648,8 +1691,27 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
         submitted
             .iter()
             .all(|item| item["order_no"] != order2.order_no.as_str()),
-        "order2 申请已 accepted，不应出现在 submitted：{by_status}"
+        "order2 申请已 accepted/issued，不应出现在 submitted：{by_status}"
     );
+    for (status_filter, expected_order) in [("accepted", &order2), ("issued", &order2)] {
+        let (status, filtered_status) = get(
+            &fx.router,
+            &format!(
+                "/api/v1/customers/me/invoice-applications?status={status_filter}&page_size=50"
+            ),
+            &fx.customer_token,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{filtered_status}");
+        let rows = filtered_status["items"].as_array().expect("items");
+        assert_eq!(rows.len(), 1, "{status_filter} 过滤行数：{filtered_status}");
+        assert_eq!(rows[0]["status"], status_filter);
+        assert_eq!(rows[0]["order_no"], expected_order.order_no.as_str());
+        assert_eq!(
+            filtered_status["page"]["total"], 1,
+            "过滤态分页 total 必须与过滤后行集一致：{filtered_status}"
+        );
+    }
     let (status, none) = get(
         &fx.router,
         "/api/v1/customers/me/invoice-applications?status=rejected&page_size=50",
@@ -1657,14 +1719,8 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{none}");
-    assert!(
-        none["items"]
-            .as_array()
-            .expect("items")
-            .iter()
-            .all(|item| item["status"] == "rejected"),
-        "{none}"
-    );
+    assert_eq!(none["items"].as_array().expect("items").len(), 0);
+    assert_eq!(none["page"]["total"], 0, "过滤态空集 totals 为 0：{none}");
     let (status, bad_status) = get(
         &fx.router,
         "/api/v1/customers/me/invoice-applications?status=bogus",
@@ -1726,6 +1782,12 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
         .execute(&fx.pool)
         .await
         .expect("归属客户给发票权限测试身份");
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(inv_identity)
+        .bind(order1.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("订单快照归属发票权限测试身份（salesperson_scope=self）");
     let (status, staff_detail) = get(
         &fx.router,
         &format!("/api/v1/orders/{}", order1.order_no),
@@ -1836,15 +1898,23 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     .await
     .expect("种多身份");
     let req_id = format!("req-{tag}-signed");
+    // 干扰审计：同 request_id 但 result=failed / actor_user_id 不匹配，必须被过滤掉。
     sqlx::query(
-        "INSERT INTO audit_logs (actor_identity, action, object_type, object_id, result, request_id)
-         VALUES ($1, 'delivery.task.signed', 'delivery_task', 1, 'ok', $2)",
+        "INSERT INTO audit_logs
+           (actor_user_id, actor_identity, action, object_type, object_id, result, request_id)
+         VALUES ($1, $2, 'delivery.task.signed', 'delivery_task', 1, 'failed', $4),
+                ($3, $5, 'delivery.task.signed', 'delivery_task', 1, 'ok', $4),
+                ($1, $6, 'delivery.task.signed', 'delivery_task', 1, 'ok', $4)",
     )
-    .bind(format!("courier:EXPECTED{tag}"))
+    .bind(multi_user)
+    .bind(format!("courier:FAILED{tag}"))
+    .bind(fx.customer_user_id)
     .bind(&req_id)
+    .bind(format!("customer:WRONG{tag}"))
+    .bind(format!("courier:EXPECTED{tag}"))
     .execute(&fx.pool)
     .await
-    .expect("种签收审计");
+    .expect("种签收审计与干扰审计");
     sqlx::query(
         "INSERT INTO order_status_logs (order_id, from_status, to_status, event, operator_id, request_id)
          VALUES ($1, 'delivering', 'completed', 'signed', $2, $3)",
@@ -2546,12 +2616,304 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     assert_eq!(bad["code"], "VALIDATION_FAILED");
     assert_eq!(bad["details"][0]["field"], "customer_id");
-    // customer_id=abc 必须为统一 JSON 422 信封（不是 axum 默认 400 text/plain）。
-    for token in [&sp1_token, &fx.customer_token] {
-        let (status, bad) = get(&fx.router, "/api/v1/orders?customer_id=abc", token).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
-        assert_eq!(bad["code"], "VALIDATION_FAILED");
-        assert_eq!(bad["details"][0]["field"], "customer_id");
-        assert!(bad.get("request_id").is_some(), "必须为统一错误信封：{bad}");
+    // customer_id 非法/空串/空白/+12/重复参数必须为统一 JSON 422 信封（不是 400 text/plain）。
+    for raw_query in [
+        "customer_id=abc",
+        "customer_id=",
+        "customer_id=%20",
+        "customer_id=%2012",
+        "customer_id=12%20",
+        "customer_id=+12",
+        "customer_id=%2B12",
+        "customer_id=1&customer_id=2",
+        "customer_id=0&page=1",
+    ] {
+        for token in [&sp1_token, &fx.customer_token] {
+            let (status, bad) =
+                get(&fx.router, &format!("/api/v1/orders?{raw_query}"), token).await;
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{raw_query} 应为 422：{bad}"
+            );
+            assert_eq!(bad["code"], "VALIDATION_FAILED", "{raw_query}: {bad}");
+            assert_eq!(
+                bad["details"][0]["field"], "customer_id",
+                "{raw_query}: {bad}"
+            );
+            assert!(bad.get("request_id").is_some(), "必须为统一错误信封：{bad}");
+        }
     }
+}
+
+async fn count_order_denied(pool: &PgPool, actor_identity: &str, permission: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied'
+            AND actor_identity = $1
+            AND after_data->>'permission' = $2",
+    )
+    .bind(actor_identity)
+    .bind(permission)
+    .fetch_one(pool)
+    .await
+    .expect("统计 order 拒绝审计")
+}
+
+/// 安全返工：员工代客头不得绕过 order.view / 四维范围 / 发票摘要权限 / 取消权限。
+#[tokio::test]
+#[ignore]
+async fn mp_b3_acting_customer_header_scope_invoice_and_cancel() {
+    let tag = format!("mb3f{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let (_own_user, own_identity, own_token) = seed_salesperson(
+        &fx.pool,
+        &tag,
+        "own",
+        fx.warehouse_id,
+        &["order.view", "order.edit"],
+    )
+    .await;
+    let (_other_user, other_identity, other_token) = seed_salesperson(
+        &fx.pool,
+        &tag,
+        "other",
+        fx.warehouse_id,
+        &["order.view", "order.edit"],
+    )
+    .await;
+    let (_allself_user, _allself_identity, allself_token) = seed_salesperson(
+        &fx.pool,
+        &tag,
+        "allself",
+        fx.warehouse_id,
+        &["order.view", "order.edit"],
+    )
+    .await;
+    sqlx::query("UPDATE permission_groups SET customer_scope = 'all' WHERE name = $1")
+        .bind(format!("M14PG-{tag}-allself"))
+        .execute(&fx.pool)
+        .await
+        .expect("设置 customer_scope=all");
+    let (_noperm_user, _noperm_identity, noperm_token) =
+        seed_salesperson(&fx.pool, &tag, "noperm", fx.warehouse_id, &[]).await;
+    let (_viewonly_user, viewonly_identity, viewonly_token) =
+        seed_salesperson(&fx.pool, &tag, "viewonly", fx.warehouse_id, &["order.view"]).await;
+
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(own_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属 own");
+    let order_inv = fx.seed_order("fi", "pending_payment", "online", 0).await;
+    let order_other = fx.seed_order("fo", "completed", "cod", 0).await;
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(own_identity)
+        .bind(order_inv.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("order_inv 快照归属 own");
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(other_identity)
+        .bind(order_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("order_other 快照归属 other");
+
+    let detail_uri = format!("/api/v1/orders/{}", order_inv.order_no);
+    let list_acting_uri = format!("/api/v1/orders?customer_id={}", fx.customer_id);
+
+    // 正向：own 员工带代客头列表走员工分支（own+self：仅本人快照订单，不含他人快照）。
+    let (status, own_list) =
+        get_acting(&fx.router, "/api/v1/orders", &own_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::OK, "own 代客头列表失败：{own_list}");
+    assert_eq!(own_list["page"]["total"], 1, "只含本人快照订单：{own_list}");
+    assert!(
+        !own_list["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["order_no"] == order_other.order_no.as_str()),
+        "不得返回他人快照订单：{own_list}"
+    );
+
+    // 代客头无 order.view：列表 403 + access.denied；详情 403；取消 403。
+    let noperm_actor = format!("salesperson:M14SP{tag}noperm");
+    let denied_before = count_order_denied(&fx.pool, &noperm_actor, "order.view").await;
+    let (status, denied) =
+        get_acting(&fx.router, &list_acting_uri, &noperm_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(denied["code"], "FORBIDDEN");
+    let denied_after = count_order_denied(&fx.pool, &noperm_actor, "order.view").await;
+    assert_eq!(
+        denied_after,
+        denied_before + 1,
+        "无 order.view 代客头列表必须写 access.denied"
+    );
+    let (status, denied_detail) =
+        get_acting(&fx.router, &detail_uri, &noperm_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied_detail}");
+    assert!(denied_detail.get("order_no").is_none());
+    let (status, denied_cancel) = post_acting_with_key(
+        &fx.router,
+        &format!("/api/v1/orders/{}/cancel", order_inv.order_no),
+        &noperm_token,
+        fx.customer_id,
+        &format!("mp3-noperm-{tag}"),
+        json!({"reason": "无权限取消"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied_cancel}");
+
+    // 代客头 + customer_scope=own 跨归属：列表 404 + 审计，详情 403。
+    let other_actor = format!("salesperson:M14SP{tag}other");
+    let other_denied_before = count_order_denied(&fx.pool, &other_actor, "order.view").await;
+    let (status, cross_own) =
+        get_acting(&fx.router, &list_acting_uri, &other_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{cross_own}");
+    assert_eq!(cross_own["code"], "NOT_FOUND");
+    assert_eq!(
+        count_order_denied(&fx.pool, &other_actor, "order.view").await,
+        other_denied_before + 1,
+        "own 跨归属代客头列表必须写 access.denied"
+    );
+    let (status, cross_own_detail) =
+        get_acting(&fx.router, &detail_uri, &other_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{cross_own_detail}");
+
+    // 代客头 + customer_scope=all + salesperson_scope=self 跨业务员：404 + 审计，详情 403。
+    let allself_actor = format!("salesperson:M14SP{tag}allself");
+    let allself_before = count_order_denied(&fx.pool, &allself_actor, "order.view").await;
+    let (status, cross_sp) =
+        get_acting(&fx.router, &list_acting_uri, &allself_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{cross_sp}");
+    assert_eq!(cross_sp["code"], "NOT_FOUND");
+    assert_eq!(
+        count_order_denied(&fx.pool, &allself_actor, "order.view").await,
+        allself_before + 1,
+        "all+self 跨业务员代客头列表必须写 access.denied"
+    );
+    let (status, cross_sp_detail) =
+        get_acting(&fx.router, &detail_uri, &allself_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{cross_sp_detail}");
+
+    // 已开票记录（invoice_file_id 非空）+ 无 invoice.manage + 代客头：detail 与 cancel 均不得返回摘要。
+    let invoice_no = format!("FPNO{tag}");
+    let tax_no = "91310000MA1K123456";
+    let file_id: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'application/pdf', 128, $2, $3) RETURNING id",
+    )
+    .bind(format!("invoice/{tag}/issued.pdf"))
+    .bind("a".repeat(64))
+    .bind(fx.customer_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种发票附件");
+    let application_id: i64 = sqlx::query_scalar(
+        "INSERT INTO invoice_applications
+           (application_no, customer_id, order_id, title_type, title_name, tax_no,
+            amount_requested_cent, status, created_by, reviewed_by, reviewed_at)
+         VALUES ($1, $2, $3, 'company', $4, $5, 48000, 'issued', $6, $6, now())
+         RETURNING id",
+    )
+    .bind(format!("FPAPP{tag}"))
+    .bind(fx.customer_id)
+    .bind(order_inv.order_id)
+    .bind(format!("测试抬头{tag}"))
+    .bind(tax_no)
+    .bind(fx.customer_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种已开票申请");
+    sqlx::query(
+        "INSERT INTO invoices
+           (invoice_no, application_id, customer_id, order_id, invoice_type, amount_cent,
+            issued_date, file_id, created_by)
+         VALUES ($1, $2, $3, $4, 'normal', 48000, CURRENT_DATE, $5, $6)",
+    )
+    .bind(&invoice_no)
+    .bind(application_id)
+    .bind(fx.customer_id)
+    .bind(order_inv.order_id)
+    .bind(file_id)
+    .bind(fx.customer_user_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种已开发票");
+
+    let (status, detail_no_invoice) =
+        get_acting(&fx.router, &detail_uri, &own_token, fx.customer_id).await;
+    assert_eq!(status, StatusCode::OK, "{detail_no_invoice}");
+    assert!(
+        detail_no_invoice["invoice"].is_null(),
+        "无 invoice.manage + 代客头不得返回发票摘要：{detail_no_invoice}"
+    );
+    let detail_raw = detail_no_invoice.to_string();
+    assert!(
+        !detail_raw.contains(&invoice_no)
+            && !detail_raw.contains(tax_no)
+            && !detail_raw.contains(&format!("测试抬头{tag}"))
+            && !detail_raw.contains("invoice_file_id"),
+        "detail 不得以任何字段泄露已开票摘要：{detail_raw}"
+    );
+
+    let (status, cancelled) = post_acting_with_key(
+        &fx.router,
+        &format!("/api/v1/orders/{}/cancel", order_inv.order_no),
+        &own_token,
+        fx.customer_id,
+        &format!("mp3-cancel-{tag}"),
+        json!({"reason": "代客取消无发票权限"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "代客头员工取消失败：{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert!(
+        cancelled["invoice"].is_null(),
+        "无 invoice.manage + 代客头取消响应不得返回发票摘要：{cancelled}"
+    );
+    let cancel_raw = cancelled.to_string();
+    assert!(
+        !cancel_raw.contains(&invoice_no)
+            && !cancel_raw.contains(tax_no)
+            && !cancel_raw.contains(&format!("测试抬头{tag}"))
+            && !cancel_raw.contains("invoice_file_id"),
+        "cancel 不得以任何字段泄露已开票摘要：{cancel_raw}"
+    );
+
+    // 有 order.view 无 order.edit：代客头取消 403（不给本人取消权）。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(viewonly_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属 viewonly");
+    let order_perm = fx.seed_order("vp", "pending_payment", "online", 0).await;
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(viewonly_identity)
+        .bind(order_perm.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("order_perm 快照归属 viewonly");
+    let (status, view_detail) = get_acting(
+        &fx.router,
+        &format!("/api/v1/orders/{}", order_perm.order_no),
+        &viewonly_token,
+        fx.customer_id,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "viewonly 详情应可读：{view_detail}");
+    assert!(view_detail["invoice"].is_null());
+    let (status, no_edit) = post_acting_with_key(
+        &fx.router,
+        &format!("/api/v1/orders/{}/cancel", order_perm.order_no),
+        &viewonly_token,
+        fx.customer_id,
+        &format!("mp3-noedit-{tag}"),
+        json!({"reason": "无 order.edit"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{no_edit}");
 }

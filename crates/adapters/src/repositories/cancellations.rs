@@ -187,7 +187,8 @@ const CANCELLATION_SELECT: &str = r#"
 SELECT c.id AS cancellation_id, c.cancel_no, c.order_id, o.order_no, c.status, c.reason,
        c.collected_handling, c.initiated_by, c.created_at, c.completed_at, c.withdrawn_at,
        o.status AS order_status, o.warehouse_id AS order_warehouse_id,
-       cu.salesperson_id AS order_salesperson_id, o.placed_at AS order_placed_at,
+       cu.salesperson_id AS order_customer_salesperson_id,
+       o.salesperson_id AS order_salesperson_id, o.placed_at AS order_placed_at,
        r.inbound_no AS return_inbound_no
   FROM cancellations c
   JOIN orders o ON o.id = c.order_id
@@ -246,6 +247,10 @@ fn cancellation_record(row: &sqlx::postgres::PgRow) -> Result<CancellationRecord
             row.try_get("order_warehouse_id").map_err(map_sqlx_error)?,
         ),
         order_customer_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
             .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),

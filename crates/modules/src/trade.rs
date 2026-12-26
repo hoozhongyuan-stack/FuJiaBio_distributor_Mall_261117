@@ -304,6 +304,8 @@ pub struct CancellationRecord {
     pub order_status: String,
     pub order_warehouse_id: WarehouseId,
     pub order_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope=self/assigned` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
     pub return_inbound_no: Option<String>,
 }

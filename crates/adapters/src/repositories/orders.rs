@@ -475,6 +475,8 @@ impl OrderRepository for PgOrders {
                            WHERE a.request_id = l.request_id
                              AND a.request_id IS NOT NULL
                              AND a.actor_identity IS NOT NULL
+                             AND a.actor_user_id = l.operator_id
+                             AND a.result = 'ok'
                            ORDER BY a.id
                            LIMIT 1),
                          (SELECT CASE WHEN count(*) = 1 THEN min(i.code) END

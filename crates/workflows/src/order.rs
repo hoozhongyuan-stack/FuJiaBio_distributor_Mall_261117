@@ -159,11 +159,10 @@ impl OrderWorkflow {
             let mut scope_owner_salesperson = None;
             let mut scope_order_salesperson = None;
             let mut scope_placed_after = None;
+            // 只有登录身份是 Customer 才走本人分支；员工/业务员无论是否带代客头都走员工分支，
+            // 统一执行 `order.view` 预检 + 四维范围（含 salesperson_scope 与订单快照归属）。
             let customer_id = if session.session.identity_kind == IdentityKind::Customer {
-                let viewer = self
-                    .viewer()
-                    .resolve(&mut *tx, Some(session), acting_customer_id)
-                    .await?;
+                let viewer = self.viewer().resolve(&mut *tx, Some(session), None).await?;
                 let own = viewer.customer_id().ok_or(AppError::Forbidden)?;
                 if let Some(requested) = request.customer_id {
                     if requested <= 0 {
@@ -177,22 +176,28 @@ impl OrderWorkflow {
                     }
                 }
                 own
-            } else if let Some(requested) = request.customer_id {
+            } else {
+                if !session.group.has_permission("order.view") {
+                    return Err(AppError::Forbidden);
+                }
+                let Some(requested) = request
+                    .customer_id
+                    .or_else(|| acting_customer_id.map(CustomerId::get))
+                else {
+                    return Err(AppError::Forbidden);
+                };
                 if requested <= 0 {
                     return Err(AppError::Validation(vec![FieldError::new(
                         "customer_id",
                         "customer_id 必须为正整数",
                     )]));
                 }
-                if !session.group.has_permission("order.view") {
-                    return Err(AppError::Forbidden);
-                }
+                let scope = scope_of(session)?;
                 let profile = self
                     .customer
                     .find_by_id(&mut *tx, CustomerId::new(requested))
                     .await?
                     .ok_or(AppError::NotFound)?;
-                let scope = scope_of(session)?;
                 if let Some(owner) = scope.owner_salesperson {
                     if profile.salesperson_id != Some(owner) {
                         // 与不存在统一为 404（路由层同口径并写 access.denied）。
@@ -210,12 +215,6 @@ impl OrderWorkflow {
                     None => None,
                 };
                 CustomerId::new(requested)
-            } else {
-                let viewer = self
-                    .viewer()
-                    .resolve(&mut *tx, Some(session), acting_customer_id)
-                    .await?;
-                viewer.customer_id().ok_or(AppError::Forbidden)?
             };
             let filter = OrderListFilter {
                 customer_status: request.customer_status.clone(),
@@ -285,37 +284,38 @@ impl OrderWorkflow {
     pub async fn detail(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
+        _acting_customer_id: Option<CustomerId>,
         order_no: &str,
     ) -> Result<Value, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
             let session = session.ok_or(AppError::AuthRequired)?;
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
             let detail = self
                 .trade
                 .find_order_detail(&mut *tx, order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
 
-            let include_invoice = match viewer.customer_id() {
-                Some(customer_id) if customer_id == detail.customer_id => true,
-                Some(_) => return Err(AppError::Forbidden),
-                None => {
-                    ensure_staff_scope(
-                        session,
-                        "order.view",
-                        detail.warehouse_id.get(),
-                        detail.customer_salesperson_id,
-                        detail.placed_at,
-                        self.clock.now(),
-                    )?;
-                    // 非客户本人路径：发票摘要（含税号/抬头/金额/发票号/附件）需 `invoice.manage`。
-                    session.group.has_permission("invoice.manage")
+            // 只有登录身份是 Customer 且会话客户匹配才算本人；员工即使带代客头也按非本人路径。
+            let include_invoice = if session.session.identity_kind == IdentityKind::Customer {
+                let viewer = self.viewer().resolve(&mut *tx, Some(session), None).await?;
+                let own = viewer.customer_id().ok_or(AppError::Forbidden)?;
+                if own != detail.customer_id {
+                    return Err(AppError::Forbidden);
                 }
+                true
+            } else {
+                ensure_staff_scope(
+                    session,
+                    "order.view",
+                    detail.warehouse_id.get(),
+                    detail.customer_salesperson_id,
+                    detail.salesperson_id,
+                    detail.placed_at,
+                    self.clock.now(),
+                )?;
+                // 非客户本人路径：发票摘要（含税号/抬头/金额/发票号/附件）需 `invoice.manage`。
+                session.group.has_permission("invoice.manage")
             };
             let extra = self
                 .load_detail_extra(&mut *tx, &detail.order_no, include_invoice)
@@ -463,7 +463,7 @@ impl OrderWorkflow {
     pub async fn cancel(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
+        _acting_customer_id: Option<CustomerId>,
         request: &CancelOrderRequest,
         request_id: Option<&str>,
     ) -> Result<CancelOrderResult, AppError> {
@@ -473,10 +473,6 @@ impl OrderWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
             let request_hash = cancel_request_hash(&request.order_no, &request.reason);
             match self
                 .platform
@@ -505,21 +501,27 @@ impl OrderWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
 
-            // 授权：客户本人，或具备 order.edit 且落在范围内的员工。
-            match viewer.customer_id() {
-                Some(customer_id) if customer_id == order.customer_id => {}
-                Some(_) => return Err(AppError::Forbidden),
-                None => {
-                    ensure_staff_scope(
-                        session,
-                        "order.edit",
-                        order.warehouse_id.get(),
-                        order.customer_salesperson_id,
-                        order.placed_at,
-                        now,
-                    )?;
+            // 授权：登录身份是 Customer 且为本人，或具备 order.edit 且落在范围内的员工
+            // （员工带代客头仍按员工路径，不会因此获得本人取消权）。
+            let is_customer_self = if session.session.identity_kind == IdentityKind::Customer {
+                let viewer = self.viewer().resolve(&mut *tx, Some(session), None).await?;
+                let own = viewer.customer_id().ok_or(AppError::Forbidden)?;
+                if own != order.customer_id {
+                    return Err(AppError::Forbidden);
                 }
-            }
+                true
+            } else {
+                ensure_staff_scope(
+                    session,
+                    "order.edit",
+                    order.warehouse_id.get(),
+                    order.customer_salesperson_id,
+                    order.salesperson_id,
+                    order.placed_at,
+                    now,
+                )?;
+                false
+            };
 
             // O5 前置：只有未出库（待付款/待打印/待出库）且未收款才允许直接取消；
             // 已出库订单必须走出库后取消单（M3-09），已支付未出库只能走 M4 售后。
@@ -585,9 +587,10 @@ impl OrderWorkflow {
                 .find_order_detail(&mut *tx, &request.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let include_invoice = match viewer.customer_id() {
-                Some(customer_id) => customer_id == detail.customer_id,
-                None => session.group.has_permission("invoice.manage"),
+            let include_invoice = if is_customer_self {
+                true
+            } else {
+                session.group.has_permission("invoice.manage")
             };
             let extra = self
                 .load_detail_extra(&mut *tx, &request.order_no, include_invoice)
@@ -688,6 +691,7 @@ pub(crate) fn ensure_staff_scope(
     permission: &str,
     warehouse_id: i64,
     customer_salesperson_id: Option<b2b_core::IdentityId>,
+    order_salesperson_id: Option<b2b_core::IdentityId>,
     placed_at: chrono::DateTime<Utc>,
     now: chrono::DateTime<Utc>,
 ) -> Result<(), AppError> {
@@ -701,8 +705,14 @@ pub(crate) fn ensure_staff_scope(
     if !data.all_warehouses && !data.warehouse_ids.contains(&warehouse_id) {
         return Err(AppError::Forbidden);
     }
-    if data.customer_scope == b2b_modules::CustomerScope::Own
-        && customer_salesperson_id != Some(session.session.identity_id)
+    let viewer = Some(session.session.identity_id);
+    if data.customer_scope == b2b_modules::CustomerScope::Own && customer_salesperson_id != viewer {
+        return Err(AppError::Forbidden);
+    }
+    // 与 `/orders` 的 `scope_of` 同口径：salesperson_scope=self/assigned 同时约束
+    // 客户当前归属与订单快照归属（订单划转后历史订单不因客户归属当前而可读）。
+    if !matches!(data.salesperson_scope, b2b_modules::SalespersonScope::All)
+        && (customer_salesperson_id != viewer || order_salesperson_id != viewer)
     {
         return Err(AppError::Forbidden);
     }

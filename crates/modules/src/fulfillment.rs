@@ -371,6 +371,8 @@ pub struct ReturnInboundRecord {
     pub order_status: String,
     /// 客户归属业务员（员工范围判定，与 `OrderSnapshot` 同源）。
     pub order_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope=self/assigned` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
     pub warehouse_id: WarehouseId,
     pub delivery_task_id: Option<i64>,

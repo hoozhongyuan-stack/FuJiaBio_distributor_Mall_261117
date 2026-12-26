@@ -57,7 +57,7 @@ impl AccessDeniedWorkflow {
             tracing::warn!(
                 error = %err,
                 permission,
-                "越权拒绝审计写入失败（响应仍按 403 返回）"
+                "越权拒绝审计写入失败（响应仍按 404 返回）"
             );
         }
     }

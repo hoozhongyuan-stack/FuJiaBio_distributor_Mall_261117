@@ -709,6 +709,12 @@ paths:
         客户当前归属与订单快照归属（`o.salesperson_id`），跨业务员/划转历史单一律不返回；仓库范围为空 fail-closed；
         客户不存在与越范围统一返回 **404** 并写 `access.denied`（不泄露客户存在性）；
         `customer_id` 非法（非整数/非正整数）统一返回 JSON 422 `VALIDATION_FAILED`（`field=customer_id`）。
+        **员工代客头边界（安全复评）**：只有登录身份是 `customer` 才走客户本人分支；员工/业务员无论是否带
+        `X-Acting-Customer-Id` 都走员工分支，必须 `order.view` + `scope_of` 四维范围（含 `salesperson_scope`
+        对客户当前归属与订单快照的双重约束），代客头仅用于在未传 `customer_id` 时解析目标客户，不得绕过授权
+        或 `access.denied` 审计；员工未传 `customer_id` 且无代客头返回 403；两者同时传入且不一致返回 422。
+        `customer_id` 按 `^[0-9]+$` 严格解析：空串/纯空白/`+12`/前后空白/重复参数（`customer_id=1&customer_id=2`）
+        均返回统一 JSON 422 `VALIDATION_FAILED`（`field=customer_id`），不忽略空串。
       parameters:
         - name: customer_status
           in: query
@@ -730,7 +736,9 @@ paths:
           schema: { type: string, maxLength: 50 }
         - name: customer_id
           in: query
-          description: 按客户筛选（B-15）：业务员/员工需 `order.view` + 数据范围；客户身份只可传本人，越权 403
+          description: |
+            按客户筛选（B-15）：业务员/员工需 `order.view` + 数据范围；客户身份只可传本人，越权 403。
+            严格 `^[0-9]+$`（不 trim、不接受 `+12`/空串/纯空白），非法或重复参数统一 JSON 422 `field=customer_id`。
           schema: { type: integer, format: int64, minimum: 1 }
         - name: page
           in: query
@@ -770,6 +778,13 @@ paths:
     get:
       tags: [order]
       summary: 订单详情（含客户侧派生状态与履约时间线）
+      description: |
+        只有登录身份是 `customer` 且会话客户与订单客户一致才算「客户本人」；员工/业务员（含带
+        `X-Acting-Customer-Id` 代客头）一律按非本人路径：需 `order.view` + `ensure_staff_scope`
+        四维范围（仓库、`customer_scope`、`salesperson_scope=self/assigned` 同时约束客户当前归属与
+        订单快照 `orders.salesperson_id`、近 N 月）。`Order.invoice` 摘要（税号/抬头/金额/发票号/附件）
+        仅在客户本人或非本人路径具备 `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
+        代客头不改变本人判定；PC 后台订单详情未携带代客头，继续按员工路径回归。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
       responses:
@@ -796,6 +811,10 @@ paths:
         已收款（含已有成功支付单）的未出库订单调用本接口返回 409 `CANCELLATION_NOT_ALLOWED`，
         顶层 `allowed_actions=['refund-and-close']`（M4-09 复评 P1-1：动作闭环，
         由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭，避免绕圈）。
+        权限：只有登录身份是 `customer` 且会话客户与订单客户一致才算本人；员工/业务员（含带
+        `X-Acting-Customer-Id` 代客头）一律按非本人路径，需 `order.edit` + `ensure_staff_scope`
+        （含 `salesperson_scope` 与订单快照归属），且响应中的 `Order.invoice` 摘要仅具备
+        `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1715,6 +1734,9 @@ paths:
                     type: array
                     items:
                       type: object
+                      additionalProperties: false
+                      required: [task_no, order_no, signed_at, courier_fee_cent, settled,
+                                 customer_company, warehouse_name]
                       properties:
                         task_no: { type: string }
                         order_no: { type: string }
@@ -1737,6 +1759,9 @@ paths:
                     description: 待签收任务预估明细（不按月份截断）
                     items:
                       type: object
+                      additionalProperties: false
+                      required: [task_no, order_no, status, courier_fee_cent, customer_company,
+                                 warehouse_name]
                       properties:
                         task_no: { type: string }
                         order_no: { type: string }
@@ -6645,7 +6670,9 @@ paths:
         `filters` 与 CSV 列一律以对应来源端点现有查询参数与返回字段原样映射（不新增字段/不改语义），来源端点：
         - `daily_orders` / `daily_stock` → `GET /admin/reports/daily-orders` / `GET /admin/reports/daily-stock`
           （`date_from`/`date_to` 必填闭区间最大 366 天，`warehouse_id` 可选）；
-        - `order` / `order_selected` → `GET /admin/orders`（`OrderSummary` 字段与顺序；`order_selected` 另必填
+        - `order` / `order_selected` → `GET /admin/orders`（`OrderSummary` 字段与顺序；导出 worker 按创建者当前
+          四维范围过滤，`salesperson_scope=self/assigned` 与 `/orders` 同口径同时约束客户当前归属与订单快照
+          `o.salesperson_id`，`customer_scope=all + salesperson_scope=self` 不导出他人订单；`order_selected` 另必填
           `filters.ids[]` 订单 id 或订单号数组，1..200 条，超限/空/非法 422 `field=ids`）；
         - `reconciliation_customers` → `GET /admin/reconciliations/customers`（`ReconciliationCustomer`）；
         - `reconciliation_suppliers` → `GET /admin/reconciliations/suppliers`（`ReconciliationSupplier`）；
@@ -14045,7 +14072,8 @@ components:
 
     CourierTaskDetail:
       type: object
-      description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏
+      additionalProperties: false
+      description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏；字段为精确闭集
       properties:
         task_no: { type: string }
         order_no: { type: string }
